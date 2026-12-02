@@ -905,35 +905,21 @@ class HfrClient @Inject constructor(
     }
 
     /**
-     * Phase 2 finish (#208) — GET the public profile page for user [userId].
+     * #1689 — GET `/hfr/profil-{userId}.htm` with the current session when available.
+     * HFR served Apache 403 (2026-11-27) and 404 (2026-12-02) without a session.
+     * This endpoint reads a member profile and cannot mark a topic's flags as read.
+     * The anonymous prefetch rule applies to topic reads (cf. `docs/specs/protocol-hfr.md`).
      *
-     * Wire shape (cf. `docs/specs/protocol-hfr.md` § Profil public):
-     * `GET /hfr/profil-{userId}.htm` — no authentication required for public profiles.
-     *
-     * The endpoint is documented in the endpoint table as `Profil public | non` (auth not
-     * required). The fixture `profile_xatrix_authenticated.html` was captured in an
-     * authenticated session but the page content is the same anonymously — the difference
-     * is only in the HFR session cookie used, not in the profile page layout.
-     *
-     * Uses the [anonymous] client: profile reads must never mark drapeaux as read (the
-     * prefetch-non-authentifié rule, cf. `docs/specs/protocol-hfr.md`). Using the
-     * anonymous client also avoids leaking the user's session to a page whose content
-     * is publicly visible.
+     * The authenticated client sends matching cookies only with `md_user`. HTTP failures keep
+     * their status codes; login redirects and login HTML are rejected before parsing a profile.
      */
     suspend fun getProfile(userId: Int): String {
         val url = baseUrl.newBuilder()
             .addPathSegment("hfr")
             .addPathSegment("profil-$userId.htm")
             .build()
-        val request = Request.Builder().url(url).get().build()
-        return anonymous.newDiagnosticCall(request).executeCancellable { response ->
-            if (!response.isSuccessful) {
-                // #324 — typed so the profile sheet/page can tell a 5xx outage from a
-                // local network cut (cf. core.domain.error.classifyHfrError).
-                throw HfrServerException(response.code, url.toString())
-            }
-            response.body.string()
-        }
+        val request = Request.Builder().url(url).tag(ProfileRead::class.java, ProfileRead).get().build()
+        return authenticated.newDiagnosticCall(request).executeAuthenticatedHtml()
     }
 
     /**

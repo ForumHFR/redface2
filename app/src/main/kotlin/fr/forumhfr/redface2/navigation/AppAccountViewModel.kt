@@ -7,9 +7,10 @@ import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
-import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
 import fr.forumhfr.redface2.core.model.AuthState
 import javax.inject.Inject
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -42,44 +42,30 @@ import kotlinx.coroutines.launch
 class AppAccountViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val flagRepository: FlagRepository,
-    private val profileRepository: ProfileRepository,
+    private val accountAvatarCache: AccountAvatarCache,
     private val userPreferencesRepository: UserPreferencesRepository,
 ) : ViewModel() {
 
-    val authState: StateFlow<AuthState?> = authRepository.observeAuthState()
+    private val authState: StateFlow<AuthState?> = authRepository.observeAuthState()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = null,
         )
 
-    /**
-     * #479 — avatar URL of the connected user, resolved per `userId` from the public profile so
-     * the top-bar account badge can show the real HFR avatar instead of the pseudo initial.
-     *
-     * Lives here (not in [AuthState]) so the auth model stays a pure session verdict: the avatar
-     * is a display enrichment fetched lazily, and a fetch failure / missing avatar simply leaves
-     * the map empty so [RedfaceAccountMenu] falls back to the initial. Keyed by `userId` and
-     * memoised across recompositions / tab switches (the ViewModel is a shared singleton per the
-     * nav host) so a tab change never refetches; a logout/login to another id falls through the
-     * cache miss and refetches.
-     */
-    private val avatarUrlByUserId = MutableStateFlow<Map<Int, String?>>(emptyMap())
+    private val resolvedAvatar = MutableStateFlow<ResolvedAvatar?>(null)
 
     /**
-     * Resolved avatar URL for the *currently* connected user, or `null` (anonymous, loading, or
-     * no avatar) — in which case the badge renders the pseudo initial. `combine` so it re-emits on
-     * BOTH inputs: a logout (auth → Anonymous) must drop the previous user's avatar even though the
-     * cache is untouched, and the lazily-filled cache must surface the avatar once the fetch lands.
+     * Publish identity and avatar together so the badge never pairs a new account with the previous avatar.
      */
-    val avatarUrl: StateFlow<String?> = combine(authState, avatarUrlByUserId) { auth, cache ->
-        (auth as? AuthState.Authenticated)?.userId?.let(cache::get)
+    val accountSession: StateFlow<AccountSession> = combine(authState, resolvedAvatar) { auth, avatar ->
+        val avatarUrl = avatar?.takeIf { it.userId == (auth as? AuthState.Authenticated)?.userId }?.url
+        AccountSession(auth, avatarUrl)
     }
-        .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = null,
+            initialValue = AccountSession(auth = null, avatarUrl = null),
         )
 
     /**
@@ -104,23 +90,20 @@ class AppAccountViewModel @Inject constructor(
             authState
                 .map { (it as? AuthState.Authenticated)?.userId }
                 .distinctUntilChanged()
-                // collectLatest: a logout / account switch mid-fetch CANCELS the in-flight
-                // getProfile so a stale avatar can never be written back for the previous user
-                // after the auth state moved on (Codex review).
+                // A logout or account switch cancels any in-flight lookup for the previous user.
                 .collectLatest { userId ->
-                    if (userId != null && userId !in avatarUrlByUserId.value) {
-                        fetchAvatar(userId)
-                    }
+                    resolvedAvatar.value = null
+                    if (userId != null) fetchAvatar(userId)
                 }
         }
     }
 
     private suspend fun fetchAvatar(userId: Int) {
-        // Anonymous fetch (ProfileRepository uses the unauthenticated client) so resolving our own
-        // avatar never marks drapeaux as read, matching the prefetch-non-authentifié rule. A
-        // failure stores `null` so we don't hammer the endpoint and the badge stays on the initial.
-        val avatar = profileRepository.getProfile(userId).getOrNull()?.avatarUrl
-        avatarUrlByUserId.update { it + (userId to avatar) }
+        // A profile request uses the session and leaves topic flags untouched. The shared cache
+        // limits reads across ViewModel instances, and the badge falls back to the pseudo initial.
+        val avatar = accountAvatarCache.getAvatarUrl(userId)
+        currentCoroutineContext().ensureActive()
+        resolvedAvatar.value = ResolvedAvatar(userId, avatar)
     }
 
     fun logout() {
@@ -132,4 +115,8 @@ class AppAccountViewModel @Inject constructor(
             authRepository.logout()
         }
     }
+
+    data class AccountSession(val auth: AuthState?, val avatarUrl: String?)
+
+    private data class ResolvedAvatar(val userId: Int, val url: String?)
 }

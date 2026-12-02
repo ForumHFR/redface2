@@ -34,7 +34,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.model.UserProfile
 import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
-import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import kotlinx.coroutines.launch
 
 /**
@@ -197,25 +196,22 @@ private fun ProfilePreviewDetails(state: ProfileUiState, onIntent: (ProfileInten
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
             }
 
-            is ProfileUiState.Mode.Error -> {
+            is ProfileUiState.Mode.Failure -> {
                 ProfilePreviewHero(pseudo = state.pseudoHint, avatarUrl = state.avatarUrlHint)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    // Review feedback I7: localised via stringResource ; the ViewModel
-                    // surfaces an error kind, not a String. #324 — ServerDown / Network
-                    // resolve to the shared :core:ui labels, Other keeps the generic one.
-                    text = stringResource(
-                        mode.kind.sharedLabelResOrNull() ?: R.string.profile_error_load_failed,
-                    ),
+                    text = stringResource(mode.profileErrorLabelRes()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
-                Spacer(Modifier.height(4.dp))
-                OutlinedButton(
-                    onClick = { onIntent(ProfileIntent.Retry) },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Text(stringResource(R.string.profile_action_retry))
+                if (mode is ProfileUiState.Mode.Error) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = { onIntent(ProfileIntent.Retry) },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) {
+                        Text(stringResource(R.string.profile_action_retry))
+                    }
                 }
             }
 

@@ -21,8 +21,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /**
- * Rôle HFR des auteurs (#1112, #221 — PR A/socle) — implémentation **hybride** de
- * [AuthorRoleRepository], deux sources anonymes best-effort (cf. `docs/specs/protocol-hfr.md`).
+ * HFR author roles (#1112, #221) use two best-effort sources (cf. `docs/specs/protocol-hfr.md`).
+ * The staff directory is anonymous; the profile lookup uses the current session (#1689).
  *
  * **[getStaff] (primaire)** — l'annuaire staff GLOBAL (`HfrClient.getStaffResponsables`, parsé par
  * [HfrParser.parseStaffList]) : un unique GET donne `pseudo canonicalisé -> rôle`.

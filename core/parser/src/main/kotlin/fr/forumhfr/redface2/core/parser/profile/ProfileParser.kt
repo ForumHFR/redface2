@@ -31,7 +31,7 @@ import org.jsoup.nodes.TextNode
  * - `profile_ezzz_anonymous.html` (userId=15867, anonymous)
  *
  * Contrat HFR (docs/specs/protocol-hfr.md § Profil public):
- * - Endpoint: `GET /hfr/profil-{userId}.htm` — no auth required.
+ * - Endpoint: `GET /hfr/profil-{userId}.htm` — requires a session (#1689).
  * - Emails are obfuscated by HFR: `Vous n'avez pas accès à cette information`.
  */
 class ProfileParser {

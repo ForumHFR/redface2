@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.navigation
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.viewModelScope
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.auth.LoginError
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
@@ -13,16 +15,27 @@ import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.UserProfile
 import io.mockk.every
 import io.mockk.mockk
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -30,7 +43,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * Round-2 review of PR #207 caught that the logout ordering invariant — `clearSessionCache()`
@@ -48,6 +63,14 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppAccountViewModelTest {
 
+    @get:Rule val temporary = TemporaryFolder()
+
+    private lateinit var dispatcher: TestDispatcher
+    private lateinit var storeScope: CoroutineScope
+    private val viewModels = mutableListOf<AppAccountViewModel>()
+    private var now = Instant.parse("2026-12-02T10:00:00Z")
+    private val clock = mockk<Clock> { every { instant() } answers { now } }
+
     @Before
     fun setUp() {
         // UnconfinedTestDispatcher dispatches eagerly through `Dispatchers.Main.immediate`,
@@ -56,13 +79,30 @@ class AppAccountViewModelTest {
         // produce synchronous side-effects in the assertions below — switching to
         // StandardTestDispatcher would require explicit `runCurrent()` / `advanceUntilIdle()`
         // calls between the action and the assertion.
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        dispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        storeScope = CoroutineScope(SupervisorJob() + dispatcher)
     }
 
     @After
     fun tearDown() {
+        viewModels.forEach { it.viewModelScope.cancel() }
+        storeScope.cancel()
         Dispatchers.resetMain()
     }
+
+    private fun openAvatarCache(profiles: ProfileRepository): AccountAvatarCache {
+        val store = PreferenceDataStoreFactory.create(scope = storeScope) {
+            temporary.root.resolve("avatars.preferences_pb")
+        }
+        return AccountAvatarCache(store, profiles, clock)
+    }
+
+    private fun createViewModel(
+        auth: AuthRepository,
+        flags: FlagRepository,
+        cache: AccountAvatarCache = openAvatarCache(FakeProfileRepository()),
+    ): AppAccountViewModel = AppAccountViewModel(auth, flags, cache, fakeUserPrefs()).also(viewModels::add)
 
     // #718 — the avatar appearance is irrelevant to the logout/avatar-URL contracts under test here;
     // a relaxed mock returning the default appearance keeps the constructor satisfied without a full
@@ -76,7 +116,7 @@ class AppAccountViewModelTest {
     fun `logout clears the private flags cache exactly once before resetting auth state`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
-        val vm = AppAccountViewModel(auth, flags, FakeProfileRepository(), fakeUserPrefs())
+        val vm = createViewModel(auth, flags)
 
         val clearsBeforeLogout = flags.clearSessionCacheCallCount
 
@@ -99,19 +139,19 @@ class AppAccountViewModelTest {
     fun `authState mirrors the AuthRepository observation across login and logout transitions`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
-        val vm = AppAccountViewModel(auth, flags, FakeProfileRepository(), fakeUserPrefs())
+        val vm = createViewModel(auth, flags)
 
         // SharingStarted.Eagerly + initialValue = null. The first upstream emission lands
         // synchronously through Dispatchers.Main.immediate (= UnconfinedTestDispatcher in
         // setUp), so reading `.value` immediately is deterministic. Documented for the
         // future maintainer who might swap dispatchers.
-        assertEquals(AuthState.Authenticated("xaat"), vm.authState.value)
+        assertEquals(AuthState.Authenticated("xaat"), vm.accountSession.value.auth)
 
         // Anonymous → Authenticated transition (post-login).
         auth.emit(AuthState.Anonymous)
-        assertEquals(AuthState.Anonymous, vm.authState.value)
+        assertEquals(AuthState.Anonymous, vm.accountSession.value.auth)
         auth.emit(AuthState.Authenticated("xaat"))
-        assertEquals(AuthState.Authenticated("xaat"), vm.authState.value)
+        assertEquals(AuthState.Authenticated("xaat"), vm.accountSession.value.auth)
     }
 
     @Test
@@ -120,9 +160,10 @@ class AppAccountViewModelTest {
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat", userId = 42), flagRepository = flags)
         val profiles = FakeProfileRepository(avatarByUserId = mapOf(42 to "https://img/42.png"))
 
-        val vm = AppAccountViewModel(auth, flags, profiles, fakeUserPrefs())
+        val vm = createViewModel(auth, flags, openAvatarCache(profiles))
+        runCurrent()
 
-        assertEquals("https://img/42.png", vm.avatarUrl.value)
+        assertEquals("https://img/42.png", vm.accountSession.value.avatarUrl)
         assertEquals("the avatar is fetched exactly once", 1, profiles.getProfileCallCount)
     }
 
@@ -132,9 +173,9 @@ class AppAccountViewModelTest {
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat", userId = null), flagRepository = flags)
         val profiles = FakeProfileRepository()
 
-        val vm = AppAccountViewModel(auth, flags, profiles, fakeUserPrefs())
+        val vm = createViewModel(auth, flags, openAvatarCache(profiles))
 
-        assertNull(vm.avatarUrl.value)
+        assertNull(vm.accountSession.value.avatarUrl)
         assertEquals("no userId → no profile fetch", 0, profiles.getProfileCallCount)
     }
 
@@ -145,9 +186,104 @@ class AppAccountViewModelTest {
         // userId present but the profile resolves to no avatar (HFR rendered no img) → fall back.
         val profiles = FakeProfileRepository(avatarByUserId = mapOf(42 to null))
 
-        val vm = AppAccountViewModel(auth, flags, profiles, fakeUserPrefs())
+        val cache = openAvatarCache(profiles)
+        val vm = createViewModel(auth, flags, cache)
+        runCurrent()
+        val reopened = createViewModel(auth, flags, cache)
+        runCurrent()
 
-        assertNull(vm.avatarUrl.value)
+        assertNull(vm.accountSession.value.avatarUrl)
+        assertNull(reopened.accountSession.value.avatarUrl)
+        assertEquals(1, profiles.getProfileCallCount)
+    }
+
+    @Test
+    fun `avatar lookup is shared by ViewModels and persists until 24 hours`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat", userId = 42))
+        val firstFetch = CompletableDeferred<Unit>()
+        val profiles = FakeProfileRepository(mapOf(42 to "https://img/42.png")) { firstFetch.await() }
+        val cache = openAvatarCache(profiles)
+        val first = createViewModel(auth, flags, cache)
+        val second = createViewModel(auth, flags, cache)
+        runCurrent()
+        assertEquals(1, profiles.getProfileCallCount)
+
+        firstFetch.complete(Unit)
+        runCurrent()
+        assertEquals("https://img/42.png", first.accountSession.value.avatarUrl)
+        assertEquals("https://img/42.png", second.accountSession.value.avatarUrl)
+        assertEquals(1, profiles.getProfileCallCount)
+
+        first.viewModelScope.cancel()
+        second.viewModelScope.cancel()
+        storeScope.coroutineContext[Job]?.cancelAndJoin()
+        storeScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val reopened = openAvatarCache(profiles)
+
+        now = now.plus(Duration.ofHours(24)).minusMillis(1)
+        val third = createViewModel(auth, flags, reopened)
+        runCurrent()
+        assertEquals("https://img/42.png", third.accountSession.value.avatarUrl)
+        assertEquals(1, profiles.getProfileCallCount)
+
+        now = now.plusMillis(1)
+        val expired = createViewModel(auth, flags, reopened)
+        runCurrent()
+        assertEquals("https://img/42.png", expired.accountSession.value.avatarUrl)
+        assertEquals(2, profiles.getProfileCallCount)
+    }
+
+    @Test
+    fun `a failed avatar lookup is not retried by a new ViewModel within an hour`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat", userId = 42))
+        val profiles = FakeProfileRepository()
+        val cache = openAvatarCache(profiles)
+
+        createViewModel(auth, flags, cache)
+        runCurrent()
+        assertEquals(1, profiles.getProfileCallCount)
+
+        now = now.plus(Duration.ofHours(1)).minusMillis(1)
+        val vm = createViewModel(auth, flags, cache)
+        runCurrent()
+        assertNull(vm.accountSession.value.avatarUrl)
+        assertEquals(1, profiles.getProfileCallCount)
+
+        now = now.plusMillis(1)
+        createViewModel(auth, flags, cache)
+        runCurrent()
+        assertEquals(2, profiles.getProfileCallCount)
+    }
+
+    @Test
+    fun `switching accounts hides the old avatar while the new profile loads and logout cancels it`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat", userId = 42))
+        val secondFetch = CompletableDeferred<Unit>()
+        val profiles = FakeProfileRepository(mapOf(42 to "https://img/42.png", 43 to "https://img/43.png")) { id ->
+            if (id == 43) secondFetch.await()
+        }
+        val vm = createViewModel(auth, flags, openAvatarCache(profiles))
+        runCurrent()
+        assertEquals("https://img/42.png", vm.accountSession.value.avatarUrl)
+
+        val nextAccount = AuthState.Authenticated("other", userId = 43)
+        auth.emit(nextAccount)
+        runCurrent()
+        assertEquals(AppAccountViewModel.AccountSession(nextAccount, null), vm.accountSession.value)
+        assertEquals(2, profiles.getProfileCallCount)
+
+        vm.logout()
+        secondFetch.complete(Unit)
+        runCurrent()
+        assertEquals(AppAccountViewModel.AccountSession(AuthState.Anonymous, null), vm.accountSession.value)
+
+        auth.emit(nextAccount)
+        runCurrent()
+        assertEquals("https://img/43.png", vm.accountSession.value.avatarUrl)
+        assertEquals(3, profiles.getProfileCallCount)
     }
 
     private class FakeAuthRepository(
@@ -227,6 +363,7 @@ class AppAccountViewModelTest {
      */
     private class FakeProfileRepository(
         private val avatarByUserId: Map<Int, String?> = emptyMap(),
+        private val beforeResult: suspend (Int) -> Unit = {},
     ) : ProfileRepository {
         override suspend fun getUserConfiguration(pseudo: String): Result<List<String>> =
             error("AppAccountViewModel must not fetch hardware configurations")
@@ -236,6 +373,7 @@ class AppAccountViewModelTest {
 
         override suspend fun getProfile(userId: Int): Result<UserProfile> {
             getProfileCallCount += 1
+            beforeResult(userId)
             if (userId !in avatarByUserId) {
                 return Result.failure(IllegalStateException("no profile for $userId"))
             }

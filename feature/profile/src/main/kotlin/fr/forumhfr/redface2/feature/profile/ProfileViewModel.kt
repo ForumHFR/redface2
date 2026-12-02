@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.blacklist.BlacklistRepository
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
+import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
 import fr.forumhfr.redface2.core.model.AuthState
@@ -19,6 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -69,12 +71,13 @@ class ProfileViewModel @AssistedInject constructor(
     private var loadJob: Job? = null
     private var configurationJob: Job? = null
     private var isOpen = false
+    private var isAuthenticated = false
     private var configurationSession: Any? = null
 
     init {
         loadProfile()
         observeBlacklist()
-        observeOwnProfile()
+        observeAuthState()
     }
 
     fun onIntent(intent: ProfileIntent) {
@@ -90,6 +93,7 @@ class ProfileViewModel @AssistedInject constructor(
     /** The Activity can retain this VM; opening the profile never requests configuration.php. */
     fun onOpened() {
         isOpen = true
+        reloadAfterSignIn()
     }
 
     fun onClosed() {
@@ -142,16 +146,24 @@ class ProfileViewModel @AssistedInject constructor(
      * « blacklisting oneself is pointless »). Matched on the numeric id when HFR provided it, else on the
      * canonical pseudo. `observeAuthState` emits immediately and on every login/logout (cold flow).
      */
-    private fun observeOwnProfile() {
+    private fun observeAuthState() {
         viewModelScope.launch {
             authRepository.observeAuthState().collect { auth ->
+                isAuthenticated = auth is AuthState.Authenticated
                 val own = auth is AuthState.Authenticated &&
                     (
                         (auth.userId != null && auth.userId == userId) ||
                             canonicalizePseudo(auth.pseudo) == pseudoCanonical
                         )
                 _state.update { it.copy(isOwnProfile = own) }
+                reloadAfterSignIn()
             }
+        }
+    }
+
+    private fun reloadAfterSignIn() {
+        if (isOpen && isAuthenticated && _state.value.mode == ProfileUiState.Mode.SignInRequired) {
+            loadProfile()
         }
     }
 
@@ -185,25 +197,26 @@ class ProfileViewModel @AssistedInject constructor(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(mode = ProfileUiState.Mode.Loading) }
-            profileRepository.getProfile(userId).fold(
+            val result = profileRepository.getProfile(userId)
+            currentCoroutineContext().ensureActive()
+            result.fold(
                 onSuccess = { profile ->
                     _state.update { it.copy(mode = ProfileUiState.Mode.Loaded(profile)) }
                 },
                 onFailure = { error ->
-                    // Review feedback I7: ViewModel must not carry a localised String. It
-                    // surfaces the kind + cause ; the UI resolves the message via
-                    // `stringResource(...)`. #324 — the kind is the shared classifier's
-                    // verdict so a 5xx outage and a network cut render distinctly.
-                    _state.update {
-                        it.copy(
-                            mode = ProfileUiState.Mode.Error(
-                                kind = classifyHfrError(error),
-                                cause = error,
-                            ),
-                        )
-                    }
+                    val mode = profileFailure(error)
+                    _state.update { it.copy(mode = mode) }
                 },
             )
+        }
+    }
+
+    private suspend fun profileFailure(error: Throwable): ProfileUiState.Mode {
+        val accessDenied = error is HfrServerException && (error.code == 403 || error.code == 404)
+        return if (accessDenied && authRepository.observeAuthState().first() is AuthState.Anonymous) {
+            ProfileUiState.Mode.SignInRequired
+        } else {
+            ProfileUiState.Mode.Error(kind = classifyHfrError(error), cause = error)
         }
     }
 

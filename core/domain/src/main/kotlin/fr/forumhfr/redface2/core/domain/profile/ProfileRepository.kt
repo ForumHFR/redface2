@@ -10,10 +10,7 @@ import fr.forumhfr.redface2.core.model.UserProfile
  * hints that can be pre-populated from the topic page before the full profile
  * is loaded, but the canonical key is always the numeric [userId].
  *
- * No caching is specified for Phase 2 finish — the response is fetched
- * anonymously each time (profiles are public, sessions are irrelevant,
- * and the TTL of a profile is much longer than a topic page). Room persistence
- * can be added in a follow-up PR if needed.
+ * Profiles are fetched on demand using the current session (#1689).
  */
 interface ProfileRepository {
     /**
@@ -22,8 +19,7 @@ interface ProfileRepository {
      * Returns a [Result] wrapping [UserProfile] on success, or an exception
      * (typically [java.io.IOException] for network errors or
      * [fr.forumhfr.redface2.core.domain.auth.SessionExpiredException] if the
-     * client detects a login redirect — unlikely on a public endpoint, but
-     * propagated defensively).
+     * client detects a login page).
      */
     suspend fun getProfile(userId: Int): Result<UserProfile>
 

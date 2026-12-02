@@ -52,6 +52,10 @@ data class ProfileUiState(
     sealed interface Mode {
         data object Loading : Mode
 
+        sealed interface Failure : Mode
+
+        data object SignInRequired : Failure
+
         data class Loaded(
             val profile: UserProfile,
         ) : Mode
@@ -67,7 +71,7 @@ data class ProfileUiState(
         data class Error(
             val kind: HfrErrorKind,
             val cause: Throwable? = null,
-        ) : Mode
+        ) : Failure
     }
 
     companion object {

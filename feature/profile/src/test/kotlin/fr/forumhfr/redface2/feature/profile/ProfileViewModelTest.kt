@@ -84,10 +84,11 @@ class ProfileViewModelTest {
         pseudo: String = "XaTriX",
         avatarUrl: String? = null,
         authState: AuthState = AuthState.Anonymous,
+        authStates: Flow<AuthState> = MutableStateFlow(authState),
     ): ProfileViewModel = ProfileViewModel(
         profileRepository = repository,
         blacklistRepository = blacklist,
-        authRepository = mockk { every { observeAuthState() } returns MutableStateFlow(authState) },
+        authRepository = mockk { every { observeAuthState() } returns authStates },
         userId = userId,
         pseudoHint = pseudo,
         avatarUrlHint = avatarUrl,
@@ -177,6 +178,46 @@ class ProfileViewModelTest {
             assertEquals(HfrErrorKind.Other, error.kind)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `anonymous HTTP 403 and 404 require sign-in`() = runTest {
+        for (code in listOf(403, 404)) {
+            coEvery { repository.getProfile(54596) } returns Result.failure(HfrServerException(code, "/hfr/profile"))
+
+            assertEquals(ProfileUiState.Mode.SignInRequired, createViewModel().state.value.mode)
+        }
+        coVerify(exactly = 2) { repository.getProfile(54596) }
+    }
+
+    @Test
+    fun `authenticated HTTP 404 keeps the generic profile error`() = runTest {
+        val cause = HfrServerException(404, "/hfr/profil-54596.htm")
+        coEvery { repository.getProfile(54596) } returns Result.failure(cause)
+
+        val vm = createViewModel(authState = AuthState.Authenticated("Member", userId = 42))
+
+        assertEquals(ProfileUiState.Mode.Error(HfrErrorKind.Other, cause), vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596) }
+    }
+
+    @Test
+    fun `a profile denied anonymously can load when reopened after sign-in`() = runTest {
+        val auth = MutableStateFlow<AuthState>(AuthState.Anonymous)
+        coEvery { repository.getProfile(54596) } returns Result.failure(HfrServerException(404, "/hfr/profile"))
+        val vm = createViewModel(authStates = auth)
+        assertEquals(ProfileUiState.Mode.SignInRequired, vm.state.value.mode)
+        vm.onClosed()
+
+        auth.value = AuthState.Authenticated("Member", userId = 42)
+        runCurrent()
+        coVerify(exactly = 1) { repository.getProfile(54596) }
+
+        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        vm.onOpened()
+
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        coVerify(exactly = 2) { repository.getProfile(54596) }
     }
 
     @Test

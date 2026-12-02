@@ -2,6 +2,10 @@ package fr.forumhfr.redface2.core.network
 
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
+import fr.forumhfr.redface2.core.network.cookie.CookieStore
+import fr.forumhfr.redface2.core.network.cookie.PersistentCookieJar
+import fr.forumhfr.redface2.core.network.di.NetworkModule
+import fr.forumhfr.redface2.core.network.stats.testClientListeners
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
@@ -13,9 +17,11 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import okhttp3.Call
+import okhttp3.Cookie
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,12 +40,22 @@ class HfrClientTest {
 
     private lateinit var server: MockWebServer
     private lateinit var client: HfrClient
+    private lateinit var cookies: PersistentCookieJar
 
     @Before
     fun setUp() {
         server = MockWebServer().apply { start() }
+        val store = object : CookieStore {
+            private val state = MutableStateFlow(emptyList<Cookie>())
+            override fun observe() = state
+            override suspend fun save(cookies: List<Cookie>) { state.value = cookies }
+            override suspend fun clear() { state.value = emptyList() }
+        }
+        cookies = PersistentCookieJar(store, Dispatchers.Unconfined)
         client = HfrClient(
-            authenticated = taggedClient("authenticated"),
+            authenticated = NetworkModule.provideAuthenticatedClient(
+                taggedClient("authenticated"), cookies, testClientListeners(),
+            ),
             anonymous = taggedClient("anonymous"),
             mutation = taggedClient("mutation").newBuilder()
                 .retryOnConnectionFailure(false)
@@ -51,6 +67,7 @@ class HfrClientTest {
 
     @After
     fun tearDown() {
+        cookies.close()
         server.shutdown()
     }
 
@@ -795,19 +812,56 @@ class HfrClientTest {
     }
 
     @Test
-    fun `getProfile GETs the exact profile path on the anonymous client`() = runTest {
-        // #1112 / #221 — le rôle HFR est lu sur la page profil publique. Le GET doit viser
-        // `/hfr/profil-{id}.htm` exact et partir sur le client ANONYME (lire un profil ne
-        // doit jamais marquer de drapeaux comme lus — règle prefetch-non-authentifié).
-        server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>profil</body></html>"))
+    fun `getProfile GETs the exact profile path on the authenticated client with session cookies`() = runTest {
+        installSessionCookies()
+        val profile = sharedParserFixture("profile/profile_xatrix_authenticated.html")
+        server.enqueue(MockResponse().setBody(profile))
 
-        val html = client.getProfile(userId = 15461)
+        assertEquals(profile, client.getProfile(userId = 54596))
 
-        assertEquals("<html><body>profil</body></html>", html)
         val request = server.takeRequest()
         assertEquals("GET", request.method)
-        assertEquals("anonymous", request.headers["X-RF2-Client"])
-        assertEquals("/hfr/profil-15461.htm", requireNotNull(request.requestUrl).encodedPath)
+        assertEquals("authenticated", request.headers["X-RF2-Client"])
+        assertEquals("/hfr/profil-54596.htm", requireNotNull(request.requestUrl).encodedPath)
+        val sent = request.getHeader("Cookie").orEmpty().split("; ").toSet()
+        assertEquals(setOf("md_user=test-user", "md_id=54596", "md_passs=test-session"), sent)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `getProfile without a session sends no cookies and preserves the HTTP rejection`() = runTest {
+        for (code in listOf(403, 404)) {
+            server.enqueue(MockResponse().setResponseCode(code))
+
+            val error = runCatching { client.getProfile(userId = 54596) }.exceptionOrNull() as HfrServerException
+
+            assertEquals(code, error.code)
+            val request = server.takeRequest()
+            assertEquals("authenticated", request.getHeader("X-RF2-Client"))
+            assertNull(request.getHeader("Cookie"))
+            // The next request must also be cookie-free when only a residual cookie remains.
+            val url = server.url("/")
+            cookies.saveFromResponse(url, listOf(requireNotNull(Cookie.parse(url, "md_id=54596"))))
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `getProfile rejects a redirect to login when the session has expired`() = runTest {
+        installSessionCookies()
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login.php"))
+        server.enqueue(MockResponse().setBody("login"))
+
+        val error = runCatching { client.getProfile(userId = 54596) }.exceptionOrNull()
+
+        assertTrue(error is SessionExpiredException)
+        assertEquals(2, server.requestCount)
+    }
+
+    private fun installSessionCookies() {
+        val url = server.url("/")
+        val session = listOf("md_user=test-user", "md_id=54596", "md_passs=test-session")
+        cookies.saveFromResponse(url, session.map { requireNotNull(Cookie.parse(url, it)) })
     }
 
     @Test

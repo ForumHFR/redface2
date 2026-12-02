@@ -9,6 +9,7 @@ import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkRole
 import fr.forumhfr.redface2.core.network.EditorWriteOwnerInterceptor
 import fr.forumhfr.redface2.core.network.HfrConstants
+import fr.forumhfr.redface2.core.network.ProfileSessionInterceptor
 import fr.forumhfr.redface2.core.network.diagnostics.HfrEventListenerFactory
 import fr.forumhfr.redface2.core.network.diagnostics.HfrNetworkDiagnostics
 import fr.forumhfr.redface2.core.network.diagnostics.NetworkStatsListenerFactory
@@ -66,6 +67,7 @@ object NetworkModule {
     ): OkHttpClient = baseClient.newBuilder()
         .eventListenerFactory(listeners.hfr(HfrClientRole.AUTH))
         .cookieJar(cookieJar)
+        .addNetworkInterceptor(ProfileSessionInterceptor())
         .followSslRedirects(false)
         .build()
 

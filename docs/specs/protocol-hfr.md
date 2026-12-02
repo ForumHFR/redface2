@@ -56,7 +56,7 @@ La documentation HTML est issue de la rétro-ingénierie du code de [Redface v1]
 | Liste des MPs | GET | `/forum1.php?config=hfr.inc&cat=prive&page={page}&subcat=&sondage=0&owntopic=0&trash=0&trash_post=0&moderation=0&new=0&nojs=0&subcatgroup=0` | **oui** |
 | Ajouter aux drapeaux | GET | `/user/addflag.php?config=hfr.inc&cat={cat}&post={post}&numreponse={numreponse}` | **oui** |
 | Retirer un drapeau | GET | `/user/delflag.php?config=hfr.inc&cat={cat}&subcat={subcat}&post={topicId}&page={page}&p=1&sondage=0&owntopic={1,2,3}&new=0` | **oui** |
-| Profil public | GET | `/hfr/profil-{user_id}.htm` | non |
+| Profil public | GET | `/hfr/profil-{user_id}.htm` | **oui** (anonyme : 403 le 27/11/2026, 404 le 02/12/2026) |
 | Configuration matérielle (#1467) | GET | `/configuration.php?config=hfr.inc&pseudo={pseudo_encodé}` | non |
 | Annuaire staff (responsables) | GET | `/message-smi-mp-aj.php?config=hfr.inc&user_id=0&responsable=1` | non |
 | Paramètres utilisateur | GET | `/editprofil.php?config=hfr.inc&page={1..7}` | **oui** |
@@ -262,15 +262,18 @@ Un « annuler la suppression » n'est **pas réalisable** : `addflag.php` ne sai
 
 ### Profil public — `/hfr/profil-{userId}.htm` (#208, Phase 2 finish)
 
-**GET anonyme** (pas de session requise). URL exacte :
+**GET authentifié** (#1689). URL exacte :
 
 ```
 GET /hfr/profil-{userId}.htm
 ```
 
 - `{userId}` = identifiant numérique HFR. La **clé de navigation canonique** est toujours `userId`, pas le pseudo (qui peut changer).
-- Auth **non requise** pour les profils publics. Le contenu est identique en session anonyme et authentifiée — seule la présence des cookies de session change, pas le rendu de la page profil.
-- Utilise l'`@AnonymousClient` dans `HfrClient.getProfile` pour ne pas déclencher de mise à jour des drapeaux.
+- En anonyme, Apache a répondu **403 le 27/11/2026**, puis **404 le 02/12/2026**, indépendamment du `User-Agent`.
+  Avec une session (`md_id`, `md_user`, `md_passs`), HFR a répondu **200** avec une page d'environ 6 Ko contenant le chemin de l'avatar `images/mesdiscussions-<id>.png`.
+- `HfrClient.getProfile` utilise `@AuthenticatedClient`. Les cookies applicables partent uniquement si `md_user` est présent. Une lecture de profil laisse les drapeaux intacts. La règle de préchargement anonyme s'applique à la lecture des sujets.
+- Sans session, un 403 ou un 404 affiche « Connecte-toi à HFR pour voir les profils. » dans la fiche et la page profil, sans bouton « Réessayer ».
+- L'image d'avatar sur `forum-images.hardware.fr`, `configuration.php` et l'annuaire staff répondent toujours **200** en anonyme.
 
 **Structure HTML** :
 - `body#unique__user_page__view_user_profile` — identifiant de corps de page fiable.
@@ -1196,7 +1199,7 @@ HFR n'expose pas officiellement de header `Retry-After`. En pratique :
 
 Les requêtes de prefetch (pages suivantes d'un topic, drapeaux préchargés) **ne doivent jamais** inclure les cookies de session HFR.
 
-**Raison** : HFR met à jour les drapeaux (topics marqués comme lus) sur **toute** requête authentifiée. Un prefetch avec session marquerait silencieusement les topics comme lus, ce qui est exactement le bug que Redface v1 présentait.
+**Raison** : HFR met à jour les drapeaux à chaque lecture authentifiée d'une page de sujet. Un prefetch avec session marquerait silencieusement les topics comme lus, ce qui est exactement le bug que Redface v1 présentait.
 
 **Implémentation** :
 
