@@ -920,7 +920,7 @@ class HfrClient @Inject constructor(
      * [ProfileSessionInterceptor] strips residual cookies without a non-empty `md_user` and
      * checks [session], when supplied, against the outgoing cookies. Network statistics use
      * the AUTH role. The editor write guard belongs to the mutation client. This client has no
-     * circuit breaker. Login redirects and login HTML raise [SessionExpiredException].
+     * circuit breaker. A same-origin 302 to `/login.php` and login HTML raise [SessionExpiredException].
      * Other non-2xx responses retain their HTTP status.
      */
     suspend fun getProfile(userId: Int, session: AuthState.Authenticated? = null): String {
@@ -1081,7 +1081,7 @@ class HfrClient @Inject constructor(
     ): String =
         executeCancellable(tracePrefix) { response ->
             if (checkLoginRedirect) {
-                response.hfrLoginRedirect(baseUrl)?.let { throw SessionExpiredException(it.toString()) }
+                response.hfrLoginRedirect()?.let { throw SessionExpiredException(it.toString()) }
             }
             if (!response.isSuccessful) {
                 // #324 — typed so the read screens can tell a 5xx outage from a local
@@ -1147,9 +1147,13 @@ class HfrClient @Inject constructor(
 
 }
 
-private fun Response.hfrLoginRedirect(baseUrl: HttpUrl): HttpUrl? {
+private fun Response.hfrLoginRedirect(): HttpUrl? {
     if (code != 302) return null
-    return header("Location")?.let(request.url::resolve)?.takeIf { it.host == baseUrl.host && it.isLoginUrl() }
+    val origin = request.url
+    return header("Location")?.let(origin::resolve)?.takeIf { target ->
+        target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port &&
+            target.encodedPath == "/login.php"
+    }
 }
 
 private fun HttpUrl.isLoginUrl(): Boolean =

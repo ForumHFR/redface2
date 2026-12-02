@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -58,7 +59,7 @@ class AppAccountViewModel @Inject constructor(
      * Publish identity and avatar together so the badge never pairs a new account with the previous avatar.
      */
     val accountSession: StateFlow<AccountSession> = combine(authState, resolvedAvatar) { auth, avatar ->
-        val avatarUrl = avatar?.takeIf { it.account == auth }?.url
+        val avatarUrl = avatar?.takeIf { it.userId == (auth as? AuthState.Authenticated)?.userId }?.url
         AccountSession(auth, avatarUrl)
     }
         .stateIn(
@@ -86,18 +87,20 @@ class AppAccountViewModel @Inject constructor(
 
     private fun observeAvatarForConnectedUser() {
         viewModelScope.launch {
-            authState.collectLatest { auth ->
-                resolvedAvatar.value = null
-                if (auth is AuthState.Authenticated && auth.userId != null) fetchAvatar(auth)
-            }
+            authState
+                .distinctUntilChangedBy { (it as? AuthState.Authenticated)?.userId }
+                .collectLatest { auth ->
+                    resolvedAvatar.value = null
+                    if (auth is AuthState.Authenticated) auth.userId?.let { fetchAvatar(auth, it) }
+                }
         }
     }
 
-    private suspend fun fetchAvatar(account: AuthState.Authenticated) {
+    private suspend fun fetchAvatar(account: AuthState.Authenticated, userId: Int) {
         // The shared cache limits authenticated profile reads across ViewModel instances.
         val avatar = accountAvatarCache.getAvatarUrl(account)
         currentCoroutineContext().ensureActive()
-        resolvedAvatar.value = ResolvedAvatar(account, avatar)
+        resolvedAvatar.value = ResolvedAvatar(userId, avatar)
     }
 
     fun logout() {
@@ -112,5 +115,5 @@ class AppAccountViewModel @Inject constructor(
 
     data class AccountSession(val auth: AuthState?, val avatarUrl: String?)
 
-    private data class ResolvedAvatar(val account: AuthState.Authenticated, val url: String?)
+    private data class ResolvedAvatar(val userId: Int, val url: String?)
 }

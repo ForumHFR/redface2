@@ -43,15 +43,16 @@ class HfrClientTest {
     private lateinit var server: MockWebServer
     private lateinit var client: HfrClient
     private lateinit var cookies: PersistentCookieJar
+    private lateinit var storedCookies: MutableStateFlow<List<Cookie>>
 
     @Before
     fun setUp() {
         server = MockWebServer().apply { start() }
+        storedCookies = MutableStateFlow(emptyList())
         val store = object : CookieStore {
-            private val state = MutableStateFlow(emptyList<Cookie>())
-            override fun observe() = state
-            override suspend fun save(cookies: List<Cookie>) { state.value = cookies }
-            override suspend fun clear() { state.value = emptyList() }
+            override fun observe() = storedCookies
+            override suspend fun save(cookies: List<Cookie>) { storedCookies.value = cookies }
+            override suspend fun clear() { storedCookies.value = emptyList() }
         }
         cookies = PersistentCookieJar(store, Dispatchers.Unconfined)
         client = HfrClient(
@@ -868,7 +869,15 @@ class HfrClientTest {
         val login = server.url("/login.php")
         val otherHost = if (login.host == "localhost") "127.0.0.1" else "localhost"
         val externalLogin = login.newBuilder().host(otherHost).build()
-        val redirects = listOf(302 to "/forum2.php?cat=1", 301 to "/login.php", 302 to externalLogin.toString())
+        val otherPort = if (login.port == 65535) 65534 else login.port + 1
+        val redirects = listOf(
+            302 to "/forum2.php?cat=1",
+            301 to "/login.php",
+            302 to "/autre/login.php",
+            302 to login.newBuilder().port(otherPort).build().toString(),
+            302 to login.newBuilder().scheme("https").port(login.port).build().toString(),
+            302 to externalLogin.toString(),
+        )
         for ((code, location) in redirects) {
             server.enqueue(MockResponse().setResponseCode(code).addHeader("Location", location))
             val error = runCatching { client.getProfile(54596) }.exceptionOrNull() as HfrServerException
@@ -917,6 +926,23 @@ class HfrClientTest {
         }.exceptionOrNull()
 
         assertTrue(error is ProfileSessionChangedException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `getProfile with a requesting session refuses missing and expired md_user before sending`() = runTest {
+        val url = server.url("/")
+        val session = AuthState.Authenticated("test-user", 54596)
+        for (userCookie in listOf(null, "md_user=test-user; Max-Age=0")) {
+            val residual = listOfNotNull(userCookie, "md_id=54596", "md_passs=test-session")
+            storedCookies.value = residual.map { requireNotNull(Cookie.parse(url, it)) }
+            assertEquals(storedCookies.value, cookies.state.value)
+            server.enqueue(MockResponse().setResponseCode(403))
+
+            val error = runCatching { client.getProfile(54596, session) }.exceptionOrNull()
+
+            assertTrue(error is ProfileSessionChangedException)
+        }
         assertEquals(0, server.requestCount)
     }
 

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
+import fr.forumhfr.redface2.core.domain.profile.ProfileSessionChangedException
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.UserProfile
 import io.mockk.coEvery
@@ -118,7 +119,7 @@ class DataStoreAccountAvatarCacheTest {
         }
         runCurrent()
 
-        assertTrue(previous.isCancelled)
+        assertNull(previous.await())
         assertNull(storage.data.first()[longPreferencesKey("fetched_at_42")])
     }
 
@@ -140,10 +141,70 @@ class DataStoreAccountAvatarCacheTest {
         late.complete(original)
         runCurrent()
 
-        assertTrue(pending.isCancelled)
+        assertNull(pending.await())
         assertTrue(storage.data.first().asMap().isEmpty())
         assertNull(cache.getAvatarUrl(firstAccount))
         coVerify(exactly = 2) { profiles.getProfile(any(), any()) }
+    }
+
+    @Test
+    fun `logout retries a failed disk purge on the next cache read`() = runTest {
+        val disk = store(backgroundScope)
+        var rejectedPurges = 0
+        val storage = object : DataStore<Preferences> by disk {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                disk.updateData { before ->
+                    val after = transform(before)
+                    if (before.asMap().isNotEmpty() && after.asMap().isEmpty() && rejectedPurges == 0) {
+                        rejectedPurges++
+                        throw IOException("disk purge failed")
+                    }
+                    after
+                }
+        }
+        val avatar = "https://img/42.png"
+        coEvery { profiles.getProfile(42, firstAccount) } returns Result.success(profile(firstAccount, avatar))
+        val cache = cache(storage, backgroundScope)
+        assertEquals(avatar, cache.getAvatarUrl(firstAccount))
+
+        authState.value = AuthState.Anonymous
+        runCurrent()
+        assertEquals(1, rejectedPurges)
+        assertEquals(avatar, disk.data.first()[stringPreferencesKey("avatar_url_42")])
+
+        assertNull(cache.getAvatarUrl(firstAccount))
+        assertTrue(disk.data.first().asMap().isEmpty())
+        coVerify(exactly = 1) { profiles.getProfile(any(), any()) }
+    }
+
+    @Test
+    fun `renaming an account at the same userId preserves its cached avatar without a GET`() = runTest {
+        val avatar = "https://img/42.png"
+        coEvery { profiles.getProfile(42, firstAccount) } returns Result.success(profile(firstAccount, avatar))
+        val storage = store(backgroundScope)
+        val cache = cache(storage, backgroundScope)
+        assertEquals(avatar, cache.getAvatarUrl(firstAccount))
+
+        val renamed = firstAccount.copy(pseudo = "Renamed")
+        authState.value = renamed
+        runCurrent()
+
+        assertEquals(avatar, cache.getAvatarUrl(renamed))
+        assertEquals(avatar, storage.data.first()[stringPreferencesKey("avatar_url_42")])
+        coVerify(exactly = 1) { profiles.getProfile(any(), any()) }
+    }
+
+    @Test
+    fun `session rejection can be retried immediately without a backoff`() = runTest {
+        coEvery { profiles.getProfile(42, firstAccount) } returns Result.failure(ProfileSessionChangedException())
+        val cache = cache(store(backgroundScope), backgroundScope)
+        assertNull(cache.getAvatarUrl(firstAccount))
+
+        val avatar = "https://img/42.png"
+        coEvery { profiles.getProfile(42, firstAccount) } returns Result.success(profile(firstAccount, avatar))
+
+        assertEquals(avatar, cache.getAvatarUrl(firstAccount))
+        coVerify(exactly = 2) { profiles.getProfile(42, firstAccount) }
     }
 
     @Test

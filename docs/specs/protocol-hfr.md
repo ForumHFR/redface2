@@ -271,8 +271,8 @@ GET /hfr/profil-{userId}.htm
 - `{userId}` = identifiant numérique HFR. La **clé de navigation canonique** est toujours `userId`, pas le pseudo (qui peut changer).
 - En anonyme, Apache a répondu **403 le 27/11/2026**, puis **404 le 02/12/2026**, indépendamment du `User-Agent`.
   Avec une session (`md_id`, `md_user`, `md_passs`), HFR a répondu **200** avec une page d'environ 6 Ko contenant le chemin de l'avatar `images/mesdiscussions-<id>.png`.
-- `HfrClient.getProfile` utilise une variante de `@AuthenticatedClient` qui ne suit aucune redirection. Un 302 vers le login HFR ou une page de login en HTTP 200 lève `SessionExpiredException`. Les autres 3xx conservent leur code d'erreur. L'intercepteur vérifie la session demandée sur les cookies effectivement sélectionnés par OkHttp, avec un `md_user` non vide.
-- Sans session, la fiche et la page profil affichent directement « Connecte-toi à HFR pour voir les profils. », sans requête ni bouton « Réessayer ». Un changement d'identité invalide le profil affiché et toute lecture en cours. Une fiche ou page visible se recharge à la connexion.
+- `HfrClient.getProfile` utilise une variante de `@AuthenticatedClient` qui ne suit aucune redirection. Un 302 vers `/login.php` avec le même schéma, hôte et port que la requête, ou une page de login en HTTP 200, lève `SessionExpiredException`. Les autres 3xx conservent leur code d'erreur. L'intercepteur vérifie la session demandée sur les cookies effectivement sélectionnés par OkHttp, avec un `md_user` non vide.
+- Seul l'état d'authentification `Anonymous` affiche « Connecte-toi à HFR pour voir les profils. », sans requête. En état `Authenticated`, un refus lié à la session ou un HTTP 403/404 affiche l'erreur générique avec « Réessayer ». Un changement d'identité invalide le profil affiché et toute lecture en cours. Une fiche ou page ouverte se recharge à la connexion.
 - Ce GET constitue une [exception bornée à la règle de préchargement anonyme](#règle-critique--prefetch-non-authentifié). L'effet du GET direct sur les drapeaux reste à mesurer.
 - L'image d'avatar sur `forum-images.hardware.fr`, `configuration.php` et l'annuaire staff répondent toujours **200** en anonyme.
 
@@ -390,7 +390,7 @@ ferme ni ne déplace les feuilles.
 
 | Fixture | Cas capturé |
 |---|---|
-| `profile_xatrix_anonymous.html` | Profil anonyme, ligne-lien relative présente (31/10) |
+| `profile_xatrix_anonymous.html` | Extrait anonyme du 31/10 avec ligne-lien relative, rejeté par le parseur de profil faute du marqueur `body#unique__user_page__view_user_profile` |
 | `configuration_xatrix_anonymous.html` | XaTriX, 12 lignes, NBSP final |
 | `configuration_colonel_anonymous.html` | Colonel MythO, pseudo avec espace, 12 lignes dans la capture |
 | `configuration_ezzz_anonymous.html` | Membre existant, cellule vide |

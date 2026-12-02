@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
+import fr.forumhfr.redface2.core.domain.profile.ProfileSessionChangedException
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.UserProfile
 import fr.forumhfr.redface2.core.model.blacklist.BlacklistEntry
@@ -207,6 +208,25 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `retry recovers after cookie renewal without an auth state change`() = runTest {
+        val account = AuthState.Authenticated("Member", 42)
+        val cause = ProfileSessionChangedException()
+        coEvery { repository.getProfile(54596, account) } returns Result.failure(cause)
+        val vm = createViewModel(authState = account)
+        val error = ProfileUiState.Mode.Error(HfrErrorKind.Other, cause)
+        assertEquals(error, vm.state.value.mode)
+
+        coEvery { repository.getProfile(54596, account) } returns Result.success(dummyProfile)
+        vm.onClosed()
+        vm.onOpened()
+        assertEquals(error, vm.state.value.mode)
+        vm.onIntent(ProfileIntent.Retry)
+
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        coVerify(exactly = 2) { repository.getProfile(54596, account) }
+    }
+
+    @Test
     fun `signing in with the profile still visible loads it exactly once`() = runTest {
         val auth = MutableStateFlow<AuthState>(AuthState.Anonymous)
         val account = AuthState.Authenticated("Member", 42)
@@ -272,6 +292,23 @@ class ProfileViewModelTest {
         assertEquals(ProfileUiState.Mode.Loaded(updated), vm.state.value.mode)
         coVerify(exactly = 1) { repository.getProfile(54596, first) }
         coVerify(exactly = 1) { repository.getProfile(54596, second) }
+    }
+
+    @Test
+    fun `changing pseudo at the same userId preserves the loaded profile without a GET`() = runTest {
+        val first = AuthState.Authenticated("First", 42)
+        val auth = MutableStateFlow<AuthState>(first)
+        coEvery { repository.getProfile(54596, first) } returns Result.success(dummyProfile)
+        val vm = createViewModel(authStates = auth)
+
+        auth.value = first.copy(pseudo = "Renamed")
+        runCurrent()
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+
+        vm.onClosed()
+        vm.onOpened()
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
     }
 
     @Test

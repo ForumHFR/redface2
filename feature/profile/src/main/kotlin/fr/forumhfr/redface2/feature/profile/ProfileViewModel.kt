@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.blacklist.BlacklistRepository
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
+import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
 import fr.forumhfr.redface2.core.domain.profile.ProfileSessionChangedException
@@ -67,9 +68,11 @@ class ProfileViewModel @AssistedInject constructor(
     /**
      * The current session's load job. Cancelled on Retry or an identity change.
      * Keeping the completed job avoids fetching again when the same sheet is reopened.
+     * The same account can reopen an already loaded public member profile after local cookie expiry.
      */
     private var loadJob: Job? = null
     private var configurationJob: Job? = null
+    /** Tracks profile composition, independently of Activity visibility. */
     private var isOpen = false
     private var authState: AuthState? = null
     private var configurationSession: Any? = null
@@ -157,13 +160,20 @@ class ProfileViewModel @AssistedInject constructor(
 
     private fun onAuthChanged(auth: AuthState) {
         if (auth == authState) return
+        val sameAccount = authState.isSameAccount(auth)
         authState = auth
+
+        val own = auth is AuthState.Authenticated &&
+            (auth.userId == userId || canonicalizePseudo(auth.pseudo) == pseudoCanonical)
+        if (sameAccount) {
+            _state.update { it.copy(isOwnProfile = own) }
+            return
+        }
+
         loadJob?.cancel()
         loadJob = null
         cancelConfigurationLoad()
 
-        val own = auth is AuthState.Authenticated &&
-            (auth.userId == userId || canonicalizePseudo(auth.pseudo) == pseudoCanonical)
         val mode = if (auth == AuthState.Anonymous) ProfileUiState.Mode.SignInRequired else ProfileUiState.Mode.Loading
         _state.update { it.copy(mode = mode, isOwnProfile = own, configurationSheet = null) }
         reloadAfterSignIn()
@@ -211,10 +221,8 @@ class ProfileViewModel @AssistedInject constructor(
             // The cookie jar may have changed before the long-lived collector was scheduled.
             val current = authRepository.observeAuthState().first()
             currentCoroutineContext().ensureActive()
-            if (current != session) {
-                onAuthChanged(current)
-                return@launch
-            }
+            onAuthChanged(current)
+            if (!session.isSameAccount(current)) return@launch
             val mode = result.fold(
                 onSuccess = { profile -> ProfileUiState.Mode.Loaded(profile) },
                 onFailure = ::profileFailure,
@@ -227,7 +235,7 @@ class ProfileViewModel @AssistedInject constructor(
     private fun profileFailure(error: Throwable): ProfileUiState.Mode =
         when (error) {
             is CancellationException -> throw error
-            is ProfileSessionChangedException -> ProfileUiState.Mode.SignInRequired
+            is ProfileSessionChangedException -> ProfileUiState.Mode.Error(kind = HfrErrorKind.Other, cause = error)
             else -> ProfileUiState.Mode.Error(kind = classifyHfrError(error), cause = error)
         }
 
@@ -262,3 +270,7 @@ class ProfileViewModel @AssistedInject constructor(
     }
 
 }
+
+private fun AuthState?.isSameAccount(other: AuthState): Boolean =
+    this is AuthState.Authenticated && other is AuthState.Authenticated &&
+        if (userId != null || other.userId != null) userId == other.userId else pseudo == other.pseudo

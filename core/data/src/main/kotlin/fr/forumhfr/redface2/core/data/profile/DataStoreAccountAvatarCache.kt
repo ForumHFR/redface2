@@ -9,6 +9,7 @@ import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.coroutines.ApplicationScope
 import fr.forumhfr.redface2.core.domain.profile.AccountAvatarCache
 import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
+import fr.forumhfr.redface2.core.domain.profile.ProfileSessionChangedException
 import fr.forumhfr.redface2.core.model.AuthState
 import java.io.IOException
 import java.time.Clock
@@ -29,7 +30,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Persists one account's profile lookup, including a successful lookup with no avatar. */
+/**
+ * Persists one account's profile lookup, including a successful lookup with no avatar.
+ * A logout can go unobserved if the same account signs back in while the observer waits for the mutex.
+ */
 @Singleton
 class DataStoreAccountAvatarCache @Inject constructor(
     @param:AccountAvatarDataStore private val store: DataStore<Preferences>,
@@ -48,7 +52,7 @@ class DataStoreAccountAvatarCache @Inject constructor(
     init {
         scope.launch {
             authRepository.observeAuthState().collect {
-                mutex.withLock { synchronizeSession() }
+                mutex.withLock { synchronizeSession(currentAccount()) }
             }
         }
     }
@@ -56,31 +60,42 @@ class DataStoreAccountAvatarCache @Inject constructor(
     override suspend fun getAvatarUrl(account: AuthState.Authenticated): String? {
         val keys = account.userId?.let(::AvatarKeys)
         val flight = mutex.withLock {
-            val session = synchronizeSession()
-            if (keys == null || session.auth != account) return@withLock null
+            val active = currentAccount()
+            val session = synchronizeSession(active)
+            if (keys == null || active == null || active.userId != keys.userId) return@withLock null
 
             val now = clock.instant()
             if (session.hasFreshEntryOrBackoff(now)) return session.entry?.url
 
             // Only the current account can have a flight. Every caller for its userId awaits it.
             session.flight?.takeUnless { it.isCompleted }
-                ?: scope.async { fetchAvatar(account, keys, session) }.also { session.flight = it }
+                ?: scope.async { fetchAvatar(active, keys, session) }.also { session.flight = it }
         }
-        return flight?.await()
+        return try {
+            flight?.await()
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
     }
 
-    private suspend fun synchronizeSession(): SessionCache {
-        // A caller may reach the lock before the observer handles an auth transition.
-        val auth = authRepository.observeAuthState().first()
-        val previous = current
-        if (previous?.auth == auth) return previous
+    // Read under the mutex: a caller may reach it before the observer handles an auth transition.
+    private suspend fun currentAccount(): AuthState.Authenticated? =
+        authRepository.observeAuthState().first() as? AuthState.Authenticated
 
-        previous?.flight?.cancel()
-        val keys = if (previous == null) (auth as? AuthState.Authenticated)?.userId?.let(::AvatarKeys) else null
-        // On startup retain only the current account's old keys. Every later transition drops
-        // the prior session's entry and failure backoff, even when the same user signs in again.
-        val entry = pruneStore(keys)
-        return SessionCache(auth, entry).also { current = it }
+    private suspend fun synchronizeSession(account: AuthState.Authenticated?): SessionCache {
+        val userId = account?.userId
+        val previous = current
+        val session = if (previous != null && previous.userId == userId) {
+            previous
+        } else {
+            previous?.flight?.cancel()
+            // Only startup can reuse a persisted entry. A transition starts with an empty cache.
+            val retainedKeys = if (previous == null) userId?.let(::AvatarKeys) else null
+            SessionCache(userId, retainedKeys).also { current = it }
+        }
+        if (!session.storeSynchronized) pruneStore(session)
+        return session
     }
 
     private suspend fun fetchAvatar(
@@ -91,50 +106,55 @@ class DataStoreAccountAvatarCache @Inject constructor(
         val result = profileRepository.getProfile(keys.userId, account)
         return mutex.withLock {
             currentCoroutineContext().ensureActive()
-            if (current !== session || authRepository.observeAuthState().first() != account) return@withLock null
+            if (current !== session || currentAccount()?.userId != keys.userId) return@withLock null
 
             result.fold(
                 onSuccess = { profile ->
                     val entry = Entry(profile.avatarUrl, clock.instant())
                     session.entry = entry
                     session.failedAt = null
-                    writeEntry(keys, entry)
+                    writeEntry(keys, entry, session)
                     entry.url
                 },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
-                    session.failedAt = clock.instant()
+                    if (error !is ProfileSessionChangedException) session.failedAt = clock.instant()
                     session.entry?.url
                 },
             )
         }
     }
 
-    private suspend fun pruneStore(keys: AvatarKeys?): Entry? = try {
-        val preferences = store.edit { stored ->
-            if (keys == null || stored[keys.fetchedAt] == null) {
-                stored.clear()
-            } else {
-                val retained = setOf(keys.url, keys.fetchedAt)
-                (stored.asMap().keys - retained).forEach { stored.remove(it) }
+    private suspend fun pruneStore(session: SessionCache) {
+        val keys = session.retainedKeys
+        try {
+            val preferences = store.edit { stored ->
+                if (keys == null || stored[keys.fetchedAt] == null) {
+                    stored.clear()
+                } else {
+                    val retained = setOf(keys.url, keys.fetchedAt)
+                    (stored.asMap().keys - retained).forEach { stored.remove(it) }
+                }
             }
-        }
-        keys?.let { retained ->
-            preferences[retained.fetchedAt]?.let { millis ->
-                Entry(preferences[retained.url], Instant.ofEpochMilli(millis))
+            if (session.entry == null && keys != null) {
+                session.entry = preferences[keys.fetchedAt]?.let { millis ->
+                    Entry(preferences[keys.url], Instant.ofEpochMilli(millis))
+                }
             }
+            session.storeSynchronized = true
+        } catch (@Suppress("SwallowedException") error: IOException) {
+            // Keep the purge pending for the next cache access or successful replacement write.
         }
-    } catch (@Suppress("SwallowedException") error: IOException) {
-        null
     }
 
-    private suspend fun writeEntry(keys: AvatarKeys, entry: Entry) {
+    private suspend fun writeEntry(keys: AvatarKeys, entry: Entry, session: SessionCache) {
         try {
             store.edit { stored ->
                 stored.clear()
                 stored[keys.fetchedAt] = entry.fetchedAt.toEpochMilli()
                 entry.url?.let { stored[keys.url] = it }
             }
+            session.storeSynchronized = true
         } catch (@Suppress("SwallowedException") error: IOException) {
             // The singleton can still serve the successful lookup from memory.
         }
@@ -147,7 +167,9 @@ class DataStoreAccountAvatarCache @Inject constructor(
 
     private data class Entry(val url: String?, val fetchedAt: Instant)
 
-    private class SessionCache(val auth: AuthState, var entry: Entry?) {
+    private class SessionCache(val userId: Int?, val retainedKeys: AvatarKeys?) {
+        var storeSynchronized = false
+        var entry: Entry? = null
         var flight: Deferred<String?>? = null
         var failedAt: Instant? = null
 

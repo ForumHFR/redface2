@@ -140,6 +140,22 @@ class AppAccountViewModelTest {
     }
 
     @Test
+    fun `renaming the same user keeps the badge avatar without consulting the cache again`() = runTest {
+        val account = AuthState.Authenticated("xaat", userId = 42)
+        val auth = FakeAuthRepository(account)
+        val cache = FakeAvatarCache(mapOf(42 to "https://img/42.png"))
+        val vm = createViewModel(auth, FakeFlagRepository(), cache)
+        runCurrent()
+
+        val renamed = account.copy(pseudo = "another-pseudo")
+        auth.emit(renamed)
+        runCurrent()
+
+        assertEquals(AppAccountViewModel.AccountSession(renamed, "https://img/42.png"), vm.accountSession.value)
+        assertEquals(1, cache.lookupCount)
+    }
+
+    @Test
     fun `avatarUrl stays null and does not fetch when the session carries no userId`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat", userId = null), flagRepository = flags)
