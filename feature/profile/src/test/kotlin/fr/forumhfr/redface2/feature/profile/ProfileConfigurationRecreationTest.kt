@@ -79,7 +79,7 @@ class ProfileConfigurationRecreationTest {
             signatureText = null,
             hasHardwareConfiguration = true,
         )
-        coEvery { repository.getProfile(54596) } returns Result.success(profile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(profile)
         coEvery { repository.getUserConfiguration("XaTriX") } coAnswers {
             requestJob = currentCoroutineContext()[Job]
             response.await()
@@ -88,7 +88,7 @@ class ProfileConfigurationRecreationTest {
             every { observeBlockedCanonicals() } returns MutableStateFlow(emptySet())
         }
         val auth = mockk<AuthRepository> {
-            every { observeAuthState() } returns MutableStateFlow(AuthState.Anonymous)
+            every { observeAuthState() } returns MutableStateFlow(AuthState.Authenticated("Member", 42))
         }
         ProfileConfigurationHostActivity.factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -206,7 +206,7 @@ class ProfileConfigurationRecreationTest {
             compose.onNodeWithContentDescription(LOADING).assertDoesNotExist()
             assertEquals(ProfileUiState.ConfigurationSheet.Loaded(LINES), retained.state.value.configurationSheet)
             coVerify(exactly = 1) { repository.getUserConfiguration("XaTriX") }
-            coVerify(exactly = 1) { repository.getProfile(54596) }
+            coVerify(exactly = 1) { repository.getProfile(54596, any()) }
         }
     }
 

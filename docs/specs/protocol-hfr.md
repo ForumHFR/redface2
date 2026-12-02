@@ -271,12 +271,13 @@ GET /hfr/profil-{userId}.htm
 - `{userId}` = identifiant numérique HFR. La **clé de navigation canonique** est toujours `userId`, pas le pseudo (qui peut changer).
 - En anonyme, Apache a répondu **403 le 27/11/2026**, puis **404 le 02/12/2026**, indépendamment du `User-Agent`.
   Avec une session (`md_id`, `md_user`, `md_passs`), HFR a répondu **200** avec une page d'environ 6 Ko contenant le chemin de l'avatar `images/mesdiscussions-<id>.png`.
-- `HfrClient.getProfile` utilise `@AuthenticatedClient`. Les cookies applicables partent uniquement si `md_user` est présent. Une lecture de profil laisse les drapeaux intacts. La règle de préchargement anonyme s'applique à la lecture des sujets.
-- Sans session, un 403 ou un 404 affiche « Connecte-toi à HFR pour voir les profils. » dans la fiche et la page profil, sans bouton « Réessayer ».
+- `HfrClient.getProfile` utilise une variante de `@AuthenticatedClient` qui ne suit aucune redirection. Un 302 vers le login HFR ou une page de login en HTTP 200 lève `SessionExpiredException`. Les autres 3xx conservent leur code d'erreur. L'intercepteur vérifie la session demandée sur les cookies effectivement sélectionnés par OkHttp, avec un `md_user` non vide.
+- Sans session, la fiche et la page profil affichent directement « Connecte-toi à HFR pour voir les profils. », sans requête ni bouton « Réessayer ». Un changement d'identité invalide le profil affiché et toute lecture en cours. Une fiche ou page visible se recharge à la connexion.
+- Ce GET constitue une [exception bornée à la règle de préchargement anonyme](#règle-critique--prefetch-non-authentifié). L'effet du GET direct sur les drapeaux reste à mesurer.
 - L'image d'avatar sur `forum-images.hardware.fr`, `configuration.php` et l'annuaire staff répondent toujours **200** en anonyme.
 
 **Structure HTML** :
-- `body#unique__user_page__view_user_profile` — identifiant de corps de page fiable.
+- `body#unique__user_page__view_user_profile` — identifiant exigé par le parseur, y compris en HTTP 200.
 - `h4.Ext` — titre « Informations sur : {pseudo} ».
 - `table.main tr.profil` — rows de données, chaque row ayant `td.profilCase2` (label) et `td.profilCase3` (valeur).
 - `div.avatar_center img[src]` — image avatar. En session live, `src` est une URL absolue CDN ; dans les fixtures browser-save, un chemin relatif — le parser reconstruit l'URL canonique depuis le pattern `mesdiscussions-{N}.png`.
@@ -309,7 +310,7 @@ absent, vide ou non reconnu → `null`. La **source primaire** du badge est l'an
 **Fixtures** :
 - `core/parser/src/test/resources/fixtures/profile/profile_xatrix_authenticated.html` — userId=54596, session auth, fixture complète avec signature.
 - `core/parser/src/test/resources/fixtures/profile/profile_ezzz_anonymous.html` — userId=15867, session anonyme, pas de localisation (cas `Statut = Membre`).
-- `core/parser/src/test/resources/fixtures/profile/profile_moderator_anonymous.html` — userId=15461 (Ernestor), session anonyme, cas `Statut = Modérateur` (#1112, capture curl assainie).
+- `core/parser/src/test/resources/fixtures/profile/profile_moderator_anonymous.html` — extrait de la ligne `Statut = Modérateur`, userId=15461 (Ernestor), session anonyme (#1112, capture curl assainie). Il couvre le parseur de rôle.
 
 ### Configuration matérielle — `configuration.php` (#1467)
 
@@ -326,8 +327,7 @@ GET https://forum.hardware.fr/configuration.php?config=hfr.inc&pseudo={pseudo_en
   Le texte du lien reste dans `UserProfile.rawFields` et ne doit pas être affiché comme du matériel.
 - La requête se construit depuis le pseudo, encodé comme valeur de query par `HttpUrl` :
   `Colonel MythO` devient `pseudo=Colonel%20MythO`. La navigation profil reste indexée par `userId`.
-- `HfrClient.getUserConfiguration(pseudo)` utilise exclusivement **`@AnonymousClient`**, sans cookies,
-  comme `getProfile` (voir la règle canonique de lecture annexe / prefetch ci-dessous).
+- `HfrClient.getUserConfiguration(pseudo)` utilise exclusivement **`@AnonymousClient`**, sans cookies.
   Ne jamais journaliser le corps de la réponse.
 - Réponse observée : **HTTP 200**, `text/html; charset=utf-8`, environ 2 Ko.
 
@@ -1167,12 +1167,13 @@ classement des favoris dans la recherche wiki. Ces comportements ne sont pas des
 
 | Cookie | Rôle | Durée |
 |---|---|---|
-| `md_user` | Pseudo utilisateur — **indicateur de session active** | 1 an |
-| `md_pass` | Token de session | 1 an |
+| `md_user` | Pseudo utilisateur — **indicateur de session active** si non vide | 1 an |
+| `md_id` | Identifiant numérique de l'utilisateur | — |
+| `md_passs` | Token de session | 1 an |
 | `md_forum` | Identifiant de forum | session |
 | Cookies divers (tracking interne HFR) | — | variable |
 
-**Indicateur de session active** : présence du cookie `md_user`. Si une réponse HTTP redirige vers la page de login ou si le DOM contient le formulaire login à la place du payload demandé, la session a expiré.
+**Indicateur de session active** : présence du cookie `md_user` non vide. Si une réponse HTTP redirige vers la page de login ou si le DOM contient le formulaire login à la place du payload demandé, la session a expiré.
 
 ### Détection et recovery de session expirée
 
@@ -1199,7 +1200,9 @@ HFR n'expose pas officiellement de header `Retry-After`. En pratique :
 
 Les requêtes de prefetch (pages suivantes d'un topic, drapeaux préchargés) **ne doivent jamais** inclure les cookies de session HFR.
 
-**Raison** : HFR met à jour les drapeaux à chaque lecture authentifiée d'une page de sujet. Un prefetch avec session marquerait silencieusement les topics comme lus, ce qui est exactement le bug que Redface v1 présentait.
+**Raison** : une requête authentifiée peut modifier l'état de lecture côté HFR. En particulier, précharger une page de sujet avec la session marque silencieusement le sujet comme lu, comme dans Redface v1.
+
+La fiche et la page complète demandées par l'utilisateur, ainsi que le chargement de l'avatar du compte courant, constituent une **exception bornée au profil** (#1689). En anonyme, `GET /hfr/profil-{userId}.htm` a répondu 403 le 27/11/2026 puis 404 le 02/12/2026. La lecture se limite à cette URL, sans suivre les redirections. Son effet direct sur les drapeaux n'a pas été mesuré.
 
 **Implémentation** :
 

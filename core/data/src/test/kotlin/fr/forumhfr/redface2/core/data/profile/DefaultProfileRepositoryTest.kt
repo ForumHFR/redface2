@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.data.profile
 
+import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.UserProfile
 import fr.forumhfr.redface2.core.network.HfrClient
 import fr.forumhfr.redface2.core.parser.HfrParser
@@ -38,6 +39,8 @@ class DefaultProfileRepositoryTest {
         ioDispatcher = dispatcher,
     )
 
+    private val session = AuthState.Authenticated("Member", 42)
+
     private val dummyProfile = UserProfile(
         userId = 54596,
         pseudo = "XaTriX",
@@ -51,10 +54,10 @@ class DefaultProfileRepositoryTest {
     @Test
     fun `getProfile returns success when network and parser succeed`() = runTest {
         val html = "<html>...</html>"
-        coEvery { client.getProfile(54596) } returns html
+        coEvery { client.getProfile(54596, session) } returns html
         coEvery { parser.parseUserProfile(html, 54596) } returns dummyProfile
 
-        val result = repository.getProfile(54596)
+        val result = repository.getProfile(54596, session)
 
         assertTrue("Result should be success", result.isSuccess)
         assertEquals(dummyProfile, result.getOrNull())
@@ -63,19 +66,19 @@ class DefaultProfileRepositoryTest {
     @Test
     fun `getProfile calls HfrClient with the correct userId`() = runTest {
         val html = "<html>...</html>"
-        coEvery { client.getProfile(15867) } returns html
+        coEvery { client.getProfile(15867, session) } returns html
         coEvery { parser.parseUserProfile(html, 15867) } returns dummyProfile.copy(userId = 15867)
 
-        repository.getProfile(15867)
+        repository.getProfile(15867, session)
 
-        coVerify(exactly = 1) { client.getProfile(15867) }
+        coVerify(exactly = 1) { client.getProfile(15867, session) }
     }
 
     @Test
     fun `getProfile returns failure on network IOException`() = runTest {
-        coEvery { client.getProfile(54596) } throws IOException("Network error")
+        coEvery { client.getProfile(54596, session) } throws IOException("Network error")
 
-        val result = repository.getProfile(54596)
+        val result = repository.getProfile(54596, session)
 
         assertTrue("Result should be failure", result.isFailure)
         assertTrue("Cause should be IOException", result.exceptionOrNull() is IOException)
@@ -84,10 +87,10 @@ class DefaultProfileRepositoryTest {
     @Test
     fun `getProfile returns failure when parser throws`() = runTest {
         val html = "<html>bad</html>"
-        coEvery { client.getProfile(54596) } returns html
+        coEvery { client.getProfile(54596, session) } returns html
         coEvery { parser.parseUserProfile(html, 54596) } throws RuntimeException("parse error")
 
-        val result = repository.getProfile(54596)
+        val result = repository.getProfile(54596, session)
 
         assertTrue("Result should be failure on parser exception", result.isFailure)
     }
@@ -102,11 +105,11 @@ class DefaultProfileRepositoryTest {
         // test guards against a regression by asserting the exception propagates and
         // is NOT swallowed into a Result.failure.
         val cancellation = CancellationException("cooperative cancel")
-        coEvery { client.getProfile(54596) } throws cancellation
+        coEvery { client.getProfile(54596, session) } throws cancellation
 
         var caught: Throwable? = null
         try {
-            repository.getProfile(54596)
+            repository.getProfile(54596, session)
         } catch (@Suppress("TooGenericExceptionCaught") t: Throwable) {
             caught = t
         }

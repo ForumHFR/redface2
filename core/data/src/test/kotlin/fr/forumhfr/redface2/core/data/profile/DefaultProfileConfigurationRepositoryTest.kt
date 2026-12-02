@@ -32,7 +32,7 @@ class DefaultProfileConfigurationRepositoryTest {
         assertEquals(lines, repository.getUserConfiguration("Colonel MythO").getOrThrow())
 
         coVerify(exactly = 1) { client.getUserConfiguration("Colonel MythO") }
-        coVerify(exactly = 0) { client.getProfile(any()) }
+        coVerify(exactly = 0) { client.getProfile(any(), any()) }
     }
 
     @Test

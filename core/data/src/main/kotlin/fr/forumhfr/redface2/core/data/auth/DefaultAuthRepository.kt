@@ -80,7 +80,7 @@ class DefaultAuthRepository @Inject constructor(
     private companion object {
         const val COOKIE_MD_USER = "md_user"
 
-        /** HFR's numeric user-id cookie, set alongside `md_user`/`md_pass` on login (#479). */
+        /** HFR's numeric user-id cookie, set alongside `md_user`/`md_passs` on login (#479). */
         const val COOKIE_MD_ID = "md_id"
 
         /**

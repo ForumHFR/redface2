@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.domain.profile
 
+import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.UserProfile
 
 /**
@@ -14,14 +15,15 @@ import fr.forumhfr.redface2.core.model.UserProfile
  */
 interface ProfileRepository {
     /**
-     * Fetches and parses the profile for user [userId].
+     * Fetches and parses the profile for user [userId] with [session].
+     * A request whose outgoing cookies do not match [session] fails with [ProfileSessionChangedException].
      *
      * Returns a [Result] wrapping [UserProfile] on success, or an exception
      * (typically [java.io.IOException] for network errors or
      * [fr.forumhfr.redface2.core.domain.auth.SessionExpiredException] if the
      * client detects a login page).
      */
-    suspend fun getProfile(userId: Int): Result<UserProfile>
+    suspend fun getProfile(userId: Int, session: AuthState.Authenticated): Result<UserProfile>
 
     /**
      * Public hardware configuration from `configuration.php`, independently of the profile load.

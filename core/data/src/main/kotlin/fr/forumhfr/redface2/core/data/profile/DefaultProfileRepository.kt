@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.core.data.profile
 
 import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
 import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
+import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.UserProfile
 import fr.forumhfr.redface2.core.network.HfrClient
 import fr.forumhfr.redface2.core.parser.HfrParser
@@ -36,10 +37,10 @@ class DefaultProfileRepository @Inject constructor(
             Result.success(lines)
         }
 
-    override suspend fun getProfile(userId: Int): Result<UserProfile> =
+    override suspend fun getProfile(userId: Int, session: AuthState.Authenticated): Result<UserProfile> =
         withContext(ioDispatcher) {
             try {
-                val html = client.getProfile(userId)
+                val html = client.getProfile(userId, session)
                 val profile = parser.parseUserProfile(html, userId)
                 Result.success(profile)
             } catch (cancellation: CancellationException) {

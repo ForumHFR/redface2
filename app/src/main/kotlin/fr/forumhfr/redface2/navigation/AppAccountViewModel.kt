@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
+import fr.forumhfr.redface2.core.domain.profile.AccountAvatarCache
 import fr.forumhfr.redface2.core.model.AuthState
 import javax.inject.Inject
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,8 +17,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -59,7 +58,7 @@ class AppAccountViewModel @Inject constructor(
      * Publish identity and avatar together so the badge never pairs a new account with the previous avatar.
      */
     val accountSession: StateFlow<AccountSession> = combine(authState, resolvedAvatar) { auth, avatar ->
-        val avatarUrl = avatar?.takeIf { it.userId == (auth as? AuthState.Authenticated)?.userId }?.url
+        val avatarUrl = avatar?.takeIf { it.account == auth }?.url
         AccountSession(auth, avatarUrl)
     }
         .stateIn(
@@ -87,23 +86,18 @@ class AppAccountViewModel @Inject constructor(
 
     private fun observeAvatarForConnectedUser() {
         viewModelScope.launch {
-            authState
-                .map { (it as? AuthState.Authenticated)?.userId }
-                .distinctUntilChanged()
-                // A logout or account switch cancels any in-flight lookup for the previous user.
-                .collectLatest { userId ->
-                    resolvedAvatar.value = null
-                    if (userId != null) fetchAvatar(userId)
-                }
+            authState.collectLatest { auth ->
+                resolvedAvatar.value = null
+                if (auth is AuthState.Authenticated && auth.userId != null) fetchAvatar(auth)
+            }
         }
     }
 
-    private suspend fun fetchAvatar(userId: Int) {
-        // A profile request uses the session and leaves topic flags untouched. The shared cache
-        // limits reads across ViewModel instances, and the badge falls back to the pseudo initial.
-        val avatar = accountAvatarCache.getAvatarUrl(userId)
+    private suspend fun fetchAvatar(account: AuthState.Authenticated) {
+        // The shared cache limits authenticated profile reads across ViewModel instances.
+        val avatar = accountAvatarCache.getAvatarUrl(account)
         currentCoroutineContext().ensureActive()
-        resolvedAvatar.value = ResolvedAvatar(userId, avatar)
+        resolvedAvatar.value = ResolvedAvatar(account, avatar)
     }
 
     fun logout() {
@@ -118,5 +112,5 @@ class AppAccountViewModel @Inject constructor(
 
     data class AccountSession(val auth: AuthState?, val avatarUrl: String?)
 
-    private data class ResolvedAvatar(val userId: Int, val url: String?)
+    private data class ResolvedAvatar(val account: AuthState.Authenticated, val url: String?)
 }

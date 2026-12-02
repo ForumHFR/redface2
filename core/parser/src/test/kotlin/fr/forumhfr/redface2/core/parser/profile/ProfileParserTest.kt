@@ -1,9 +1,11 @@
 package fr.forumhfr.redface2.core.parser.profile
 
 import fr.forumhfr.redface2.core.model.AuthorRole
+import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,8 +14,8 @@ class ProfileParserTest {
     private val parser = ProfileParser()
 
     @Test
-    fun `anonymous XaTriX profile offers a hardware configuration link`() {
-        val profile = parser.parse(fixture("profile/profile_xatrix_anonymous.html"), 54596)
+    fun `authenticated XaTriX profile offers a hardware configuration link`() {
+        val profile = parser.parse(fixture("profile/profile_xatrix_authenticated.html"), 54596)
         assertEquals("XaTriX", profile.pseudo)
         assertTrue(profile.hasHardwareConfiguration)
         assertEquals(
@@ -23,32 +25,30 @@ class ProfileParserTest {
     }
 
     @Test
-    fun `authenticated XaTriX profile also offers a hardware configuration link`() {
-        val profile = parser.parse(fixture("profile/profile_xatrix_authenticated.html"), 54596)
-        assertTrue(profile.hasHardwareConfiguration)
-    }
-
-    @Test
     fun `ezzz profile without a configuration row does not offer a hardware configuration link`() {
         val profile = parser.parse(fixture("profile/profile_ezzz_anonymous.html"), 15867)
         assertFalse(profile.hasHardwareConfiguration)
     }
 
     @Test
-    fun `reduced moderator excerpt without the configuration row does not offer a link`() {
-        // The capture was reduced to Statut: its provenance says the configuration row was removed.
-        val profile = parser.parse(fixture("profile/profile_moderator_anonymous.html"), 15461)
-        assertFalse(profile.hasHardwareConfiguration)
+    fun `profile fragments without the body marker are rejected as full profiles`() {
+        for (file in listOf("profile_xatrix_anonymous.html", "profile_moderator_anonymous.html")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                parser.parse(fixture("profile/$file"), 54596)
+            }
+        }
     }
 
     @Test
     fun `configuration detection requires both the labelled row and an anchor targeting the endpoint`() {
         // Derive broken-link variants from a real capture; do not create a synthetic profile fixture.
-        val captured = fixture("profile/profile_xatrix_anonymous.html")
+        val captured = fixture("profile/profile_xatrix_authenticated.html")
+        val label = Regex("""Configuration matérielle(?:&nbsp;|\s)*:""")
+        assertTrue(label.containsMatchIn(captured))
         val variants = listOf(
             captured.replace("href=", "data-href="),
             captured.replace("/configuration.php?", "/other.php?next=configuration.php&"),
-            captured.replace("Configuration matérielle&nbsp;:", "Loisirs&nbsp;:"),
+            captured.replace(label, "Loisirs&nbsp;:"),
         )
         variants.forEachIndexed { index, html ->
             assertFalse("variant $index", parser.parse(html, 54596).hasHardwareConfiguration)
@@ -181,13 +181,18 @@ class ProfileParserTest {
         assertNull(role)
     }
 
-    // ─── Robustness: missing page does not crash ──────────────────────────────
+    @Test
+    fun `empty HTML and a real configuration page fail profile parsing`() {
+        for (html in listOf("", fixture("profile/configuration_colonel_anonymous.html"))) {
+            assertThrows(IllegalArgumentException::class.java) { parser.parse(html, 99999) }
+        }
+    }
 
     @Test
-    fun `parse empty HTML does not throw`() {
-        // An empty or minimal page must not throw — returns a profile with the
-        // provided userId and fallback pseudo "?".
-        val profile = parser.parse("<html><body></body></html>", 99999)
+    fun `a profile body with missing rows is still accepted`() {
+        val document = Jsoup.parse(fixture("profile/profile_ezzz_anonymous.html"))
+        document.body().empty()
+        val profile = parser.parse(document.outerHtml(), 99999)
         assertEquals(99999, profile.userId)
         assertNull(profile.postCount)
         assertNull(profile.registeredAt)
@@ -198,13 +203,10 @@ class ProfileParserTest {
 
     @Test
     fun `parse page with only title falls back to page title for pseudo`() {
-        val html = """
-            <html>
-            <head><title>TestUser - FORUM HardWare.fr</title></head>
-            <body></body>
-            </html>
-        """.trimIndent()
-        val profile = parser.parse(html, 12345)
+        val document = Jsoup.parse(fixture("profile/profile_ezzz_anonymous.html"))
+        document.body().empty()
+        document.title("TestUser - FORUM HardWare.fr")
+        val profile = parser.parse(document.outerHtml(), 12345)
         assertEquals("TestUser", profile.pseudo)
     }
 
