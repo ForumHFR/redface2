@@ -8,17 +8,64 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.model.FlagFailureKind
+import java.time.Duration
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 internal val FlagsListUiState.Success.hasRefreshBanner: Boolean
     get() = refreshStatus == FlagRefreshStatus.PARTIAL || refreshStatus == FlagRefreshStatus.FAILED
+
+internal val FlagsListUiState?.isRestBlocked: Boolean get() = when (this) {
+    is FlagsListUiState.Success -> coverage.categories.any { it.failure == FlagFailureKind.BLOCKED }
+    is FlagsListUiState.Failure -> cause is HfrRestBlockedException
+    else -> false
+}
+
+internal fun FlagsListUiState?.showsRefreshBanner(block: HfrRestBlock?): Boolean =
+    block != null || isRestBlocked || (this as? FlagsListUiState.Success)?.hasRefreshBanner == true
+
+@Composable
+internal fun FlagsRestBlockedBanner(block: HfrRestBlock?, onRetry: () -> Unit) {
+    val message = when {
+        block?.statusCode == 429 -> rateLimitedMessage(block.until)
+        block?.statusCode == 403 -> stringResource(R.string.flags_hfr_version_refused)
+        else -> stringResource(R.string.flags_hfr_blocked)
+    }
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(message, style = MaterialTheme.typography.bodyMedium)
+            if (block == null) TextButton(onClick = onRetry) { Text(stringResource(R.string.flags_retry)) }
+        }
+    }
+}
+
+@Composable
+private fun rateLimitedMessage(until: Instant): String {
+    val seconds by produceState(secondsUntil(until), until) {
+        while (true) {
+            value = secondsUntil(until)
+            delay(1_000)
+        }
+    }
+    return stringResource(R.string.flags_hfr_rate_limited, seconds)
+}
+
+private fun secondsUntil(until: Instant): Long {
+    val remaining = Duration.between(Instant.now(), until)
+    return remaining.plusMillis(999).seconds.coerceAtLeast(1)
+}
 
 /** Snapshot state, not a consumable effect: filters and Room reloads cannot dismiss this banner. */
 @Composable

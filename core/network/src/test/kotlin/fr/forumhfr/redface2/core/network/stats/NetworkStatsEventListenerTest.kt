@@ -12,6 +12,9 @@ import fr.forumhfr.redface2.core.domain.diagnostics.NetworkKind
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkTransport
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeDisturbance
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeRunner
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
+import fr.forumhfr.redface2.core.domain.preferences.ProxyConfig
+import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkPeakGroup
 import fr.forumhfr.redface2.core.domain.stats.NetworkRequestCounts
 import fr.forumhfr.redface2.core.domain.stats.NetworkRole
@@ -21,7 +24,11 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkStatus
 import fr.forumhfr.redface2.core.domain.stats.NetworkTarget
 import fr.forumhfr.redface2.core.domain.stats.NetworkTrigger
 import fr.forumhfr.redface2.core.domain.stats.NoRequestReason
+import fr.forumhfr.redface2.core.network.HfrApiClient
 import fr.forumhfr.redface2.core.network.HfrFavoriteSmileyClient
+import fr.forumhfr.redface2.core.network.FlagReadClock
+import fr.forumhfr.redface2.core.network.FlagReadSession
+import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.di.NetworkClientListeners
 import fr.forumhfr.redface2.core.network.di.NetworkModule
 import fr.forumhfr.redface2.core.network.diagnostics.HfrCallTag
@@ -48,6 +55,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import okhttp3.Cache
 import okhttp3.CookieJar
@@ -299,11 +307,55 @@ class NetworkStatsEventListenerTest {
     }
 
     @Test
+    fun `the REST pause counts ordinary requests and records no rejected inventory or probe`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(MockResponse().setBody("category"))
+        val client = NetworkModule.provideAnonymousClient(base, listeners)
+        val elapsed = mockk<FlagReadClock>()
+        every { elapsed.nowNanos() } returns 0L
+        val restPause = HfrRestPause(clock, elapsed)
+        val api = HfrApiClient(client, client, url("/"), Dispatchers.IO, restPause = restPause)
+        val probe = OkHttpNetworkProbeRunner(base, url("/"), Dispatchers.IO, traffic, foreground,
+            NetworkDiagnosticsContextProvider { NetworkDiagnosticsContext() }, stats, "Redface2/test", restPause)
+
+        val refusal = runCatching { api.getCategories() }.exceptionOrNull() as HfrRestBlockedException
+        assertEquals(429, refusal.statusCode)
+        assertEquals("category", api.getTopicList(13, null, useAuth = false))
+        val local = runCatching {
+            withContext(FlagReadSession()) { api.getCategories() }
+        }.exceptionOrNull() as HfrRestBlockedException
+        assertEquals(null, local.statusCode)
+        assertTrue(runCatching { probe.run({}, {}) }.exceptionOrNull() is HfrRestBlockedException)
+
+        val rows = buffer.drain().getValue(0)
+        assertEquals(2, server.requestCount)
+        assertEquals(2L, rows.requests.values.sumOf { it.requests })
+        assertTrue(rows.noRequests.isEmpty())
+    }
+
+    @Test
+    fun `REST sends the user agent supplied to the base client`() = runBlocking {
+        val userAgent = "Redface2/0.72.0 (Android; prod; +https://github.com/ForumHFR/redface2)"
+        val preferences = mockk<UserPreferencesRepository> {
+            every { readProxyConfigForNetworkBootstrap() } returns ProxyConfig()
+        }
+        val client = NetworkModule.provideBaseClient(preferences, listeners, userAgent).newBuilder()
+            .proxy(Proxy.NO_PROXY).dns(base.dns).build()
+        val anonymous = NetworkModule.provideAnonymousClient(client, listeners)
+        val api = HfrApiClient(anonymous, anonymous, url("/"), Dispatchers.IO)
+        server.enqueue(MockResponse().setBody("catalogue"))
+
+        assertEquals("catalogue", api.getCategories())
+        assertEquals(userAgent, server.takeRequest().getHeader("User-Agent"))
+    }
+
+    /** Diagnostics with healthy server: 36 → 16 recorded probe requests. */
+    @Test
     fun `probe exchanges count as PROBE and never disturb their own wave`() = runBlocking {
         val count = NetworkProbeRunner.WAVE_SIZES.sum()
         repeat(count) { server.enqueue(MockResponse().setBody("probe")) }
         val probe = OkHttpNetworkProbeRunner(base, url("/"), Dispatchers.IO, traffic, foreground,
-            NetworkDiagnosticsContextProvider { NetworkDiagnosticsContext() }, stats)
+            NetworkDiagnosticsContextProvider { NetworkDiagnosticsContext() }, stats, "Redface2/test")
         probe.run(onWaveStarted = {}, onWaveFinished = {
             assertFalse(NetworkProbeDisturbance.HFR_TRAFFIC in it.disturbedBy)
         })

@@ -16,6 +16,17 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.73.0` — `internal` (dev) — 2026-12-03
+
+Drapeaux, moins de charge sur HFR ([#1684](https://github.com/ForumHFR/redface2/issues/1684), lot 1) :
+- 5 requêtes en parallèle par défaut, 10 au maximum (15 et 20 avant). Le pull sur Super partage le balayage des épinglés entre ses trois types, et chaque page de ce balayage ne demande qu'un sujet ordinaire en plus des épinglés.
+- Actualisation automatique au plus toutes les 2 minutes par onglet (15 s avant), sauf au retour d'un sujet ouvert depuis une ligne de drapeau, y compris après un lien vers un autre sujet. La liste en cache reste affichée pendant l'actualisation et garde son défilement.
+- Le geste d'actualisation et « Réessayer » attendent 30 secondes après la dernière tentative et indiquent quand réessayer après un échec.
+- Au premier refus de l'API REST (HTTP 429, ou page 403 du serveur), les actualisations de drapeaux et le test de connexion attendent 30 s, ou la durée `Retry-After` de HFR jusqu'à 5 min. Le reste de l'app continue de lire HFR. Un bandeau l'indique.
+- En stratégie `global-only`, une actualisation réussie efface les anciennes erreurs de catégorie (la bannière « Réponse HFR non reconnue » ne reste plus affichée).
+
+Aussi : le test de connexion Diagnostics passe à 16 requêtes (36 avant) et la stratégie « Ancien » disparaît de Diagnostics (un réglage enregistré dessus retombe sur le socle) ; les statistiques réseau comptent la fermeture d'un sondage et l'ajout ou le retrait d'un drapeau parmi les écritures ([#1685](https://github.com/ForumHFR/redface2/issues/1685)) ; le User-Agent indique la version et la variante de l'app ([#1683](https://github.com/ForumHFR/redface2/issues/1683)).
+
 ## `0.72.2` — `internal` (dev) — 2026-12-03
 
 API REST de HFR ([#1696](https://github.com/ForumHFR/redface2/issues/1696)) : une plateforme HFR en test signale ses erreurs dans le corps JSON d'une réponse HTTP 200. L'app les reconnaît désormais. Une erreur serveur sur une catégorie de drapeaux marque seulement cette catégorie comme non actualisée, au lieu d'une « réponse non reconnue ». Un refus des drapeaux faute de session signale une session expirée. Les réponses de la plateforme actuelle sont lues comme avant, sauf une catégorie inconnue, qui donne une erreur HFR au lieu d'une erreur de format. Diagnostics : chaque appel indique quelle plateforme a répondu.

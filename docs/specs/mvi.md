@@ -186,11 +186,12 @@ class FlagsViewModel @Inject constructor(
 
 > **Polish #154 → #198** — `MessagesRepository` n'est plus injectée dans `FlagsViewModel` : l'ancien `unreadMpCount` était surfacé dans le footer Drapeaux mais ce footer (pseudo, logout, version, signalement, Diagnostics) est passé par `MessagesScreen` (#154) avant d'être hoisté en Phase 2 finish (#198) dans le menu compte global (`RedfaceAccountMenu`, alimenté par `AppAccountViewModel`) accessible depuis chaque écran principal. Le compteur MP reviendra à côté de la liste réelle des MPs, pas en tant qu'overlay temporaire.
 
-`FlagRepository` est livrée comme un contrat à deux verbes (cf. `core/domain/.../FlagRepository.kt`) :
+`FlagRepository` expose l’observation du cache et l’actualisation de l’inventaire (cf. `core/domain/.../FlagRepository.kt`).
 
 ```kotlin
 interface FlagRepository {
     fun observe(type: FlagType): Flow<FlagsResult>
+    fun observeCached(type: FlagType): Flow<FlagsResult>
     suspend fun refresh(type: FlagType): FlagsResult
     fun clearSessionCache()
 }
@@ -203,11 +204,18 @@ sealed class FlagsResult {
 ```
 
 `FlagRefreshIssue` (types définis dans `core/domain/.../FlagRepository.kt`) porte les catégories dont
-le complément des épinglés manque et la pagination certainement tronquée (#984). Les lignes reçues
-sont affichées et remplacent le cache Room, sans conserver les anciennes lignes des parties en échec.
+le complément des épinglés manque et la pagination certainement tronquée (#984). Une collecte
+d’inventaire remplace les partitions reçues et conserve les anciennes lignes des partitions en échec dans Room.
 L'avertissement reste transitoire : le ViewModel expose un effet consommable vers le `SnackbarHost`,
 avec « Réessayer » sur l'onglet d'origine ; Super agrège le lot Cyan → Rouge → Favoris sans l'interrompre.
-Un résultat incomplet ne bénéficie ni du TTL disque de 30 s ni de la fenêtre d'auto-refresh de 15 s.
+La fraîcheur disque de 30 s est réservée aux instantanés complets. Les tentatives incomplètes
+arment aussi la fenêtre automatique. L’ouverture depuis une ligne de drapeau arme le prochain
+retour, même après avoir suivi un lien vers un autre sujet. Ce retour sert les drapeaux, le catalogue
+et les libellés en cache pendant l’inventaire du type affiché, qui peut démarrer sans attendre
+les deux minutes. Un détour via un bandeau de catégorie suit la cadence ordinaire. Le remontage et
+le premier `ON_RESUME` partagent le même déclenchement et le défilement est conservé. La collecte ciblée D3 et le marquage local « lu » sont abandonnés, car
+aucun champ REST ne prouve l’absence de nouveau message.
+Les règles d’admission de l’inventaire sont dans l’[ADR-003 § 8]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride).
 Une page vide avant le compteur annoncé reste un indice diagnostique, sans avertissement utilisateur :
 le compteur peut diverger sans prouver une perte de lignes. Le plafond de pagination produit l'avertissement.
 

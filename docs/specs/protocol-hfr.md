@@ -1576,9 +1576,15 @@ Implémenté de façon validante (host + scheme + préfixe `/api/` enforcés) da
 
 - Verbes : GET / POST / PUT supportés. PATCH renvoie 501 ; DELETE renvoie 501 sur les ressources existantes.
 - `hash_check` (CSRF) requis pour les POST / PUT, à extraire d'une page HTML auth.
-- Pagination : `?page=N&results_per_page=M`. Défaut HATEOAS = 25 ; cible Redface 2 = 50 (limite les requêtes sur les sous-cats actives).
+- Pagination avec `?page=N&results_per_page=M`. Le défaut HATEOAS est de 25 et Redface 2 demande 50 pour les listes paginées. Le balayage des épinglés demande `results_per_page=1` sur la première page de `topics/last/`. Le relevé authentifié du 27 novembre 2026 à 03:50 sur Discussions (catégorie 13) a renvoyé les cinq mêmes épinglés en tête et dans le même ordre qu’avec 50, suivis d’un sujet ordinaire. Les champs `is_read`, `flag_owntopic`, `last_position` et `last_post_read_id` étaient identiques pour chaque épinglé. L’un d’eux était dépourvu de ces champs dans les deux réponses. La réponse compressée est passée de 6 103 à 1 061 octets.
 - Le relevé initial recommandait au plus 10 connexions TCP simultanées vers HFR, avec une saturation Apache mesurée à 20. Pour le parallélisme des appels de collecte des drapeaux, voir l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride).
 - `name` / `title` peuvent contenir des entités HTML non décodées (`&amp;`) — décoder côté mapper.
+
+Le premier refus qualifiant de `rest_api.php` (HTTP 429 ou HTTP 403 `text/html` contenant la signature Apache « You don't have permission to access ») arrête les nouveaux échanges de la collecte de drapeaux en cours et fixe en mémoire une échéance de trêve égale au maximum de 30 s et de `Retry-After`, plafonné à 5 min. Jusqu’à l’expiration mesurée à l’horloge monotone, les inventaires automatiques et manuels de tous types ainsi que la sonde Diagnostics sont retenus, tandis que les autres appels REST restent disponibles et peuvent déclencher une trêve.
+
+Les drapeaux en cache restent visibles. Le bandeau indique le temps restant après un 429 ou le refus de cette version de l’app après un 403 Apache. Un geste d’actualisation pendant la trêve indique l’échéance existante. Voir la décision 8 de l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride) pour la cadence d’inventaire.
+
+Pour un corps qui commence par un objet JSON, la lecture de l’enveloppe s’arrête dès que la valeur du premier membre `resource` s’ouvre par `{` ou `[`. Si ce préfixe est absent, elle tente de décoder l’objet entier. La longueur du JSON ne limite pas la détection d’une erreur. Le décodage des ressources en modèles reste dans `:core:data`.
 
 ### Champs présents en JSON / absents en HTML
 

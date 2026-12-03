@@ -11,8 +11,14 @@ import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeOutcome
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeRunner
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeWave
 import fr.forumhfr.redface2.core.domain.stats.NetworkRole
-import fr.forumhfr.redface2.core.network.HfrConstants
+import fr.forumhfr.redface2.core.network.HfrRestPause
+import fr.forumhfr.redface2.core.network.RestReply
+import fr.forumhfr.redface2.core.network.isApacheForbiddenCandidate
+import fr.forumhfr.redface2.core.network.isRestRateLimited
 import fr.forumhfr.redface2.core.network.qualifiers.HfrBaseUrl
+import fr.forumhfr.redface2.core.network.qualifiers.HfrUserAgent
+import fr.forumhfr.redface2.core.network.restErrorEnvelope
+import fr.forumhfr.redface2.core.network.restReply
 import java.io.IOException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -28,12 +34,14 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Authenticator
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 
 class OkHttpNetworkProbeRunner
 @Suppress("LongParameterList") // The primary constructor also accepts a shorter timeout for tests.
@@ -45,7 +53,9 @@ internal constructor(
     private val foreground: AppForegroundDiagnostics,
     private val network: NetworkDiagnosticsContextProvider,
     private val stats: NetworkStatsListenerFactory,
-    private val waveTimeoutMs: Long,
+    private val userAgent: String,
+    private val waveTimeoutMs: Long = NetworkProbeRunner.WAVE_TIMEOUT_MS,
+    private val restPause: HfrRestPause = HfrRestPause.inMemory(),
 ) : NetworkProbeRunner {
     @Inject
     @Suppress("LongParameterList")
@@ -57,7 +67,12 @@ internal constructor(
         foreground: AppForegroundDiagnostics,
         network: NetworkDiagnosticsContextProvider,
         stats: NetworkStatsListenerFactory,
-    ) : this(baseClient, baseUrl, ioDispatcher, traffic, foreground, network, stats, NetworkProbeRunner.WAVE_TIMEOUT_MS)
+        @HfrUserAgent userAgent: String,
+        restPause: HfrRestPause,
+    ) : this(
+        baseClient, baseUrl, ioDispatcher, traffic, foreground, network, stats, userAgent,
+        waveTimeoutMs = NetworkProbeRunner.WAVE_TIMEOUT_MS, restPause = restPause,
+    )
 
     override suspend fun run(onWaveStarted: (Int) -> Unit, onWaveFinished: (NetworkProbeWave) -> Unit) {
         val client = anonymousProbeClient(baseClient)
@@ -68,6 +83,7 @@ internal constructor(
         try {
             for (size in NetworkProbeRunner.WAVE_SIZES) {
                 currentCoroutineContext().ensureActive()
+                restPause.checkProbeAllowed()
                 environment.startWave()
                 onWaveStarted(size)
                 runWave(client, size, observation, environment, onWaveFinished)
@@ -118,24 +134,37 @@ internal constructor(
         timing: ProbeTimingListener,
         dns: ProbeDns,
     ) = withContext(ioDispatcher) {
+        restPause.checkAllowed()
+        executeCall(newProbeCall(client, timing), timing, dns)
+    }
+
+    private fun newProbeCall(client: OkHttpClient, timing: ProbeTimingListener): Call {
         val url = baseUrl.newBuilder().encodedPath("/webservices/rest_api.php")
             .query(null).addQueryParameter("uri", "forums/hardwarefr/categories/").build()
         val request = Request.Builder().url(url)
             .header("Connection", "close")
             .header("Cache-Control", "no-cache, no-store")
-            .header("User-Agent", HfrConstants.USER_AGENT)
+            .header("User-Agent", userAgent)
             .build()
         val exchanged = AtomicBoolean()
         // Remove 503 retry permission before OkHttp can open a second TCP/TLS connection.
         // Keep the exchange guard as a fallback, before any unexpected follow-up GET.
-        val call = client.newBuilder()
+        return client.newBuilder()
             .eventListener(timing + stats.create(NetworkRole.PROBE))
             .addNetworkInterceptor { chain ->
                 if (!exchanged.compareAndSet(false, true)) throw ExchangeLimitExceeded()
+                restPause.checkAllowed()
                 val response = chain.proceed(chain.request())
                 if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
             }
             .build().newCall(request)
+    }
+
+    private suspend fun executeCall(
+        call: Call,
+        timing: ProbeTimingListener,
+        dns: ProbeDns,
+    ) {
         // The cancellation hook remains installed while execute() AND the body read are blocked.
         suspendCancellableCoroutine<Unit> { continuation ->
             continuation.invokeOnCancellation {
@@ -146,10 +175,12 @@ internal constructor(
             var failure: IOException? = null
             try {
                 call.execute().use { response ->
-                    val source = response.body.source()
-                    if (source.request(1)) timing.firstBodyByte()
-                    while (!source.exhausted()) source.skip(source.buffer.size)
-                    outcome = if (response.isSuccessful) NetworkProbeOutcome.OK else NetworkProbeOutcome.HTTP_ERROR
+                    // A 429 is already a refusal even if draining its body fails.
+                    val rateLimited = response.isRestRateLimited
+                    if (rateLimited) restPause.recordRefusal(response.restReply())
+                    val reply = response.readProbeReply(timing)
+                    if (!rateLimited) restPause.recordRefusal(reply)
+                    outcome = if (reply?.successful == true) NetworkProbeOutcome.OK else NetworkProbeOutcome.HTTP_ERROR
                 }
             } catch (error: ProbeDns.DeadlineExceeded) {
                 failure = error
@@ -170,6 +201,19 @@ internal constructor(
                 timing.finish(outcome, failure)
             }
             continuation.resumeWith(Result.success(Unit))
+        }
+    }
+
+    private fun Response.readProbeReply(timing: ProbeTimingListener): RestReply? {
+        val source = body.source()
+        if (source.request(1)) timing.firstBodyByte()
+        return when {
+            isSuccessful -> restReply(error = body.string().restErrorEnvelope())
+            isApacheForbiddenCandidate -> restReply(body.string())
+            else -> {
+                while (!source.exhausted()) source.skip(source.buffer.size)
+                restReply()
+            }
         }
     }
 

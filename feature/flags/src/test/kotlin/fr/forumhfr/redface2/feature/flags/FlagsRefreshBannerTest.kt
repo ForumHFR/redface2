@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.feature.flags
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
@@ -26,6 +27,40 @@ class FlagsRefreshBannerTest {
     val compose = createComposeRule()
 
     @Test
+    fun `429 shows the remaining seconds and hides retry`() {
+        val block = HfrRestBlock(Instant.now().plusSeconds(30), 429)
+        compose.setContent {
+            RedfaceTheme { FlagsRestBlockedBanner(block, onRetry = {}) }
+        }
+
+        compose.onNodeWithText("HFR limite les requêtes. Nouvel essai dans", substring = true).assertExists()
+        compose.onNodeWithText("Réessayer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Apache 403 shows the version message and hides retry`() {
+        val block = HfrRestBlock(Instant.now().plusSeconds(30), 403)
+        compose.setContent {
+            RedfaceTheme { FlagsRestBlockedBanner(block, onRetry = {}) }
+        }
+
+        compose.onNodeWithText("HFR refuse les requêtes de cette version de l’app.").assertExists()
+        compose.onNodeWithText("Réessayer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `REST failure without a live deadline offers retry without showing a time`() {
+        var retried = false
+        compose.setContent {
+            RedfaceTheme { FlagsRestBlockedBanner(null, onRetry = { retried = true }) }
+        }
+
+        compose.onNodeWithText("HFR refuse temporairement les requêtes de l’app.").assertExists()
+        compose.onNodeWithText("Réessayer").performClick()
+        assertEquals(true, retried)
+    }
+
+    @Test
     fun `global marker never masks schema or transport failures - P2c fix`() {
         mount(withGlobalMarker(state(FlagRefreshStatus.PARTIAL, FlagFailureKind.SCHEMA)))
         compose.onNodeWithText("Réponse HFR non reconnue", substring = true).assertExists()
@@ -37,6 +72,14 @@ class FlagsRefreshBannerTest {
         mount(withGlobalMarker(state(FlagRefreshStatus.PARTIAL)))
         compose.onNodeWithText("Liste partiellement actualisée : 1 catégorie non actualisée.").assertExists()
         compose.onNodeWithText("Couverture limitée", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `global-only coverage with resolved errors shows the normal limited message`() {
+        mount(withGlobalMarker(state(FlagRefreshStatus.PARTIAL).copy(coverage = FlagCoverage())))
+        compose.onNodeWithText("Couverture limitée", substring = true).assertExists()
+        compose.onNodeWithText("Réponse HFR non reconnue", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Épinglés non chargés", substring = true).assertDoesNotExist()
     }
 
     @Test

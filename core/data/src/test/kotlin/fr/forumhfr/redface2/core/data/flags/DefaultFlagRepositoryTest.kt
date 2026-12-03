@@ -1,5 +1,9 @@
 package fr.forumhfr.redface2.core.data.flags
 
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import fr.forumhfr.redface2.core.database.RedfaceDatabase
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshPolicy
 import app.cash.turbine.test
@@ -56,6 +60,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -324,7 +329,149 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `global failure still runs categories and global success spends the same deadline - P2c`() = runTest {
+    fun `empty and populated global-only success clear the baseline sticky schema failure in Room`() = runTest {
+        for (body in listOf(EMPTY_PAGE, fixture("rest_global_participated.json"))) {
+            val (api, forum) = wireDeps {
+                stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
+                stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
+            }
+            coEvery { api.getTopicList(23, null, 1, any(), true) } returns """{"resource":{}}"""
+            coEvery { api.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED) } returns body
+            val policy = MutableStateFlow(FlagsRefreshPolicy())
+
+            withReopenedFlagsRoom(
+                write = { dao ->
+                    val repo = buildRepository(api, forum, flagDao = dao, policy = policy)
+                    val baseline = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+                    assertEquals(FlagFailureKind.SCHEMA, baseline.coverage.categories.single {
+                        it.cat == 23 && it.source == FlagSource.STICKY
+                    }.failure)
+                    assertEquals(listOf(23), baseline.issue?.stickyCategories?.map { it.id })
+
+                    policy.value = FlagsRefreshPolicy(strategy = FlagsRefreshStrategy.GLOBAL_ONLY)
+                    repo.refresh(FlagType.CYAN)
+                },
+                read = { reloaded ->
+                    assertLimitedAfterGlobalSuccess(reloaded)
+                    assertTrue(reloaded.flags.any { it.topicId == 35395 })
+                    assertTrue(reloaded.coverage.categories.none { it.cat == 23 && it.source == FlagSource.STICKY })
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `a current global failure persists and an empty global-only success replaces it in Room`() = runTest {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
+        }
+        val policy = MutableStateFlow(FlagsRefreshPolicy())
+        withReopenedFlagsRoom(
+            write = { dao ->
+                val repo = buildRepository(api, forum, flagDao = dao, policy = policy)
+                repo.refresh(FlagType.CYAN)
+                policy.value = FlagsRefreshPolicy(strategy = FlagsRefreshStrategy.GLOBAL_ONLY)
+                coEvery { api.getGlobalFlagTopics(any()) } returns """{"resource":{}}"""
+                val failed = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+                assertEquals(FlagRefreshStatus.FAILED, failed.refreshStatus)
+                val coverage = dao.getCoverage("xat", FlagType.CYAN)
+                assertEquals(FlagFailureKind.SCHEMA, coverage.single { it.cat == 0 }.failure)
+                assertTrue(coverage.none { it.cat > 0 && it.failure != null })
+
+                coEvery { api.getGlobalFlagTopics(any()) } returns EMPTY_PAGE
+                repo.refresh(FlagType.CYAN)
+            },
+            read = ::assertLimitedAfterGlobalSuccess,
+        )
+    }
+
+    @Test
+    fun `global-first then failed global-only keeps category errors in Room`() = runTest {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
+        }
+        coEvery { api.getTopicList(23, null, 1, any(), true) } returns """{"resource":{}}"""
+        val policy = MutableStateFlow(FlagsRefreshPolicy())
+        withReopenedFlagsRoom(
+            write = { dao ->
+                val repo = buildRepository(api, forum, flagDao = dao, policy = policy)
+                val baseline = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+                val stickyError = baseline.coverage.categories.single { it.cat == 23 && it.source == FlagSource.STICKY }
+
+                policy.value = FlagsRefreshPolicy(strategy = FlagsRefreshStrategy.GLOBAL_ONLY)
+                coEvery { api.getGlobalFlagTopics(any()) } returns """{"resource":{}}"""
+                val failed = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+                assertEquals(FlagRefreshStatus.FAILED, failed.refreshStatus)
+                assertTrue(stickyError in failed.coverage.categories)
+
+                policy.value = FlagsRefreshPolicy(strategy = FlagsRefreshStrategy.GLOBAL_FIRST)
+                coEvery { api.getGlobalFlagTopics(any()) } returns fixture("rest_global_participated.json")
+                val startedBuckets = CompletableDeferred<Unit>()
+                coEvery {
+                    api.getCategoryFlagTopics(any(), any(), page = any(), resultsPerPage = any(), useAuth = true)
+                } coAnswers {
+                    startedBuckets.complete(Unit)
+                    awaitCancellation()
+                }
+                val inventory = async { repo.refresh(FlagType.CYAN) }
+                try {
+                    startedBuckets.await()
+                } finally {
+                    inventory.cancel()
+                    inventory.join()
+                }
+                val intermediate = dao.getSnapshot("xat", FlagType.CYAN).toResult()
+                assertTrue(intermediate.coverage.isGlobalObservation)
+                assertTrue(stickyError in intermediate.coverage.categories)
+            },
+            read = { reloaded ->
+                assertTrue(reloaded.coverage.isGlobalObservation)
+                assertEquals(FlagFailureKind.SCHEMA, reloaded.coverage.categories.single {
+                    it.cat == 23 && it.source == FlagSource.STICKY
+                }.failure)
+                assertEquals(listOf(23), reloaded.issue?.stickyCategories?.map { it.id })
+            },
+        )
+    }
+
+    private fun assertLimitedAfterGlobalSuccess(result: FlagsResult.Success) {
+        assertTrue(result.coverage.isGlobalObservation)
+        assertEquals(FlagRefreshStatus.PARTIAL, result.refreshStatus)
+        assertTrue(result.coverage.categories.none { it.failure != null })
+        assertNull(result.issue)
+    }
+
+    private suspend fun withReopenedFlagsRoom(
+        write: suspend (FlagDao) -> Unit,
+        read: (FlagsResult.Success) -> Unit,
+    ) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "global-flag-coverage.db"
+        fun open() = Room.databaseBuilder(context, RedfaceDatabase::class.java, name).build()
+        context.deleteDatabase(name)
+        try {
+            val initial = open()
+            try {
+                write(initial.flagDao())
+            } finally {
+                initial.close()
+            }
+            val reopened = open()
+            try {
+                val store = FlagCacheStore(reopened.flagDao(), Clock.systemUTC(), UnconfinedTestDispatcher())
+                read(requireNotNull(store.load(FlagType.CYAN, "xat")).result)
+            } finally {
+                reopened.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun `global-first shares the bucket budget and leaves twelve seconds for stickies - P2c`() = runTest {
         for (fail in listOf(true, false)) {
             val (api, forum) = wireDeps {
                 stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
@@ -334,8 +481,14 @@ class DefaultFlagRepositoryTest {
             every { monotonic.nowNanos() } answers { testScheduler.currentTime * 1_000_000 }
             val start = testScheduler.currentTime
             coEvery { api.getGlobalFlagTopics(any()) } coAnswers {
-                kotlinx.coroutines.delay(10_000)
+                delay(10_000)
                 if (fail) throw IOException("global unavailable") else fixture("rest_global_participated.json")
+            }
+            coEvery {
+                api.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, page = any(), resultsPerPage = any())
+            } coAnswers {
+                assertEquals(2_000L, currentCoroutineContext()[FlagReadSession]?.remainingMillis())
+                capturedParticipatedFixture
             }
             coEvery { api.getTopicList(any(), null, 1, any(), true) } coAnswers { awaitCancellation() }
             val policy = MutableStateFlow(FlagsRefreshPolicy(
@@ -343,7 +496,7 @@ class DefaultFlagRepositoryTest {
             val repo = buildRepository(api, forum, policy = policy, flagReadClock = monotonic,
                 testDispatcher = UnconfinedTestDispatcher(testScheduler))
             val result = repo.refresh(FlagType.CYAN) as FlagsResult.Success
-            assertEquals(12_000L, testScheduler.currentTime - start)
+            assertEquals(22_000L, testScheduler.currentTime - start)
             assertTrue(result.flags.any { it.topicId == 35395 })
             coVerify(exactly = 1) { api.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED,
                 page = any(), resultsPerPage = any(), useAuth = true) }
@@ -819,8 +972,8 @@ class DefaultFlagRepositoryTest {
         assertEquals(FlagFailureKind.NETWORK,
             result.coverage.categories.single { it.cat == 23 && it.source == FlagSource.BUCKET }.failure)
         val summary = diagnostics.entries.value.last().message
-        assertTrue(summary, summary.contains("strategy=baseline N=15 "))
-        assertTrue(summary, summary.contains(" readLimit=15 "))
+        assertTrue(summary, summary.contains("strategy=baseline N=5 "))
+        assertTrue(summary, summary.contains(" readLimit=5 "))
         assertTrue(summary, summary.contains("bucketsFailures=1"))
         assertTrue(summary, !summary.contains("SecretCookie"))
     }
@@ -1680,7 +1833,7 @@ class DefaultFlagRepositoryTest {
         }
 
         coVerify {
-            apiClient.getTopicList(cat = 32, subcat = null, page = 1, resultsPerPage = 50, useAuth = true)
+            apiClient.getTopicList(cat = 32, subcat = null, page = 1, resultsPerPage = 1, useAuth = true)
         }
     }
 
@@ -1715,7 +1868,7 @@ class DefaultFlagRepositoryTest {
         }
 
         coVerify {
-            apiClient.getTopicList(cat = 13, subcat = null, page = 1, resultsPerPage = 50, useAuth = true)
+            apiClient.getTopicList(cat = 13, subcat = null, page = 1, resultsPerPage = 1, useAuth = true)
         }
     }
 
@@ -2761,7 +2914,7 @@ class DefaultFlagRepositoryTest {
         sampleCategories.forEach { category ->
             coEvery {
                 apiClient.getTopicList(
-                    cat = category.id, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
+                    cat = category.id, subcat = null, page = 1, resultsPerPage = 1, useAuth = true,
                 )
             } returns EMPTY_PAGE
         }
@@ -2819,7 +2972,7 @@ class DefaultFlagRepositoryTest {
         }
         coEvery {
             apiClient.getTopicList(
-                cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
+                cat = 23, subcat = null, page = 1, resultsPerPage = 1, useAuth = true,
             )
         } returns EMPTY_PAGE
         val flagDao = stubFlagDao()
@@ -2904,7 +3057,7 @@ class DefaultFlagRepositoryTest {
         }
         coEvery {
             apiClient.getTopicList(
-                cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
+                cat = 23, subcat = null, page = 1, resultsPerPage = 1, useAuth = true,
             )
         } returns EMPTY_PAGE
         val hfrClient = mockk<HfrClient>()
@@ -3697,7 +3850,7 @@ class DefaultFlagRepositoryTest {
         }
 
     @Test
-    fun `sticky sweep is cancelled at the deadline while completed sticky partitions survive - 984`() = runTest {
+    fun `sticky sweep has twelve seconds after the buckets and retains completed partitions - 984`() = runTest {
         val (api, forum) = wireDeps {
             stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
@@ -3707,6 +3860,12 @@ class DefaultFlagRepositoryTest {
         val repo = buildRepository(api, forum, flagReadClock = monotonic,
                 testDispatcher = UnconfinedTestDispatcher(testScheduler))
         repo.refresh(FlagType.CYAN)
+        coEvery {
+            api.getCategoryFlagTopics(13, HfrRestFlagBucket.PARTICIPATED, page = any(), resultsPerPage = any())
+        } coAnswers {
+            delay(11_000)
+            EMPTY_PAGE
+        }
         var cancelled = false
         coEvery {
             api.getTopicList(23, null, page = 1, resultsPerPage = any(), useAuth = true)
@@ -3714,7 +3873,9 @@ class DefaultFlagRepositoryTest {
             try { awaitCancellation() } finally { cancelled = true }
         }
         val refresh = async { repo.refresh(FlagType.CYAN) }
-        advanceTimeBy(12_000)
+        advanceTimeBy(22_999)
+        assertFalse(refresh.isCompleted)
+        advanceTimeBy(1)
         runCurrent()
         assertTrue(refresh.isCompleted)
         val result = refresh.await() as FlagsResult.Success

@@ -2,6 +2,8 @@ package fr.forumhfr.redface2.core.network
 
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
+import io.mockk.mockkObject
+import io.mockk.verify
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -15,6 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.HttpUrl
@@ -373,6 +376,31 @@ class HfrApiClientTest {
     }
 
     @Test
+    fun `long REST error envelopes retain their typed failures`() = runTest {
+        val longFields = """"extra":{"label":"${"x".repeat(2_048)}"},"""
+        server.enqueue(MockResponse().setBody(FORBIDDEN.replaceFirst("{", "{$longFields")))
+        val forbidden = runCatching { client.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED) }.exceptionOrNull()
+        assertTrue("expected SessionExpiredException, got $forbidden", forbidden is SessionExpiredException)
+
+        server.enqueue(MockResponse().setBody(INTERNAL_ERROR.replaceFirst("{", "{$longFields")))
+        val internal = runCatching { client.getTopicList(23, null, useAuth = true) }.exceptionOrNull()
+        assertEquals(500, (internal as? HfrServerException)?.code)
+    }
+
+    @Test
+    fun `envelope inspection skips decoding when resource is the first member`() {
+        val bodies = listOf("""{"resource":{"error":true}}""", " \t\r\n { \"res\\u006Furce\" : [1] }")
+        mockkObject(Json) {
+            for (body in bodies) assertNull(body, body.restErrorEnvelope())
+            verify(exactly = 0) { Json.parseToJsonElement(any()) }
+
+            val resourceAfterMetadata = """{"error":true,"resource":{}}"""
+            assertNull(resourceAfterMetadata.restErrorEnvelope())
+            verify(exactly = 1) { Json.parseToJsonElement(resourceAfterMetadata) }
+        }
+    }
+
+    @Test
     fun `REST error diagnostics replace unknown descriptions with other`() = runTest {
         server.enqueue(MockResponse().setBody(FORBIDDEN.replace("Forbidden", "Forbidden for a user")))
 
@@ -384,7 +412,10 @@ class HfrApiClientTest {
 
     @Test
     fun `REST returns successful lists and leaves non-envelopes to resource decoders`() = runTest {
-        val largeTitle = "x".repeat(1_024)
+        val largeListWithErrorInTitle = LIST_WITH_ERROR_IN_TITLE.replace(
+            "title\":\"",
+            "title\":\"${"x".repeat(64 * 1_024)}",
+        )
         val bodies = listOf(
             OLD_ANONYMOUS_EMPTY,
             LIST_WITH_ERROR_IN_TITLE,
@@ -392,7 +423,7 @@ class HfrApiClientTest {
             """{"resource":{},"error":true,"error_code":403,"error_description":"Forbidden"}""",
             """{"error":"true"}""",
             """{"error":true""",
-            """{"resource":{"resources":[{"title":"$largeTitle"}]}}""",
+            largeListWithErrorInTitle,
         )
         for (body in bodies) {
             server.enqueue(MockResponse().setBody(body))

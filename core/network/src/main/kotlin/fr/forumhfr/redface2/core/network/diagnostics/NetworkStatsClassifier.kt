@@ -32,7 +32,7 @@ internal object NetworkStatsClassifier {
         "/user/supprperso.php", "/user/addperso.php", "/user/supprperso_validation.php" ->
             NetworkTarget.FAVORITE_SMILEYS
         "/message.php", "/bdd.php", "/bddpost.php", "/user/modo.php", "/user/vote.php",
-        "/close_sondage.php", "/addflag.php", "/delflag.php" -> NetworkTarget.HTML_WRITE
+        "/user/close_sondage.php", "/user/addflag.php", "/user/delflag.php" -> NetworkTarget.HTML_WRITE
         else -> null
     }
 

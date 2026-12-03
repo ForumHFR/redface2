@@ -1,3 +1,4 @@
-Redface 2 v0.72.2 — dev.
-- Flags: an HFR error on one category is now reported as a server error instead of an unrecognized response.
-- Diagnostics: each call records which HFR server answered.
+Redface 2 v0.73.0 — dev.
+- Flags: fewer requests to HFR (less parallelism, automatic refresh at most every 2 min, except when returning from a topic).
+- If HFR refuses requests, flag refresh pauses for at least 30 s instead of insisting; the rest of the app keeps working.
+- The "unrecognized HFR response" banner no longer sticks in global-only mode.

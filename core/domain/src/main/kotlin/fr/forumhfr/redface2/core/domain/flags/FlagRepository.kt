@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Read access to the user's drapeaux. Phase 1D-1 (#110) ships a REST per-category
@@ -35,6 +36,9 @@ interface FlagRepository {
      */
     fun observe(type: FlagType): Flow<FlagsResult>
 
+    /** Observe memory, Room and refresh publications without revalidating missing or stale data. */
+    fun observeCached(type: FlagType): Flow<FlagsResult> = flowOf(FlagsResult.Loading)
+
     /**
      * Force a fresh network fetch, update the session cache, and broadcast it to current
      * observers. Active observers receive [FlagsResult.Loading] before the fresh result.
@@ -50,10 +54,10 @@ interface FlagRepository {
      */
     fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> = emptyFlow()
 
-    /** Drop all per-tab in-memory results tied to the current auth session. */
     /** Cache-only coverage for Super enrichment; never starts a read. */
     suspend fun cachedCoverage(): FlagCoverage = FlagCoverage()
 
+    /** Drop all per-tab in-memory results tied to the current auth session. */
     fun clearSessionCache()
 
     /**

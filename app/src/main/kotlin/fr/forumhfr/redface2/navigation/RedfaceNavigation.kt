@@ -1337,7 +1337,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                     flagsAtRoot = flagsBackStack.size <= 1,
                 ),
                 onReselectFlags = { flagsQuickConfigRequest++ },
-                onPopFlagsToRoot = { popToRoot(flagsBackStack) },
+                onPopFlagsToRoot = { popFlagsToRoot(flagsBackStack) },
                 onSwitch = { switchTab(destination) },
             )
         }
@@ -2321,6 +2321,7 @@ private fun RedfaceNavHost(
             )
         }
     }
+
     NavDisplay(
         backStack = backStack,
         onBack = {
@@ -2378,6 +2379,7 @@ private fun RedfaceNavHost(
             }
             entry<FlagsListRoute> {
                 FlagsRoute(
+                    isCurrentRoute = currentBackStack.value.lastOrNull() == FlagsListRoute,
                     // #676 v2 — [page] is chosen by the caller: row tap + sheet « Ouvrir » resume at
                     // lastReadPage, « 1er non-lu » jumps to lastReadPage+1, « dernière page » to totalPages.
                     onOpenFlag = { flag, page ->
@@ -3430,7 +3432,7 @@ private fun resetStack(
 // #679 — pop a tab's back stack down to its root, KEEPING the root entry instance (so its state is not
 // lost, unlike [resetStack] which clears and re-adds a fresh root). Removes from the top, the same idiom
 // the host uses for a single back-pop ([NavBackStack.removeAt] at lastIndex).
-private fun popToRoot(backStack: NavBackStack<NavKey>) {
+internal fun popFlagsToRoot(backStack: MutableList<NavKey>) {
     while (backStack.size > 1) {
         backStack.removeAt(backStack.lastIndex)
     }

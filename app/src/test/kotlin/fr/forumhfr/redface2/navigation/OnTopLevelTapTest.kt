@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.navigation
 
+import androidx.navigation3.runtime.NavKey
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -28,6 +29,25 @@ class OnTopLevelTapTest {
             TopLevelTapAction.PopFlagsToRoot,
             topLevelTapAction(tapped = flags, current = flags, flagsAtRoot = false),
         )
+    }
+
+    @Test
+    fun `re-tap Flags from a topic opened through a category restores the root`() {
+        val stack = mutableListOf<NavKey>(FlagsListRoute, CategoryRoute(cat = 23), TopicRoute(cat = 23, post = 42))
+
+        assertEquals(TopLevelTapAction.PopFlagsToRoot, topLevelTapAction(flags, flags, flagsAtRoot = false))
+        popFlagsToRoot(stack)
+        assertEquals(listOf(FlagsListRoute), stack)
+    }
+
+    @Test
+    fun `re-tap Flags after a link from a flag row topic restores the root`() {
+        val stack = mutableListOf<NavKey>(FlagsListRoute, TopicRoute(cat = 23, post = 42, forceRefresh = true))
+        stack.add(TopicRoute(cat = 23, post = 43))
+
+        assertEquals(TopLevelTapAction.PopFlagsToRoot, topLevelTapAction(flags, flags, flagsAtRoot = false))
+        popFlagsToRoot(stack)
+        assertEquals(listOf(FlagsListRoute), stack)
     }
 
     @Test

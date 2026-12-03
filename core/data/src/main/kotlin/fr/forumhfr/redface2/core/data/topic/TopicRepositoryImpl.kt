@@ -206,11 +206,12 @@ class TopicRepositoryImpl @Inject constructor(
         // wraps a `suspend` Room transaction that may resume on Room's executor thread, so the
         // synchronous per-thread `Trace.beginSection`/`endSection` would leak — we use the async
         // variant with a process-wide cookie instead.
+        val useAuth = authMode == FetchMode.AUTHENTICATED
         val html = client.getTopicPage(
             cat = cat,
             post = post,
             page = page,
-            useAuth = authMode == FetchMode.AUTHENTICATED,
+            useAuth = useAuth,
         )
         val topic = trace("rf2.topic.parse_html") { parser.parseTopicPage(html) }
         val (topicEntity, postEntities) = trace("rf2.topic.map_domain") {
