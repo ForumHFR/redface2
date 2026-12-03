@@ -16,6 +16,10 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.72.1` — `internal` (dev) — 2026-12-03
+
+Profils ([#1689](https://github.com/ForumHFR/redface2/issues/1689)) : HFR refuse depuis fin novembre la page profil sans session (403 puis 404). L'app la lit désormais avec la session : l'avatar du compte se charge de nouveau et la fiche d'un membre s'ouvre. Déconnecté, la fiche affiche « Connecte-toi à HFR pour voir les profils. » sans envoyer de requête. Avant l'envoi, l'app vérifie que les cookies appartiennent bien au compte connecté. L'avatar du compte est gardé 24 h après un succès ; après un échec, pas de nouvel essai avant 1 h, sauf relance de l'app ou changement de session (PR [#1694](https://github.com/ForumHFR/redface2/pull/1694)).
+
 ## `0.72.0` — `internal` (dev) — 2026-11-27
 
 Statistiques réseau ([#1685](https://github.com/ForumHFR/redface2/issues/1685), lot A) : l'app compte, sur l'appareil, chaque requête qu'elle envoie (API REST et pages de forum.hardware.fr, images, hébergeurs tiers, sonde de Diagnostics), redirections et rejeux compris, avec la classe de statut, le type de réseau, le premier plan ou le fond, le déclencheur de l'actualisation des drapeaux et les pics par seconde, par minute et en vol. Elle compte aussi les pages et listes affichées, les actualisations admises ou ignorées, les écritures et le temps au premier plan. Les données restent sur l'appareil, dans une base séparée et jetable, 90 jours, exclue des sauvegardes ; ni URL, ni sujet, ni catégorie, ni pseudo. Écran Réglages › Maintenance › Statistiques réseau : totaux 24 h / 7 j / 30 j, erreurs, appels sans requête, pics, requêtes par page lue, 30 derniers jours ; « Copier le résumé » (totaux par jour, aperçu avant copie) et remise à zéro (PR [#1686](https://github.com/ForumHFR/redface2/pull/1686)). Aucun changement des requêtes envoyées : cette version mesure l'« avant » de la réduction de charge ([#1684](https://github.com/ForumHFR/redface2/issues/1684)).
