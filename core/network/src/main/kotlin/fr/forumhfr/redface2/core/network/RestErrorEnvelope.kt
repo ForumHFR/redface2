@@ -1,48 +1,82 @@
 package fr.forumhfr.redface2.core.network
 
-import com.google.gson.Strictness
-import com.google.gson.stream.JsonReader
-import com.google.gson.stream.JsonToken
 import java.io.IOException
 import java.io.Reader
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 internal data class RestErrorEnvelope(val code: Int, val description: String)
 
-internal fun String.restErrorEnvelope(): RestErrorEnvelope? =
-    if (firstOrNull { !it.isWhitespace() } == '{') reader().readRestErrorEnvelope() else null
-
-/** Inspect top-level fields only. Valid resources are decoded by the caller in :core:data. */
-internal fun Reader.readRestErrorEnvelope(): RestErrorEnvelope? = try {
-    JsonReader(this).use { json ->
-        json.strictness = Strictness.STRICT
-        if (json.peek() == JsonToken.BEGIN_OBJECT) json.readRestErrorEnvelope() else null
-    }
-} catch (_: IOException) {
-    null // Leave malformed payloads to the resource decoder.
+internal fun String.restErrorEnvelope(): RestErrorEnvelope? {
+    var offset = 0
+    return detectRestErrorEnvelope(read = { getOrNull(offset++) }, body = { this })
 }
 
-private fun JsonReader.readRestErrorEnvelope(): RestErrorEnvelope? {
-    beginObject()
-    var error = false
-    var code: Int? = null
-    var description: String? = null
-    while (hasNext()) {
-        val name = nextName()
-        val token = peek()
-        when {
-            name == "resource" && token == JsonToken.BEGIN_OBJECT -> return null
-            name == "error" && token == JsonToken.BOOLEAN -> error = nextBoolean()
-            name == "error_code" && token == JsonToken.NUMBER -> code = nextString().toIntOrNull()
-            name == "error_description" && token == JsonToken.STRING -> description = nextString().takeIf { it in knownErrorDescriptions }
-            else -> skipValue()
+internal fun Reader.readRestErrorEnvelope(): RestErrorEnvelope? = try {
+    use { source ->
+        val prefix = StringBuilder()
+        detectRestErrorEnvelope(
+            read = { source.read().takeIf { it != -1 }?.toChar()?.also { prefix.append(it) } },
+            body = { "$prefix${source.readText()}" },
+        )
+    }
+} catch (_: IOException) {
+    null
+}
+
+/** Skip decoding when the first member opens a structured resource. */
+private fun detectRestErrorEnvelope(read: () -> Char?, body: () -> String): RestErrorEnvelope? =
+    if (read.nextNonWhitespace() == '{' && !read.startsWithResource()) body().decodeRestErrorEnvelope() else null
+
+private fun (() -> Char?).startsWithResource(): Boolean {
+    if (nextNonWhitespace() != '"') return false
+    val matchesResource = "resource".all { expected ->
+        val decoded = when (val char = invoke()) {
+            // Only Unicode escapes can encode a letter in "resource".
+            '\\' -> if (invoke() == 'u') readUnicodeEscape() else null
+            else -> char
         }
+        decoded == expected
     }
-    endObject()
-    return if (error && peek() == JsonToken.END_DOCUMENT) {
-        RestErrorEnvelope(code?.takeIf { it in 100..599 } ?: 500, description ?: "other")
-    } else {
-        null
+    return matchesResource && invoke() == '"' && nextNonWhitespace() == ':' &&
+        when (nextNonWhitespace()) {
+            '{', '[' -> true
+            else -> false
+        }
+}
+
+private fun (() -> Char?).nextNonWhitespace(): Char? {
+    var char = invoke()
+    while (char != null && char in " \t\r\n") char = invoke()
+    return char
+}
+
+private fun (() -> Char?).readUnicodeEscape(): Char? {
+    var value = 0
+    repeat(4) {
+        val digit = invoke()?.takeIf { it <= '\u007f' }?.digitToIntOrNull(16) ?: return null
+        value = value * 16 + digit
     }
+    return value.toChar()
+}
+
+private fun String.decodeRestErrorEnvelope(): RestErrorEnvelope? {
+    val root = try {
+        Json.parseToJsonElement(this) as? JsonObject
+    } catch (_: SerializationException) {
+        null // Leave malformed payloads to the resource decoder.
+    }
+    val resource = root?.get("resource")
+    if (root?.get("error") != JsonPrimitive(true) || resource is JsonObject || resource is JsonArray) return null
+
+    val code = (root["error_code"] as? JsonPrimitive)?.takeUnless { it.isString }
+        ?.content?.toIntOrNull()?.takeIf { it in 100..599 } ?: 500
+    val description = (root["error_description"] as? JsonPrimitive)?.takeIf { it.isString }
+        ?.content?.takeIf { it in knownErrorDescriptions } ?: "other"
+    return RestErrorEnvelope(code, description)
 }
 
 private val knownErrorDescriptions = setOf("Forbidden", "Bad Request", "Internal error", "Not found")

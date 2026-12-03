@@ -387,21 +387,22 @@ class HfrApiClientTest {
 
     @Test
     fun `envelope inspection stops at the beginning of a valid resource`() {
-        val prefix = """{"ignored":{"error":true},"resource":{"""
-        val source = object : Reader() {
-            private var readPrefix = false
+        val prefixes = listOf("""{"resource":{""", " \t\r\n { \"res\\u006Furce\" : [")
+        for (prefix in prefixes) {
+            val source = object : Reader() {
+                private var position = 0
 
-            override fun read(buffer: CharArray, offset: Int, length: Int): Int {
-                check(!readPrefix) { "Envelope inspection read into the resource" }
-                check(length >= prefix.length)
-                prefix.toCharArray().copyInto(buffer, offset)
-                readPrefix = true
-                return prefix.length
+                override fun read(buffer: CharArray, offset: Int, length: Int): Int {
+                    check(position < prefix.length) { "Envelope inspection read into the resource" }
+                    val end = minOf(position + length, prefix.length)
+                    prefix.toCharArray(buffer, offset, position, end)
+                    return (end - position).also { position = end }
+                }
+
+                override fun close() = Unit
             }
-
-            override fun close() = Unit
+            assertNull(prefix, source.readRestErrorEnvelope())
         }
-        assertNull(source.readRestErrorEnvelope())
     }
 
     @Test
