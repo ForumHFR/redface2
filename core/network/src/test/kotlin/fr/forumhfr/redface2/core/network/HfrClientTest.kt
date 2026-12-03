@@ -959,6 +959,34 @@ class HfrClientTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test
+    fun `getProfile refuses a different md_id even when md_user matches`() = runTest {
+        assertProfileRejectsSessionId("md_id=42")
+    }
+
+    @Test
+    fun `getProfile refuses conflicting md_id cookies`() = runTest {
+        assertProfileRejectsSessionId("md_id=54596; Path=/", "md_id=42; Path=/hfr")
+    }
+
+    @Test
+    fun `getProfile refuses a non-numeric md_id`() = runTest {
+        assertProfileRejectsSessionId("md_id=invalid")
+    }
+
+    private suspend fun assertProfileRejectsSessionId(vararg idCookies: String) {
+        val url = server.url("/")
+        val sessionCookies = listOf("md_user=test-user", "md_passs=test-session") + idCookies
+        cookies.saveFromResponse(url, sessionCookies.map { requireNotNull(Cookie.parse(url, it)) })
+        server.enqueue(MockResponse().setBody("profile"))
+
+        val session = AuthState.Authenticated("test-user", 54596)
+        val error = runCatching { client.getProfile(54596, session) }.exceptionOrNull()
+
+        assertTrue("expected ProfileSessionChangedException, got $error", error is ProfileSessionChangedException)
+        assertEquals(0, server.requestCount)
+    }
+
     private fun installSessionCookies() {
         val url = server.url("/")
         val session = listOf("md_user=test-user", "md_id=54596", "md_passs=test-session")
