@@ -2222,13 +2222,13 @@ class FlagsViewModelTest {
 
         vm.maybeAutoRefresh() // landing refresh → raises the signal
         vm.consumeRecallListToTop() // screen scrolled and consumed it
-        clock.now = clock.now.plusSeconds(120)
+        clock.now = clock.now.plusSeconds(10)
         vm.onRouteClosed()
         vm.onRouteOpened(returnFromTopic = true)
         vm.onRouteLanding()
         vm.onRouteResume()
 
-        assertEquals(2, flags.refreshCalls.size)
+        assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
         assertFalse(vm.recallListToTop.value)
     }
 

@@ -77,7 +77,8 @@ import org.junit.Test
  * | --- | --- | --- |
  * | Cold start on CYAN (landing + resume) | CYAN → CYAN | CYAN → CYAN |
  * | First RED visit, then first FAVORITE visit | RED, FAVORITE → RED, FAVORITE | RED, FAVORITE → RED, FAVORITE |
- * | Return from a CYAN topic at 119 s / 120 s | CYAN / CYAN → 0 / CYAN | 0 → 0 |
+ * | Return from a CYAN topic at 10 s | CYAN → CYAN | 0 → 0 |
+ * | Return from a CYAN topic during its pull | One CYAN inventory shared with the pull | 0 → 0 |
  * | Return from a topic on Super or DT | 0 → 0 | 0 → 0 |
  * | Resume after 10 s / 20 s | 0 / CYAN → 0 / 0 | 0 → 0 |
  * | Resume at 30 s / 90 s / 130 s | CYAN / CYAN / CYAN → 0 / 0 / CYAN | 0 → 0 |
@@ -118,58 +119,62 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `return at 119 seconds serves cold or stale cache and keeps the previous reading position`() = runTest {
+    fun `return ten seconds after refresh runs one inventory and displays the cache while it runs`() = runTest {
         for (stale in listOf(false, true)) {
             scenario {
                 startOnCyan()
                 leaveForTopic(stale)
-                advance(119_000)
+                advance(10_000)
+                val finishInventory = holdNextRefresh()
 
                 returnFromTopic()
 
-                assertCalls()
-                assertEquals(1, ignored(NetworkTrigger.RETURN_FROM_TOPIC))
                 if (stale) {
-                    assertPinned(FlagTab.Cyan, FlagType.CYAN)
-                    assertNull(displayedRow().subcatName)
+                    val row = displayedRow()
+                    assertEquals(pinnedFlag(FlagType.CYAN, INITIAL_ANCHOR + 1), row.flag)
+                    assertNull(row.subcatName)
                 } else {
                     assertEquals(FlagsListUiState.Loading, flagsState())
                 }
+                finishInventory()
+
+                assertCalls(refreshes = listOf(FlagType.CYAN))
+                assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = if (stale) 2 else 1, readPage = 5)
             }
         }
     }
 
     @Test
-    fun `pull at 119 seconds costs only the pull with cold or stale cache in either order`() = runTest {
-        for (stale in listOf(false, true)) {
-            for (returnFirst in listOf(false, true)) {
-                scenario {
-                    startOnCyan()
-                    leaveForTopic(stale)
-                    advance(119_000)
-                    val finishPull = holdNextRefresh()
-                    if (returnFirst) {
-                        returnFromTopic()
-                        pull()
-                    } else {
-                        pull()
-                        returnFromTopic()
-                    }
-                    finishPull()
+    fun `remount and first resume share one inventory after either callback completes it`() = runTest {
+        for (resumeFirst in listOf(false, true)) {
+            scenario {
+                startOnCyan()
+                leaveForTopic(stale = true)
+                advance(10_000)
+                openTopicReturn()
 
-                    assertCalls(refreshes = listOf(FlagType.CYAN))
-                }
+                if (resumeFirst) resumeRoute() else landOnRoute()
+                assertCalls(refreshes = listOf(FlagType.CYAN))
+
+                // The second callback would also be due as a regular resume after two minutes.
+                advance(130_000)
+                if (resumeFirst) landOnRoute() else resumeRoute()
+                assertCalls()
             }
         }
     }
 
     @Test
-    fun `return at 120 seconds runs exactly one ordinary inventory of the selected type`() = runTest {
+    fun `return joins a manual pull already in flight for the same type`() = runTest {
         scenario {
             startOnCyan()
             leaveForTopic(stale = true)
-            advance(120_000)
+            advance(30_000)
+            val finishPull = holdNextRefresh()
+            pull()
+
             returnFromTopic()
+            finishPull()
 
             assertCalls(refreshes = listOf(FlagType.CYAN))
             assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
@@ -177,12 +182,34 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `Super and DT do not inventory any flags on return at either boundary`() = runTest {
+    fun `a covering pull can finish while return admission is suspended`() = runTest {
+        val cooldownCheck = CompletableDeferred<Unit>()
+        var delayCooldownCheck = false
+        scenario(beforeCooldownCheck = { if (delayCooldownCheck) cooldownCheck.await() }) {
+            startOnCyan()
+            leaveForTopic(stale = true)
+            advance(30_000)
+            val finishPull = holdNextRefresh()
+            pull()
+
+            delayCooldownCheck = true
+            returnFromTopic()
+            finishPull()
+            cooldownCheck.complete(Unit)
+            settle()
+
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
+        }
+    }
+
+    @Test
+    fun `Super and DT do not inventory any flags on return`() = runTest {
         scenario {
             startOnCyan()
             for (tab in listOf(FlagTab.Super, FlagTab.Dt)) {
                 visit(tab)
-                for (elapsed in listOf(119_000L, 120_000L)) {
+                for (elapsed in listOf(10_000L, 130_000L)) {
                     leaveForTopic(stale = true)
                     advance(elapsed)
                     returnFromTopic()
@@ -378,7 +405,10 @@ class FlagsRefreshTriggerBudgetTest {
         }
     }
 
-    private fun TestScope.scenario(block: Scenario.() -> Unit) {
+    private fun TestScope.scenario(
+        beforeCooldownCheck: suspend () -> Unit = {},
+        block: Scenario.() -> Unit,
+    ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val flags = RecordingFlagRepository()
@@ -391,7 +421,7 @@ class FlagsRefreshTriggerBudgetTest {
                     ignored[trigger] = ignored.getOrDefault(trigger, 0) + count.toInt()
                 }
             }
-            val vm = viewModel(flags, catalogue.repository, auth, blockedUntil, actions)
+            val vm = viewModel(flags, catalogue.repository, auth, blockedUntil, actions, beforeCooldownCheck)
             try {
                 val scenario = Scenario(this, vm, flags, catalogue, auth, blockedUntil, ignored)
                 vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { scenario.feedback += it } }
@@ -417,6 +447,7 @@ class FlagsRefreshTriggerBudgetTest {
         auth: MutableStateFlow<AuthState>,
         blockedUntil: MutableStateFlow<Instant?>,
         actions: NetworkActionRecorder,
+        beforeCooldownCheck: suspend () -> Unit,
     ): FlagsViewModel {
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
@@ -454,7 +485,10 @@ class FlagsRefreshTriggerBudgetTest {
             refreshDiagnostics = FlagRefreshDiagnostics(DiagnosticsLog(), networkActions = actions),
             restAvailability = object : HfrRestAvailability by HfrRestAvailability.Available {
                 override val blockedUntil: Flow<Instant?> = blockedUntil
-                override suspend fun cooldownDeadline(): Instant? = blockedUntil.value
+                override suspend fun cooldownDeadline(): Instant? {
+                    beforeCooldownCheck()
+                    return blockedUntil.value
+                }
             },
         )
     }
@@ -504,9 +538,23 @@ class FlagsRefreshTriggerBudgetTest {
             scope.runCurrent()
         }
 
-        fun returnFromTopic() {
+        fun openTopicReturn() {
             vm.onRouteOpened(returnFromTopic = true)
             scope.runCurrent()
+        }
+
+        fun landOnRoute() {
+            vm.onRouteLanding()
+            scope.runCurrent()
+        }
+
+        fun resumeRoute() {
+            vm.onRouteResume()
+            scope.runCurrent()
+        }
+
+        fun returnFromTopic() {
+            openTopicReturn()
             landAndResume()
         }
 

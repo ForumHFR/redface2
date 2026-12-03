@@ -209,9 +209,12 @@ d’inventaire remplace les partitions reçues et conserve les anciennes lignes 
 L'avertissement reste transitoire : le ViewModel expose un effet consommable vers le `SnackbarHost`,
 avec « Réessayer » sur l'onglet d'origine ; Super agrège le lot Cyan → Rouge → Favoris sans l'interrompre.
 La fraîcheur disque de 30 s est réservée aux instantanés complets. Les tentatives incomplètes
-arment aussi la fenêtre automatique. Au retour d’un sujet, l’observation des drapeaux, du catalogue et des libellés sert le cache.
-Les règles d’admission de l’inventaire sont dans
-l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride).
+arment aussi la fenêtre automatique. Au retour d’un sujet, l’observation des drapeaux, du catalogue et
+des libellés sert le cache pendant l’actualisation ordinaire du type affiché, qui peut démarrer sans
+attendre les deux minutes. Le remontage et le premier `ON_RESUME` partagent le même déclenchement et
+le défilement est conservé. La collecte ciblée D3 et le marquage local « lu » sont abandonnés, car
+aucun champ REST ne prouve l’absence de nouveau message.
+Les règles d’admission de l’inventaire sont dans l’[ADR-003 § 8]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride).
 Une page vide avant le compteur annoncé reste un indice diagnostique, sans avertissement utilisateur :
 le compteur peut diverger sans prouver une perte de lignes. Le plafond de pagination produit l'avertissement.
 

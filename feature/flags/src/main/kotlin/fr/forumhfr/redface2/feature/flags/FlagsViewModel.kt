@@ -320,7 +320,7 @@ class FlagsViewModel @Inject constructor(
                     FlagsTabListUiState(tab = tab, flagsState = null)
                 }
                 is AuthState.Authenticated -> selectedTab.flatMapLatest { tab ->
-                    routeLanding.map { it == null || flagsLandingPolicy(it).cacheOnly }
+                    routeLanding.map { it == null || flagsLandingPolicy(it).observeCached }
                         .distinctUntilChanged()
                         .flatMapLatest { cacheOnly -> authenticatedFlagsListState(tab, cacheOnly) }
                         .map { flagsState -> FlagsTabListUiState(tab = tab, flagsState = flagsState) }
@@ -1107,7 +1107,7 @@ class FlagsViewModel @Inject constructor(
         maybeAutoRefresh(trigger)
     }
 
-    /** Real tabs refresh on an attempt-armed window. */
+    /** Refreshes the selected real tab according to its landing policy. */
     fun maybeAutoRefresh(trigger: FlagRefreshTrigger = FlagRefreshTrigger.LAUNCH) =
         maybeAutoRefresh(trigger, replay = null)
 
@@ -1115,8 +1115,12 @@ class FlagsViewModel @Inject constructor(
         val startedNanos = System.nanoTime()
         val landedAt = refreshClock.nowNanos()
         val tab = _selectedTab.value
-        if (tab.flagType == null) return
+        val type = tab.flagType ?: return
         val diagnosticTrigger = replay?.trigger ?: diagnosticTriggerFor(trigger)
+        // A covering pull can finish while the return is waiting for preferences or cooldown.
+        val coveredReturnSession = flagsSessionGeneration.takeIf {
+            flagsLandingPolicy(diagnosticTrigger).window == null && type in refreshingCoveredTypes
+        }
         diagnosticLandingTab = tab
         viewModelScope.launch {
             val account = authState.filterNotNull().first() as? AuthState.Authenticated
@@ -1124,7 +1128,7 @@ class FlagsViewModel @Inject constructor(
                 if (replay != null) recordDiscardedLanding(replay)
                 return@launch
             }
-            handleFlagsLanding(tab, diagnosticTrigger, account, startedNanos, landedAt)
+            handleFlagsLanding(tab, diagnosticTrigger, account, startedNanos, landedAt, coveredReturnSession)
         }
     }
 
@@ -1134,6 +1138,7 @@ class FlagsViewModel @Inject constructor(
         account: AuthState.Authenticated,
         startedNanos: Long,
         landedAt: Long,
+        coveredReturnSession: Long?,
     ) {
         val type = tab.flagType ?: return
         val pseudo = account.pseudo
@@ -1145,16 +1150,19 @@ class FlagsViewModel @Inject constructor(
             refreshDiagnostics.ignored(trigger, listOf(type), throttled = false, paused = true)
         } else if (isAutoRefreshThrottled(type, trigger, landedAt)) {
             refreshDiagnostics.ignored(trigger, listOf(type), throttled = true)
+        } else if (coveredReturnSession == flagsSessionGeneration && type !in refreshingCoveredTypes) {
+            refreshDiagnostics.ignored(trigger, listOf(type), throttled = false)
         } else {
             refreshLanding(type, trigger, startedNanos)
         }
     }
 
     private fun isAutoRefreshThrottled(type: FlagType, trigger: FlagRefreshTrigger, landedAt: Long): Boolean {
+        val window = flagsLandingPolicy(trigger).window ?: return false
         val lastAttempt = lastAutoRefreshAt[type] ?: return false
         // A slow preference/cooldown read cannot move a landing past the window. An attempt
         // admitted while this landing was suspended also covers it.
-        return lastAttempt.isWithin(maxOf(landedAt, lastAttempt), flagsLandingPolicy(trigger).window)
+        return lastAttempt.isWithin(maxOf(landedAt, lastAttempt), window)
     }
 
     private suspend fun refreshLanding(type: FlagType, trigger: FlagRefreshTrigger, startedNanos: Long) {
@@ -1808,15 +1816,15 @@ sealed interface FlagsContent {
 
 private const val LOG_TAG = "FlagsViewModel"
 
-/** #1684 — full automatic attempts are spaced per account and type, including after a failure. */
+/** #1684 — automatic attempts arm the window per account and type, including after a failure. */
 private val AUTO_REFRESH_THROTTLE: Duration = Duration.ofMinutes(2)
 
-private data class FlagsLandingPolicy(val window: Duration, val cacheOnly: Boolean)
+private data class FlagsLandingPolicy(val window: Duration?, val observeCached: Boolean)
 
-private val NORMAL_FLAGS_LANDING = FlagsLandingPolicy(AUTO_REFRESH_THROTTLE, cacheOnly = false)
-private val TOPIC_RETURN_FLAGS_LANDING = FlagsLandingPolicy(AUTO_REFRESH_THROTTLE, cacheOnly = true)
+private val NORMAL_FLAGS_LANDING = FlagsLandingPolicy(AUTO_REFRESH_THROTTLE, observeCached = false)
+private val TOPIC_RETURN_FLAGS_LANDING = FlagsLandingPolicy(window = null, observeCached = true)
 
-/** #1684 — a topic pop serves cached content while its ordinary inventory waits for admission. */
+/** #1684 — a topic pop serves cached content and bypasses the window for its ordinary inventory. */
 private fun flagsLandingPolicy(trigger: FlagRefreshTrigger): FlagsLandingPolicy = when (trigger) {
     FlagRefreshTrigger.RETURN_FROM_TOPIC -> TOPIC_RETURN_FLAGS_LANDING
     else -> NORMAL_FLAGS_LANDING

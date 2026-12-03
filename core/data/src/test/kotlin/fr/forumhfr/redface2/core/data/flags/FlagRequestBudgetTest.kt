@@ -215,9 +215,9 @@ class FlagRequestBudgetTest {
     }
 
     @Test
-    fun `passive return with cold catalogue and labels adds no wire requests to either pull order`() = runTest {
+    fun `cached observation on return costs one ordinary inventory with or without a covering pull`() = runTest {
         for (stale in listOf(false, true)) {
-            for (pullFirst in listOf(null, false, true)) {
+            for (pullInFlight in listOf(false, true)) {
                 repositories(wire = true) {
                     val staleRow = decodeFlagPage(json, fixture("rest_cat23_participated.json")).let {
                         RestFlagMappers.toFlags(it, FlagType.CYAN, fallbackCat = 23).single { flag ->
@@ -226,8 +226,8 @@ class FlagRequestBudgetTest {
                     }
                     if (stale) dao.replaceSnapshot("xat", FlagType.CYAN, FlagCacheSnapshot(listOf(staleRow), emptyList()))
 
-                    // In the pull-first case the HTTP dispatcher holds the first call until a wave is driven.
-                    val inFlight = if (pullFirst == true) start { flags.refresh(FlagType.CYAN) } else null
+                    // The HTTP dispatcher holds the pull on its first wave until the return joins it.
+                    val pull = if (pullInFlight) start { flags.refresh(FlagType.CYAN) } else null
                     val displayed = mutableListOf<FlagsResult>()
                     val observer = scope.backgroundScope.launch {
                         combine(
@@ -238,21 +238,20 @@ class FlagRequestBudgetTest {
                     }
                     try {
                         scope.runCurrent()
-                        // The wire counter and dispatcher together rule out both sent and queued requests.
+                        // Cached observations can render before any exchanges reach the wire.
                         assertBudget(RequestCounts(), peak = null)
                         val initial = displayed.last()
                         if (stale) assertEquals(staleRow.toFlag(), (initial as FlagsResult.Success).flags.single())
                         else assertEquals(FlagsResult.Loading, initial)
 
-                        if (pullFirst == null) {
-                            assertFalse(http.executeAdmittedCalls())
-                        } else {
-                            val pull = inFlight ?: start { flags.refresh(FlagType.CYAN) }
-                            while (!pull.isCompleted) driveWave()
-                            assertComplete(pull.await(), FlagType.CYAN)
-                            assertSweep("participated", catalogueCalls = 1, peak = null)
-                            assertFalse(http.executeAdmittedCalls())
-                        }
+                        if (!pullInFlight) assertFalse(http.executeAdmittedCalls())
+                        val inventory = start { flags.refresh(FlagType.CYAN) }
+                        while (!inventory.isCompleted || pull?.isCompleted == false) driveWave()
+                        val result = inventory.await()
+                        assertComplete(result, FlagType.CYAN)
+                        pull?.let { assertEquals(result, it.await()) }
+                        assertSweep("participated", catalogueCalls = 1, peak = null)
+                        assertFalse(http.executeAdmittedCalls())
                     } finally {
                         observer.cancel()
                     }
