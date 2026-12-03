@@ -1,4 +1,3 @@
-Redface 2 v0.72.0 — dev.
-- Settings › Maintenance › Network statistics: the app counts on the device the requests it sends to HFR, errors and peaks, over 90 days.
-- "Copy summary" gives daily totals to paste on the forum.
-- Nothing is sent automatically; no URL, topic or username is stored.
+Redface 2 v0.72.1 — dev.
+- Profiles: the account avatar and member profiles load again (HFR now requires being logged in).
+- Logged out, the profile sheet says to log in, without a useless request.

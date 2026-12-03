@@ -1,4 +1,3 @@
-Redface 2 v0.72.0 — dev.
-- Réglages › Maintenance › Statistiques réseau : l'app compte sur l'appareil les requêtes envoyées à HFR, les erreurs et les pics, sur 90 jours.
-- « Copier le résumé » donne les totaux par jour, à coller sur le forum.
-- Rien n'est envoyé automatiquement ; ni URL, ni sujet, ni pseudo.
+Redface 2 v0.72.1 — dev.
+- Profils : l'avatar du compte et les fiches des membres se chargent de nouveau (HFR exige maintenant la connexion).
+- Déconnecté, la fiche indique qu'il faut se connecter, sans requête inutile.
