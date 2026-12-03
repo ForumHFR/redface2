@@ -146,6 +146,22 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
+    fun `ordinary reentry does not repeat a consumed topic return inventory`() = runTest {
+        scenario {
+            startOnCyan()
+            leaveForTopic(stale = true, coldCatalogue = false)
+            returnFromTopic()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            advance(10_000)
+            reopenOrdinaryRoute()
+            landAndResume()
+
+            assertCalls()
+        }
+    }
+
+    @Test
     fun `a return through the category banner after ten seconds does not run an inventory`() = runTest {
         scenario {
             startOnCyan()
@@ -590,10 +606,10 @@ class FlagsRefreshTriggerBudgetTest {
             scope.runCurrent()
         }
 
-        fun leaveForTopic(stale: Boolean) {
+        fun leaveForTopic(stale: Boolean, coldCatalogue: Boolean = true) {
             vm.onFlagOpened()
             vm.onRouteClosed()
-            catalogue.cold = true
+            catalogue.cold = coldCatalogue
             flags.serverReadPage = 5
             flags.expireSnapshot(FlagType.CYAN, keepRows = stale)
             scope.runCurrent()

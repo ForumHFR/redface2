@@ -1584,7 +1584,7 @@ Le premier refus qualifiant de `rest_api.php` (HTTP 429 ou HTTP 403 `text/html` 
 
 Les drapeaux en cache restent visibles. Le bandeau indique le temps restant après un 429 ou le refus de cette version de l’app après un 403 Apache. Un geste d’actualisation pendant la trêve indique l’échéance existante. Voir la décision 8 de l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride) pour la cadence d’inventaire.
 
-La lecture des enveloppes d’erreur inspecte les champs du premier niveau et s’arrête dès qu’elle rencontre un objet `resource`. La longueur du JSON ne limite pas la détection d’une erreur. Le décodage des ressources en modèles reste dans `:core:data`.
+Pour un corps qui commence par un objet JSON, la lecture de l’enveloppe s’arrête dès que la valeur du premier membre `resource` s’ouvre par `{` ou `[`. Si ce préfixe est absent, elle tente de décoder l’objet entier. La longueur du JSON ne limite pas la détection d’une erreur. Le décodage des ressources en modèles reste dans `:core:data`.
 
 ### Champs présents en JSON / absents en HTML
 

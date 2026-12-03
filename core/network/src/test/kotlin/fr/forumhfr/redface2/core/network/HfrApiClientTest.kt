@@ -2,8 +2,9 @@ package fr.forumhfr.redface2.core.network
 
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
+import io.mockk.mockkObject
+import io.mockk.verify
 import java.io.IOException
-import java.io.Reader
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -16,6 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.HttpUrl
@@ -386,22 +388,15 @@ class HfrApiClientTest {
     }
 
     @Test
-    fun `envelope inspection stops at the beginning of a valid resource`() {
-        val prefixes = listOf("""{"resource":{""", " \t\r\n { \"res\\u006Furce\" : [")
-        for (prefix in prefixes) {
-            val source = object : Reader() {
-                private var position = 0
+    fun `envelope inspection skips decoding when resource is the first member`() {
+        val bodies = listOf("""{"resource":{"error":true}}""", " \t\r\n { \"res\\u006Furce\" : [1] }")
+        mockkObject(Json) {
+            for (body in bodies) assertNull(body, body.restErrorEnvelope())
+            verify(exactly = 0) { Json.parseToJsonElement(any()) }
 
-                override fun read(buffer: CharArray, offset: Int, length: Int): Int {
-                    check(position < prefix.length) { "Envelope inspection read into the resource" }
-                    val end = minOf(position + length, prefix.length)
-                    prefix.toCharArray(buffer, offset, position, end)
-                    return (end - position).also { position = end }
-                }
-
-                override fun close() = Unit
-            }
-            assertNull(prefix, source.readRestErrorEnvelope())
+            val resourceAfterMetadata = """{"error":true,"resource":{}}"""
+            assertNull(resourceAfterMetadata.restErrorEnvelope())
+            verify(exactly = 1) { Json.parseToJsonElement(resourceAfterMetadata) }
         }
     }
 

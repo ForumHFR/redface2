@@ -64,9 +64,15 @@ class HfrRestPauseTest {
 
     @Test
     fun `first 429 uses the Retry-After floor and cap`() = runBlocking {
-        for ((retryAfter, seconds) in listOf(
-            null to 30L, "120" to 120L, "3600" to 300L, "Fri, 27 Nov 2026 12:02:00 GMT" to 120L,
-        )) {
+        val cases = listOf(
+            null to 30L,
+            "120" to 120L,
+            "3600" to 300L,
+            "Fri, 27 Nov 2026 12:02:00 GMT" to 120L,
+            "Fri, 27 Nov 2026 11:58:00 GMT" to 30L,
+            "invalid" to 30L,
+        )
+        for ((retryAfter, seconds) in cases) {
             val fresh = HfrRestPause(clock, elapsed)
             val response = MockResponse().setResponseCode(429).apply {
                 if (retryAfter != null) setHeader("Retry-After", retryAfter)
@@ -78,7 +84,7 @@ class HfrRestPauseTest {
             assertEquals(429, error.statusCode)
             assertEquals(clock.instant().plusSeconds(seconds), fresh.cooldownDeadline())
         }
-        assertEquals(4, server.requestCount)
+        assertEquals(cases.size, server.requestCount)
     }
 
     @Test
@@ -95,7 +101,8 @@ class HfrRestPauseTest {
     fun `category requests still exchange during the pause and a fresh instance starts available`() = runBlocking {
         val api = api()
         server.enqueue(MockResponse().setResponseCode(429))
-        assertTrue(runCatching { api.getTopicList(23, null, useAuth = false) }.exceptionOrNull() is HfrRestBlockedException)
+        val refusal = runCatching { api.getTopicList(23, null, useAuth = false) }.exceptionOrNull()
+        assertTrue(refusal is HfrRestBlockedException)
         val session = FlagReadSession()
         val local = runCatching {
             withContext(session) { api.getCategoryFlagTopics(23, HfrRestFlagBucket.READ) }
@@ -135,7 +142,8 @@ class HfrRestPauseTest {
         pause.checkProbeAllowed()
         assertEquals(1, server.requestCount)
         server.enqueue(MockResponse().setBody("inventory"))
-        assertEquals("inventory", withContext(FlagReadSession()) { api.getCategories() })
+        // The inventory timeout runs in real time alongside MockWebServer.
+        assertEquals("inventory", withContext(Dispatchers.IO + FlagReadSession()) { api.getCategories() })
         assertEquals(2, server.requestCount)
     }
 

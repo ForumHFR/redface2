@@ -11,7 +11,6 @@ class RestErrorEnvelopeTest {
         val body = """{"res\"ource":{},"error":true,"error_code":403,"error_description":"Forbidden"}"""
 
         assertEquals(RestErrorEnvelope(403, "Forbidden"), body.restErrorEnvelope())
-        assertEquals(RestErrorEnvelope(403, "Forbidden"), body.reader().readRestErrorEnvelope())
     }
 
     @Test

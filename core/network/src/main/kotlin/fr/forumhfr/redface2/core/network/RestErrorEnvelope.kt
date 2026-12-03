@@ -1,7 +1,5 @@
 package fr.forumhfr.redface2.core.network
 
-import java.io.IOException
-import java.io.Reader
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -10,26 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 
 internal data class RestErrorEnvelope(val code: Int, val description: String)
 
+/** Skip decoding when the first member opens a structured resource. */
 internal fun String.restErrorEnvelope(): RestErrorEnvelope? {
     var offset = 0
-    return detectRestErrorEnvelope(read = { getOrNull(offset++) }, body = { this })
+    val read = { getOrNull(offset++) }
+    return if (read.nextNonWhitespace() == '{' && !read.startsWithResource()) decodeRestErrorEnvelope() else null
 }
-
-internal fun Reader.readRestErrorEnvelope(): RestErrorEnvelope? = try {
-    use { source ->
-        val prefix = StringBuilder()
-        detectRestErrorEnvelope(
-            read = { source.read().takeIf { it != -1 }?.toChar()?.also { prefix.append(it) } },
-            body = { "$prefix${source.readText()}" },
-        )
-    }
-} catch (_: IOException) {
-    null
-}
-
-/** Skip decoding when the first member opens a structured resource. */
-private fun detectRestErrorEnvelope(read: () -> Char?, body: () -> String): RestErrorEnvelope? =
-    if (read.nextNonWhitespace() == '{' && !read.startsWithResource()) body().decodeRestErrorEnvelope() else null
 
 private fun (() -> Char?).startsWithResource(): Boolean {
     if (nextNonWhitespace() != '"') return false

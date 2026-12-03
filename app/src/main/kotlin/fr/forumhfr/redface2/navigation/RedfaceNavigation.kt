@@ -364,7 +364,6 @@ data class TopicRoute(
      * #231 — `true` when this route is pushed from a drapeau/flag tap. The topic screen
      * still shows the cached page instantly but always refreshes afterwards (bypassing the
      * 60s snappy-cache TTL), so opening a followed topic to catch up never shows it stale.
-     * The same route field records the flag origin for the return inventory.
      * `false` on ordinary navigation (forum / deep link / back-nav) to keep the cache snappy.
      */
     val forceRefresh: Boolean = false,
