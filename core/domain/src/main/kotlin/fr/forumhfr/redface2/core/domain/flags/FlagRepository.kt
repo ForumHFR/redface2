@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Read access to the user's drapeaux. Phase 1D-1 (#110) ships a REST per-category
@@ -35,6 +36,9 @@ interface FlagRepository {
      */
     fun observe(type: FlagType): Flow<FlagsResult>
 
+    /** Observe memory, Room and refresh publications without revalidating missing or stale data. */
+    fun observeCached(type: FlagType): Flow<FlagsResult> = flowOf(FlagsResult.Loading)
+
     /**
      * Force a fresh network fetch, update the session cache, and broadcast it to current
      * observers. Active observers receive [FlagsResult.Loading] before the fresh result.
@@ -43,13 +47,6 @@ interface FlagRepository {
      */
     suspend fun refresh(type: FlagType): FlagsResult
 
-    /** Re-read one touched category for the visible type and cached types containing those topics. */
-    suspend fun reconcileTopicReads(
-        reads: Map<TopicRead, Set<FlagType>>,
-        visibleType: FlagType?,
-        maxRequests: Int,
-    ): FlagReconciliationResult = FlagReconciliationResult()
-
     /**
      * Passive cache invalidation signal for cache-only consumers. Unlike [observe], subscribing here
      * never triggers an initial fetch; emissions only mean one of [types]' in-memory snapshots changed
@@ -57,10 +54,10 @@ interface FlagRepository {
      */
     fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> = emptyFlow()
 
-    /** Drop all per-tab in-memory results tied to the current auth session. */
     /** Cache-only coverage for Super enrichment; never starts a read. */
     suspend fun cachedCoverage(): FlagCoverage = FlagCoverage()
 
+    /** Drop all per-tab in-memory results tied to the current auth session. */
     fun clearSessionCache()
 
     /**
@@ -170,9 +167,3 @@ sealed interface FlagLookup {
     data object Absent : FlagLookup
     data object Unavailable : FlagLookup
 }
-
-/** Completed coverage and unsuccessful types, for queue acknowledgement and manual pull feedback. */
-data class FlagReconciliationResult(
-    val covered: Map<TopicRead, Set<FlagType>> = emptyMap(),
-    val failedTypes: Set<FlagType> = emptySet(),
-)

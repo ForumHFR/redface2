@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.core.data.flags
 
 import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.database.entities.FlagCategoryCoverageEntity
+import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.FlagType
 
@@ -12,8 +13,17 @@ internal fun mergeGlobalFlagSnapshot(
     type: FlagType,
     batch: FlagRefreshBatch,
 ): FlagCacheSnapshot {
-    // An empty success proves nothing: keep the exact snapshot, including its dates and coverage.
-    if (batch.isEmptyGlobalSuccess) return old
+    val globalMarker = old.coverage.firstOrNull { it.isGlobalMarker() }
+    val coverage = if (batch.strategy == FlagsRefreshStrategy.GLOBAL_ONLY && batch.cause == null) {
+        old.coverage.filterNot { previous ->
+            previous.cat > 0 && previous.failure != null && previous.lastAttemptAt <= batch.attemptedAt
+        }
+    } else {
+        old.coverage
+    }
+    // Empty successes only change the snapshot when they resolve a persisted failure.
+    val replaceFailedMarker = batch.strategy == FlagsRefreshStrategy.GLOBAL_ONLY && globalMarker?.failure != null
+    if (batch.isEmptyGlobalSuccess && coverage.size == old.coverage.size && !replaceFailedMarker) return old
     val incoming = batch.observations.map { flag ->
         val previous = old.rows.find { it.cat == flag.cat && it.topicId == flag.topicId }
         // The global contract excludes stickies: their provenance and receipt date remain owned
@@ -34,14 +44,13 @@ internal fun mergeGlobalFlagSnapshot(
             )
         }
     }
-    val previousSuccess = old.coverage.firstOrNull { it.isGlobalMarker() }?.lastSuccessAt
     val marker = FlagCategoryCoverageEntity(
         userId, type, GLOBAL_COVERAGE_CAT, FlagSource.GLOBAL,
-        if (batch.cause == null) batch.attemptedAt else previousSuccess,
+        if (batch.cause == null) batch.attemptedAt else globalMarker?.lastSuccessAt,
         batch.attemptedAt, batch.cause?.toFlagFailureKind(),
     )
     val rows = (old.rows + incoming).associateBy { it.cat to it.topicId }.values.toList()
-    return FlagCacheSnapshot(rows, old.coverage.filterNot { it.isGlobalMarker() } + marker)
+    return FlagCacheSnapshot(rows, coverage.filterNot { it.isGlobalMarker() } + marker)
 }
 
 /** Read both in-memory GLOBAL and its rollback-compatible persisted encoding. */

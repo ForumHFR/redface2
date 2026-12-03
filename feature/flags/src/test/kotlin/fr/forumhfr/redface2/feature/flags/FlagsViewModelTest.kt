@@ -14,14 +14,11 @@ import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
-import fr.forumhfr.redface2.core.domain.flags.FlagReconciliationResult
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
-import fr.forumhfr.redface2.core.domain.flags.TopicRead
-import fr.forumhfr.redface2.core.domain.flags.TopicReadQueue
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
@@ -103,7 +100,6 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -121,7 +117,6 @@ class FlagsViewModelTest {
 
     private val start = Instant.parse("2026-06-11T12:00:00Z")
     private val fixedClock = SteppingClock(start)
-    private val topicReads = TopicReadQueue()
 
     @Before
     fun setUp() {
@@ -2227,11 +2222,13 @@ class FlagsViewModelTest {
 
         vm.maybeAutoRefresh() // landing refresh → raises the signal
         vm.consumeRecallListToTop() // screen scrolled and consumed it
-        topicReads.record("XaT", TopicRead(13, 1))
-        vm.maybeAutoRefresh()
+        clock.now = clock.now.plusSeconds(120)
+        vm.onRouteClosed()
+        vm.onRouteOpened(returnFromTopic = true)
+        vm.onRouteLanding()
+        vm.onRouteResume()
 
-        assertEquals(1, flags.refreshCalls.size)
-        assertEquals(listOf(setOf(TopicRead(13, 1))), flags.reconciledReads)
+        assertEquals(2, flags.refreshCalls.size)
         assertFalse(vm.recallListToTop.value)
     }
 
@@ -2452,30 +2449,6 @@ class FlagsViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
-
-    @Test
-    fun `a read queued while a landing is suspended belongs to the next landing`() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val flags = FakeFlagRepository()
-        val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
-        val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
-        advanceUntilIdle()
-
-        vm.maybeAutoRefresh()
-        val read = TopicRead(13, 1)
-        topicReads.record("XaT", read)
-        advanceUntilIdle()
-        assertEquals(1, flags.refreshCalls.size)
-        assertTrue(flags.reconciledReads.isEmpty())
-
-        vm.maybeAutoRefresh()
-        advanceUntilIdle()
-        assertEquals(1, flags.refreshCalls.size)
-        assertEquals(listOf(setOf(read)), flags.reconciledReads)
-    }
-
-    // #6 — DT tab: MultiMP list + best-effort MPStorage enrichment.
 
     @Test
     fun `onDtTabOpened unions inbox MultiMP rows with orphan MPStorage entries`() = runTest {
@@ -3366,8 +3339,7 @@ class FlagsViewModelTest {
             externalScope = externalScope,
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics, networkActions = networkActions),
             networkActions = networkActions,
-            topicReads = topicReads,
-        )
+        ).also { it.onRouteOpened(returnFromTopic = false) }
 
     /** Builds a ViewModel with a custom [clock] for the #378 throttle tests; everything else is a
      * fresh default fake. */
@@ -3396,8 +3368,7 @@ class FlagsViewModelTest {
             },
             externalScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics),
-            topicReads = topicReads,
-        )
+        ).also { it.onRouteOpened(returnFromTopic = false) }
     }
 
     /** In-memory [SuperFavoriteRepository] (#603 PR5) — the local super-favorite set. */
@@ -3513,16 +3484,6 @@ class FlagsViewModelTest {
         private val cacheUpdates = MutableSharedFlow<FlagType>(extraBufferCapacity = 8)
         var refreshCalls: List<FlagType> = emptyList()
             private set
-        val reconciledReads = mutableListOf<Set<TopicRead>>()
-
-        override suspend fun reconcileTopicReads(
-            reads: Map<TopicRead, Set<FlagType>>,
-            visibleType: FlagType?,
-            maxRequests: Int,
-        ): FlagReconciliationResult {
-            reconciledReads += reads.keys
-            return FlagReconciliationResult(covered = reads.mapValues { setOf(requireNotNull(visibleType)) })
-        }
         var clearSessionCacheCallCount: Int = 0
             private set
         var removeFlagCalls: List<Flag> = emptyList()
@@ -3553,6 +3514,8 @@ class FlagsViewModelTest {
             }
             emitAll(perType.getValue(type).asSharedFlow())
         }
+
+        override fun observeCached(type: FlagType): Flow<FlagsResult> = perType.getValue(type).asSharedFlow()
 
         override fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> =
             cacheUpdates.asSharedFlow().filter { it in types }

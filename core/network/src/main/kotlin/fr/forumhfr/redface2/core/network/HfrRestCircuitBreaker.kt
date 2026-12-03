@@ -4,7 +4,6 @@ import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.error.HfrRestRecoveryPendingException
-import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -132,15 +131,10 @@ class HfrRestCircuitBreaker @Inject constructor(
 
     /** Runs immediately before every transport exchange, including OkHttp follow-ups. */
     @Synchronized
-    internal fun checkExchange(admission: Admission, singleExchange: Boolean = false) {
+    internal fun checkExchange(admission: Admission) {
         if (admission.generation != generation) throw HfrRestBlockedException()
         if (admission.isRecovery && admission.exchanged) throw HfrRestRecoveryPendingException()
-        checkExchangeLimit(singleExchange, admission.exchanged)
         admission.exchanged = true
-    }
-
-    private fun checkExchangeLimit(singleExchange: Boolean, alreadySent: Boolean) {
-        if (singleExchange && alreadySent) throw IOException("Flags reconciliation exchange limit reached")
     }
 
     internal suspend fun complete(admission: Admission, reply: RestReply?) = storage.withLock {

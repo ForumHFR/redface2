@@ -66,7 +66,7 @@ class FlagCacheStoreTest {
         database.flagDao().replaceSnapshot("alice", FlagType.CYAN, initial)
         val observation = row(23).toFlag()
         val batch = FlagRefreshBatch(null, emptyList(), now, globalOnly = true, observations = listOf(observation))
-        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, batch))
+        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, batch).snapshot)
         database.close()
         open()
         val loaded = requireNotNull(store.load(FlagType.CYAN, "alice"))
@@ -82,7 +82,7 @@ class FlagCacheStoreTest {
         }
         assertEquals(FlagSource.LEGACY_UNKNOWN, disk.rows.single { it.cat == 23 }.source)
         store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN,
-            FlagRefreshBatch(null, emptyList(), now.plusSeconds(1), globalOnly = true)))
+            FlagRefreshBatch(null, emptyList(), now.plusSeconds(1), globalOnly = true)).snapshot)
         assertEquals(disk.rows, database.flagDao().getSnapshot("alice", FlagType.CYAN).rows)
     }
 
@@ -96,7 +96,7 @@ class FlagCacheStoreTest {
                 val observation = row(23).copy(topicId = 99).toFlag()
                 store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN,
                     FlagRefreshBatch(null, emptyList(), now, globalOnly = true,
-                        observations = listOf(observation))))
+                        observations = listOf(observation))).snapshot)
                 database.close()
                 open()
                 val persisted = database.flagDao().getFlags("alice", FlagType.CYAN).single { it.topicId == 99 }
@@ -108,7 +108,7 @@ class FlagCacheStoreTest {
                     outcome(23, FlagSource.STICKY, FlagFailureKind.DEADLINE),
                 ), now.plusSeconds(1)) else FlagRefreshBatch(null, emptyList(), now.plusSeconds(1),
                     cause = java.io.IOException("catalogue offline"))
-                store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, failed))
+                store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, failed).snapshot)
                 database.close()
                 open()
                 assertEquals(persisted, database.flagDao().getFlags("alice", FlagType.CYAN)
@@ -118,7 +118,7 @@ class FlagCacheStoreTest {
                     outcome(13, FlagSource.BUCKET), outcome(13, FlagSource.STICKY),
                     outcome(23, FlagSource.BUCKET), outcome(23, FlagSource.STICKY),
                 ), now.plusSeconds(2))
-                store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, success))
+                store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, success).snapshot)
                 assertTrue(database.flagDao().getFlags("alice", FlagType.CYAN).isEmpty())
                 assertEquals(FlagRefreshStatus.COMPLETE,
                     requireNotNull(store.load(FlagType.CYAN, "alice")).result.refreshStatus)
@@ -151,7 +151,7 @@ class FlagCacheStoreTest {
             outcome(23, FlagSource.BUCKET),
             outcome(23, FlagSource.STICKY),
         ), now)
-        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, batch))
+        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, batch).snapshot)
         database.close()
         open()
 
@@ -208,13 +208,13 @@ class FlagCacheStoreTest {
         ))
         val first = FlagRefreshBatch(listOf(13), listOf(outcome(13, FlagSource.BUCKET),
             outcome(13, FlagSource.STICKY, FlagFailureKind.NETWORK)), now)
-        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, first))
+        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, first).snapshot)
         assertEquals(listOf(13), database.flagDao().getFlags("alice", FlagType.CYAN).map { it.cat })
         assertTrue(database.flagDao().getCoverage("alice", FlagType.CYAN).all { it.cat == 13 })
         val second = FlagRefreshBatch(listOf(13), listOf(
             outcome(13, FlagSource.BUCKET, FlagFailureKind.NETWORK), outcome(13, FlagSource.STICKY),
         ), now.plusSeconds(1))
-        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, second))
+        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, second).snapshot)
         assertTrue(database.flagDao().getFlags("alice", FlagType.CYAN).isEmpty())
         assertNotNull(store.load(FlagType.CYAN, "alice"))
     }

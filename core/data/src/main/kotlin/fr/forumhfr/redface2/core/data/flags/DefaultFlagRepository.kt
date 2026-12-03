@@ -20,10 +20,8 @@ import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
-import fr.forumhfr.redface2.core.domain.flags.FlagReconciliationResult
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
-import fr.forumhfr.redface2.core.domain.flags.TopicRead
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
@@ -62,6 +60,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -152,13 +151,9 @@ class DefaultFlagRepository @Inject constructor(
             FlagType.entries.forEach { put(it, 0) }
         }
     private val cacheWriteMutexes: Map<FlagType, Mutex> = FlagType.entries.associateWith { Mutex() }
-    private val reconciliationMutex = Mutex()
+    // A category lookup may commit during an inventory. Keep the newest observations per source.
     private val sourceReadSequence = AtomicLong()
     private val committedSourceReads = mutableMapOf<Triple<FlagType, Int, FlagSource>, Long>()
-    // The cache monitor guards ownership of staged reads and adoption by a concurrent pull.
-    private var targetedRead: TargetedRead? = null
-    private var adoptedRead: AdoptedRead? = null
-
     private val cacheUpdates = MutableSharedFlow<FlagType>(
         replay = 0,
         extraBufferCapacity = FlagType.entries.size,
@@ -208,18 +203,6 @@ class DefaultFlagRepository @Inject constructor(
         val policyGeneration: Int,
         val resolutionCat: Int? = null,
     )
-
-    private class TargetedRead(
-        val cat: Int,
-        val keys: Map<FlagType, FetchKey>,
-        val buckets: Map<FlagType, Deferred<BucketPage>>,
-        val sticky: Deferred<StickyPage>?,
-        val globals: Map<FlagType, Deferred<FlagRefreshBatch>>,
-    ) {
-        fun jobs() = buckets.values + listOfNotNull(sticky) + globals.values
-    }
-
-    private data class AdoptedRead(val sweepGeneration: Int, val staged: TargetedRead, val types: Set<FlagType>)
 
     private data class BucketPage(val body: String, val readOrder: Long)
     private data class BucketRows(val flags: List<Flag>, val readOrder: Long)
@@ -275,7 +258,11 @@ class DefaultFlagRepository @Inject constructor(
     private val inFlightFavoriteResolutions: MutableMap<FavoriteResolutionFetchKey, Deferred<Result<Boolean>>> =
         mutableMapOf()
 
-    override fun observe(type: FlagType): Flow<FlagsResult> = channelFlow {
+    override fun observe(type: FlagType): Flow<FlagsResult> = observe(type, revalidate = true)
+
+    override fun observeCached(type: FlagType): Flow<FlagsResult> = observe(type, revalidate = false)
+
+    private fun observe(type: FlagType, revalidate: Boolean): Flow<FlagsResult> = channelFlow {
         // Subscribe before any memory/Room work. A mutation that lands while this initial snapshot
         // is loading must see an active observer and publish its authoritative refresh (#986).
         val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -287,56 +274,57 @@ class DefaultFlagRepository @Inject constructor(
             send(cached)
         } else {
             val userId = currentUserId()
-            if (userId == null) {
-                send(notAuthenticatedFailure())
-            } else {
-                val (diskCached, diskSnapshotStillOwned) = cacheWriteMutexes.getValue(type).withLock {
-                    val (diskSessionGeneration, diskCacheGeneration) = synchronized(cachedSuccesses) {
-                        sessionGeneration to cacheGenerations.getValue(type)
-                    }
-                    // The read itself shares the mutation's lock. A load that starts after the
-                    // generation bump cannot slip in before the matching Room purge completes.
-                    val loaded = flagCacheStore.load(type = type, userId = userId)
-                    val sameUser = currentUserId() == userId
-                    val ownsSnapshot = sameUser && synchronized(cachedSuccesses) {
-                        val ownsSnapshot = sessionGeneration == diskSessionGeneration &&
-                            cacheGenerations.getValue(type) == diskCacheGeneration
-                        if (ownsSnapshot && loaded != null) {
-                            cachedSuccesses[type] = loaded.result
-                            cachedFetchTraces.remove(type)
-                            cachedFetchKeys.remove(type)
-                        }
-                        ownsSnapshot
-                    }
-                    loaded to ownsSnapshot
-                }
-                if (!diskSnapshotStillOwned) {
-                    // A successful mutation or account switch completed while Room was loading.
-                    // Discard that now-stale snapshot and resolve the current generation from REST.
-                    send(FlagsResult.Loading)
-                    fetchObserved(type, userId) { send(it) }
-                } else if (diskCached != null) {
-                    send(diskCached.result)
-                    if (!diskCached.isFresh) {
-                        fetchObserved(type, userId) { refreshed ->
-                            when (refreshed) {
-                                is FlagsResult.Success -> send(refreshed)
-                                is FlagsResult.Failure -> Log.w(
-                                    LOG_TAG,
-                                    "Keeping stale flags cache for $type after refresh failure",
-                                    refreshed.cause,
-                                )
-                                FlagsResult.Loading -> Unit
-                            }
-                        }
-                    }
-                } else {
-                    send(FlagsResult.Loading)
-                    fetchObserved(type, userId) { send(it) }
-                }
-            }
+            if (userId == null) send(notAuthenticatedFailure())
+            else sendInitialSnapshot(type, userId, revalidate)
         }
         refreshJob.join()
+    }
+
+    private suspend fun ProducerScope<FlagsResult>.sendInitialSnapshot(
+        type: FlagType,
+        userId: String,
+        revalidate: Boolean,
+    ) {
+        val cached = loadObservedSnapshot(type, userId, revalidate)
+        send(cached?.result ?: FlagsResult.Loading)
+        if (!revalidate || cached?.isFresh == true) return
+
+        fetchObserved(type, userId) { refreshed ->
+            when {
+                cached == null || refreshed is FlagsResult.Success -> send(refreshed)
+                refreshed is FlagsResult.Failure -> Log.w(
+                    LOG_TAG,
+                    "Keeping stale flags cache for $type after refresh failure",
+                    refreshed.cause,
+                )
+                else -> Unit
+            }
+        }
+    }
+
+    private suspend fun loadObservedSnapshot(
+        type: FlagType,
+        userId: String,
+        revalidate: Boolean,
+    ): FlagCacheStore.CachedFlags? = cacheWriteMutexes.getValue(type).withLock {
+        val (diskSessionGeneration, diskCacheGeneration) = synchronized(cachedSuccesses) {
+            sessionGeneration to cacheGenerations.getValue(type)
+        }
+        // Read under the mutation's lock so a new generation waits for its Room purge to finish.
+        val loaded = flagCacheStore.load(type = type, userId = userId)
+        if (currentUserId() != userId) return@withLock null
+        synchronized(cachedSuccesses) {
+            if (sessionGeneration != diskSessionGeneration || cacheGenerations.getValue(type) != diskCacheGeneration) {
+                return@withLock null
+            }
+            // A passive observer can show stale Room data without masking it for a later active observer.
+            if (loaded != null && (revalidate || loaded.isFresh)) {
+                cachedSuccesses[type] = loaded.result
+                cachedFetchTraces.remove(type)
+                cachedFetchKeys.remove(type)
+            }
+            loaded
+        }
     }
 
     override suspend fun refresh(type: FlagType): FlagsResult = diagnoseRefresh(
@@ -377,7 +365,6 @@ class DefaultFlagRepository @Inject constructor(
                 ?: run {
                     if (pull == null || pullSweep != (pull to sweepGeneration)) {
                         sweepGeneration++
-                        adoptPendingReads(type, userId, pull)
                         pullSweep = pull?.let { it to sweepGeneration }
                     }
                     ActiveRefresh(fetchKey(type, userId.orEmpty())).also { activeRefreshes[type] = it }
@@ -386,231 +373,6 @@ class DefaultFlagRepository @Inject constructor(
         cancelSupersededFetches()
         active
     }
-
-    /** Called with the generation barrier and cache monitor held. Stop uncovered staged buckets. */
-    private fun adoptPendingReads(type: FlagType, userId: String?, pull: FlagPullBatch?) {
-        val staged = targetedRead?.takeIf { it.keys.values.first().userId == userId }
-        val retired = adoptedRead?.staged
-        if (retired !== staged) retired?.jobs()?.forEach { it.cancel(SupersededFetchException()) }
-        adoptedRead = staged?.let { AdoptedRead(sweepGeneration, it, pull?.types.orEmpty() + type) }
-        val adoption = adoptedRead ?: return
-        (adoption.staged.keys.keys - adoption.types).forEach { uncovered ->
-            adoption.staged.buckets[uncovered]?.cancel(SupersededFetchException())
-            adoption.staged.globals[uncovered]?.cancel(SupersededFetchException())
-        }
-    }
-
-    override suspend fun reconcileTopicReads(
-        reads: Map<TopicRead, Set<FlagType>>,
-        visibleType: FlagType?,
-        maxRequests: Int,
-    ): FlagReconciliationResult = reconciliationMutex.withLock {
-        var affected = visibleType?.let(::setOf) ?: reads.values.flatten().toSet()
-        try {
-            if (reads.isEmpty() || maxRequests <= 0) return@withLock FlagReconciliationResult()
-            val userId = currentUserId() ?: return@withLock FlagReconciliationResult()
-            policyOwner.synchronize()
-            val global = policyOwner.current.strategy == FlagsRefreshStrategy.GLOBAL_ONLY
-            val selection = selectReconciliation(userId, reads, visibleType, maxRequests, global)
-                ?: return@withLock FlagReconciliationResult()
-            affected = selection.values.flatten().toSet()
-            reconcileCategory(userId, selection, affected, global)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-            Log.w(LOG_TAG, "Could not reconcile flags after a topic read", error)
-            FlagReconciliationResult(failedTypes = affected)
-        }
-    }
-
-    private suspend fun selectReconciliation(
-        userId: String,
-        reads: Map<TopicRead, Set<FlagType>>,
-        visibleType: FlagType?,
-        maxRequests: Int,
-        global: Boolean,
-    ): Map<TopicRead, Set<FlagType>>? {
-        if (global && visibleType != null) {
-            return reads.filterValues { visibleType in it }.mapValues { setOf(visibleType) }.takeIf { it.isNotEmpty() }
-        }
-        val snapshots = FlagType.entries.associateWith { type ->
-            synchronized(cachedSuccesses) { cachedSuccesses[type] } ?: flagCacheStore.load(type, userId)?.result
-        }
-        val cachedReads = snapshots.mapValues { (_, cached) ->
-            cached?.flags.orEmpty().mapTo(hashSetOf()) { TopicRead(it.cat, it.topicId) }
-        }
-        val visibleCoverage = snapshots[visibleType]?.coverage
-        val relevant = reads.mapValues { (read, pending) ->
-            val visibleInventory = visibleType.takeIf { visibleCoverage?.covers(read.cat) == true }
-            pending.filterTo(linkedSetOf()) { it == visibleInventory || read in cachedReads.getValue(it) }
-        }.filterValues { it.isNotEmpty() }
-        // One category per landing, starting with its most recent topic read.
-        return relevant.entries.reversed().groupBy { it.key.cat }.values.firstNotNullOfOrNull { entries ->
-            val types = entries.flatMap { it.value }.toSet()
-            val cost = types.size + if (global) 0 else 1
-            if (cost > maxRequests) null else if (global) {
-                relevant.mapValues { (_, pending) -> pending.intersect(types) }.filterValues { it.isNotEmpty() }
-            } else {
-                entries.associate { it.toPair() }
-            }
-        }
-    }
-
-    private suspend fun reconcileCategory(
-        userId: String,
-        selection: Map<TopicRead, Set<FlagType>>,
-        types: Set<FlagType>,
-        global: Boolean,
-    ): FlagReconciliationResult {
-        val trace = refreshDiagnostics.begin(FlagRefreshTrigger.TOPIC_RECONCILE, types.toList())
-        return try {
-            val staged = policyOwner.withPolicy { policy ->
-                generationMutex.withLock {
-                    if (currentUserId() != userId ||
-                        global != (policy.strategy == FlagsRefreshStrategy.GLOBAL_ONLY)
-                    ) return@withLock null
-                    synchronized(cachedSuccesses) {
-                        // The admitted pull owns the traffic budget. Retain any read too recent
-                        // for its checkpoint for the next landing.
-                        if (activeRefreshes.values.any { it.key == currentFetchKey(it.key) }) return@withLock null
-                        val keys = types.associateWith { fetchKey(it, userId) }
-                        val session = FlagReadSession(flagReadClock::nowNanos, policy, singleExchange = true)
-                        stageReconciliation(selection.keys.first().cat, keys, trace, session, global)
-                            .also { targetedRead = it }
-                    }
-                }
-            } ?: return FlagReconciliationResult()
-            try {
-                val batches = collectReconciliation(staged)
-                val covered = commitReconciliation(staged, batches)
-                if (covered) trace.published()
-                FlagReconciliationResult(covered = if (covered) reconciledTopics(selection, batches) else emptyMap())
-            } finally {
-                synchronized(cachedSuccesses) {
-                    if (targetedRead === staged) targetedRead = null
-                    if (adoptedRead?.staged !== staged) staged.jobs().forEach { it.cancel() }
-                }
-            }
-        } catch (_: SupersededFetchException) {
-            currentCoroutineContext().ensureActive()
-            FlagReconciliationResult()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-            trace.failure(error)
-            throw error
-        } finally {
-            trace.finish()
-        }
-    }
-
-    private fun reconciledTopics(
-        selection: Map<TopicRead, Set<FlagType>>,
-        batches: Map<FlagType, FlagRefreshBatch>,
-    ): Map<TopicRead, Set<FlagType>> {
-        if (batches.values.none { it.globalOnly }) return selection
-        val observed = batches.mapValues { (_, batch) ->
-            batch.observations.mapTo(hashSetOf()) { TopicRead(it.cat, it.topicId) }
-        }
-        return selection.mapValues { (read, pending) ->
-            pending.filterTo(hashSetOf()) { read in observed.getValue(it) }
-        }.filterValues { it.isNotEmpty() }
-    }
-
-    private fun stageReconciliation(
-        cat: Int,
-        keys: Map<FlagType, FetchKey>,
-        trace: FlagRefreshTrace,
-        session: FlagReadSession,
-        global: Boolean,
-    ): TargetedRead {
-        val traces = keys.keys.associateWith { type ->
-            refreshDiagnostics.fetch(type, trace.id, trace.trigger).also { fetch ->
-                fetch.categoryCount = if (global) 0 else 1
-                fetch.readLimit = session.policy.effectiveConcurrency ?: 0
-                fetch.policy = session.policy
-                fetch.readCounterOwner = session
-                fetch.readCounters = session::counters
-                trace.attach(fetch, wasJoined = false)
-                trace.result(type, fetch)
-            }
-        }
-        if (global) {
-            val globals = keys.keys.associateWith { type ->
-                fetchScope.async(traces.getValue(type) + session + HfrRequestQueued(), start = CoroutineStart.LAZY) {
-                    refreshDiagnostics.withRefresh { globalRefresh.collect(type) }
-                }
-            }
-            return TargetedRead(cat, keys, emptyMap(), null, globals)
-        }
-        val buckets = keys.keys.associateWith { type ->
-            fetchScope.async(traces.getValue(type) + session + HfrRequestQueued(), start = CoroutineStart.LAZY) {
-                refreshDiagnostics.withRefresh { fetchBucketPage(cat, type.toBucket(), page = 1) }
-            }
-        }
-        val sweepTrace = traces.values.first()
-        val sticky = fetchScope.async(sweepTrace + session + HfrRequestQueued(), start = CoroutineStart.LAZY) {
-            withContext(session.startStickyPhase()) {
-                refreshDiagnostics.withRefresh { readStickyPage(cat, AtomicBoolean(false), sweepTrace) }
-            }
-        }
-        return TargetedRead(cat, keys, buckets, sticky, emptyMap())
-    }
-
-    private suspend fun collectReconciliation(staged: TargetedRead): Map<FlagType, FlagRefreshBatch> {
-        if (staged.globals.isNotEmpty()) {
-            staged.globals.values.forEach { it.start() }
-            return staged.globals.mapValues { (_, deferred) ->
-                deferred.await().also { it.cause?.let { cause -> throw cause } }
-            }
-        }
-        staged.buckets.values.forEach { it.start() }
-        val buckets = staged.buckets.mapValues { (type, deferred) ->
-            val page = deferred.await()
-            val envelope = decodeFlagPage(json, page.body)
-            val flags = RestFlagMappers.toFlags(envelope, type, staged.cat)
-            if (flags.size < envelope.resource.resultsCount) throw FlagPageCapException()
-            CategoryRefreshOutcome(staged.cat, FlagSource.BUCKET, flags, clock.instant(), readOrder = page.readOrder)
-        }
-        val sticky = checkNotNull(staged.sticky).await()
-        val envelope = decodeFlagPage(json, sticky.body.getOrThrow())
-        return buckets.mapValues { (type, bucket) ->
-            val present = bucket.flags.mapTo(hashSetOf()) { it.topicId }
-            val pins = RestFlagMappers.toStickyFlags(envelope, type, staged.cat).filterNot { it.topicId in present }
-            FlagRefreshBatch(null, listOf(bucket, CategoryRefreshOutcome(
-                staged.cat, FlagSource.STICKY, pins, clock.instant(), readOrder = sticky.readOrder,
-            )), clock.instant(), resolutionCat = staged.cat)
-        }
-    }
-
-    private suspend fun commitReconciliation(
-        staged: TargetedRead,
-        batches: Map<FlagType, FlagRefreshBatch>,
-    ): Boolean = withCacheWriteLocks(staged.keys.keys.sorted()) {
-        generationMutex.withLock {
-            val owned = synchronized(cachedSuccesses) { staged.keys.values.all { it == currentFetchKey(it) } }
-            val userId = staged.keys.values.first().userId
-            if (!owned || currentUserId() != userId) return@withLock false
-            val snapshots = batches.mapValues { (type, batch) ->
-                flagCacheStore.merge(userId, type, orderedBatch(type, batch))
-            }
-            withContext(NonCancellable) {
-                flagCacheStore.saveAll(userId, snapshots.filterKeys { !batches.getValue(it).isEmptyGlobalSuccess })
-                staged.keys.forEach { (type, key) ->
-                    val result = snapshots.getValue(type).toResult()
-                    if (cacheFetchedResult(key, result, null, orderedBatch(type, batches.getValue(type)))) {
-                        refreshes.getValue(type).tryEmit(result)
-                    }
-                }
-            }
-            true
-        }
-    }
-
-    private suspend fun <T> withCacheWriteLocks(types: List<FlagType>, block: suspend () -> T): T =
-        if (types.isEmpty()) block() else cacheWriteMutexes.getValue(types.first()).withLock {
-            withCacheWriteLocks(types.drop(1), block)
-        }
 
     override fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> {
         if (types.isEmpty()) return emptyFlow()
@@ -632,10 +394,6 @@ class DefaultFlagRepository @Inject constructor(
             cachedFetchKeys.clear()
             activeRefreshes.clear()
             committedSourceReads.clear()
-            targetedRead?.jobs()?.forEach { it.cancel() }
-            adoptedRead?.staged?.jobs()?.forEach { it.cancel() }
-            targetedRead = null
-            adoptedRead = null
             sessionGeneration++
             FlagType.entries.forEach { type -> bumpCacheGeneration(type) }
             synchronized(favoriteResolutionMemos) { favoriteResolutionMemos.clear() }
@@ -1371,7 +1129,7 @@ class DefaultFlagRepository @Inject constructor(
         owned
     }
 
-    /** A targeted commit may have published a newer snapshot after the fetch finished. */
+    /** A concurrent lookup may have committed a newer snapshot after the fetch finished. */
     private fun latestResult(key: FetchKey, result: FlagsResult?): FlagsResult? =
         if (result is FlagsResult.Success && cachedFetchKeys[key.type] == fetchKey(key.type, key.userId)) {
             cachedSuccesses[key.type] ?: result
@@ -1381,18 +1139,6 @@ class DefaultFlagRepository @Inject constructor(
 
     private fun currentFetchKey(key: FetchKey): FetchKey =
         fetchKey(key.type, key.userId).copy(resolutionCat = key.resolutionCat)
-
-    private fun adoptedSources(key: FetchKey): TargetedRead? = synchronized(cachedSuccesses) {
-        val adoption = adoptedRead ?: return@synchronized null
-        val staged = adoption.staged
-        val original = staged.keys.values.first()
-        val cacheMatches = staged.keys[key.type]?.let { key.cacheGeneration == it.cacheGeneration } ?: true
-        val sameSession = key.userId == original.userId && key.policyGeneration == original.policyGeneration &&
-            key.sessionGeneration == original.sessionGeneration
-        val inPull = key.resolutionCat == null && key.sweepGeneration == adoption.sweepGeneration &&
-            key.type in adoption.types
-        staged.takeIf { sameSession && inPull && cacheMatches }
-    }
 
     /** Must be called under [cachedSuccesses]' monitor. */
     private fun fetchKey(type: FlagType, userId: String): FetchKey = FetchKey(
@@ -1408,7 +1154,7 @@ class DefaultFlagRepository @Inject constructor(
         val batch = try {
             val strategy = currentCoroutineContext()[FlagReadSession]?.policy?.strategy
             if (key.resolutionCat == null && strategy in GLOBAL_STRATEGIES) {
-                val global = adoptedSources(key)?.globals?.get(key.type)?.await() ?: globalRefresh.collect(key.type)
+                val global = globalRefresh.collect(key.type).copy(strategy = strategy)
                 if (strategy == FlagsRefreshStrategy.GLOBAL_ONLY) {
                     return@withContext commitFetchedSuccess(key, global) ?: FlagsResult.Loading
                 }
@@ -1505,14 +1251,12 @@ class DefaultFlagRepository @Inject constructor(
         expired: AtomicBoolean,
         collection: FlagRefreshCollection,
     ): List<CategoryRefreshOutcome> = coroutineScope {
-        val adopted = adoptedSources(key)
         cats.map { category ->
             async(HfrRequestQueued()) {
                 val order = sourceReadSequence.incrementAndGet()
                 val outcome = try {
-                    val first = adopted?.takeIf { it.cat == category.id }?.buckets?.get(key.type)?.await()
                     val bucket = fetchAllPages(category.id, key.type.toBucket(), key.type,
-                        failOnTruncation = true, sessionExpired = expired, firstPage = first)
+                        failOnTruncation = true, sessionExpired = expired)
                     currentCoroutineContext()[FlagReadSession]?.checkBudget()
                     CategoryRefreshOutcome(category.id, FlagSource.BUCKET, bucket.flags, clock.instant(),
                         readOrder = bucket.readOrder)
@@ -1546,11 +1290,10 @@ class DefaultFlagRepository @Inject constructor(
                 val pendingRecovery = batch.cause as? HfrRestRecoveryPendingException
                 if (pendingRecovery != null) return@commit FlagsResult.Failure(pendingRecovery)
                 val ordered = orderedBatch(type, batch)
-                val snapshot = flagCacheStore.merge(key.userId, type, ordered)
+                val (snapshot, shouldPersist) = flagCacheStore.merge(key.userId, type, ordered)
                 currentCoroutineContext()[FlagReadSession]?.expiredCategories(
                     snapshot.coverage.filter { it.failure == FlagFailureKind.DEADLINE }.map { it.cat }.distinct().size,
                 )
-                val emptyGlobal = batch.isEmptyGlobalSuccess
                 val hasContent = snapshot.rows.isNotEmpty() ||
                     snapshot.coverage.any { it.lastSuccessAt != null }
                 if (!hasContent) return@commit FlagsResult.Failure(
@@ -1562,7 +1305,7 @@ class DefaultFlagRepository @Inject constructor(
                         it.copy(name = batch.categoryNames[it.id])
                     }))
                 }
-                if (!emptyGlobal) measured(FlagRefreshPhase.ROOM) { persistFlags(key.userId, type, snapshot) }
+                if (shouldPersist) measured(FlagRefreshPhase.ROOM) { persistFlags(key.userId, type, snapshot) }
                 cacheFetchedResult(key, result, trace, ordered)
                 result
             }
@@ -1683,7 +1426,6 @@ class DefaultFlagRepository @Inject constructor(
         failOnTruncation: Boolean = false,
         sessionExpired: AtomicBoolean? = null,
         rejectDivergentCount: Boolean = false,
-        firstPage: BucketPage? = null,
     ): BucketRows {
         val accumulated = mutableListOf<Flag>()
         var readOrder = 0L
@@ -1694,7 +1436,7 @@ class DefaultFlagRepository @Inject constructor(
             trace?.page(sticky = false)
             val envelope = try {
                 checkFlagSession(sessionExpired)
-                val response = firstPage?.takeIf { page == 1 } ?: fetchBucketPage(cat, bucket, page)
+                val response = fetchBucketPage(cat, bucket, page)
                 if (page == 1) readOrder = response.readOrder
                 decodeFlagPage(json, response.body)
             } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
@@ -1843,8 +1585,7 @@ class DefaultFlagRepository @Inject constructor(
      * #862 (gate Sol r2) — ONE `topics/last` sweep per REFRESH GENERATION, shared by the three
      * flag types : per-type sweeps would issue 3 × ~19 largely identical GETs on a full refresh
      * (57 instead of 19). This is a COALESCING device, never a temporal cache (no TTL, no wall
-     * clock). The types of one burst share exactly one [Deferred] per category set. A pull can
-     * adopt the sticky page of a reconciliation already in flight. One explicit pull, whether
+     * clock). The types of one burst share exactly one [Deferred] per category set. One explicit pull, whether
      * for one type or a [FlagPullBatch], opens a fresh [sweepGeneration]. A partially failed sweep only
      * ever serves its own generation ; a stale post-[clearSessionCache] caller (its captured
      * session generation no longer matches) gets `null` and degrades instead of creating a sweep
@@ -1877,7 +1618,7 @@ class DefaultFlagRepository @Inject constructor(
                 existing.trace?.let { parentTrace?.sticky(it) }
                 existing
             } else {
-                startStickySweep(cats, parentTrace, session.startStickyPhase(), adoptedSources(fetch))
+                startStickySweep(cats, parentTrace, session.startStickyPhase())
                     .also { stickySweeps[key] = it }
             }
         }
@@ -1887,7 +1628,6 @@ class DefaultFlagRepository @Inject constructor(
         cats: List<Category>,
         parentTrace: FlagFetchTrace?,
         session: FlagReadSession,
-        adopted: TargetedRead?,
     ): ObservedSweep {
         val trace = parentTrace?.let { parent ->
             FlagFetchTrace(parent.refreshId, parent.type, parent.trigger).also { parent.sticky(it) }
@@ -1901,8 +1641,7 @@ class DefaultFlagRepository @Inject constructor(
                         val expired = AtomicBoolean(false)
                         cats.map { category ->
                             async(HfrRequestQueued()) {
-                                val body = adopted?.takeIf { it.cat == category.id }?.sticky?.await()
-                                    ?: readStickyPage(category.id, expired, trace)
+                                val body = readStickyPage(category.id, expired, trace)
                                 synchronized(bodies) { bodies[category.id] = body }
                             }
                         }.awaitAll()
@@ -1957,18 +1696,13 @@ class DefaultFlagRepository @Inject constructor(
 
     /** Fence publication before closing admission and draining all owners in the policy controller. */
     private suspend fun retirePolicy(): List<kotlinx.coroutines.Job> = generationMutex.withLock {
-        val staged = synchronized(cachedSuccesses) {
+        synchronized(cachedSuccesses) {
             policyGeneration++
             sweepGeneration++
-            val jobs = (targetedRead?.jobs().orEmpty() + adoptedRead?.staged?.jobs().orEmpty()).distinct()
-            jobs.forEach { it.cancel() }
-            targetedRead = null
-            adoptedRead = null
             activeRefreshes.clear()
             cachedFetchKeys.clear()
-            jobs
         }
-        val jobs = staged + synchronized(inFlightFetches) { inFlightFetches.values.map { it.deferred } } +
+        val jobs = synchronized(inFlightFetches) { inFlightFetches.values.map { it.deferred } } +
             synchronized(stickySweeps) { stickySweeps.values.map { it.deferred } }
         cancelSupersededFetches()
         jobs

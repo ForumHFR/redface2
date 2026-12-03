@@ -16,7 +16,6 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
-import fr.forumhfr.redface2.core.domain.flags.TopicReadQueue
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.domain.messages.MessagesRepository
@@ -107,7 +106,6 @@ class FlagsViewModel @Inject constructor(
     private val networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
     private val refreshDiagnostics: FlagRefreshDiagnostics,
     private val restAvailability: HfrRestAvailability = HfrRestAvailability.Available,
-    private val topicReads: TopicReadQueue,
     private val refreshClock: FlagRefreshClock = FlagRefreshClock(),
 ) : ViewModel() {
 
@@ -122,8 +120,6 @@ class FlagsViewModel @Inject constructor(
 
     // Both maps are scoped to the active account and cleared with the session.
     private val lastAutoRefreshAt = mutableMapOf<FlagType, Long>()
-    private var pendingReconciliationCheckpoint: Long? = null
-    private val reconciledThrough = mutableMapOf<FlagType, Pair<Long, Int>>()
     private val completedRefreshes = mutableMapOf<FlagType, CompletedRefresh>()
     private val _manualRefreshFeedback = MutableSharedFlow<ManualRefreshFeedback>(extraBufferCapacity = 1)
     internal val manualRefreshFeedback = _manualRefreshFeedback.asSharedFlow()
@@ -154,6 +150,10 @@ class FlagsViewModel @Inject constructor(
     private var refreshingSessionGeneration: Long? = null
     private var deferredLanding: DeferredLanding? = null
     private var diagnosticLandingTab: FlagTab? = null
+    // Eager list collection starts before the first route effect, so it starts in cache-only mode.
+    private val routeLanding = MutableStateFlow<FlagRefreshTrigger?>(null)
+    private var firstRouteResume = true
+    private var topicReturnHandled = false
     private val subcategoryRefreshRequestedCats: MutableSet<Int> = mutableSetOf()
 
     private val _selectedTab = MutableStateFlow<FlagTab>(FlagTab.Cyan)
@@ -320,9 +320,10 @@ class FlagsViewModel @Inject constructor(
                     FlagsTabListUiState(tab = tab, flagsState = null)
                 }
                 is AuthState.Authenticated -> selectedTab.flatMapLatest { tab ->
-                    authenticatedFlagsListState(tab).map { flagsState ->
-                        FlagsTabListUiState(tab = tab, flagsState = flagsState)
-                    }
+                    routeLanding.map { it == null || flagsLandingPolicy(it).cacheOnly }
+                        .distinctUntilChanged()
+                        .flatMapLatest { cacheOnly -> authenticatedFlagsListState(tab, cacheOnly) }
+                        .map { flagsState -> FlagsTabListUiState(tab = tab, flagsState = flagsState) }
                 }
             }
         }
@@ -522,10 +523,10 @@ class FlagsViewModel @Inject constructor(
             initialValue = false,
         )
 
-    private fun authenticatedFlagsListState(tab: FlagTab): Flow<FlagsListUiState?> = when (tab) {
+    private fun authenticatedFlagsListState(tab: FlagTab, cacheOnly: Boolean): Flow<FlagsListUiState?> = when (tab) {
         FlagTab.Super -> superFavoriteListMapper.superFavoriteListState(superFavoriteTopics)
         FlagTab.Dt -> flowOf(null)
-        else -> authenticatedFlagsListState(requireNotNull(tab.flagType))
+        else -> authenticatedFlagsListState(requireNotNull(tab.flagType), cacheOnly)
     }
 
     /**
@@ -541,14 +542,15 @@ class FlagsViewModel @Inject constructor(
      * ([keepFullyReadSections]). It is sourced via a `distinctUntilChanged` projection of the
      * resolved view settings so an unrelated layout change doesn't re-run the topic filter.
      */
-    private fun authenticatedFlagsListState(type: FlagType): Flow<FlagsListUiState?> {
+    private fun authenticatedFlagsListState(type: FlagType, cacheOnly: Boolean): Flow<FlagsListUiState?> {
         val session = flagsSessionGeneration
         val pseudo = observedPseudo
         val unreadOnlyFlow = userPreferencesRepository.observeFlagsViewSettings(type)
             .map { it.unreadOnly }
             .distinctUntilChanged()
+        val flags = if (cacheOnly) flagRepository.observeCached(type) else flagRepository.observe(type)
         val filteredFlags = combine(
-            flagRepository.observe(type).onEach { result ->
+            flags.onEach { result ->
                 // Explicit refreshes are reported by their returned outcome, once per requesting
                 // view after the serialized queue (Super included). Initial and stale-disk
                 // observations have no such owner.
@@ -592,8 +594,11 @@ class FlagsViewModel @Inject constructor(
         // where Success(flags) lands before observeCategories emits, the screen must render
         // immediately using FALLBACK_CATEGORY_ORDER, then re-derive when the real catalogue
         // arrives. Without this onStart, `combine` waits for both sources and the list stalls.
-        val categories = forumRepository.observeCategories()
-            .onStart { emit(ForumResult.Loading) }
+        val categories = if (cacheOnly) {
+            forumRepository.observeCachedCategories().map { it ?: ForumResult.Loading }
+        } else {
+            forumRepository.observeCategories()
+        }.onStart { emit(ForumResult.Loading) }
 
         // #309 — resolved per-tab LAYOUT fields (global, or this tab's override). Projected to
         // layout-only + distinctUntilChanged so an `unreadOnly` flip re-fires ONLY the inner
@@ -612,7 +617,7 @@ class FlagsViewModel @Inject constructor(
         val filteredWithSubcategories = filteredFlags.flatMapLatest { filtered ->
             forumRepository.subcategoryNamesForFlags(
                 flags = (filtered.result as? FlagsResult.Success)?.flags.orEmpty(),
-                refreshIfMissing = ::refreshSubcategoriesIfMissing,
+                refreshIfMissing = { cat -> if (!cacheOnly) refreshSubcategoriesIfMissing(cat) },
             )
                 .map { names -> filtered to names }
         }
@@ -718,6 +723,9 @@ class FlagsViewModel @Inject constructor(
             return
         }
         _selectedTab.value = tab
+        if (routeLanding.value == FlagRefreshTrigger.RETURN_FROM_TOPIC) {
+            routeLanding.value = FlagRefreshTrigger.LAUNCH
+        }
         // #106 — a real tab transition (tap OR swipe commit, both route through selectTab) recalls the
         // shared list to the top, reusing the one-shot #546 signal (consumed by the screen via
         // recallListToTop → requestScrollToItem(0)). NOT raised on the Cyan « +lus » filter re-tap (the
@@ -1066,16 +1074,49 @@ class FlagsViewModel @Inject constructor(
         }
     }
 
-    /** Real tabs refresh on an attempt-armed window. A topic read inside it reconciles its category. */
+    internal fun onRouteOpened(returnFromTopic: Boolean) {
+        routeLanding.value = if (returnFromTopic) FlagRefreshTrigger.RETURN_FROM_TOPIC else FlagRefreshTrigger.LAUNCH
+        firstRouteResume = true
+        topicReturnHandled = false
+    }
+
+    internal fun onRouteClosed() {
+        routeLanding.value = null
+    }
+
+    internal fun onRouteLanding() {
+        routeLanding.value?.let(::refreshOnRoute)
+    }
+
+    internal fun onRouteResume() {
+        val landing = routeLanding.value ?: return
+        val trigger = if (firstRouteResume && landing == FlagRefreshTrigger.RETURN_FROM_TOPIC) {
+            landing
+        } else {
+            FlagRefreshTrigger.RESUME
+        }
+        firstRouteResume = false
+        refreshOnRoute(trigger)
+    }
+
+    private fun refreshOnRoute(trigger: FlagRefreshTrigger) {
+        if (trigger == FlagRefreshTrigger.RETURN_FROM_TOPIC) {
+            if (topicReturnHandled) return
+            topicReturnHandled = true
+        }
+        maybeAutoRefresh(trigger)
+    }
+
+    /** Real tabs refresh on an attempt-armed window. */
     fun maybeAutoRefresh(trigger: FlagRefreshTrigger = FlagRefreshTrigger.LAUNCH) =
         maybeAutoRefresh(trigger, replay = null)
 
     private fun maybeAutoRefresh(trigger: FlagRefreshTrigger, replay: DeferredLanding?) {
         val startedNanos = System.nanoTime()
+        val landedAt = refreshClock.nowNanos()
         val tab = _selectedTab.value
-        if (tab == FlagTab.Dt) return
+        if (tab.flagType == null) return
         val diagnosticTrigger = replay?.trigger ?: diagnosticTriggerFor(trigger)
-        val checkpoint = replay?.readCheckpoint ?: topicReads.checkpoint()
         diagnosticLandingTab = tab
         viewModelScope.launch {
             val account = authState.filterNotNull().first() as? AuthState.Authenticated
@@ -1083,7 +1124,7 @@ class FlagsViewModel @Inject constructor(
                 if (replay != null) recordDiscardedLanding(replay)
                 return@launch
             }
-            handleFlagsLanding(tab, diagnosticTrigger, account, checkpoint, startedNanos)
+            handleFlagsLanding(tab, diagnosticTrigger, account, startedNanos, landedAt)
         }
     }
 
@@ -1091,11 +1132,9 @@ class FlagsViewModel @Inject constructor(
         tab: FlagTab,
         trigger: FlagRefreshTrigger,
         account: AuthState.Authenticated,
-        checkpoint: Long,
         startedNanos: Long,
+        landedAt: Long,
     ) {
-        // Super and DT have no automatic inventory in the request bar. Their topic reads stay
-        // pending for a real tab or a manual pull, which can cover them without adding traffic.
         val type = tab.flagType ?: return
         val pseudo = account.pseudo
         val paused = restAvailability.cooldownDeadline() != null
@@ -1104,120 +1143,45 @@ class FlagsViewModel @Inject constructor(
         if (observedPseudo != pseudo) clearFlagsCacheIfSessionChanged(account)
         if (paused) {
             refreshDiagnostics.ignored(trigger, listOf(type), throttled = false, paused = true)
+        } else if (isAutoRefreshThrottled(type, trigger, landedAt)) {
+            refreshDiagnostics.ignored(trigger, listOf(type), throttled = true)
         } else {
-            refreshOrReconcile(type, trigger, pseudo, checkpoint, startedNanos)
+            refreshLanding(type, trigger, startedNanos)
         }
     }
 
-    private suspend fun refreshOrReconcile(
-        type: FlagType,
-        trigger: FlagRefreshTrigger,
-        pseudo: String,
-        checkpoint: Long,
-        startedNanos: Long,
-    ) {
-        val now = refreshClock.nowNanos()
-        val last = lastAutoRefreshAt[type]
-        if (last?.isWithin(now, AUTO_REFRESH_THROTTLE) == true) {
-            val budget = if (last.isWithin(now, PREVIOUS_AUTO_WINDOW)) {
-                EARLY_RECONCILE_REQUESTS
-            } else {
-                MAX_RECONCILE_REQUESTS
-            }
-            reconcileLanding(type, trigger, pseudo, checkpoint, budget)
-        } else {
-            refreshLanding(type, trigger, pseudo, checkpoint, startedNanos)
-        }
+    private fun isAutoRefreshThrottled(type: FlagType, trigger: FlagRefreshTrigger, landedAt: Long): Boolean {
+        val lastAttempt = lastAutoRefreshAt[type] ?: return false
+        // A slow preference/cooldown read cannot move a landing past the window. An attempt
+        // admitted while this landing was suspended also covers it.
+        return lastAttempt.isWithin(maxOf(landedAt, lastAttempt), flagsLandingPolicy(trigger).window)
     }
 
-    private suspend fun refreshLanding(
-        type: FlagType,
-        trigger: FlagRefreshTrigger,
-        pseudo: String,
-        checkpoint: Long,
-        startedNanos: Long,
-    ) {
-        val hasReads = topicReads.pending(pseudo, checkpoint).values.any { type in it }
-        val refreshTrigger = if (hasReads) FlagRefreshTrigger.RETURN_FROM_TOPIC else trigger
-        val landing = DeferredLanding(type, refreshTrigger, checkpoint)
-        if (deferLandingIfRefreshing(landing, hasReads)) return
+    private suspend fun refreshLanding(type: FlagType, trigger: FlagRefreshTrigger, startedNanos: Long) {
+        if (deferLandingIfRefreshing(DeferredLanding(type, trigger))) return
 
         lastAutoRefreshAt[type] = refreshClock.nowNanos()
         val generation = beginRefresh(type)
         runRefreshQueue(
             initialTypes = listOf(type), initialGeneration = generation,
-            trigger = refreshTrigger, startedNanos = startedNanos, readCheckpoint = checkpoint,
+            trigger = trigger, startedNanos = startedNanos,
         ) {
             // A return from a topic keeps the reader's place in the list (#546).
-            if (!hasReads) _recallListToTop.value = true
+            if (trigger != FlagRefreshTrigger.RETURN_FROM_TOPIC) _recallListToTop.value = true
         }
-    }
-
-    private suspend fun reconcileLanding(
-        type: FlagType,
-        trigger: FlagRefreshTrigger,
-        pseudo: String,
-        checkpoint: Long,
-        budget: Int,
-    ) {
-        val reads = topicReads.pending(pseudo, checkpoint).filterValues { type in it }
-        val alreadyAttempted = reconciledThrough[type]?.let { (through, requests) ->
-            through >= checkpoint && requests >= budget
-        } == true
-        val busy = pendingReconciliationCheckpoint != null || _isRefreshing.value
-        if (reads.isEmpty() || alreadyAttempted || busy) {
-            refreshDiagnostics.ignored(trigger, listOf(type), throttled = true)
-            return
-        }
-        val session = flagsSessionGeneration
-        pendingReconciliationCheckpoint = checkpoint
-        reconciledThrough[type] = checkpoint to budget
-        try {
-            val result = flagRepository.reconcileTopicReads(reads, type, budget)
-            if (isCurrentFlagsSession(session, pseudo)) {
-                topicReads.acknowledge(pseudo, checkpoint, result.covered)
-                recordReconciliationFailure(result.failedTypes)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-            android.util.Log.w(LOG_TAG, "Could not reconcile flags after a topic read", error)
-            if (isCurrentFlagsSession(session, pseudo)) recordReconciliationFailure(setOf(type))
-        } finally {
-            pendingReconciliationCheckpoint = null
-        }
-    }
-
-    private fun recordReconciliationFailure(types: Set<FlagType>) {
-        val now = refreshClock.nowNanos()
-        types.forEach { completedRefreshes[it] = CompletedRefresh(now, successful = false) }
-    }
-
-    private fun acknowledgeRefresh(
-        pseudo: String?,
-        session: Long,
-        checkpoint: Long,
-        type: FlagType,
-        result: FlagsResult?,
-    ) {
-        if (pseudo == null || result !is FlagsResult.Success || !isCurrentFlagsSession(session, pseudo)) return
-        val covered = topicReads.pending(pseudo, checkpoint).filter { (read, types) ->
-            type in types && result.coverage.covers(read.cat)
-        }.mapValues { setOf(type) }
-        topicReads.acknowledge(pseudo, checkpoint, covered)
     }
 
     private fun diagnosticTriggerFor(trigger: FlagRefreshTrigger): FlagRefreshTrigger = when {
-        trigger == FlagRefreshTrigger.RESUME -> trigger
+        trigger == FlagRefreshTrigger.RESUME || trigger == FlagRefreshTrigger.RETURN_FROM_TOPIC -> trigger
         diagnosticLandingTab != null -> FlagRefreshTrigger.TAB
         else -> trigger
     }
 
     /** A due landing waits behind an existing full refresh when it still needs a fetch (#743). */
-    private fun deferLandingIfRefreshing(landing: DeferredLanding, hasReads: Boolean): Boolean {
+    private fun deferLandingIfRefreshing(landing: DeferredLanding): Boolean {
         if (!_isRefreshing.value) return false
         val types = listOf(landing.type)
-        val shouldReplay = hasReads || landing.type !in refreshingCoveredTypes
+        val shouldReplay = landing.type !in refreshingCoveredTypes
         refreshDiagnostics.ignored(
             landing.trigger, types, throttled = false,
             deferredTypes = if (shouldReplay) types else emptyList(),
@@ -1227,7 +1191,7 @@ class FlagsViewModel @Inject constructor(
         return true
     }
 
-    private data class DeferredLanding(val type: FlagType, val trigger: FlagRefreshTrigger, val readCheckpoint: Long)
+    private data class DeferredLanding(val type: FlagType, val trigger: FlagRefreshTrigger)
 
     private fun discardDeferredLanding() {
         deferredLanding?.let(::recordDiscardedLanding)
@@ -1264,7 +1228,6 @@ class FlagsViewModel @Inject constructor(
         initialGeneration: Long,
         trigger: FlagRefreshTrigger = FlagRefreshTrigger.PULL,
         startedNanos: Long = System.nanoTime(),
-        readCheckpoint: Long = topicReads.checkpoint(),
         onInitialSuccess: () -> Unit = {},
     ) {
         if (activeRefreshGeneration != initialGeneration) return
@@ -1273,11 +1236,8 @@ class FlagsViewModel @Inject constructor(
         var types = initialTypes
         var initialBatch = true
         var batchStartedNanos = startedNanos
-        var pullBatch = FlagPullBatch(initialTypes.toSet())
+        var pullBatch = FlagPullBatch()
         val session = flagsSessionGeneration
-        // The pull may adopt pages already read by the reconciliation. Those pages cannot
-        // acknowledge a topic read recorded after the reconciliation's checkpoint.
-        val coveredThrough = minOf(readCheckpoint, pendingReconciliationCheckpoint ?: readCheckpoint)
         val pseudo = (authState.value as? AuthState.Authenticated)?.pseudo
         // One bounded aggregate for the whole queue: a Super pull can join an in-flight type and
         // queue the other two. Publish only after all of their outcomes are known.
@@ -1290,7 +1250,6 @@ class FlagsViewModel @Inject constructor(
                     batchStartedNanos, pullBatch,
                 ) { type, result ->
                     recordCompletedRefresh(type, result, issueTypes, session, pseudo)
-                    acknowledgeRefresh(pseudo, session, coveredThrough, type, result)
                 }
                 collectRefreshWarningTabs(warningTabs)
                 if (initialBatch && isCurrentFlagsSession(session, pseudo)) onInitialSuccess()
@@ -1302,7 +1261,7 @@ class FlagsViewModel @Inject constructor(
                 if (deferredLanding?.type in types) discardDeferredLanding()
                 val batchWarningTabs = types.associateWith { requireNotNull(pendingManualWarningTabs.remove(it)) }
                 // A joined Super pull also uses the sticky data of the type it already covered.
-                if (batchWarningTabs.values.none { FlagTab.Super in it }) pullBatch = FlagPullBatch(types.toSet())
+                if (batchWarningTabs.values.none { FlagTab.Super in it }) pullBatch = FlagPullBatch()
                 generation = beginRefresh(
                     type = types.first(), coveredTypes = types.toSet(), warningTabs = batchWarningTabs,
                 )
@@ -1686,7 +1645,6 @@ class FlagsViewModel @Inject constructor(
     private fun resetRefreshWarnings() {
         flagsSessionGeneration++
         lastAutoRefreshAt.clear()
-        reconciledThrough.clear()
         completedRefreshes.clear()
         diagnosticLandingTab = null
         discardDeferredLanding()
@@ -1853,12 +1811,19 @@ private const val LOG_TAG = "FlagsViewModel"
 /** #1684 — full automatic attempts are spaced per account and type, including after a failure. */
 private val AUTO_REFRESH_THROTTLE: Duration = Duration.ofMinutes(2)
 
+private data class FlagsLandingPolicy(val window: Duration, val cacheOnly: Boolean)
+
+private val NORMAL_FLAGS_LANDING = FlagsLandingPolicy(AUTO_REFRESH_THROTTLE, cacheOnly = false)
+private val TOPIC_RETURN_FLAGS_LANDING = FlagsLandingPolicy(AUTO_REFRESH_THROTTLE, cacheOnly = true)
+
+/** #1684 — a topic pop serves cached content while its ordinary inventory waits for admission. */
+private fun flagsLandingPolicy(trigger: FlagRefreshTrigger): FlagsLandingPolicy = when (trigger) {
+    FlagRefreshTrigger.RETURN_FROM_TOPIC -> TOPIC_RETURN_FLAGS_LANDING
+    else -> NORMAL_FLAGS_LANDING
+}
+
 /** #1684 — the manual action and both Retry entry points share the last completed attempt. */
 private val MANUAL_REFRESH_FLOOR: Duration = Duration.ofSeconds(30)
-
-private val PREVIOUS_AUTO_WINDOW: Duration = Duration.ofSeconds(15)
-private const val EARLY_RECONCILE_REQUESTS = 3
-private const val MAX_RECONCILE_REQUESTS = 4
 
 private data class CompletedRefresh(val at: Long, val successful: Boolean)
 

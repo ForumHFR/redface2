@@ -30,15 +30,12 @@ class FlagReadSession private constructor(
         nanoTime: () -> Long = System::nanoTime,
         policy: FlagsRefreshPolicy = FlagsRefreshPolicy(),
         deadline: Long = nanoTime() + COLLECTION_TIMEOUT_MS * NANOS_PER_MS,
-        singleExchange: Boolean = false,
-    ) : this(nanoTime, policy, deadline, Progress(singleExchange))
+    ) : this(nanoTime, policy, deadline, Progress())
 
     constructor(nanoTime: () -> Long) : this(nanoTime, FlagsRefreshPolicy())
 
     fun withPolicy(policy: FlagsRefreshPolicy): FlagReadSession =
-        FlagReadSession(nanoTime, policy, deadline, singleExchange)
-
-    internal val singleExchange: Boolean get() = progress.singleExchange
+        FlagReadSession(nanoTime, policy, deadline)
 
     /**
      * Request bar E2 (#1684): the nominal sweep keeps its own 12 s even on a slow line. The old
@@ -66,8 +63,7 @@ class FlagReadSession private constructor(
         if (retry) progress.retriesSucceeded++
     }
     fun reserveRetry(): Boolean = synchronized(progress) {
-        val retryEnabled = policy.applicationRetry && !singleExchange
-        val allowed = retryEnabled && progress.successfulCalls > 0 && progress.reservedRetries < MAX_RETRIES
+        val allowed = policy.applicationRetry && progress.successfulCalls > 0 && progress.reservedRetries < MAX_RETRIES
         if (allowed) progress.reservedRetries++
         allowed
     }
@@ -85,7 +81,7 @@ class FlagReadSession private constructor(
         )
     }
 
-    private class Progress(val singleExchange: Boolean) {
+    private class Progress {
         val blocked = AtomicReference<IOException?>()
         var successfulCalls = 0
         var logicalOperations = 0

@@ -1588,7 +1588,7 @@ La pause s’enregistre sur l’appareil avec le palier et le mode d’authentif
 
 La lecture rejette les enveloppes d’erreur avant de vérifier la preuve de reprise, et la pause reste en vigueur. La reprise authentifiée vérifie `md_user` dans la requête envoyée et recherche des clés dans le corps brut. Dans le catalogue, les liens d’une catégorie doivent présenter les clés `read_topics`, `participated_topics` et `favorite_topics`. Dans un bucket, chaque liste non vide doit présenter une clé `is_read` associée à une valeur booléenne. Pour une liste vide, la reprise s’appuie sur le cookie envoyé et la réponse de l’endpoint protégé. Une redirection vers le login signale la session expirée dès le premier échange et maintient la pause. Le décodage JSON des ressources reste dans `:core:data`.
 
-Pendant la pause, le retour d’un sujet, le geste d’actualisation des drapeaux et « Réessayer » n’envoient aucune requête REST. La décision 8 de l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride) définit la cadence, la file de lectures et le budget de réconciliation.
+Pendant la pause, le retour d’un sujet, le geste d’actualisation des drapeaux et « Réessayer » n’envoient aucune requête REST. La décision 8 de l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride) définit quand le retour d’un sujet peut lancer un inventaire et comment la stratégie `GLOBAL_ONLY` met à jour la couverture.
 
 ### Champs présents en JSON / absents en HTML
 

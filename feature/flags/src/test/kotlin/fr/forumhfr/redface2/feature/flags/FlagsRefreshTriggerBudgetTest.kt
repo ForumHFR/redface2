@@ -10,14 +10,11 @@ import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
-import fr.forumhfr.redface2.core.domain.flags.FlagReconciliationResult
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
-import fr.forumhfr.redface2.core.domain.flags.TopicRead
-import fr.forumhfr.redface2.core.domain.flags.TopicReadQueue
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
@@ -33,7 +30,9 @@ import fr.forumhfr.redface2.core.model.Category
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.FlagSource
+import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.time.Clock
@@ -54,6 +53,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -67,7 +67,6 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -78,10 +77,8 @@ import org.junit.Test
  * | --- | --- | --- |
  * | Cold start on CYAN (landing + resume) | CYAN → CYAN | CYAN → CYAN |
  * | First RED visit, then first FAVORITE visit | RED, FAVORITE → RED, FAVORITE | RED, FAVORITE → RED, FAVORITE |
- * | Return from a CYAN topic within / past the window | CYAN / CYAN → targeted / CYAN | 0 → 0 |
- * | Return from a topic opened outside Flags after 30 s | CYAN → targeted | 0 → 0 |
- * | Two CYAN topic returns inside the window | CYAN twice → targeted twice | 0 → 0 |
- * | Return on Super, then switch to CYAN | 0 + CYAN → 0 + targeted | 0 → 0 |
+ * | Return from a CYAN topic at 119 s / 120 s | CYAN / CYAN → 0 / CYAN | 0 → 0 |
+ * | Return from a topic on Super or DT | 0 → 0 | 0 → 0 |
  * | Resume after 10 s / 20 s | 0 / CYAN → 0 / 0 | 0 → 0 |
  * | Resume at 30 s / 90 s / 130 s | CYAN / CYAN / CYAN → 0 / 0 / CYAN | 0 → 0 |
  * | CYAN pull | CYAN → CYAN | 0 → 0 |
@@ -121,107 +118,77 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `returning twice within the window reconciles twice without a full refresh or a cold observe`() = runTest {
-        scenario {
-            startOnCyan()
+    fun `return at 119 seconds serves cold or stale cache and keeps the previous reading position`() = runTest {
+        for (stale in listOf(false, true)) {
+            scenario {
+                startOnCyan()
+                leaveForTopic(stale)
+                advance(119_000)
 
-            repeat(2) { index ->
                 returnFromTopic()
-                assertCalls(reconciles = listOf(listOf(FlagType.CYAN)))
-                assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2 + index, read = true)
+
+                assertCalls()
+                assertEquals(1, ignored(NetworkTrigger.RETURN_FROM_TOPIC))
+                if (stale) {
+                    assertPinned(FlagTab.Cyan, FlagType.CYAN)
+                    assertNull(displayedRow().subcatName)
+                } else {
+                    assertEquals(FlagsListUiState.Loading, flagsState())
+                }
             }
         }
     }
 
     @Test
-    fun `a topic opened outside Flags still reconciles on landing`() = runTest {
-        scenario {
-            startOnCyan()
-            returnFromTopic(afterMillis = 30_000)
-            assertCalls(reconciles = listOf(listOf(FlagType.CYAN)))
-            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, read = true)
+    fun `pull at 119 seconds costs only the pull with cold or stale cache in either order`() = runTest {
+        for (stale in listOf(false, true)) {
+            for (returnFirst in listOf(false, true)) {
+                scenario {
+                    startOnCyan()
+                    leaveForTopic(stale)
+                    advance(119_000)
+                    val finishPull = holdNextRefresh()
+                    if (returnFirst) {
+                        returnFromTopic()
+                        pull()
+                    } else {
+                        pull()
+                        returnFromTopic()
+                    }
+                    finishPull()
+
+                    assertCalls(refreshes = listOf(FlagType.CYAN))
+                }
+            }
         }
     }
 
     @Test
-    fun `returning after the window runs only the full fetch and drains the topic reads`() = runTest {
+    fun `return at 120 seconds runs exactly one ordinary inventory of the selected type`() = runTest {
         scenario {
             startOnCyan()
-            returnFromTopic(afterMillis = 130_000)
-            assertCalls(refreshes = listOf(FlagType.CYAN))
-            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2)
-            landAndResume()
-            assertCalls()
-        }
-    }
-
-    @Test
-    fun `Super stays at zero automatic calls with a full queue and retains the reads for Cyan`() = runTest {
-        scenario {
-            startOnCyan()
-            visit(FlagTab.Super)
-            assertCalls()
-
-            fillQueue()
+            leaveForTopic(stale = true)
+            advance(120_000)
             returnFromTopic()
-            assertCalls()
-            assertPinned(FlagTab.Super, FlagType.CYAN, explicitRefreshes = 1)
 
-            visit(FlagTab.Cyan)
-            assertCalls(reconciles = listOf(listOf(FlagType.CYAN)))
-            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, read = true)
-        }
-    }
-
-    @Test
-    fun `failed reconciliation prevents the floor from claiming the previous refresh succeeded`() = runTest {
-        scenario {
-            startOnCyan()
-            flags.reconciliationFails = true
-            returnFromTopic()
-            assertCalls(reconciles = listOf(listOf(FlagType.CYAN)))
-            assertPinned(FlagTab.Cyan, FlagType.CYAN)
-
-            pull(expectAdmission = false)
-            assertCalls()
-            assertTrue(feedback.single() is ManualRefreshFeedback.RetryAt)
-        }
-    }
-
-    @Test
-    fun `an expired Cyan window covers Cyan but leaves the same read for the Favorite window`() = runTest {
-        scenario {
-            startOnCyan()
-            advance(60_000)
-            visit(FlagTab.Favorite)
-            assertCalls(refreshes = listOf(FlagType.FAVORITE), observations = listOf(FlagType.FAVORITE))
-            visit(FlagTab.Cyan)
-            assertCalls()
-            returnFromTopic(afterMillis = 61_000)
             assertCalls(refreshes = listOf(FlagType.CYAN))
-            visit(FlagTab.Favorite)
-            assertCalls(reconciles = listOf(listOf(FlagType.FAVORITE)))
-            assertPinned(FlagTab.Favorite, FlagType.FAVORITE, explicitRefreshes = 2, read = true)
+            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
         }
     }
 
     @Test
-    fun `a pull adopting a reconciliation keeps a newer read of the same topic pending`() = runTest {
+    fun `Super and DT do not inventory any flags on return at either boundary`() = runTest {
         scenario {
             startOnCyan()
-            advance(35_000)
-            val release = holdNextReconciliation()
-            returnFromTopic(afterMillis = 0)
-            assertCalls(reconciles = listOf(listOf(FlagType.CYAN)))
-
-            recordTopicRead()
-            pull()
-            assertCalls(refreshes = listOf(FlagType.CYAN))
-            release()
-
-            landAndResume()
-            assertCalls(reconciles = listOf(listOf(FlagType.CYAN)))
-            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 4, read = true)
+            for (tab in listOf(FlagTab.Super, FlagTab.Dt)) {
+                visit(tab)
+                for (elapsed in listOf(119_000L, 120_000L)) {
+                    leaveForTopic(stale = true)
+                    advance(elapsed)
+                    returnFromTopic()
+                    assertCalls()
+                }
+            }
         }
     }
 
@@ -365,7 +332,7 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `a blocked pull arms the floor and the pause also suppresses reconciliation`() = runTest {
+    fun `a blocked pull arms the floor and the pause also suppresses a topic return`() = runTest {
         scenario {
             startOnCyan()
             advance(30_000)
@@ -376,10 +343,11 @@ class FlagsRefreshTriggerBudgetTest {
             assertCalls()
             assertEquals(listOf(ManualRefreshFeedback.RetryAt(Instant.EPOCH.plusSeconds(60))), feedback)
 
-            val ignoredBefore = ignored(NetworkTrigger.RESUME)
+            leaveForTopic(stale = true)
+            val ignoredBefore = ignored(NetworkTrigger.RETURN_FROM_TOPIC)
             returnFromTopic()
             assertCalls()
-            assertEquals(ignoredBefore + 1, ignored(NetworkTrigger.RESUME))
+            assertEquals(ignoredBefore + 1, ignored(NetworkTrigger.RETURN_FROM_TOPIC))
 
             advance(10_000)
             blockedUntil.value = null
@@ -389,7 +357,7 @@ class FlagsRefreshTriggerBudgetTest {
             assertCalls()
             assertEquals(List(2) { ManualRefreshFeedback.RetryAt(Instant.EPOCH.plusSeconds(60)) }, feedback)
             landAndResume()
-            assertCalls(reconciles = listOf(listOf(FlagType.CYAN)))
+            assertCalls()
         }
     }
 
@@ -414,7 +382,7 @@ class FlagsRefreshTriggerBudgetTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val flags = RecordingFlagRepository()
-            val topicReads = TopicReadQueue()
+            val catalogue = RecordingCatalogue()
             val blockedUntil = MutableStateFlow<Instant?>(null)
             val auth = MutableStateFlow<AuthState>(AuthState.Authenticated("XaT"))
             val ignored = mutableMapOf<NetworkTrigger, Int>()
@@ -423,11 +391,15 @@ class FlagsRefreshTriggerBudgetTest {
                     ignored[trigger] = ignored.getOrDefault(trigger, 0) + count.toInt()
                 }
             }
-            val vm = viewModel(flags, topicReads, auth, blockedUntil, actions)
+            val vm = viewModel(flags, catalogue.repository, auth, blockedUntil, actions)
             try {
-                val scenario = Scenario(this, vm, flags, topicReads, auth, blockedUntil, ignored)
+                val scenario = Scenario(this, vm, flags, catalogue, auth, blockedUntil, ignored)
                 vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { scenario.feedback += it } }
                 vm.viewModelScope.launch { vm.restBlockedUntil.collect() }
+                runCurrent()
+                // Eager observation starts before the first route effect.
+                scenario.assertCalls()
+                vm.onRouteOpened(returnFromTopic = false)
                 runCurrent()
                 scenario.block()
             } finally {
@@ -441,18 +413,11 @@ class FlagsRefreshTriggerBudgetTest {
 
     private fun TestScope.viewModel(
         flags: FlagRepository,
-        topicReads: TopicReadQueue,
+        forum: ForumRepository,
         auth: MutableStateFlow<AuthState>,
         blockedUntil: MutableStateFlow<Instant?>,
         actions: NetworkActionRecorder,
     ): FlagsViewModel {
-        val categories = ForumResult.Success(listOf(
-            Category(id = CATEGORY_ID, name = "IA", forceSubcat = false, subcategoryCount = 0),
-        ))
-        val forum = mockk<ForumRepository> {
-            every { observeCategories() } returns flowOf(categories)
-            every { observeCachedCategories() } returns flowOf(categories)
-        }
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
             every { observeFunnyEmptyState() } returns flowOf(false)
@@ -487,7 +452,6 @@ class FlagsRefreshTriggerBudgetTest {
             },
             externalScope = backgroundScope,
             refreshDiagnostics = FlagRefreshDiagnostics(DiagnosticsLog(), networkActions = actions),
-            topicReads = topicReads,
             restAvailability = object : HfrRestAvailability by HfrRestAvailability.Available {
                 override val blockedUntil: Flow<Instant?> = blockedUntil
                 override suspend fun cooldownDeadline(): Instant? = blockedUntil.value
@@ -500,7 +464,7 @@ class FlagsRefreshTriggerBudgetTest {
         private val scope: TestScope,
         private val vm: FlagsViewModel,
         val flags: RecordingFlagRepository,
-        private val topicReads: TopicReadQueue,
+        private val catalogue: RecordingCatalogue,
         val auth: MutableStateFlow<AuthState>,
         val blockedUntil: MutableStateFlow<Instant?>,
         private val ignored: Map<NetworkTrigger, Int>,
@@ -520,8 +484,8 @@ class FlagsRefreshTriggerBudgetTest {
         }
 
         fun landAndResume() {
-            vm.maybeAutoRefresh()
-            vm.maybeAutoRefresh(FlagRefreshTrigger.RESUME)
+            vm.onRouteLanding()
+            vm.onRouteResume()
             scope.runCurrent()
         }
 
@@ -532,17 +496,21 @@ class FlagsRefreshTriggerBudgetTest {
             scope.runCurrent()
         }
 
-        fun fillQueue() {
-            repeat(64) { topicReads.record("XaT", TopicRead(CATEGORY_ID, -it - 1)) }
+        fun leaveForTopic(stale: Boolean) {
+            vm.onRouteClosed()
+            catalogue.cold = true
+            flags.serverReadPage = 5
+            flags.expireSnapshot(FlagType.CYAN, keepRows = stale)
+            scope.runCurrent()
         }
 
-        fun recordTopicRead() = topicReads.record("XaT", TopicRead(CATEGORY_ID, PINNED_TOPIC_ID))
-
-        fun returnFromTopic(afterMillis: Long = 5_000) {
-            recordTopicRead()
-            advance(afterMillis)
+        fun returnFromTopic() {
+            vm.onRouteOpened(returnFromTopic = true)
+            scope.runCurrent()
             landAndResume()
         }
+
+        fun flagsState() = vm.flagsTabState.value.flagsState
 
         fun resumeAfter(millis: Long) {
             scope.advanceTimeBy(millis)
@@ -563,15 +531,6 @@ class FlagsRefreshTriggerBudgetTest {
             scope.runCurrent()
         }
 
-        fun holdNextReconciliation(): () -> Unit {
-            val gate = CompletableDeferred<Unit>()
-            flags.reconciliationGate = gate
-            return {
-                gate.complete(Unit)
-                scope.runCurrent()
-            }
-        }
-
         fun holdNextRefresh(): () -> Unit {
             val gate = CompletableDeferred<Unit>()
             flags.refreshGate = gate
@@ -585,10 +544,8 @@ class FlagsRefreshTriggerBudgetTest {
             refreshes: List<FlagType> = emptyList(),
             observations: List<FlagType> = emptyList(),
             sharedSweep: Boolean = false,
-            reconciles: List<List<FlagType>> = emptyList(),
         ) {
-            assertEquals("targeted reconciliations", reconciles, flags.reconciles.toList())
-            flags.reconciles.clear()
+            assertEquals("cold catalogue or label fetches", 0, catalogue.requests)
             assertEquals("explicit refreshes", refreshes, flags.refreshes.toList())
             assertEquals("cold observation fetches", observations, flags.initialObserves.toList())
             val sweepBatches = flags.pullBatches.map(::requireNotNull)
@@ -598,40 +555,68 @@ class FlagsRefreshTriggerBudgetTest {
             flags.initialObserves.clear()
         }
 
-        fun assertPinned(tab: FlagTab, type: FlagType, explicitRefreshes: Int = 1, read: Boolean = false) {
+        fun displayedRow() = ((flagsState() as FlagsListUiState.Success).content as FlagsContent.Flat).rows.single()
+
+        fun assertPinned(tab: FlagTab, type: FlagType, explicitRefreshes: Int = 1, readPage: Int = 4) {
             val tabState = vm.flagsTabState.value
             assertEquals(tab, tabState.tab)
             val state = tabState.flagsState as FlagsListUiState.Success
             assertEquals(FlagRefreshStatus.COMPLETE, state.refreshStatus)
             val row = (state.content as FlagsContent.Flat).rows.single().flag
-            val expected = pinnedFlag(type, INITIAL_ANCHOR + explicitRefreshes)
-            assertEquals(if (read) expected.copy(hasUnread = false) else expected, row)
+            val expected = pinnedFlag(type, INITIAL_ANCHOR + explicitRefreshes).copy(lastReadPage = readPage)
+            assertEquals(expected, row)
             assertFalse(vm.isRefreshing.value)
             assertNull(vm.refreshWarning.value)
         }
     }
 
+    private class RecordingCatalogue {
+        var cold = false
+        var requests = 0
+            private set
+        private val categories = ForumResult.Success(listOf(
+            Category(id = CATEGORY_ID, name = "IA", forceSubcat = false, subcategoryCount = 1),
+        ))
+        private val subcategories = ForumResult.Success(listOf(SubCategory(1, "Projets", CATEGORY_ID)))
+        val repository = mockk<ForumRepository> {
+            every { observeCategories() } returns flow {
+                if (cold) requests++
+                emit(categories)
+            }
+            every { observeCachedCategories() } answers { flowOf(categories.takeUnless { cold }) }
+            every { observeCachedSubcategories(CATEGORY_ID) } answers { flowOf(subcategories.takeUnless { cold }) }
+            coEvery { refreshSubcategories(CATEGORY_ID) } coAnswers { requests++ }
+        }
+    }
+
     private class RecordingFlagRepository : FlagRepository {
+        private val staleTypes = mutableSetOf<FlagType>()
         private val snapshots = FlagType.entries.associateWith { MutableStateFlow<FlagsResult.Success?>(null) }
         private val cacheUpdates = MutableSharedFlow<FlagType>(extraBufferCapacity = FlagType.entries.size)
         val refreshes = mutableListOf<FlagType>()
         val initialObserves = mutableListOf<FlagType>()
         val pullBatches = mutableListOf<FlagPullBatch?>()
-        val reconciles = mutableListOf<List<FlagType>>()
-        var reconciliationFails = false
-        var reconciliationGate: CompletableDeferred<Unit>? = null
         var incomplete = false
+        var serverReadPage = 4
         var refreshGate: CompletableDeferred<Unit>? = null
         private var isRefreshing = false
 
         override fun observe(type: FlagType): Flow<FlagsResult> = flow {
             val snapshot = snapshots.getValue(type)
-            if (snapshot.value == null) {
+            if (snapshot.value == null || type in staleTypes) {
                 initialObserves += type
                 emit(FlagsResult.Loading)
                 publish(pinnedFlag(type, INITIAL_ANCHOR))
             }
             emitAll(snapshot.filterNotNull())
+        }
+
+        override fun observeCached(type: FlagType): Flow<FlagsResult> =
+            snapshots.getValue(type).map { it ?: FlagsResult.Loading }
+
+        fun expireSnapshot(type: FlagType, keepRows: Boolean) {
+            staleTypes += type
+            if (!keepRows) snapshots.getValue(type).value = null
         }
 
         override suspend fun refresh(type: FlagType): FlagsResult {
@@ -646,31 +631,10 @@ class FlagsRefreshTriggerBudgetTest {
                 yield()
                 val previousAnchor = snapshots.getValue(type).value?.flags?.single()?.lastPostReadId
                 val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
-                return publish(pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1), issue)
+                val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1).copy(lastReadPage = serverReadPage)
+                return publish(updated, issue)
             } finally {
                 isRefreshing = false
-            }
-        }
-
-        override suspend fun reconcileTopicReads(
-            reads: Map<TopicRead, Set<FlagType>>,
-            visibleType: FlagType?,
-            maxRequests: Int,
-        ): FlagReconciliationResult {
-            val read = TopicRead(CATEGORY_ID, PINNED_TOPIC_ID)
-            val type = requireNotNull(visibleType)
-            assertTrue(type in reads.getValue(read))
-            reconciles += listOf(type)
-            val gate = reconciliationGate
-            reconciliationGate = null
-            gate?.await()
-            if (reconciliationFails) return FlagReconciliationResult(failedTypes = setOf(type))
-            val flag = snapshots.getValue(type).value?.flags?.singleOrNull()
-            return if (flag == null) {
-                FlagReconciliationResult()
-            } else {
-                publish(flag.copy(hasUnread = false, lastPostReadId = requireNotNull(flag.lastPostReadId) + 1))
-                FlagReconciliationResult(covered = mapOf(read to setOf(type)))
             }
         }
 
@@ -680,6 +644,7 @@ class FlagsRefreshTriggerBudgetTest {
                     FlagCategoryCoverage(flag.cat, it, Instant.EPOCH, Instant.EPOCH)
                 },
             )).also {
+                staleTypes.remove(flag.type)
                 snapshots.getValue(flag.type).value = it
                 cacheUpdates.emit(flag.type)
             }
@@ -717,10 +682,10 @@ class FlagsRefreshTriggerBudgetTest {
 
         fun pinnedFlag(type: FlagType, lastPostReadId: Long) = Flag(
             cat = CATEGORY_ID,
-            subcat = null,
+            subcat = 1,
             topicId = PINNED_TOPIC_ID,
             title = "Pinned topic",
-            totalPages = 5,
+            totalPages = 7,
             replyCount = 172,
             type = type,
             isFavorite = type == FlagType.FAVORITE,

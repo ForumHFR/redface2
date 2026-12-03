@@ -8,14 +8,10 @@ import fr.forumhfr.redface2.core.database.dao.TopicDao
 import fr.forumhfr.redface2.core.database.entities.FetchMode
 import fr.forumhfr.redface2.core.database.entities.PostEntity
 import fr.forumhfr.redface2.core.database.entities.TopicEntity
-import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
-import fr.forumhfr.redface2.core.domain.flags.TopicRead
-import fr.forumhfr.redface2.core.domain.flags.TopicReadQueue
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
-import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.network.HfrClient
@@ -40,8 +36,6 @@ class TopicRepositoryImpl @Inject constructor(
     private val clock: Clock,
     private val userPreferencesRepository: UserPreferencesRepository,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-    private val authRepository: AuthRepository,
-    private val topicReads: TopicReadQueue,
 ) : TopicRepository {
 
     /**
@@ -214,16 +208,12 @@ class TopicRepositoryImpl @Inject constructor(
         // synchronous per-thread `Trace.beginSection`/`endSection` would leak — we use the async
         // variant with a process-wide cookie instead.
         val useAuth = authMode == FetchMode.AUTHENTICATED
-        val account = if (useAuth) authRepository.observeAuthState().first() as? AuthState.Authenticated else null
         val html = client.getTopicPage(
             cat = cat,
             post = post,
             page = page,
             useAuth = useAuth,
         )
-        if (account != null && authRepository.observeAuthState().first() == account) {
-            topicReads.record(account.pseudo, TopicRead(cat, post))
-        }
         val topic = trace("rf2.topic.parse_html") { parser.parseTopicPage(html) }
         val (topicEntity, postEntities) = trace("rf2.topic.map_domain") {
             TopicMappers.toEntities(topic, clock.instant(), authMode)

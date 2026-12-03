@@ -66,6 +66,14 @@ class FlagsRefreshBannerTest {
     }
 
     @Test
+    fun `global-only coverage with resolved errors shows the normal limited message`() {
+        mount(withGlobalMarker(state(FlagRefreshStatus.PARTIAL).copy(coverage = FlagCoverage())))
+        compose.onNodeWithText("Couverture limitée", substring = true).assertExists()
+        compose.onNodeWithText("Réponse HFR non reconnue", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Épinglés non chargés", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `targeted lookup banner counts unverified categories instead of claiming zero missing - P2c fix`() {
         val initial = state(FlagRefreshStatus.PARTIAL)
         mount(initial.copy(coverage = FlagCoverage(initial.coverage.categories.map {

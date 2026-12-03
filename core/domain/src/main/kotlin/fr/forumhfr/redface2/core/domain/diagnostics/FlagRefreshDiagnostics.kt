@@ -18,7 +18,9 @@ import kotlin.coroutines.CoroutineContext
 
 enum class FlagRefreshTrigger(val label: String) {
     LAUNCH("launch"), RETURN_FROM_TOPIC("return-from-topic"), RESUME("resume"),
-    TAB("tab"), PULL("pull"), INITIAL_OBSERVE("initial-observe"), TOPIC_RECONCILE("topic-reconcile"),
+    TAB("tab"), PULL("pull"), INITIAL_OBSERVE("initial-observe"),
+    // Historical trigger retained for persisted network statistics.
+    TOPIC_RECONCILE("topic-reconcile"),
 }
 
 enum class FlagRefreshGap {

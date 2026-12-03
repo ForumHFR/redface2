@@ -186,17 +186,13 @@ class FlagsViewModel @Inject constructor(
 
 > **Polish #154 → #198** — `MessagesRepository` n'est plus injectée dans `FlagsViewModel` : l'ancien `unreadMpCount` était surfacé dans le footer Drapeaux mais ce footer (pseudo, logout, version, signalement, Diagnostics) est passé par `MessagesScreen` (#154) avant d'être hoisté en Phase 2 finish (#198) dans le menu compte global (`RedfaceAccountMenu`, alimenté par `AppAccountViewModel`) accessible depuis chaque écran principal. Le compteur MP reviendra à côté de la liste réelle des MPs, pas en tant qu'overlay temporaire.
 
-`FlagRepository` expose les lectures d’inventaire et la réconciliation ciblée (cf. `core/domain/.../FlagRepository.kt`).
+`FlagRepository` expose l’observation du cache et l’actualisation de l’inventaire (cf. `core/domain/.../FlagRepository.kt`).
 
 ```kotlin
 interface FlagRepository {
     fun observe(type: FlagType): Flow<FlagsResult>
+    fun observeCached(type: FlagType): Flow<FlagsResult>
     suspend fun refresh(type: FlagType): FlagsResult
-    suspend fun reconcileTopicReads(
-        reads: Map<TopicRead, Set<FlagType>>,
-        visibleType: FlagType?,
-        maxRequests: Int,
-    ): FlagReconciliationResult = FlagReconciliationResult()
     fun clearSessionCache()
 }
 
@@ -213,7 +209,8 @@ d’inventaire remplace les partitions reçues et conserve les anciennes lignes 
 L'avertissement reste transitoire : le ViewModel expose un effet consommable vers le `SnackbarHost`,
 avec « Réessayer » sur l'onglet d'origine ; Super agrège le lot Cyan → Rouge → Favoris sans l'interrompre.
 La fraîcheur disque de 30 s est réservée aux instantanés complets. Les tentatives incomplètes
-arment aussi la fenêtre automatique. Les règles de cadence et de réconciliation sont dans
+arment aussi la fenêtre automatique. Au retour d’un sujet, l’observation des drapeaux, du catalogue et des libellés sert le cache.
+Les règles d’admission de l’inventaire sont dans
 l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride).
 Une page vide avant le compteur annoncé reste un indice diagnostique, sans avertissement utilisateur :
 le compteur peut diverger sans prouver une perte de lignes. Le plafond de pagination produit l'avertissement.

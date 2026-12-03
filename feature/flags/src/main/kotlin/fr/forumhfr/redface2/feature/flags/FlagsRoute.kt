@@ -58,6 +58,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -202,6 +203,8 @@ fun FlagsRoute(
     submitOperation: PostSubmitOperation = PostSubmitOperation.Publish,
     // #1301 — clear only the id whose snackbar was presented, preserving a newer pending handoff.
     onSubmitAcknowledged: (Long) -> Unit = { _ -> },
+    isCurrentRoute: Boolean = true,
+    returnFromTopic: Boolean = false,
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
     val viewModel: FlagsViewModel = hiltViewModel()
@@ -348,27 +351,7 @@ fun FlagsRoute(
         onFallback = { viewModel.selectTab(FlagTab.Cyan) },
     )
 
-    // #378 — auto-refresh on landing. Keyed on [selectedTab] (not Unit) so it re-fires both when
-    // this screen (re)enters the composition — app open, back from a topic, return from another
-    // bottom tab — AND when the user switches flag tab WITHOUT leaving the screen (#501: a tab
-    // change kept FlagsRoute composed, so a Unit key never re-fired and the new tab showed stale
-    // data). The ViewModel snapshots the tab at call time and gates the call (preference opt-out,
-    // auth, in-flight refresh, two-minute window per type — #743: a landing on another tab is
-    // never swallowed by this one's window, and one that meets an in-flight refresh is replayed once
-    // it settles), so a rapid tab burst costs at most one fan-out per tab and reuses the
-    // pull-to-refresh indicator as the visual cue.
-    LaunchedEffect(selectedTab) {
-        viewModel.maybeAutoRefresh()
-    }
-
-    // #501 — also refresh when the app returns to the foreground. A warm resume (home → reopen
-    // without process death) does NOT leave/re-enter the composition, so the LaunchedEffect above
-    // never re-fired on relaunch. ON_RESUME covers exactly that case; the ViewModel's throttle and
-    // in-flight guard make a resume that lands right after another trigger a no-op (no double
-    // fan-out — the post-suspension recheck in maybeAutoRefresh is concurrency-safe).
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.maybeAutoRefresh(fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshTrigger.RESUME)
-    }
+    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute, returnFromTopic)
 
     // One-shot snackbar for the delflag outcome (#99). Keyed on the event instance so a
     // config change does not replay it ; consumed once shown so it never re-fires.
@@ -1117,6 +1100,28 @@ private fun flagTabEntries(
             )
         }
         add(FlagTabEntry(FlagTab.Super, stringResource(R.string.flags_tab_super), FlagPalette.Favorite))
+    }
+}
+
+/** A topic pop uses the same landing policy for composition and its first resume. */
+@Composable
+private fun FlagsLandingEffects(
+    viewModel: FlagsViewModel,
+    selectedTab: FlagTab,
+    isCurrentRoute: Boolean,
+    returnFromTopic: Boolean,
+) {
+    DisposableEffect(viewModel, isCurrentRoute, returnFromTopic) {
+        if (isCurrentRoute) viewModel.onRouteOpened(returnFromTopic)
+        onDispose { if (isCurrentRoute) viewModel.onRouteClosed() }
+    }
+
+    LaunchedEffect(viewModel, isCurrentRoute, returnFromTopic, selectedTab) {
+        if (isCurrentRoute) viewModel.onRouteLanding()
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (isCurrentRoute) viewModel.onRouteResume()
     }
 }
 

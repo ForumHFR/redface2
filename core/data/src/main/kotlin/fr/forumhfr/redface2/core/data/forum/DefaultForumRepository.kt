@@ -26,7 +26,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -61,8 +63,7 @@ class DefaultForumRepository @Inject constructor(
     private val clock: Clock,
 ) : ForumRepository {
 
-    @Volatile
-    private var cachedCategories: CachedEntry<List<Category>>? = null
+    private val cachedCategories = MutableStateFlow<CachedEntry<List<Category>>?>(null)
     private val cachedSubcategories: MutableMap<Int, CachedEntry<List<SubCategory>>> = HashMap()
     private val subcategoriesLock = Any()
 
@@ -86,7 +87,7 @@ class DefaultForumRepository @Inject constructor(
         observeCategoryUpdates().map { it.result }
 
     override fun observeCategoryUpdates(): Flow<ForumCategoriesUpdate> = flow {
-        val cached = cachedCategories
+        val cached = cachedCategories.value
         val now = clock.instant()
         if (cached != null && CachePolicy.isFresh(cached.fetchedAt, CachePolicy.categories, now)) {
             emit(ForumCategoriesUpdate(ForumResult.Success(cached.value)))
@@ -98,14 +99,12 @@ class DefaultForumRepository @Inject constructor(
         emitAll(categoriesRefresh.asSharedFlow())
     }
 
-    override fun observeCachedCategories(): Flow<ForumResult<List<Category>>?> = flow {
-        emit(cachedCategories?.let { ForumResult.Success(it.value) })
-        emitAll(categoriesRefresh.map { it.result })
-    }
+    override fun observeCachedCategories(): Flow<ForumResult<List<Category>>?> =
+        cachedCategories.map { cached -> cached?.let { ForumResult.Success(it.value) } }.distinctUntilChanged()
 
     override suspend fun getCategories(forceRefreshIfStale: Boolean): ForumResult<List<Category>> {
         val now = clock.instant()
-        val cached = cachedCategories
+        val cached = cachedCategories.value
         return when {
             // Fresh cache → return it, no network (same as observeCategories' fresh path).
             cached != null && CachePolicy.isFresh(cached.fetchedAt, CachePolicy.categories, now) ->
@@ -254,7 +253,7 @@ class DefaultForumRepository @Inject constructor(
         val caller = currentCoroutineContext()[FlagFetchTrace]
         activeCategoriesTrace?.let { caller?.catalogue(it, wasJoined = true) }
         return categoriesFetchMutex.withLock {
-            val cached = cachedCategories
+            val cached = cachedCategories.value
             if (cached != null && CachePolicy.isFresh(cached.fetchedAt, CachePolicy.categories, now)) {
                 cached.catalogueTrace?.let { caller?.catalogue(it, wasJoined = true) }
                 ForumResult.Success(cached.value)
@@ -303,7 +302,7 @@ class DefaultForumRepository @Inject constructor(
             onSuccess = { list ->
                 // An empty public catalogue cannot certify flags coverage. Let Retry fetch again
                 // immediately rather than retaining this response for the 24-hour cache lifetime.
-                if (list.isNotEmpty()) cachedCategories = CachedEntry(list, clock.instant(), trace)
+                if (list.isNotEmpty()) cachedCategories.value = CachedEntry(list, clock.instant(), trace)
                 ForumResult.Success(list)
             },
             onFailure = { throwable ->

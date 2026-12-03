@@ -8,6 +8,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
+import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagFailureKind
@@ -37,6 +38,7 @@ internal data class FlagRefreshBatch(
     val unverifiedCategoryIds: List<Int> = emptyList(),
     // Only inventory-wide batches may retire the global coverage marker.
     val resolutionCat: Int? = null,
+    val strategy: FlagsRefreshStrategy? = null,
 ) {
     val isEmptyGlobalSuccess: Boolean get() = globalOnly && observations.isEmpty() && cause == null
 }

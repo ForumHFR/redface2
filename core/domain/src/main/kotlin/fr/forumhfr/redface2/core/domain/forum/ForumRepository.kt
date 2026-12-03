@@ -29,8 +29,8 @@ interface ForumRepository {
 
     /**
      * Cache-only category stream for adornments that need ordering/labels but must not trigger the
-     * categories TTL fetch on screen start. Emits `null` when the cache is cold, then any explicit
-     * [refreshCategories] emissions. Default stays cold for tests/fakes that do not model the cache.
+     * categories TTL fetch on screen start. Emits `null` when the cache is cold, then the
+     * latest available catalogue as other callers populate it. Default stays cold for tests/fakes that do not model the cache.
      */
     fun observeCachedCategories(): Flow<ForumResult<List<Category>>?> = flowOf(null)
 

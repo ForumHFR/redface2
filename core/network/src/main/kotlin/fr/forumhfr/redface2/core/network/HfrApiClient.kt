@@ -218,7 +218,7 @@ class HfrApiClient @Inject constructor(
             val attempt = checkNotNull(chain.call().request().tag(RestAttempt::class.java))
             attempt.session?.checkNotBlocked()
             val admission = checkNotNull(attempt.admission)
-            breaker.checkExchange(admission, attempt.session?.singleExchange == true)
+            breaker.checkExchange(admission)
             chain.proceed(chain.request()).also { it.checkRecoveryRedirect(admission) }
         }
         .build()
@@ -390,10 +390,7 @@ class HfrApiClient @Inject constructor(
         flagOperation: FlagReadOperation?,
     ): String {
         val finalUrl = response.request.url
-        if (!response.isSuccessful) {
-            if (admission.isRecovery) throw HfrRestRecoveryPendingException()
-            throw HfrServerException(code = response.code, url = finalUrl.toString())
-        }
+        checkRestResponseStatus(response, admission)
         val useAuth = admission.context == HfrRestContext.AUTHENTICATED
         if (useAuth && (finalUrl.isLoginUrl() || body.looksLikeLoginPage())) {
             throw SessionExpiredException(finalUrl.toString())
@@ -401,6 +398,12 @@ class HfrApiClient @Inject constructor(
         val authenticatedFlagBucket = useAuth && flagOperation in FLAG_BUCKET_OPERATIONS
         checkRestErrorEnvelope(body, finalUrl, authenticatedFlagBucket)
         return body
+    }
+
+    private fun checkRestResponseStatus(response: Response, admission: HfrRestCircuitBreaker.Admission) {
+        if (response.isSuccessful) return
+        if (admission.isRecovery) throw HfrRestRecoveryPendingException()
+        throw HfrServerException(code = response.code, url = response.request.url.toString())
     }
 
     /** HFR can signal a REST failure inside an HTTP success. */

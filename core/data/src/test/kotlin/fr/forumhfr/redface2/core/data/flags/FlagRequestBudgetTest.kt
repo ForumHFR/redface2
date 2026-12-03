@@ -21,9 +21,6 @@ import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
-import fr.forumhfr.redface2.core.domain.flags.TopicRead
-import fr.forumhfr.redface2.core.domain.flags.TopicReadQueue
-import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Flag
@@ -41,7 +38,6 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.Closeable
-import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -57,9 +53,11 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -102,11 +100,6 @@ import org.robolectric.annotation.Config
  * | CYAN cold refresh admitted before observation | 41 shared → 41 shared | 15 → 5 |
  * | First RED / FAVORITE observation after a completed sweep, then landing refresh | 20 + 40 → 20 + 40 each | 15 → 5 |
  * | Super pull, warm catalogue | 120 → 80 | 15 → 5 |
- * | CYAN topic return within the window, one / two affected types | 40 → 2 / 3 | 15 → 1 / 2 |
- * | CYAN topic return after 2 min | 40 → 40 | 15 → 5 |
- * | Read from a link/search, back to CYAN after 30 s | 40 → 2 | 15 → 1 |
- * | Two successive reads of the same category from CYAN | 80 → 4 | 15 → 1 |
- * | Topic return on Super, no other landing | 0 → 0 (ViewModel test) | 0 → 0 |
  * | Refused pull or banner/snackbar retry within 30 s, one type / Super | 40 / 120 → 0 / 0 | 15 → 0 |
  * | Resume at 30 s then 90 s then 130 s from the first refresh | 40 + 40 + 40 → 0 + 0 + 40 | 15 → 5 |
  * | One Apache 403 amid other HTTP failures, then a healthy pull | 20 + 40 → 5 + 40 | 15 → 5 |
@@ -222,195 +215,49 @@ class FlagRequestBudgetTest {
     }
 
     @Test
-    fun `a topic return reads its bucket and a fresh sticky page each time`() = runTest {
-        repositories(wire = true) {
-            val old = primeCyan()
-            val read = TopicRead(23, 35395)
-            repeat(2) { index ->
-                val anchor = 2_783_260L + index
-                replaceReadState(read, Kind.BUCKET, "participated", anchor)
-                val published = start {
-                    flags.observe(FlagType.CYAN).drop(1).first { it is FlagsResult.Success }
+    fun `passive return with cold catalogue and labels adds no wire requests to either pull order`() = runTest {
+        for (stale in listOf(false, true)) {
+            for (pullFirst in listOf(null, false, true)) {
+                repositories(wire = true) {
+                    val staleRow = decodeFlagPage(json, fixture("rest_cat23_participated.json")).let {
+                        RestFlagMappers.toFlags(it, FlagType.CYAN, fallbackCat = 23).single { flag ->
+                            flag.topicId == 35395
+                        }.toEntity("xat", Instant.EPOCH, FlagSource.BUCKET)
+                    }
+                    if (stale) dao.replaceSnapshot("xat", FlagType.CYAN, FlagCacheSnapshot(listOf(staleRow), emptyList()))
+
+                    // In the pull-first case the HTTP dispatcher holds the first call until a wave is driven.
+                    val inFlight = if (pullFirst == true) start { flags.refresh(FlagType.CYAN) } else null
+                    val displayed = mutableListOf<FlagsResult>()
+                    val observer = scope.backgroundScope.launch {
+                        combine(
+                            flags.observeCached(FlagType.CYAN),
+                            forum.observeCachedCategories(),
+                            forum.observeCachedSubcategories(23),
+                        ) { result, _, _ -> result }.collect { displayed += it }
+                    }
+                    try {
+                        scope.runCurrent()
+                        // The wire counter and dispatcher together rule out both sent and queued requests.
+                        assertBudget(RequestCounts(), peak = null)
+                        val initial = displayed.last()
+                        if (stale) assertEquals(staleRow.toFlag(), (initial as FlagsResult.Success).flags.single())
+                        else assertEquals(FlagsResult.Loading, initial)
+
+                        if (pullFirst == null) {
+                            assertFalse(http.executeAdmittedCalls())
+                        } else {
+                            val pull = inFlight ?: start { flags.refresh(FlagType.CYAN) }
+                            while (!pull.isCompleted) driveWave()
+                            assertComplete(pull.await(), FlagType.CYAN)
+                            assertSweep("participated", catalogueCalls = 1, peak = null)
+                            assertFalse(http.executeAdmittedCalls())
+                        }
+                    } finally {
+                        observer.cancel()
+                    }
                 }
-                request { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }
-                val refreshed = published.await() as FlagsResult.Success
-                assertRead(refreshed, old, read, anchor)
-                assertReconcileBudget(read.cat, setOf("participated"), peak = 1)
             }
-        }
-    }
-
-    @Test
-    fun `a cached topic in another type reconciles that type with one shared sticky page`() = runTest {
-        repositories(wire = true) {
-            val cyan = primeCyan()
-            val favorite = request { flags.refresh(FlagType.FAVORITE) } as FlagsResult.Success
-            assertSweep("favorites", catalogueCalls = 0, peak = 5)
-            val read = TopicRead(DISCUSSIONS, FAVORITE_PIN)
-            val anchor = 28_173_035L
-            replaceReadState(read, Kind.STICKY, anchor = anchor)
-
-            request { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }
-
-            assertRead(snapshot(FlagType.FAVORITE), favorite, read, anchor)
-            val updatedCyan = snapshot(FlagType.CYAN)
-            assertEquals(cyan.flags, updatedCyan.flags)
-            assertEquals(cyan.refreshStatus, updatedCyan.refreshStatus)
-            assertCoverage(updatedCyan)
-            assertReconcileBudget(read.cat, setOf("participated", "favorites"), peak = 2)
-        }
-    }
-
-    @Test
-    fun `one pass over a full queue on Super reads only the cached matching types of one category`() = runTest {
-        repositories(wire = true) {
-            request { flags.refresh(FlagType.CYAN) }
-            val red = request { flags.refresh(FlagType.RED) } as FlagsResult.Success
-            val favorite = request { flags.refresh(FlagType.FAVORITE) } as FlagsResult.Success
-            http.takeRequests()
-            val queue = TopicReadQueue()
-            val read = TopicRead(DISCUSSIONS, RED_PIN)
-            repeat(62) { queue.record("xat", TopicRead(categoryIds.elementAt(it % categoryIds.size), -it - 1)) }
-            queue.record("xat", TopicRead(IA, CYAN_PIN))
-            queue.record("xat", read)
-            val pending = queue.pending("xat", queue.checkpoint())
-            assertEquals(64, pending.size)
-            val anchor = 28_173_035L
-            replaceReadState(read, Kind.STICKY, anchor = anchor)
-            val result = request { flags.reconcileTopicReads(pending, null, 4) }
-
-            assertEquals(mapOf(read to setOf(FlagType.RED)), result.covered)
-            assertRead(snapshot(FlagType.RED), red, read, anchor)
-            assertEquals(favorite, snapshot(FlagType.FAVORITE))
-            assertReconcileBudget(read.cat, setOf("read"), peak = null)
-        }
-    }
-
-    @Test
-    fun `global-only reconciliation sends one global GET for the selected type`() = runTest {
-        repositories(strategy = FlagsRefreshStrategy.GLOBAL_ONLY, wire = true) {
-            val result = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
-            val flag = result.flags.first()
-            http.takeRequests()
-            val read = TopicRead(flag.cat, flag.topicId)
-            assertEquals(mapOf(read to setOf(FlagType.CYAN)),
-                request { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }.covered)
-            assertBudget(RequestCounts(global = 1), peak = null)
-            val after = snapshot(FlagType.CYAN)
-            assertEquals(FlagRefreshStatus.PARTIAL, after.refreshStatus)
-            assertEquals(result.flags, after.flags)
-        }
-    }
-
-    @Test
-    fun `a failed sticky read commits neither source and retains the complete snapshot`() = runTest {
-        repositories {
-            val old = primeCyan()
-            val read = TopicRead(23, 35395)
-            replaceReadState(read, Kind.BUCKET, "participated", anchor = 2_783_260L)
-            http.failedKind = Kind.STICKY
-
-            request { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }
-
-            assertEquals(old, snapshot(FlagType.CYAN))
-            assertReconcileBudget(read.cat, setOf("participated"), peak = 1)
-            flags.clearSessionCache()
-            assertEquals(old, snapshot(FlagType.CYAN))
-            assertBudget(RequestCounts(), peak = 0)
-        }
-    }
-
-    @Test
-    fun `a pull admitted first absorbs the reconciliation within forty exchanges`() = runTest {
-        repositories(wire = true) {
-            val old = primeCyan()
-            val read = TopicRead(23, 35395)
-            val inventory = start { flags.refresh(FlagType.CYAN) }
-            while (http.requestCounts()[Kind.BUCKET] != categoryIds.size) driveWave()
-            val release = http.holdNextCall()
-
-            // HFR changes the anchor only after all full bucket reads have already returned.
-            replaceReadState(read, Kind.BUCKET, "participated", anchor = 2_783_260L)
-            val reconciliation = request { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }
-            assertTrue(reconciliation.covered.isEmpty())
-            assertFalse(inventory.isCompleted)
-            release()
-
-            val result = request { inventory.await() }
-            assertComplete(result, FlagType.CYAN)
-            assertEquals(old, result)
-            assertEquals(old, snapshot(FlagType.CYAN))
-            assertBudget(RequestCounts(bucket = 20, sticky = 20), peak = null)
-        }
-    }
-
-    @Test
-    fun `a pull adopts a targeted bucket that already reached HFR within forty exchanges`() = runTest {
-        repositories(wire = true) {
-            val old = primeCyan()
-            val read = TopicRead(23, 35395)
-            val anchor = 2_783_260L
-            replaceReadState(read, Kind.BUCKET, "participated", anchor)
-            val reconciliation = start { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }
-            while (http.requestCounts()[Kind.BUCKET] != 1) driveWave()
-            val release = http.holdNextCall()
-            val inventory = start { flags.refresh(FlagType.CYAN) }
-            release()
-
-            assertRead(request { inventory.await() } as FlagsResult.Success, old, read, anchor)
-            assertTrue(reconciliation.await().failedTypes.isEmpty())
-            assertRead(snapshot(FlagType.CYAN), old, read, anchor)
-            assertBudget(RequestCounts(bucket = 20, sticky = 20), peak = null)
-        }
-    }
-
-    @Test
-    fun `read lookup and the grouped Room write failures are isolated and preserve both snapshots`() = runTest {
-        repositories {
-            val cyan = primeCyan()
-            val favorite = request { flags.refresh(FlagType.FAVORITE) } as FlagsResult.Success
-            assertSweep("favorites", catalogueCalls = 0, peak = 5)
-            val read = TopicRead(DISCUSSIONS, FAVORITE_PIN)
-            replaceReadState(read, Kind.STICKY, anchor = 28_173_035L)
-            val dao = dao
-            coEvery { dao.getSnapshot("xat", FlagType.RED) } throws IOException("read failed")
-            val lookup = request { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }
-            assertEquals(setOf(FlagType.CYAN), lookup.failedTypes)
-            assertBudget(RequestCounts(), peak = 0)
-            coEvery { dao.getSnapshot("xat", FlagType.RED) } returns FlagCacheSnapshot(emptyList(), emptyList())
-
-            coEvery { dao.replaceSnapshots("xat", any()) } throws IOException("write failed")
-            val write = request { flags.reconcileTopicReads(pending(read), FlagType.CYAN, 4) }
-            assertEquals(setOf(FlagType.CYAN, FlagType.FAVORITE), write.failedTypes)
-            assertTrue(write.covered.isEmpty())
-            assertEquals(cyan, snapshot(FlagType.CYAN))
-            assertEquals(favorite, snapshot(FlagType.FAVORITE))
-            assertReconcileBudget(read.cat, setOf("participated", "favorites"), peak = 2)
-        }
-    }
-
-    @Test
-    fun `a later Super phase replaces an earlier category read but retains its newer sticky source`() = runTest {
-        repositories {
-            val cat = DISCUSSIONS
-            val read = TopicRead(cat, 35395)
-            val sticky = TopicRead(cat, RED_PIN)
-            http.overrideBody(RecordedRequest(Kind.BUCKET, cat, "read", page = 1),
-                fixture("rest_cat23_participated.json"))
-            request { flags.refresh(FlagType.RED) }
-            val batch = FlagPullBatch()
-            request { withContext(batch) { flags.refresh(FlagType.CYAN) } }
-            replaceReadState(read, Kind.BUCKET, "read", anchor = 2_783_260L)
-            replaceReadState(sticky, Kind.STICKY, anchor = 28_173_035L)
-            val reconciled = request { flags.reconcileTopicReads(pending(read), FlagType.RED, 4) }
-            assertEquals(setOf(FlagType.RED), reconciled.covered[read])
-            replaceReadState(read, Kind.BUCKET, "read", anchor = 2_783_261L)
-            val result = request { withContext(batch) { flags.refresh(FlagType.RED) } } as FlagsResult.Success
-            assertEquals(FlagRefreshStatus.COMPLETE, result.refreshStatus)
-            assertFalse(result.flags.single { it.topicId == read.topicId }.hasUnread)
-            assertEquals(2_783_261L, result.flags.single { it.topicId == read.topicId }.lastPostReadId)
-            assertFalse(result.flags.single { it.topicId == sticky.topicId }.hasUnread)
-            assertEquals(28_173_035L, result.flags.single { it.topicId == sticky.topicId }.lastPostReadId)
         }
     }
 
@@ -418,9 +265,8 @@ class FlagRequestBudgetTest {
     fun `a warm collection waits for one recovery and sends forty exchanges only on success`() = runTest {
         repositories(wire = true) {
             val old = primeCyan()
-            val read = TopicRead(23, 35395)
             val anchor = 2_783_260L
-            replaceReadState(read, Kind.BUCKET, "participated", anchor)
+            replaceBucketReadState(cat = 23, topicId = 35395, anchor = anchor)
             http.failureCode = 429
             repeat(2) {
                 assertTrue(request { runCatching { api.getCategoryFlagTopics(13, HfrRestFlagBucket.READ) } }.isFailure)
@@ -435,7 +281,7 @@ class FlagRequestBudgetTest {
             http.failureCode = null
             http.headerDelayMs = 100
             val recovered = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
-            assertRead(recovered, old, read, anchor)
+            assertRead(recovered, old, cat = 23, topicId = 35395, anchor = anchor)
             assertSweep("participated", catalogueCalls = 0, peak = null)
         }
     }
@@ -513,11 +359,6 @@ class FlagRequestBudgetTest {
             val startedAt = currentTime
             assertBlockedWarm(cached, bucketCalls = 5)
             assertBlockedWarm(cached, bucketCalls = 0)
-
-            val pausedSnapshot = snapshot(FlagType.CYAN)
-            request { flags.reconcileTopicReads(pending(TopicRead(23, 35395)), FlagType.CYAN, 4) }
-            assertEquals(pausedSnapshot, snapshot(FlagType.CYAN))
-            assertBudget(RequestCounts(), peak = 0)
 
             assertEquals(FlagLookup.Unavailable, request { flags.findFlag(DISCUSSIONS, -1) })
             assertBudget(RequestCounts(), peak = 0)
@@ -634,15 +475,15 @@ class FlagRequestBudgetTest {
         assertEquals(expected, coverage.map { Triple(it.cat, it.source, it.failure) }.toSet())
     }
 
-    private fun assertRead(result: FlagsResult.Success, old: FlagsResult.Success, read: TopicRead, anchor: Long) {
+    private fun assertRead(result: FlagsResult.Success, old: FlagsResult.Success, cat: Int, topicId: Int, anchor: Long) {
         assertEquals(FlagRefreshStatus.COMPLETE, result.refreshStatus)
         assertNull(result.issue)
         assertCoverage(result)
-        val row = result.flags.single { it.cat == read.cat && it.topicId == read.topicId }
+        val row = result.flags.single { it.cat == cat && it.topicId == topicId }
         assertFalse(row.hasUnread)
         assertEquals(anchor, row.lastPostReadId)
-        assertEquals(old.flags.filterNot { it.cat == read.cat && it.topicId == read.topicId },
-            result.flags.filterNot { it.cat == read.cat && it.topicId == read.topicId })
+        assertEquals(old.flags.filterNot { it.cat == cat && it.topicId == topicId },
+            result.flags.filterNot { it.cat == cat && it.topicId == topicId })
     }
 
     private fun pinId(type: FlagType): Int = when (type) {
@@ -673,15 +514,14 @@ class FlagRequestBudgetTest {
     private suspend fun TestScope.repositories(
         persistLegacy: Boolean = false,
         wire: Boolean = false,
-        strategy: FlagsRefreshStrategy? = null,
         block: suspend Repositories.() -> Unit,
     ) {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val settingsFile = temporaryFolder.root.resolve("user.preferences_pb")
+        val settingsFile = temporaryFolder.newFolder().resolve("user.preferences_pb")
         val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { settingsFile }
-        if (persistLegacy || strategy != null) {
+        if (persistLegacy) {
             store.edit {
-                it[stringPreferencesKey("flags_refresh_strategy")] = strategy?.id ?: "legacy"
+                it[stringPreferencesKey("flags_refresh_strategy")] = "legacy"
                 it[intPreferencesKey("flags_refresh_concurrency")] = 5
             }
         }
@@ -756,9 +596,6 @@ class FlagRequestBudgetTest {
             coEvery { replaceSnapshot("xat", any(), any()) } coAnswers {
                 snapshots[secondArg<FlagType>()] = thirdArg<FlagCacheSnapshot>()
             }
-            coEvery { replaceSnapshots("xat", any()) } coAnswers {
-                snapshots.putAll(secondArg<Map<FlagType, FlagCacheSnapshot>>())
-            }
         }
     }
 
@@ -789,21 +626,15 @@ class FlagRequestBudgetTest {
         suspend fun snapshot(type: FlagType): FlagsResult.Success =
             request { flags.observe(type).first { it is FlagsResult.Success } } as FlagsResult.Success
 
-        fun replaceReadState(read: TopicRead, kind: Kind, bucket: String? = null, anchor: Long) {
-            val entry = RecordedRequest(kind, read.cat, bucket, page = 1)
+        fun replaceBucketReadState(cat: Int, topicId: Int, anchor: Long) {
+            val entry = RecordedRequest(Kind.BUCKET, cat, "participated", page = 1)
             val envelope = json.decodeFromString<RestListEnvelope<RestTopic>>(http.body(entry))
             val topics = envelope.resource.resources.map { topic ->
-                if (topic.id == read.topicId) topic.copy(isRead = true, lastPostReadId = anchor) else topic
+                if (topic.id == topicId) topic.copy(isRead = true, lastPostReadId = anchor) else topic
             }
             http.overrideBody(entry, json.encodeToString(envelope.copy(resource = envelope.resource.copy(
                 resources = topics,
             ))))
-        }
-
-        fun assertReconcileBudget(cat: Int, buckets: Set<String>, peak: Int?) {
-            val calls = assertBudget(RequestCounts(bucket = buckets.size, sticky = 1), peak)
-            assertEquals(buckets.map { RecordedRequest(Kind.BUCKET, cat, it, page = 1) }.toSet() +
-                RecordedRequest(Kind.STICKY, cat, page = 1, resultsPerPage = 1), calls.toSet())
         }
 
         suspend fun warmCatalogue() {
@@ -893,7 +724,6 @@ class FlagRequestBudgetTest {
         private val reachedOkHttp = ThreadLocal<Boolean>()
         var failureCode: Int? = null
         var forbiddenCategory: Int? = null
-        var failedKind: Kind? = null
         private val overrides = mutableMapOf<RecordedRequest, String>()
 
         val wire: Boolean get() = server != null
@@ -917,11 +747,6 @@ class FlagRequestBudgetTest {
 
         fun overrideBody(entry: RecordedRequest, body: String) {
             overrides[entry] = body
-        }
-
-        fun holdNextCall(): () -> Unit {
-            val held = checkNotNull(pending.poll())
-            return { pending.add(held) }
         }
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
@@ -974,7 +799,6 @@ class FlagRequestBudgetTest {
             val defaultCode = if (entry.kind == Kind.OTHER) 404 else 200
             val code = when {
                 forbiddenCategory != null && entry.cat == forbiddenCategory -> 403
-                entry.kind == failedKind -> 500
                 else -> failureCode ?: defaultCode
             }
             val contentType = if (code == 403) "text/html; charset=iso-8859-1" else "application/json"
@@ -1073,7 +897,6 @@ class FlagRequestBudgetTest {
         val SUBCATEGORY_NAMES = Regex("forums/hardwarefr/categories/(\\d+)/subcategories/")
         val BUCKETS = setOf("participated", "read", "favorites")
 
-        fun pending(read: TopicRead) = mapOf(read to FlagType.entries.toSet())
 
         fun HttpUrl.record(): RecordedRequest {
             val uri = queryParameter("uri").orEmpty()
