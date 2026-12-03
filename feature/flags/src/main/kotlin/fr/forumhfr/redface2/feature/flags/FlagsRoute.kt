@@ -103,6 +103,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
@@ -133,7 +134,6 @@ import fr.forumhfr.redface2.core.ui.icon.categoryIcon
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
-import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -204,7 +204,6 @@ fun FlagsRoute(
     // #1301 — clear only the id whose snackbar was presented, preserving a newer pending handoff.
     onSubmitAcknowledged: (Long) -> Unit = { _ -> },
     isCurrentRoute: Boolean = true,
-    returnFromTopic: Boolean = false,
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
     val viewModel: FlagsViewModel = hiltViewModel()
@@ -212,7 +211,7 @@ fun FlagsRoute(
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val flagsTabState by viewModel.flagsTabState.collectAsStateWithLifecycle()
     val flagsState = flagsTabState.flagsState
-    val restBlockedUntil by viewModel.restBlockedUntil.collectAsStateWithLifecycle()
+    val restBlock by viewModel.restBlock.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val removeFlagState by viewModel.removeFlagState.collectAsStateWithLifecycle()
     val removeFlagEvent by viewModel.removeFlagEvent.collectAsStateWithLifecycle()
@@ -273,7 +272,7 @@ fun FlagsRoute(
         host = snackbarHostState,
         onConsumed = viewModel::consumeRefreshWarning,
         onRetry = viewModel::retryRefreshWarning,
-        hasRefreshBanner = flagsState.showsRefreshBanner(restBlockedUntil),
+        hasRefreshBanner = flagsState.showsRefreshBanner(restBlock),
     )
     ManualRefreshFeedbackEffect(viewModel.manualRefreshFeedback, authSessionKey, snackbarHostState)
 
@@ -351,7 +350,7 @@ fun FlagsRoute(
         onFallback = { viewModel.selectTab(FlagTab.Cyan) },
     )
 
-    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute, returnFromTopic)
+    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute)
 
     // One-shot snackbar for the delflag outcome (#99). Keyed on the event instance so a
     // config change does not replay it ; consumed once shown so it never re-fires.
@@ -550,7 +549,7 @@ fun FlagsRoute(
                                         categoryBandStyle = flagsViewSettings.categoryBandStyle,
                                         funnyEmptyState = funnyEmptyState,
                                         hideReadActive = flagsViewSettings.hideReadCategories,
-                                        restBlockedUntil = restBlockedUntil,
+                                        restBlock = restBlock,
                                     ),
                                     actions = AuthenticatedActions(
                                         onSelectTab = viewModel::selectTab,
@@ -559,6 +558,7 @@ fun FlagsRoute(
                                             // last-read one, or the next one when the last-read post was
                                             // the last of its page (thony94 / MisterDams). The sheet still
                                             // offers the explicit « resume » / « last page » choices.
+                                            viewModel.onFlagOpened()
                                             onOpenFlag(flag, flag.pageToOpen())
                                         },
                                         onRefresh = viewModel::refresh,
@@ -615,6 +615,7 @@ fun FlagsRoute(
         superFavoriteTopics = superFavoriteTopics,
         onOpen = { flag, page ->
             sheetFlag = null
+            viewModel.onFlagOpened()
             onOpenFlag(flag, page)
         },
         onReply = { flag ->
@@ -1109,14 +1110,13 @@ private fun FlagsLandingEffects(
     viewModel: FlagsViewModel,
     selectedTab: FlagTab,
     isCurrentRoute: Boolean,
-    returnFromTopic: Boolean,
 ) {
-    DisposableEffect(viewModel, isCurrentRoute, returnFromTopic) {
-        if (isCurrentRoute) viewModel.onRouteOpened(returnFromTopic)
+    DisposableEffect(viewModel, isCurrentRoute) {
+        if (isCurrentRoute) viewModel.onRouteOpened()
         onDispose { if (isCurrentRoute) viewModel.onRouteClosed() }
     }
 
-    LaunchedEffect(viewModel, isCurrentRoute, returnFromTopic, selectedTab) {
+    LaunchedEffect(viewModel, isCurrentRoute, selectedTab) {
         if (isCurrentRoute) viewModel.onRouteLanding()
     }
 
@@ -1608,7 +1608,7 @@ internal fun FlagListBody(
     val pullState = rememberPullToRefreshState()
     val settling = rememberPullSettling(pullState, state.isRefreshing)
     val pushRelease = pullPushReleaseFactor(state.isRefreshing, settling)
-    val restBlocked = state.restBlockedUntil != null || state.flagsState.isRestBlocked
+    val restBlocked = state.restBlock != null || state.flagsState.isRestBlocked
     val snapshot = (state.flagsState as? FlagsListUiState.Success)?.takeIf { it.hasRefreshBanner }
     val hasBanner = restBlocked || snapshot != null
     val contentTopPadding = LocalFlagsContentTopPadding.current
@@ -1646,7 +1646,7 @@ internal fun FlagListBody(
                 .padding(top = if (hasBanner) contentTopPadding else 0.dp),
         ) {
             if (restBlocked) {
-                FlagsRestBlockedBanner(state.restBlockedUntil, actions.onRefresh)
+                FlagsRestBlockedBanner(state.restBlock, actions.onRefresh)
             } else if (snapshot != null) {
                 FlagsRefreshBanner(snapshot, actions.onRefresh, actions.onLoginRequested)
             }
@@ -2918,7 +2918,7 @@ internal data class FlagsBodyState(
      * empty state uses a distinct factual wording instead of the per-tab « aucun … ».
      */
     val hideReadActive: Boolean = false,
-    val restBlockedUntil: Instant? = null,
+    val restBlock: HfrRestBlock? = null,
 )
 
 internal data class AuthenticatedActions(

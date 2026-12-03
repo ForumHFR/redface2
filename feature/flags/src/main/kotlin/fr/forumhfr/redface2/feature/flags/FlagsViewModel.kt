@@ -114,7 +114,7 @@ class FlagsViewModel @Inject constructor(
     // The SAME issue object is replayed with its snapshot (including filter/mutation copies).
     // Reference equality avoids repeating it without suppressing a later, identical failed fetch.
     private val reportedRefreshIssues = mutableMapOf<FlagType, FlagRefreshIssue>()
-    val restBlockedUntil = restAvailability.blockedUntil
+    val restBlock = restAvailability.block
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
     private val refreshWarnings = MutableStateFlow<Map<FlagTab, FlagsRefreshWarning>>(emptyMap())
 
@@ -153,6 +153,9 @@ class FlagsViewModel @Inject constructor(
     private var diagnosticLandingTab: FlagTab? = null
     // Eager list collection starts before the first route effect, so it starts in cache-only mode.
     private val routeLanding = MutableStateFlow<FlagRefreshTrigger?>(null)
+    // Consume only opens visible when the landing was called (#378).
+    private var flagOpenedGeneration = 0L
+    private var flagOpenedGenerationConsumed = 0L
     private var firstRouteResume = true
     private var topicReturnHandled = false
     private val subcategoryRefreshRequestedCats: MutableSet<Int> = mutableSetOf()
@@ -1033,12 +1036,8 @@ class FlagsViewModel @Inject constructor(
     }
 
     private fun manualRefreshDenial(types: List<FlagType>): ManualRefreshFeedback? {
+        restAvailability.currentBlock()?.let { return ManualRefreshFeedback.RetryAt(it.until) }
         val now = refreshClock.nowNanos()
-        val pause = restBlockedUntil.value
-        if (pause != null) {
-            types.forEach { completedRefreshes[it] = CompletedRefresh(now, successful = false) }
-            return ManualRefreshFeedback.RetryAt(maxOf(pause, clock.instant().plus(MANUAL_REFRESH_FLOOR)))
-        }
         val attempts = types.mapNotNull { completedRefreshes[it] }
         val recent = attempts.filter { it.at.isWithin(now, MANUAL_REFRESH_FLOOR) }
         val youngest = recent.minOfOrNull { now - it.at }
@@ -1075,8 +1074,16 @@ class FlagsViewModel @Inject constructor(
         }
     }
 
-    internal fun onRouteOpened(returnFromTopic: Boolean) {
-        routeLanding.value = if (returnFromTopic) FlagRefreshTrigger.RETURN_FROM_TOPIC else FlagRefreshTrigger.LAUNCH
+    internal fun onFlagOpened() {
+        flagOpenedGeneration++
+    }
+
+    internal fun onRouteOpened() {
+        routeLanding.value = if (flagOpenedGeneration > flagOpenedGenerationConsumed) {
+            FlagRefreshTrigger.RETURN_FROM_TOPIC
+        } else {
+            FlagRefreshTrigger.LAUNCH
+        }
         firstRouteResume = true
         topicReturnHandled = false
     }
@@ -1120,7 +1127,9 @@ class FlagsViewModel @Inject constructor(
         val diagnosticTrigger = replay?.trigger ?: diagnosticTriggerFor(trigger)
         // A covering pull can finish while the return is waiting for preferences or cooldown.
         val returnCoverage = if (diagnosticTrigger == FlagRefreshTrigger.RETURN_FROM_TOPIC) {
-            ReturnCoverage(flagsSessionGeneration, refreshGeneration, type in refreshingCoveredTypes)
+            ReturnCoverage(
+                flagsSessionGeneration, refreshGeneration, type in refreshingCoveredTypes, flagOpenedGeneration,
+            )
         } else {
             null
         }
@@ -1149,6 +1158,9 @@ class FlagsViewModel @Inject constructor(
         if ((authState.value as? AuthState.Authenticated)?.pseudo != pseudo || tab != _selectedTab.value) return
         // The landing and the list observer can see the new account in either order.
         if (observedPseudo != pseudo) clearFlagsCacheIfSessionChanged(account)
+        if (returnCoverage != null) {
+            flagOpenedGenerationConsumed = maxOf(flagOpenedGenerationConsumed, returnCoverage.openedGeneration)
+        }
         if (paused) {
             refreshDiagnostics.ignored(trigger, listOf(type), throttled = false, paused = true)
         } else if (isAutoRefreshThrottled(type, trigger, landedAt)) {
@@ -1160,7 +1172,12 @@ class FlagsViewModel @Inject constructor(
         }
     }
 
-    private data class ReturnCoverage(val session: Long, val generation: Long, val coveredAtLanding: Boolean)
+    private data class ReturnCoverage(
+        val session: Long,
+        val generation: Long,
+        val coveredAtLanding: Boolean,
+        val openedGeneration: Long,
+    )
 
     private fun isReturnCovered(type: FlagType, coverage: ReturnCoverage): Boolean =
         type !in refreshingCoveredTypes &&
@@ -1666,6 +1683,7 @@ class FlagsViewModel @Inject constructor(
 
     private fun resetRefreshWarnings() {
         flagsSessionGeneration++
+        flagOpenedGenerationConsumed = flagOpenedGeneration
         lastAutoRefreshAt.clear()
         lastPullGeneration.clear()
         completedRefreshes.clear()

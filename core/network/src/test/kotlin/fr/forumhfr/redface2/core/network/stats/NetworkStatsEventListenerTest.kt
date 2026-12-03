@@ -27,8 +27,8 @@ import fr.forumhfr.redface2.core.domain.stats.NoRequestReason
 import fr.forumhfr.redface2.core.network.HfrApiClient
 import fr.forumhfr.redface2.core.network.HfrFavoriteSmileyClient
 import fr.forumhfr.redface2.core.network.FlagReadClock
-import fr.forumhfr.redface2.core.network.HfrRestCircuitBreaker
-import fr.forumhfr.redface2.core.network.HfrRestCooldownStore
+import fr.forumhfr.redface2.core.network.FlagReadSession
+import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.di.NetworkClientListeners
 import fr.forumhfr.redface2.core.network.di.NetworkModule
 import fr.forumhfr.redface2.core.network.diagnostics.HfrCallTag
@@ -36,7 +36,6 @@ import fr.forumhfr.redface2.core.network.diagnostics.HfrEventListenerFactory
 import fr.forumhfr.redface2.core.network.diagnostics.HfrNetworkDiagnostics
 import fr.forumhfr.redface2.core.network.diagnostics.NetworkStatsListenerFactory
 import fr.forumhfr.redface2.core.network.diagnostics.OkHttpNetworkProbeRunner
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
@@ -56,6 +55,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import okhttp3.Cache
 import okhttp3.CookieJar
@@ -306,24 +306,24 @@ class NetworkStatsEventListenerTest {
         assertTrue(log.entries.value.isEmpty())
     }
 
-    /** A REST read / healthy Diagnostics test during a cooldown: 1 / 36 → 0 / 0 requests. */
     @Test
-    fun `REST cooldown leaves measured requests intact and records no rejected call`() = runBlocking {
-        repeat(2) { server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "1800")) }
-        server.enqueue(MockResponse().setBody("recovered"))
+    fun `the REST pause counts ordinary requests and records no rejected inventory or probe`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(MockResponse().setBody("category"))
         val client = NetworkModule.provideAnonymousClient(base, listeners)
-        val storage = mockk<HfrRestCooldownStore>(relaxUnitFun = true) { coEvery { read() } returns null }
         val elapsed = mockk<FlagReadClock>()
         every { elapsed.nowNanos() } returns 0L
-        val breaker = HfrRestCircuitBreaker(storage, clock, log, elapsed)
-        val api = HfrApiClient(client, client, url("/"), Dispatchers.IO, breaker = breaker)
+        val restPause = HfrRestPause(clock, elapsed)
+        val api = HfrApiClient(client, client, url("/"), Dispatchers.IO, restPause = restPause)
         val probe = OkHttpNetworkProbeRunner(base, url("/"), Dispatchers.IO, traffic, foreground,
-            NetworkDiagnosticsContextProvider { NetworkDiagnosticsContext() }, stats, "Redface2/test", breaker)
-        repeat(2) {
-            val refusal = runCatching { api.getCategories() }.exceptionOrNull() as HfrRestBlockedException
-            assertEquals(429, refusal.statusCode)
-        }
-        val local = runCatching { api.getSubcategories(13) }.exceptionOrNull() as HfrRestBlockedException
+            NetworkDiagnosticsContextProvider { NetworkDiagnosticsContext() }, stats, "Redface2/test", restPause)
+
+        val refusal = runCatching { api.getCategories() }.exceptionOrNull() as HfrRestBlockedException
+        assertEquals(429, refusal.statusCode)
+        assertEquals("category", api.getTopicList(13, null, useAuth = false))
+        val local = runCatching {
+            withContext(FlagReadSession()) { api.getCategories() }
+        }.exceptionOrNull() as HfrRestBlockedException
         assertEquals(null, local.statusCode)
         assertTrue(runCatching { probe.run({}, {}) }.exceptionOrNull() is HfrRestBlockedException)
 
@@ -331,14 +331,6 @@ class NetworkStatsEventListenerTest {
         assertEquals(2, server.requestCount)
         assertEquals(2L, rows.requests.values.sumOf { it.requests })
         assertTrue(rows.noRequests.isEmpty())
-
-        clock.now = clock.instant().plusSeconds(1800)
-        every { elapsed.nowNanos() } returns 1_800_000_000_000L
-        assertTrue(runCatching { probe.run({}, {}) }.exceptionOrNull() is HfrRestBlockedException)
-        assertEquals(2, server.requestCount)
-        assertEquals("recovered", api.getCategories())
-        assertEquals(3, server.requestCount)
-        assertEquals(1L, buffer.drain().getValue(1).requests.values.sumOf { it.requests })
     }
 
     @Test

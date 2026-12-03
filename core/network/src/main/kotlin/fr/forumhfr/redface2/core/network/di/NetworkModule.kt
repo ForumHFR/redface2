@@ -11,7 +11,7 @@ import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkRole
 import fr.forumhfr.redface2.core.network.EditorWriteOwnerInterceptor
 import fr.forumhfr.redface2.core.network.HfrConstants
-import fr.forumhfr.redface2.core.network.HfrRestCircuitBreaker
+import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.ProfileSessionInterceptor
 import fr.forumhfr.redface2.core.network.diagnostics.HfrEventListenerFactory
 import fr.forumhfr.redface2.core.network.diagnostics.HfrNetworkDiagnostics
@@ -170,5 +170,5 @@ class NetworkClientListeners @Inject constructor(
 @InstallIn(SingletonComponent::class)
 interface HfrRestAvailabilityModule {
     @Binds
-    fun bindHfrRestAvailability(impl: HfrRestCircuitBreaker): HfrRestAvailability
+    fun bindHfrRestAvailability(impl: HfrRestPause): HfrRestAvailability
 }

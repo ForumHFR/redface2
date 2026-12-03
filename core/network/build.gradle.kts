@@ -31,7 +31,7 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.gson)
 
     testImplementation(libs.junit4)
     testImplementation(libs.mockk)

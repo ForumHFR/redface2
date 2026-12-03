@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshDiagnostics
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshTrigger
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
@@ -145,7 +146,7 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `an ordinary re-entry into Flags after ten seconds does not run an inventory`() = runTest {
+    fun `a return through the category banner after ten seconds does not run an inventory`() = runTest {
         scenario {
             startOnCyan()
             advance(10_000)
@@ -407,16 +408,16 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `a blocked pull arms the floor and the pause also suppresses a topic return`() = runTest {
+    fun `a blocked pull returns the pause deadline and a topic return is also held`() = runTest {
         scenario {
             startOnCyan()
             advance(30_000)
             val deadline = Instant.EPOCH.plusSeconds(45)
-            blockedUntil.value = deadline
+            block.value = HfrRestBlock(deadline, 429)
             settle()
             pull(expectAdmission = false)
             assertCalls()
-            assertEquals(listOf(ManualRefreshFeedback.RetryAt(Instant.EPOCH.plusSeconds(60))), feedback)
+            assertEquals(listOf(ManualRefreshFeedback.RetryAt(deadline)), feedback)
 
             leaveForTopic(stale = true)
             val ignoredBefore = ignored(NetworkTrigger.RETURN_FROM_TOPIC)
@@ -425,12 +426,12 @@ class FlagsRefreshTriggerBudgetTest {
             assertEquals(ignoredBefore + 1, ignored(NetworkTrigger.RETURN_FROM_TOPIC))
 
             advance(10_000)
-            blockedUntil.value = null
+            block.value = null
             settle()
             advance(5_000)
-            pull(expectAdmission = false)
-            assertCalls()
-            assertEquals(List(2) { ManualRefreshFeedback.RetryAt(Instant.EPOCH.plusSeconds(60)) }, feedback)
+            pull()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertEquals(listOf(ManualRefreshFeedback.RetryAt(deadline)), feedback)
             landAndResume()
             assertCalls()
         }
@@ -472,13 +473,13 @@ class FlagsRefreshTriggerBudgetTest {
             }
             val vm = viewModel(flags, catalogue.repository, auth, landingChecks, actions)
             try {
-                val scenario = Scenario(this, vm, flags, catalogue, auth, landingChecks.blockedUntil, ignored)
+                val scenario = Scenario(this, vm, flags, catalogue, auth, landingChecks.block, ignored)
                 vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { scenario.feedback += it } }
-                vm.viewModelScope.launch { vm.restBlockedUntil.collect() }
+                vm.viewModelScope.launch { vm.restBlock.collect() }
                 runCurrent()
                 // Eager observation starts before the first route effect.
                 scenario.assertCalls()
-                vm.onRouteOpened(returnFromTopic = false)
+                vm.onRouteOpened()
                 runCurrent()
                 scenario.block()
             } finally {
@@ -543,11 +544,12 @@ class FlagsRefreshTriggerBudgetTest {
             beforeAutoRefreshCheck()
             emit(true)
         }
-        override val blockedUntil = MutableStateFlow<Instant?>(null)
+        override val block = MutableStateFlow<HfrRestBlock?>(null)
+        override fun currentBlock() = block.value
 
         override suspend fun cooldownDeadline(): Instant? {
             beforeCooldownCheck()
-            return blockedUntil.value
+            return block.value?.until
         }
     }
 
@@ -558,7 +560,7 @@ class FlagsRefreshTriggerBudgetTest {
         val flags: RecordingFlagRepository,
         private val catalogue: RecordingCatalogue,
         val auth: MutableStateFlow<AuthState>,
-        val blockedUntil: MutableStateFlow<Instant?>,
+        val block: MutableStateFlow<HfrRestBlock?>,
         private val ignored: Map<NetworkTrigger, Int>,
     ) {
         val feedback = mutableListOf<ManualRefreshFeedback>()
@@ -589,6 +591,7 @@ class FlagsRefreshTriggerBudgetTest {
         }
 
         fun leaveForTopic(stale: Boolean) {
+            vm.onFlagOpened()
             vm.onRouteClosed()
             catalogue.cold = true
             flags.serverReadPage = 5
@@ -599,12 +602,12 @@ class FlagsRefreshTriggerBudgetTest {
         fun reopenOrdinaryRoute() {
             vm.onRouteClosed()
             scope.runCurrent()
-            vm.onRouteOpened(returnFromTopic = false)
+            vm.onRouteOpened()
             scope.runCurrent()
         }
 
         fun openTopicReturn() {
-            vm.onRouteOpened(returnFromTopic = true)
+            vm.onRouteOpened()
             scope.runCurrent()
         }
 

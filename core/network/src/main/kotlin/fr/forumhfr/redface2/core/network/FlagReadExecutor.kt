@@ -1,7 +1,6 @@
 package fr.forumhfr.redface2.core.network
 
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
-import fr.forumhfr.redface2.core.domain.error.HfrRestRecoveryPendingException
 import fr.forumhfr.redface2.core.network.diagnostics.HfrCallTag
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -50,8 +49,6 @@ class FlagReadExecutor @Inject constructor(
                 Result.success(session.attempt(client, request, phase, retry = false, executeCall))
             } catch (blocked: HfrRestBlockedException) {
                 Result.failure(blocked)
-            } catch (pending: HfrRestRecoveryPendingException) {
-                Result.failure(pending)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
                 session.checkBudget()

@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.feature.flags
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
@@ -12,8 +13,6 @@ import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -28,14 +27,24 @@ class FlagsRefreshBannerTest {
     val compose = createComposeRule()
 
     @Test
-    fun `active REST pause displays the live deadline and hides retry`() {
-        val until = Instant.parse("2026-11-27T13:30:00Z")
-        val time = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(until)
+    fun `429 shows the remaining seconds and hides retry`() {
+        val block = HfrRestBlock(Instant.now().plusSeconds(30), 429)
         compose.setContent {
-            RedfaceTheme { FlagsRestBlockedBanner(until, onRetry = {}) }
+            RedfaceTheme { FlagsRestBlockedBanner(block, onRetry = {}) }
         }
 
-        compose.onNodeWithText("Nouvel essai possible à $time.", substring = true).assertExists()
+        compose.onNodeWithText("HFR limite les requêtes. Nouvel essai dans", substring = true).assertExists()
+        compose.onNodeWithText("Réessayer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Apache 403 shows the version message and hides retry`() {
+        val block = HfrRestBlock(Instant.now().plusSeconds(30), 403)
+        compose.setContent {
+            RedfaceTheme { FlagsRestBlockedBanner(block, onRetry = {}) }
+        }
+
+        compose.onNodeWithText("HFR refuse les requêtes de cette version de l’app.").assertExists()
         compose.onNodeWithText("Réessayer").assertDoesNotExist()
     }
 

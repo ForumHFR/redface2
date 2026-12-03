@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.network
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import java.io.IOException
+import java.io.Reader
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -373,6 +374,37 @@ class HfrApiClientTest {
     }
 
     @Test
+    fun `long REST error envelopes retain their typed failures`() = runTest {
+        val longFields = """"extra":{"label":"${"x".repeat(2_048)}"},"""
+        server.enqueue(MockResponse().setBody(FORBIDDEN.replaceFirst("{", "{$longFields")))
+        val forbidden = runCatching { client.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED) }.exceptionOrNull()
+        assertTrue("expected SessionExpiredException, got $forbidden", forbidden is SessionExpiredException)
+
+        server.enqueue(MockResponse().setBody(INTERNAL_ERROR.replaceFirst("{", "{$longFields")))
+        val internal = runCatching { client.getTopicList(23, null, useAuth = true) }.exceptionOrNull()
+        assertEquals(500, (internal as? HfrServerException)?.code)
+    }
+
+    @Test
+    fun `envelope inspection stops at the beginning of a valid resource`() {
+        val prefix = """{"ignored":{"error":true},"resource":{"""
+        val source = object : Reader() {
+            private var readPrefix = false
+
+            override fun read(buffer: CharArray, offset: Int, length: Int): Int {
+                check(!readPrefix) { "Envelope inspection read into the resource" }
+                check(length >= prefix.length)
+                prefix.toCharArray().copyInto(buffer, offset)
+                readPrefix = true
+                return prefix.length
+            }
+
+            override fun close() = Unit
+        }
+        assertNull(source.readRestErrorEnvelope())
+    }
+
+    @Test
     fun `REST error diagnostics replace unknown descriptions with other`() = runTest {
         server.enqueue(MockResponse().setBody(FORBIDDEN.replace("Forbidden", "Forbidden for a user")))
 
@@ -386,7 +418,7 @@ class HfrApiClientTest {
     fun `REST returns successful lists and leaves non-envelopes to resource decoders`() = runTest {
         val largeListWithErrorInTitle = LIST_WITH_ERROR_IN_TITLE.replace(
             "title\":\"",
-            "title\":\"${"x".repeat(1_024)}",
+            "title\":\"${"x".repeat(64 * 1_024)}",
         )
         val bodies = listOf(
             OLD_ANONYMOUS_EMPTY,

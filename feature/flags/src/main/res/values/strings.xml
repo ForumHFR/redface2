@@ -160,7 +160,8 @@
     </plurals>
     <string name="flags_cached_update_failed">Liste du %1$s. Actualisation impossible.</string>
     <string name="flags_hfr_blocked">HFR refuse temporairement les requêtes de l’app.</string>
-    <string name="flags_hfr_blocked_until">HFR refuse temporairement les requêtes de l’app. Nouvel essai possible à %1$s.</string>
+    <string name="flags_hfr_rate_limited">HFR limite les requêtes. Nouvel essai dans %1$d s.</string>
+    <string name="flags_hfr_version_refused">HFR refuse les requêtes de cette version de l’app.</string>
     <string name="flags_update_failed">Actualisation impossible. Les données disponibles sont affichées.</string>
     <string name="flags_invalid_response">Réponse HFR non reconnue. Les données disponibles sont affichées.</string>
     <string name="flags_retry">Réessayer</string>

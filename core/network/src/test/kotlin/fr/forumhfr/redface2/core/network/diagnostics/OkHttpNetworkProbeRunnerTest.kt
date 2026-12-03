@@ -13,8 +13,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeService
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeStatus
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeWave
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
-import fr.forumhfr.redface2.core.network.HfrApiClient
-import fr.forumhfr.redface2.core.network.HfrRestCircuitBreaker
+import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.stats.disabledStatsFactory
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -153,26 +152,31 @@ class OkHttpNetworkProbeRunnerTest {
     }
 
     @Test
-    fun `a REST error envelope from Diagnostics does not reset a preceding refusal`() = runBlocking {
-        val breaker = HfrRestCircuitBreaker.inMemory()
-        val api = HfrApiClient(base, base, server.url("/"), Dispatchers.IO, breaker = breaker)
-        server.enqueue(MockResponse().setResponseCode(429))
-        assertTrue(runCatching { api.getCategories() }.exceptionOrNull() is HfrRestBlockedException)
-
+    fun `a REST error envelope from Diagnostics is classified as an HTTP error`() = runBlocking {
         val body = """{"error":true,"error_code":500,"error_description":"Internal error"}"""
         server.enqueue(MockResponse().setBody(body))
         repeat(15) { server.enqueue(MockResponse().setResponseCode(500)) }
+
         val waves = mutableListOf<NetworkProbeWave>()
-        runner(breaker = breaker).run({}, waves::add)
+        runner().run({}, waves::add)
+
         val envelope = waves.first().results.single()
         assertEquals(200, envelope.status)
         assertEquals(NetworkProbeOutcome.HTTP_ERROR, envelope.outcome)
-        breaker.checkProbeAllowed()
+        assertEquals(16, server.requestCount)
+    }
 
+    @Test
+    fun `the first refusal during Diagnostics prevents subsequent waves and another probe`() = runBlocking {
+        val restPause = HfrRestPause.inMemory()
         server.enqueue(MockResponse().setResponseCode(429))
-        assertTrue(runCatching { api.getCategories() }.exceptionOrNull() is HfrRestBlockedException)
-        assertTrue(runCatching { breaker.checkProbeAllowed() }.exceptionOrNull() is HfrRestBlockedException)
-        assertEquals(18, server.requestCount)
+        val waves = mutableListOf<NetworkProbeWave>()
+        val runner = runner(restPause = restPause)
+
+        assertTrue(runCatching { runner.run({}, waves::add) }.exceptionOrNull() is HfrRestBlockedException)
+        assertEquals(NetworkProbeOutcome.HTTP_ERROR, waves.single().results.single().outcome)
+        assertTrue(runCatching { runner.run({}, waves::add) }.exceptionOrNull() is HfrRestBlockedException)
+        assertEquals(1, server.requestCount)
     }
 
     /** The first wave times out on the server: 36 → 16 requests, 35 → 15 successes. */
@@ -360,10 +364,10 @@ class OkHttpNetworkProbeRunnerTest {
         client: OkHttpClient = base,
         url: HttpUrl = server.url("/"),
         waveTimeoutMs: Long = NetworkProbeRunner.WAVE_TIMEOUT_MS,
-        breaker: HfrRestCircuitBreaker = HfrRestCircuitBreaker.inMemory(),
+        restPause: HfrRestPause = HfrRestPause.inMemory(),
     ) = OkHttpNetworkProbeRunner(
         client, url, Dispatchers.IO, traffic, foreground, network, disabledStatsFactory(),
-        PROBE_USER_AGENT, waveTimeoutMs, breaker,
+        PROBE_USER_AGENT, waveTimeoutMs, restPause,
     )
 
     private companion object {

@@ -2223,8 +2223,9 @@ class FlagsViewModelTest {
         vm.maybeAutoRefresh() // landing refresh → raises the signal
         vm.consumeRecallListToTop() // screen scrolled and consumed it
         clock.now = clock.now.plusSeconds(10)
+        vm.onFlagOpened()
         vm.onRouteClosed()
-        vm.onRouteOpened(returnFromTopic = true)
+        vm.onRouteOpened()
         vm.onRouteLanding()
         vm.onRouteResume()
 
@@ -3339,7 +3340,7 @@ class FlagsViewModelTest {
             externalScope = externalScope,
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics, networkActions = networkActions),
             networkActions = networkActions,
-        ).also { it.onRouteOpened(returnFromTopic = false) }
+        ).also { it.onRouteOpened() }
 
     /** Builds a ViewModel with a custom [clock] for the #378 throttle tests; everything else is a
      * fresh default fake. */
@@ -3368,7 +3369,7 @@ class FlagsViewModelTest {
             },
             externalScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics),
-        ).also { it.onRouteOpened(returnFromTopic = false) }
+        ).also { it.onRouteOpened() }
     }
 
     /** In-memory [SuperFavoriteRepository] (#603 PR5) — the local super-favorite set. */

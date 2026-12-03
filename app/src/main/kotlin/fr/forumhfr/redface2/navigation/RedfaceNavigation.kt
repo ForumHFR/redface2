@@ -24,7 +24,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -1306,10 +1305,6 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
         // inset lands exactly on the keyboard. Bonus UX: no tab switching mid-compose (would drop the draft).
         val activeBackStack = backStacks.getValue(currentDestination)
         val topRoute = activeBackStack.lastOrNull()
-        var flagsReturnFromTopic by remember { mutableStateOf(false) }
-        SideEffect {
-            if (activeBackStack.lastOrNull() != FlagsListRoute) flagsReturnFromTopic = false
-        }
         // #518 follow-up — only a topic screen reports scroll facts; clear them whenever the active top
         // route is something else (other tab, editor, profile…) so a stale « at bottom » never keeps the
         // nav bar revealed off-topic. Returning to a topic re-emits its current facts on first frame. The
@@ -1343,9 +1338,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                     flagsAtRoot = flagsBackStack.size <= 1,
                 ),
                 onReselectFlags = { flagsQuickConfigRequest++ },
-                onPopFlagsToRoot = {
-                    flagsReturnFromTopic = popFlagsToRoot(flagsBackStack)
-                },
+                onPopFlagsToRoot = { popFlagsToRoot(flagsBackStack) },
                 onSwitch = { switchTab(destination) },
             )
         }
@@ -1428,8 +1421,6 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                             onRootBack = onRootTabBack,
                             accountMenu = accountMenu,
                             isAuthenticated = authState is AuthState.Authenticated,
-                            flagsReturnFromTopic = flagsReturnFromTopic,
-                            onFlagsRootPop = { flagsReturnFromTopic = it },
                             flagsQuickConfigRequest = flagsQuickConfigRequest,
                             // #603 bug fix — reset the counter once FlagsRoute handled it, so a re-mount
                             // (return from a category/topic) does not replay the sheet open (Codex review).
@@ -2286,8 +2277,6 @@ private fun RedfaceNavHost(
     onRootBack: () -> Unit,
     accountMenu: @Composable () -> Unit,
     isAuthenticated: Boolean,
-    flagsReturnFromTopic: Boolean,
-    onFlagsRootPop: (Boolean) -> Unit,
     // #603 PR6 — increments on each Drapeaux-tab re-tap; FlagsRoute opens its quick-config sheet on change.
     flagsQuickConfigRequest: Int,
     // #603 bug fix — FlagsRoute calls this once it has handled a request, resetting the counter to 0 so a
@@ -2333,18 +2322,12 @@ private fun RedfaceNavHost(
             )
         }
     }
-    fun popEntry() {
-        if (backStack.getOrNull(backStack.lastIndex - 1) == FlagsListRoute) {
-            onFlagsRootPop(backStack.lastOrNull().isTopicOpenedFromFlag())
-        }
-        backStack.removeAt(backStack.lastIndex)
-    }
 
     NavDisplay(
         backStack = backStack,
         onBack = {
             if (backStack.size > 1) {
-                popEntry()
+                backStack.removeAt(backStack.lastIndex)
             } else {
                 onRootBack()
             }
@@ -2398,7 +2381,6 @@ private fun RedfaceNavHost(
             entry<FlagsListRoute> {
                 FlagsRoute(
                     isCurrentRoute = currentBackStack.value.lastOrNull() == FlagsListRoute,
-                    returnFromTopic = flagsReturnFromTopic,
                     // #676 v2 — [page] is chosen by the caller: row tap + sheet « Ouvrir » resume at
                     // lastReadPage, « 1er non-lu » jumps to lastReadPage+1, « dernière page » to totalPages.
                     onOpenFlag = { flag, page ->
@@ -3196,7 +3178,7 @@ private fun RedfaceNavHost(
                         // (mirrors the global back handling used across the other entries). The #782
                         // quote-jump chain lives (and dies) with the ViewModel — nothing to clear here.
                         if (backStack.size > 1) {
-                            popEntry()
+                            backStack.removeAt(backStack.lastIndex)
                         }
                     },
                     // #518 follow-up — report scroll facts so RedfaceApp can reveal the hidden system
@@ -3451,15 +3433,11 @@ private fun resetStack(
 // #679 — pop a tab's back stack down to its root, KEEPING the root entry instance (so its state is not
 // lost, unlike [resetStack] which clears and re-adds a fresh root). Removes from the top, the same idiom
 // the host uses for a single back-pop ([NavBackStack.removeAt] at lastIndex).
-internal fun popFlagsToRoot(backStack: MutableList<NavKey>): Boolean {
-    val returnFromFlag = backStack.lastOrNull().isTopicOpenedFromFlag()
+internal fun popFlagsToRoot(backStack: MutableList<NavKey>) {
     while (backStack.size > 1) {
         backStack.removeAt(backStack.lastIndex)
     }
-    return returnFromFlag
 }
-
-private fun NavKey?.isTopicOpenedFromFlag(): Boolean = (this as? TopicRoute)?.forceRefresh == true
 
 /** In-app modo.php links open root information; Android VIEW intents keep their topic-entry flow. */
 internal class HfrInAppUriHandler(

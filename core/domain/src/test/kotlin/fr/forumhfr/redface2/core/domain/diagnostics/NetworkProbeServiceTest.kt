@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.core.domain.diagnostics
 
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import java.io.IOException
 import java.time.Instant
@@ -26,7 +27,8 @@ class NetworkProbeServiceTest {
     @Test
     fun `REST pause refuses Diagnostics before it reserves a probe`() = runTest {
         val blocked = object : HfrRestAvailability {
-            override val blockedUntil = flowOf(Instant.parse("2026-11-27T14:00:00Z"))
+            override fun currentBlock() = HfrRestBlock(Instant.parse("2026-11-27T14:00:00Z"), 429)
+            override val block = flowOf(currentBlock())
             override val probeBlocked = flowOf(true)
             override suspend fun checkProbeAllowed() { throw HfrRestBlockedException() }
         }

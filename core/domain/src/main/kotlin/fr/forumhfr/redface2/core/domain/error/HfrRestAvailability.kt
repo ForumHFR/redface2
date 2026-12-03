@@ -3,24 +3,30 @@ package fr.forumhfr.redface2.core.domain.error
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+
+data class HfrRestBlock(val until: Instant, val statusCode: Int)
 
 interface HfrRestAvailability {
+    val block: Flow<HfrRestBlock?>
+
+    fun currentBlock(): HfrRestBlock?
     /** The current cooldown deadline, cleared on expiry even when no request is made. */
-    val blockedUntil: Flow<Instant?>
+    val blockedUntil: Flow<Instant?> get() = block.map { it?.until }
 
-    /** A fresh admission check independent of the UI subscription or wall clock. */
-    suspend fun cooldownDeadline(): Instant? = blockedUntil.first()
+    /** A fresh deadline check independent of the UI subscription. */
+    suspend fun cooldownDeadline(): Instant? = currentBlock()?.until
 
-    /** Diagnostics stays blocked until an ordinary REST request confirms recovery. */
+    /** Diagnostics is unavailable during the same pause as flags inventories. */
     val probeBlocked: Flow<Boolean>
 
-    /** Diagnostics traffic cannot claim the single REST recovery request. */
+    /** Checks the pause before starting the probe. */
     suspend fun checkProbeAllowed()
 
     object Available : HfrRestAvailability {
-        override val blockedUntil: Flow<Instant?> = flowOf(null)
+        override val block: Flow<HfrRestBlock?> = flowOf(null)
+        override fun currentBlock(): HfrRestBlock? = null
         override val probeBlocked: Flow<Boolean> = flowOf(false)
         override suspend fun checkProbeAllowed() = Unit
     }
@@ -29,6 +35,3 @@ interface HfrRestAvailability {
 class HfrRestBlockedException(val statusCode: Int? = null) : IOException(
     statusCode?.let { "HFR REST refused the request (HTTP $it)" } ?: "HFR REST traffic is paused",
 )
-
-/** No qualifying HTTP response was received by this call during half-open recovery. */
-class HfrRestRecoveryPendingException : IOException("HFR REST recovery is pending")

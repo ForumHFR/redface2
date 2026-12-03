@@ -8,7 +8,6 @@ import fr.forumhfr.redface2.core.data.forum.DefaultForumRepository
 import fr.forumhfr.redface2.core.data.forum.RestCategory
 import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
 import fr.forumhfr.redface2.core.data.forum.RestTopic
-import fr.forumhfr.redface2.core.data.preferences.DataStoreHfrRestCooldownStore
 import fr.forumhfr.redface2.core.data.preferences.DataStoreUserPreferencesRepository
 import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.database.dao.FlagDao
@@ -16,7 +15,6 @@ import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshDiagnostics
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
-import fr.forumhfr.redface2.core.domain.error.HfrRestRecoveryPendingException
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
@@ -32,7 +30,7 @@ import fr.forumhfr.redface2.core.network.FlagReadExecutor
 import fr.forumhfr.redface2.core.network.FlagReadJitter
 import fr.forumhfr.redface2.core.network.FlagReadLimiter
 import fr.forumhfr.redface2.core.network.HfrApiClient
-import fr.forumhfr.redface2.core.network.HfrRestCircuitBreaker
+import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.HfrRestFlagBucket
 import io.mockk.coEvery
 import io.mockk.every
@@ -102,15 +100,15 @@ import org.robolectric.annotation.Config
  * | Super pull, warm catalogue | 120 → 80 | 15 → 5 |
  * | Refused pull or banner/snackbar retry within 30 s, one type / Super | 40 / 120 → 0 / 0 | 15 → 0 |
  * | Resume at 30 s then 90 s then 130 s from the first refresh | 40 + 40 + 40 → 0 + 0 + 40 | 15 → 5 |
- * | One Apache 403 amid other HTTP failures, then a healthy pull | 20 + 40 → 5 + 40 | 15 → 5 |
+ * | One Apache 403 amid other HTTP failures, then a healthy pull after expiry | 20 + 40 → 5 + 40 | 15 → 5 |
  * | Apache 403, warm catalogue, detecting pull | 20 → 5 | 15 → 5 |
- * | Apache 403, cold catalogue, two pulls that detect the block | 1 + 1 → 1 + 1 | 1 → 1 |
- * | HTTP 429 with Retry-After, warm catalogue, two pulls | 20 + 20 → 5 + 0 | 15 → 5 |
- * | HTTP 429 with Retry-After, cold catalogue, two pulls that detect the block | 1 + 1 → 1 + 1 | 1 → 1 |
+ * | Apache 403, cold catalogue, two pulls | 1 + 1 → 1 + 0 | 1 → 1 |
+ *
+ * | HTTP 429 with Retry-After, cold catalogue, two pulls | 1 + 1 → 1 + 0 | 1 → 1 |
  * | Pull during an active cooldown, warm / cold catalogue | 20 / 1 → 0 / 0 | 15 / 1 → 0 / 0 |
  * | Cold RED observation during the pause | 1 → 0 | 1 → 0 |
  * | Uncached findFlag during the pause | 3 → 0 | 3 → 0 |
- * | Uncached resolveFavorite / subcategories during the pause | 1 / 1 → 0 / 0 | 1 / 1 → 0 / 0 |
+ * | Subcategories during the pause | 1 → 1 | 1 → 1 |
  * | findFlag, cold catalogue / cached hit | 5 / 0 → 5 / 0 | 3 / 0 → 3 / 0 |
  * | resolveFavorite, sticky hit / memo hit | 2 / 0 → 2 / 0 | 1 / 0 → 1 / 0 |
  * | Subcategory names, cold / cached subscription | 1 / 0 → 1 / 0 | 1 / 0 → 1 / 0 |
@@ -263,56 +261,28 @@ class FlagRequestBudgetTest {
     }
 
     @Test
-    fun `a warm collection sends forty exchanges after a bucket proves recovery`() = runTest {
+    fun `a warm inventory starts normally as soon as the thirty second pause expires`() = runTest {
         repositories(wire = true) {
             val old = primeCyan()
             val anchor = 2_783_260L
             replaceBucketReadState(cat = 23, topicId = 35395, anchor = anchor)
-            http.failureCode = 429
-            repeat(2) {
-                assertTrue(request { runCatching { api.getCategoryFlagTopics(13, HfrRestFlagBucket.READ) } }.isFailure)
-            }
-            assertBudget(RequestCounts(bucket = 2), peak = null)
-            request { flags.refresh(FlagType.CYAN) }
-            assertBudget(RequestCounts(), peak = null)
-
-            advanceTimeBy(600_000)
-            assertBlockedWarm(old, bucketCalls = 1)
-            advanceTimeBy(1_200_000)
-            http.failureCode = null
+            http.failureCode = 403
             http.headerDelayMs = 100
-            // Choose the captured nonempty bucket for recovery. Other categories are empty in this fixture set.
-            request { api.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED) }
-            assertBudget(RequestCounts(bucket = 1), peak = null)
+            assertBlockedWarm(old, bucketCalls = 5)
+            http.failureCode = null
 
-            val recovered = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
-            assertRead(recovered, old, cat = 23, topicId = 35395, anchor = anchor)
+            advanceTimeBy(29_999)
+            assertBlockedWarm(old, bucketCalls = 0)
+            advanceTimeBy(1)
+
+            val result = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
+            assertRead(result, old, cat = 23, topicId = 35395, anchor = anchor)
             assertSweep("participated", catalogueCalls = 0, peak = null)
         }
     }
 
     @Test
-    fun `a failed half-open exchange leaves the warm snapshot undisturbed and sends no sticky sweep`() = runTest {
-        repositories(wire = true) {
-            val old = primeCyan()
-            http.failureCode = 429
-            repeat(2) {
-                assertTrue(request { runCatching { api.getCategoryFlagTopics(13, HfrRestFlagBucket.READ) } }.isFailure)
-            }
-            assertBudget(RequestCounts(bucket = 2), peak = null)
-            advanceTimeBy(600_000)
-            http.failureCode = 503
-            http.headerDelayMs = 100
-
-            val result = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Failure
-            assertTrue(result.cause is HfrRestRecoveryPendingException)
-            assertEquals(old, snapshot(FlagType.CYAN))
-            assertBudget(RequestCounts(bucket = 1), peak = null)
-        }
-    }
-
-    @Test
-    fun `one qualifying 403 stops the current collection without opening the breaker`() = runTest {
+    fun `one qualifying 403 stops the current collection after the requests already sent`() = runTest {
         repositories(wire = true) {
             http.headerDelayMs = 100
             val cached = primeCyan()
@@ -329,6 +299,7 @@ class FlagRequestBudgetTest {
 
             http.failureCode = null
             http.forbiddenCategory = null
+            advanceTimeBy(30_000)
             assertComplete(request { flags.refresh(FlagType.CYAN) }, FlagType.CYAN)
             assertSweep("participated", catalogueCalls = 0, peak = 5)
         }
@@ -346,49 +317,33 @@ class FlagRequestBudgetTest {
     }
 
     @Test
-    fun `Apache 403 with no catalogue opens after two calls then refuses a third pull`() = runTest {
+    fun `Apache 403 with no catalogue refuses the next pull`() = runTest {
         repositories(wire = true) {
             http.headerDelayMs = 100
             http.failureCode = 403
-            repeat(2) { assertBlockedCold(code = 403) }
+            assertBlockedCold(code = 403)
             assertBlockedCold(code = null)
         }
     }
 
     @Test
-    fun `429 Retry-After with a warm catalogue suppresses the next pull and ancillary REST calls`() = runTest {
+    fun `429 blocks cold pulls and observations while subcategories and catalogue remain available`() = runTest {
         repositories(wire = true) {
-            http.headerDelayMs = 100
-            val cached = primeCyan()
             http.failureCode = 429
             val startedAt = currentTime
-            assertBlockedWarm(cached, bucketCalls = 5)
-            assertBlockedWarm(cached, bucketCalls = 0)
-
-            assertEquals(FlagLookup.Unavailable, request { flags.findFlag(DISCUSSIONS, -1) })
-            assertBudget(RequestCounts(), peak = 0)
-            assertTrue(request { flags.resolveFavorite(DISCUSSIONS, FAVORITE_PIN) }
-                .exceptionOrNull() is HfrRestBlockedException)
-            assertBudget(RequestCounts(), peak = 0)
-            request { forum.refreshSubcategories(DISCUSSIONS) }
-            assertNull(request { forum.observeCachedSubcategories(DISCUSSIONS).first() })
-            assertBudget(RequestCounts(), peak = 0)
-            assertEquals(startedAt, currentTime)
-        }
-    }
-
-    @Test
-    fun `429 Retry-After with no catalogue opens after two calls then refuses a third pull`() = runTest {
-        repositories(wire = true) {
-            http.headerDelayMs = 100
-            http.failureCode = 429
-            val startedAt = currentTime
-            repeat(2) { assertBlockedCold(code = 429) }
+            assertBlockedCold(code = 429)
+            http.failureCode = null
             assertBlockedCold(code = null)
+
             val observed = request { flags.observe(FlagType.RED).first { it != FlagsResult.Loading } }
             val error = (observed as FlagsResult.Failure).cause as HfrRestBlockedException
             assertNull(error.statusCode)
             assertBudget(RequestCounts(), peak = 0)
+
+            request { forum.refreshSubcategories(DISCUSSIONS) }
+            assertTrue(request { forum.observeCachedSubcategories(DISCUSSIONS).first() } is ForumResult.Success)
+            assertBudget(RequestCounts(subcategories = 1), peak = null)
+            warmCatalogue()
             assertEquals(startedAt, currentTime)
         }
     }
@@ -564,9 +519,7 @@ class FlagRequestBudgetTest {
                     .build()
                 chain.proceed(request)
             }.build() else client
-            val breaker = HfrRestCircuitBreaker(
-                DataStoreHfrRestCooldownStore(store), clock, diagnostics, monotonicClock,
-            )
+            val restPause = HfrRestPause(clock, monotonicClock)
             val dao = snapshotDao()
             val api = HfrApiClient(
                 authenticated = authenticatedClient,
@@ -574,7 +527,7 @@ class FlagRequestBudgetTest {
                 baseUrl = http.baseUrl,
                 ioDispatcher = http,
                 flagReadExecutor = FlagReadExecutor(limiter, FlagReadJitter()),
-                breaker = breaker,
+                restPause = restPause,
             )
             val forum = DefaultForumRepository(api, json, dispatcher, clock)
             val flags = DefaultFlagRepository(
@@ -594,7 +547,7 @@ class FlagRequestBudgetTest {
                 preferences = preferences,
                 readLimiter = limiter,
             )
-            Repositories(this, flags, forum, http, api, dao).block()
+            Repositories(this, flags, forum, http, dao).block()
         }
     }
 
@@ -615,7 +568,6 @@ class FlagRequestBudgetTest {
         val flags: DefaultFlagRepository,
         val forum: DefaultForumRepository,
         val http: CountingHttp,
-        val api: HfrApiClient,
         val dao: FlagDao,
     ) {
         fun <T> start(operation: suspend () -> T): Deferred<T> =
@@ -633,9 +585,6 @@ class FlagRequestBudgetTest {
             while (!result.isCompleted) driveWave()
             return result.await()
         }
-
-        suspend fun snapshot(type: FlagType): FlagsResult.Success =
-            request { flags.observe(type).first { it is FlagsResult.Success } } as FlagsResult.Success
 
         fun replaceBucketReadState(cat: Int, topicId: Int, anchor: Long) {
             val entry = RecordedRequest(Kind.BUCKET, cat, "participated", page = 1)

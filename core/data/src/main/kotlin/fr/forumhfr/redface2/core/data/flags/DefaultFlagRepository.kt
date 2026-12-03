@@ -5,7 +5,6 @@ import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
 import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
-import fr.forumhfr.redface2.core.domain.error.HfrRestRecoveryPendingException
 import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
@@ -1118,14 +1117,8 @@ class DefaultFlagRepository @Inject constructor(
             }
         } ?: return@withLock null
         caller?.result(type, resultTrace)
-        // Keep warm content visible when the recovery exchange produces no publishable result.
-        val display = if (owned is FlagsResult.Failure && owned.cause is HfrRestRecoveryPendingException) {
-            synchronized(cachedSuccesses) { cachedSuccesses[type] } ?: owned
-        } else {
-            owned
-        }
         // Both the per-type mutation lock and sweep barrier cover acceptance + publication.
-        publish?.invoke(display)
+        publish?.invoke(owned)
         owned
     }
 
@@ -1287,8 +1280,6 @@ class DefaultFlagRepository @Inject constructor(
                     trace?.gap(FlagRefreshGap.CACHE_GENERATION)
                     return@commit null
                 }
-                val pendingRecovery = batch.cause as? HfrRestRecoveryPendingException
-                if (pendingRecovery != null) return@commit FlagsResult.Failure(pendingRecovery)
                 val ordered = orderedBatch(type, batch)
                 val (snapshot, shouldPersist) = flagCacheStore.merge(key.userId, type, ordered)
                 currentCoroutineContext()[FlagReadSession]?.expiredCategories(

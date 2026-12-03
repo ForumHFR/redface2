@@ -27,6 +27,7 @@ jspecify = "1.0.1"
 coil = "3.6.3"
 telephoto = "0.19.0"
 kotlinx-serialization = "1.12.0"
+gson = "2.15.0"
 detekt = "1.23.8"
 junit4 = "4.13.2"
 mockk = "1.14.11"
@@ -85,6 +86,7 @@ androidx-material3-adaptive-navigation-suite = { module = "androidx.compose.mate
 materialKolor-utilities = { module = "com.materialkolor:material-color-utilities", version.ref = "materialKolor" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinx-serialization" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 junit4 = { module = "junit:junit", version.ref = "junit4" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
