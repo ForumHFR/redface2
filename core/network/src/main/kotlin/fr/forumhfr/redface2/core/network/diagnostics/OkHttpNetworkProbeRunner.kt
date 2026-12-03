@@ -14,8 +14,11 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkRole
 import fr.forumhfr.redface2.core.network.HfrRestCircuitBreaker
 import fr.forumhfr.redface2.core.network.RestReply
 import fr.forumhfr.redface2.core.network.isApacheForbiddenCandidate
+import fr.forumhfr.redface2.core.network.isRestRateLimited
 import fr.forumhfr.redface2.core.network.qualifiers.HfrBaseUrl
 import fr.forumhfr.redface2.core.network.qualifiers.HfrUserAgent
+import fr.forumhfr.redface2.core.network.restErrorEnvelope
+import fr.forumhfr.redface2.core.network.restJsonObject
 import fr.forumhfr.redface2.core.network.restReply
 import java.io.IOException
 import java.net.UnknownHostException
@@ -40,6 +43,7 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 
 class OkHttpNetworkProbeRunner
 @Suppress("LongParameterList") // The primary constructor also accepts a shorter timeout for tests.
@@ -184,15 +188,11 @@ internal constructor(
             var failure: IOException? = null
             try {
                 call.execute().use { response ->
-                    observeReply(response.restReply())
-                    val source = response.body.source()
-                    if (source.request(1)) timing.firstBodyByte()
-                    if (response.isApacheForbiddenCandidate) {
-                        observeReply(response.restReply(response.body.string()))
-                    } else {
-                        while (!source.exhausted()) source.skip(source.buffer.size)
-                    }
-                    outcome = if (response.isSuccessful) NetworkProbeOutcome.OK else NetworkProbeOutcome.HTTP_ERROR
+                    // A 429 is already a refusal even if draining its body fails.
+                    if (response.isRestRateLimited) observeReply(response.restReply())
+                    val reply = response.readProbeReply(timing)
+                    observeReply(reply)
+                    outcome = if (reply?.successful == true) NetworkProbeOutcome.OK else NetworkProbeOutcome.HTTP_ERROR
                 }
             } catch (error: ProbeDns.DeadlineExceeded) {
                 failure = error
@@ -213,6 +213,19 @@ internal constructor(
                 timing.finish(outcome, failure)
             }
             continuation.resumeWith(Result.success(Unit))
+        }
+    }
+
+    private fun Response.readProbeReply(timing: ProbeTimingListener): RestReply? {
+        val source = body.source()
+        if (source.request(1)) timing.firstBodyByte()
+        return when {
+            isSuccessful -> restReply(error = body.string().restJsonObject().restErrorEnvelope())
+            isApacheForbiddenCandidate -> restReply(body.string())
+            else -> {
+                while (!source.exhausted()) source.skip(source.buffer.size)
+                restReply()
+            }
         }
     }
 

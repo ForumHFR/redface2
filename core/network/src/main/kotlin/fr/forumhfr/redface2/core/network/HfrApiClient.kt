@@ -18,10 +18,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -46,8 +43,8 @@ import okhttp3.Response
  * A 500 envelope on a topic list uses the screen's generic server error message.
  *
  * Qualifying refusals and local cooldown rejections raise [HfrRestBlockedException].
- * During authenticated recovery the client checks the raw body for session markers
- * after [readJson] has ruled out a login response or an error envelope.
+ * During authenticated recovery the client checks for session markers after ruling out
+ * a login response or an error envelope.
  */
 @Singleton
 class HfrApiClient @Inject constructor(
@@ -210,16 +207,22 @@ class HfrApiClient @Inject constructor(
         return builder.build()
     }
 
-    private val authenticatedRest = withExchangeGuard(authenticated)
-    private val anonymousRest = withExchangeGuard(anonymous)
+    private val authenticatedRest = withExchangeGuard(authenticated, useAuth = true)
+    private val anonymousRest = withExchangeGuard(anonymous, useAuth = false)
 
-    private fun withExchangeGuard(client: OkHttpClient): OkHttpClient = client.newBuilder()
+    private fun withExchangeGuard(client: OkHttpClient, useAuth: Boolean): OkHttpClient = client.newBuilder()
         .addNetworkInterceptor { chain ->
             val attempt = checkNotNull(chain.call().request().tag(RestAttempt::class.java))
             attempt.session?.checkNotBlocked()
             val admission = checkNotNull(attempt.admission)
+            val request = chain.request()
             breaker.checkExchange(admission)
-            chain.proceed(chain.request()).also { it.checkRecoveryRedirect(admission) }
+            if (admission.isRecovery && admission.context == HfrRestContext.ANONYMOUS &&
+                request.restContext() == HfrRestContext.AUTHENTICATED
+            ) {
+                throw HfrRestRecoveryPendingException()
+            }
+            chain.proceed(request).also { it.checkRecoveryRedirect(admission, useAuth) }
         }
         .build()
 
@@ -284,21 +287,19 @@ class HfrApiClient @Inject constructor(
                     admitted()
                     call.request().tag(HfrCallTag::class.java)?.executing()
                     call.execute().use { response ->
-                        val metadata = response.restReply()
-                        if (metadata?.qualifying == true) {
-                            reply = metadata
-                            throw session.blocked(response.code)
-                        }
-                        val body = response.body.string()
-                        val classified = response.restReply(body)
+                        val body = response.readRestBody()
+                        val json = if (response.isSuccessful) body.restJsonObject() else null
+                        val error = json.restErrorEnvelope()
+                        val classified = response.restReply(body, error)
                         if (classified?.qualifying == true) {
                             reply = classified
                             throw session.blocked(response.code)
                         }
-                        readJson(response, body, admission, flagOperation).also {
-                            response.checkRecoveryContext(admission, flagOperation, it)
-                            reply = classified
-                        }
+                        checkRestResponseStatus(response, admission)
+                        checkRestPayload(body, response.request.url, useAuth, flagOperation, error)
+                        response.checkRecoveryContext(admission, flagOperation, json)
+                        reply = classified
+                        body
                     }
                 })
             }
@@ -322,8 +323,10 @@ class HfrApiClient @Inject constructor(
     private fun FlagReadSession?.blocked(code: Int): HfrRestBlockedException =
         HfrRestBlockedException(code).also { this?.abort(it) }
 
-    private fun Response.checkRecoveryRedirect(admission: HfrRestCircuitBreaker.Admission) {
-        if (!admission.isRecovery || admission.context != HfrRestContext.AUTHENTICATED) return
+    private fun Response.readRestBody(): String = if (isRestRateLimited) "" else body.string()
+
+    private fun Response.checkRecoveryRedirect(admission: HfrRestCircuitBreaker.Admission, useAuth: Boolean) {
+        if (!admission.isRecovery || !useAuth) return
         if (!isRestReply || !isRedirect) return
         val target = header("Location")?.let(request.url::resolve)
         if (target != null && target.isLoginUrl()) {
@@ -336,102 +339,46 @@ class HfrApiClient @Inject constructor(
     private fun Response.checkRecoveryContext(
         admission: HfrRestCircuitBreaker.Admission,
         flagOperation: FlagReadOperation?,
-        body: String,
+        json: JsonObject?,
     ) {
         if (!admission.isRecovery) return
         // OkHttp's outer response request predates cookie selection. Use the wire request.
-        val exchange = networkResponse?.takeIf { it.isRestReply && it.isSuccessful }
-        val expectsAuthentication = admission.context == HfrRestContext.AUTHENTICATED
-        if (exchange?.request?.hasHfrSession() != expectsAuthentication ||
-            (expectsAuthentication && !body.confirmsAuthentication(flagOperation))
-        ) {
+        val sent = networkResponse?.takeIf { it.isRestReply && it.isSuccessful }?.request?.restContext()
+            ?: throw HfrRestRecoveryPendingException()
+        val expected = admission.context
+        val confirmsContext = expected == HfrRestContext.UNKNOWN || expected == sent
+        val confirmsSession = sent == HfrRestContext.ANONYMOUS || json.confirmsRestAuthentication(flagOperation)
+        if (!confirmsContext || !confirmsSession) {
             throw HfrRestRecoveryPendingException()
         }
     }
 
-    private fun String.confirmsAuthentication(operation: FlagReadOperation?): Boolean = when (operation) {
-        FlagReadOperation.CATALOGUE -> LINKS_START.splitToSequence(this).drop(1).any { links ->
-            AUTHENTICATED_CATEGORY_LINKS.all { it.containsMatchIn(links) }
-        }
-        FlagReadOperation.CATEGORY_BUCKET -> confirmsBucketAuthentication(grouped = false)
-        FlagReadOperation.GLOBAL_BUCKET -> confirmsBucketAuthentication(grouped = true)
-        else -> true
-    }
-
-    private fun String.confirmsBucketAuthentication(grouped: Boolean): Boolean {
-        val lists = RESOURCES_START.splitToSequence(this).drop(1).iterator()
-        if (!lists.hasNext()) return false
-        val first = lists.next()
-        return if (grouped && !first.startsWith(']')) {
-            // The first "resources" belongs to the envelope. Check each nested topic list separately.
-            lists.hasNext() && lists.asSequence().all { it.hasBucketMarker() }
-        } else {
-            first.hasBucketMarker()
-        }
-    }
-
-    // An empty protected list has no read state. Its status and the cookie supply the signal.
-    private fun String.hasBucketMarker(): Boolean = startsWith(']') || READ_STATE.containsMatchIn(this)
-
-    private fun Request.hasHfrSession(): Boolean {
-        val cookieNames = headers.values("Cookie").flatMap { it.split(';') }.mapNotNull { entry ->
-            val cookie = entry.trim()
-            cookie.substringBefore('=').takeIf { cookie.substringAfter('=', "").isNotBlank() }
-        }
-        // Same session marker as login and the editor guard: HFR's password cookie is `md_passs`, not
-        // `md_pass`, so requiring a second name here would never confirm a real authenticated recovery.
-        return "md_user" in cookieNames
-    }
-
-    private fun readJson(
-        response: Response,
+    private fun checkRestPayload(
         body: String,
-        admission: HfrRestCircuitBreaker.Admission,
+        url: HttpUrl,
+        useAuth: Boolean,
         flagOperation: FlagReadOperation?,
-    ): String {
-        val finalUrl = response.request.url
-        checkRestResponseStatus(response, admission)
-        val useAuth = admission.context == HfrRestContext.AUTHENTICATED
-        if (useAuth && (finalUrl.isLoginUrl() || body.looksLikeLoginPage())) {
-            throw SessionExpiredException(finalUrl.toString())
+        error: RestErrorEnvelope?,
+    ) {
+        if (useAuth && (url.isLoginUrl() || body.looksLikeLoginPage())) {
+            throw SessionExpiredException(url.toString())
         }
+        if (error == null) return
         val authenticatedFlagBucket = useAuth && flagOperation in FLAG_BUCKET_OPERATIONS
-        checkRestErrorEnvelope(body, finalUrl, authenticatedFlagBucket)
-        return body
+        if (authenticatedFlagBucket && error.code == 403 && error.description == "Forbidden") {
+            throw SessionExpiredException(url.toString())
+        }
+        throw HfrServerException(
+            code = error.code,
+            url = url.toString(),
+            detailMessage = "HFR REST error envelope ${error.code} ${error.description}",
+        )
     }
 
     private fun checkRestResponseStatus(response: Response, admission: HfrRestCircuitBreaker.Admission) {
         if (response.isSuccessful) return
         if (admission.isRecovery) throw HfrRestRecoveryPendingException()
         throw HfrServerException(code = response.code, url = response.request.url.toString())
-    }
-
-    /** HFR can signal a REST failure inside an HTTP success. */
-    private fun checkRestErrorEnvelope(body: String, url: HttpUrl, authenticatedFlagBucket: Boolean) {
-        val envelope = body.smallJsonObject() ?: return
-        if (envelope["error"] != JsonPrimitive(true) || envelope["resource"] is JsonObject) return
-
-        val code = (envelope["error_code"] as? JsonPrimitive)?.takeUnless { it.isString }
-            ?.content?.toIntOrNull()?.takeIf { it in 100..599 } ?: 500
-        val description = (envelope["error_description"] as? JsonPrimitive)?.takeIf { it.isString }
-            ?.content?.takeIf { it in KNOWN_ERROR_DESCRIPTIONS } ?: "other"
-        if (authenticatedFlagBucket && code == 403 && description == "Forbidden") {
-            throw SessionExpiredException(url.toString())
-        }
-        throw HfrServerException(
-            code = code,
-            url = url.toString(),
-            detailMessage = "HFR REST error envelope $code $description",
-        )
-    }
-
-    private fun String.smallJsonObject(): JsonObject? {
-        if (length > MAX_ERROR_ENVELOPE_CHARS || firstOrNull { !it.isWhitespace() } != '{') return null
-        return try {
-            Json.parseToJsonElement(this) as? JsonObject
-        } catch (_: SerializationException) {
-            null // Leave malformed payloads to the resource decoder.
-        }
     }
 
     private fun HttpUrl.isLoginUrl(): Boolean =
@@ -455,16 +402,6 @@ class HfrApiClient @Inject constructor(
         const val PARAM_RESULTS_PER_PAGE = "results_per_page"
         const val DEFAULT_RESULTS_PER_PAGE = 50
         const val MAX_RESULTS_PER_PAGE = 100
-        // Captured envelopes are under 100 characters; 1,024 leaves room for longer messages
-        // while avoiding a second JSON parse for typical resource lists.
-        const val MAX_ERROR_ENVELOPE_CHARS = 1_024
         val FLAG_BUCKET_OPERATIONS = setOf(FlagReadOperation.GLOBAL_BUCKET, FlagReadOperation.CATEGORY_BUCKET)
-        val KNOWN_ERROR_DESCRIPTIONS = setOf("Forbidden", "Bad Request", "Internal error", "Not found")
-        val LINKS_START = Regex("""(?<!\\)"links"\s*:\s*\{""")
-        val AUTHENTICATED_CATEGORY_LINKS = listOf("read_topics", "participated_topics", "favorite_topics").map { key ->
-            Regex("""(?<!\\)"$key"\s*:\s*\{""")
-        }
-        val RESOURCES_START = Regex("""(?<!\\)"resources"\s*:\s*\[\s*""")
-        val READ_STATE = Regex("""(?<!\\)"is_read"\s*:\s*(?:true|false)(?=\s*[,}])""")
     }
 }

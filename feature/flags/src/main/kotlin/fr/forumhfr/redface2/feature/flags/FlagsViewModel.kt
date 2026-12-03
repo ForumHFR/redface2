@@ -144,6 +144,7 @@ class FlagsViewModel @Inject constructor(
     private val pendingManualWarningTabs = mutableMapOf<FlagType, Set<FlagTab>>()
     private var refreshingWarningTabs: Map<FlagType, Set<FlagTab>> = emptyMap()
     private val pendingManualDiagnosticStarts = mutableMapOf<FlagType, Long>()
+    private val lastPullGeneration = mutableMapOf<FlagType, Long>()
     private var refreshGeneration = 0L
     private var activeRefreshGeneration: Long? = null
     private var activeRefreshJob: Job? = null
@@ -1005,8 +1006,10 @@ class FlagsViewModel @Inject constructor(
         // #743 — a pull on the tab whose landing is waiting behind an in-flight refresh IS that
         // landing's fetch: drop the replay so it does not double the fan-out right after the pull.
         if (deferredLanding?.type in types) discardDeferredLanding()
-        if (activeRefreshGeneration != null) {
+        val generation = activeRefreshGeneration
+        if (generation != null) {
             val deferredTypes = types.filterNot { it in refreshingCoveredTypes }
+            types.filter { it in refreshingCoveredTypes }.forEach { lastPullGeneration[it] = generation }
             refreshDiagnostics.ignored(
                 FlagRefreshTrigger.PULL, types, throttled = false,
                 deferredTypes = deferredTypes.filterNot { it in pendingManualRefreshTypes },
@@ -1049,9 +1052,7 @@ class FlagsViewModel @Inject constructor(
 
     private fun startManualRefresh(types: List<FlagType>, warningTab: FlagTab) {
         val startedNanos = System.nanoTime()
-        val generation = beginRefresh(
-            type = types.first(), coveredTypes = types.toSet(), warningTabs = types.associateWith { setOf(warningTab) },
-        )
+        val generation = beginPull(types, types.associateWith { setOf(warningTab) })
         viewModelScope.launch {
             runRefreshQueue(initialTypes = types, initialGeneration = generation, startedNanos = startedNanos)
         }
@@ -1118,8 +1119,10 @@ class FlagsViewModel @Inject constructor(
         val type = tab.flagType ?: return
         val diagnosticTrigger = replay?.trigger ?: diagnosticTriggerFor(trigger)
         // A covering pull can finish while the return is waiting for preferences or cooldown.
-        val coveredReturnSession = flagsSessionGeneration.takeIf {
-            flagsLandingPolicy(diagnosticTrigger).window == null && type in refreshingCoveredTypes
+        val returnCoverage = if (diagnosticTrigger == FlagRefreshTrigger.RETURN_FROM_TOPIC) {
+            ReturnCoverage(flagsSessionGeneration, refreshGeneration, type in refreshingCoveredTypes)
+        } else {
+            null
         }
         diagnosticLandingTab = tab
         viewModelScope.launch {
@@ -1128,7 +1131,7 @@ class FlagsViewModel @Inject constructor(
                 if (replay != null) recordDiscardedLanding(replay)
                 return@launch
             }
-            handleFlagsLanding(tab, diagnosticTrigger, account, startedNanos, landedAt, coveredReturnSession)
+            handleFlagsLanding(tab, diagnosticTrigger, account, startedNanos, landedAt, returnCoverage)
         }
     }
 
@@ -1138,7 +1141,7 @@ class FlagsViewModel @Inject constructor(
         account: AuthState.Authenticated,
         startedNanos: Long,
         landedAt: Long,
-        coveredReturnSession: Long?,
+        returnCoverage: ReturnCoverage?,
     ) {
         val type = tab.flagType ?: return
         val pseudo = account.pseudo
@@ -1150,19 +1153,26 @@ class FlagsViewModel @Inject constructor(
             refreshDiagnostics.ignored(trigger, listOf(type), throttled = false, paused = true)
         } else if (isAutoRefreshThrottled(type, trigger, landedAt)) {
             refreshDiagnostics.ignored(trigger, listOf(type), throttled = true)
-        } else if (coveredReturnSession == flagsSessionGeneration && type !in refreshingCoveredTypes) {
+        } else if (returnCoverage != null && isReturnCovered(type, returnCoverage)) {
             refreshDiagnostics.ignored(trigger, listOf(type), throttled = false)
         } else {
             refreshLanding(type, trigger, startedNanos)
         }
     }
 
+    private data class ReturnCoverage(val session: Long, val generation: Long, val coveredAtLanding: Boolean)
+
+    private fun isReturnCovered(type: FlagType, coverage: ReturnCoverage): Boolean =
+        type !in refreshingCoveredTypes &&
+            ((coverage.session == flagsSessionGeneration && coverage.coveredAtLanding) ||
+                (lastPullGeneration[type] ?: 0L) > coverage.generation)
+
     private fun isAutoRefreshThrottled(type: FlagType, trigger: FlagRefreshTrigger, landedAt: Long): Boolean {
-        val window = flagsLandingPolicy(trigger).window ?: return false
-        val lastAttempt = lastAutoRefreshAt[type] ?: return false
+        val window = flagsLandingPolicy(trigger).window
+        val lastAttempt = lastAutoRefreshAt[type]
         // A slow preference/cooldown read cannot move a landing past the window. An attempt
         // admitted while this landing was suspended also covers it.
-        return lastAttempt.isWithin(maxOf(landedAt, lastAttempt), window)
+        return window != null && lastAttempt != null && lastAttempt.isWithin(maxOf(landedAt, lastAttempt), window)
     }
 
     private suspend fun refreshLanding(type: FlagType, trigger: FlagRefreshTrigger, startedNanos: Long) {
@@ -1226,6 +1236,12 @@ class FlagsViewModel @Inject constructor(
         return generation
     }
 
+    private fun beginPull(types: List<FlagType>, warningTabs: Map<FlagType, Set<FlagTab>>): Long {
+        val generation = beginRefresh(types.first(), types.toSet(), warningTabs)
+        types.forEach { lastPullGeneration[it] = generation }
+        return generation
+    }
+
     /**
      * Runs the initial batch and every manual type queued while it is suspended in the same coroutine
      * job. [LinkedHashSet] insertion order gives deterministic replay while deduplicating repeated
@@ -1270,9 +1286,7 @@ class FlagsViewModel @Inject constructor(
                 val batchWarningTabs = types.associateWith { requireNotNull(pendingManualWarningTabs.remove(it)) }
                 // A joined Super pull also uses the sticky data of the type it already covered.
                 if (batchWarningTabs.values.none { FlagTab.Super in it }) pullBatch = FlagPullBatch()
-                generation = beginRefresh(
-                    type = types.first(), coveredTypes = types.toSet(), warningTabs = batchWarningTabs,
-                )
+                generation = beginPull(types, batchWarningTabs)
             }
         } finally {
             collectRefreshWarningTabs(warningTabs)
@@ -1653,6 +1667,7 @@ class FlagsViewModel @Inject constructor(
     private fun resetRefreshWarnings() {
         flagsSessionGeneration++
         lastAutoRefreshAt.clear()
+        lastPullGeneration.clear()
         completedRefreshes.clear()
         diagnosticLandingTab = null
         discardDeferredLanding()

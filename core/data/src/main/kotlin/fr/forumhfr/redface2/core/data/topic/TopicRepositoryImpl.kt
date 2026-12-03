@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 
 @Singleton
-@Suppress("LongParameterList") // The topic load and session handoff share this repository's network entry point.
 class TopicRepositoryImpl @Inject constructor(
     private val client: HfrClient,
     private val parser: HfrParser,

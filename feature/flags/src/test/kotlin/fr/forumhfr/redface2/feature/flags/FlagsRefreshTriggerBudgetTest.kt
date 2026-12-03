@@ -145,6 +145,19 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
+    fun `an ordinary re-entry into Flags after ten seconds does not run an inventory`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(10_000)
+
+            reopenOrdinaryRoute()
+            landAndResume()
+
+            assertCalls()
+        }
+    }
+
+    @Test
     fun `remount and first resume share one inventory after either callback completes it`() = runTest {
         for (resumeFirst in listOf(false, true)) {
             scenario {
@@ -200,6 +213,41 @@ class FlagsRefreshTriggerBudgetTest {
 
             assertCalls(refreshes = listOf(FlagType.CYAN))
             assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
+        }
+    }
+
+    @Test
+    fun `a pull starting and finishing during the return wait covers the inventory`() = runTest {
+        for (waitForPreference in listOf(false, true)) {
+            val checkStarted = CompletableDeferred<Unit>()
+            val releaseCheck = CompletableDeferred<Unit>()
+            var suspendLanding = false
+            val gate: suspend () -> Unit = {
+                if (suspendLanding) {
+                    checkStarted.complete(Unit)
+                    releaseCheck.await()
+                }
+            }
+            scenario(
+                beforeAutoRefreshCheck = { if (waitForPreference) gate() },
+                beforeCooldownCheck = { if (!waitForPreference) gate() },
+            ) {
+                startOnCyan()
+                leaveForTopic(stale = true)
+                advance(30_000)
+                suspendLanding = true
+                returnFromTopic()
+                check(checkStarted.isCompleted)
+                assertCalls()
+
+                pull()
+                assertCalls(refreshes = listOf(FlagType.CYAN))
+                assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
+
+                releaseCheck.complete(Unit)
+                settle()
+                assertCalls()
+            }
         }
     }
 
@@ -406,6 +454,7 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     private fun TestScope.scenario(
+        beforeAutoRefreshCheck: suspend () -> Unit = {},
         beforeCooldownCheck: suspend () -> Unit = {},
         block: Scenario.() -> Unit,
     ) {
@@ -413,7 +462,7 @@ class FlagsRefreshTriggerBudgetTest {
         try {
             val flags = RecordingFlagRepository()
             val catalogue = RecordingCatalogue()
-            val blockedUntil = MutableStateFlow<Instant?>(null)
+            val landingChecks = LandingChecks(beforeAutoRefreshCheck, beforeCooldownCheck)
             val auth = MutableStateFlow<AuthState>(AuthState.Authenticated("XaT"))
             val ignored = mutableMapOf<NetworkTrigger, Int>()
             val actions = NetworkActionRecorder { action, trigger, count ->
@@ -421,9 +470,9 @@ class FlagsRefreshTriggerBudgetTest {
                     ignored[trigger] = ignored.getOrDefault(trigger, 0) + count.toInt()
                 }
             }
-            val vm = viewModel(flags, catalogue.repository, auth, blockedUntil, actions, beforeCooldownCheck)
+            val vm = viewModel(flags, catalogue.repository, auth, landingChecks, actions)
             try {
-                val scenario = Scenario(this, vm, flags, catalogue, auth, blockedUntil, ignored)
+                val scenario = Scenario(this, vm, flags, catalogue, auth, landingChecks.blockedUntil, ignored)
                 vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { scenario.feedback += it } }
                 vm.viewModelScope.launch { vm.restBlockedUntil.collect() }
                 runCurrent()
@@ -445,15 +494,14 @@ class FlagsRefreshTriggerBudgetTest {
         flags: FlagRepository,
         forum: ForumRepository,
         auth: MutableStateFlow<AuthState>,
-        blockedUntil: MutableStateFlow<Instant?>,
+        landingChecks: LandingChecks,
         actions: NetworkActionRecorder,
-        beforeCooldownCheck: suspend () -> Unit,
     ): FlagsViewModel {
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
             every { observeFunnyEmptyState() } returns flowOf(false)
             every { observeAvatarAppearance() } returns flowOf(AvatarAppearance())
-            every { observeFlagsAutoRefresh() } returns flowOf(true)
+            every { observeFlagsAutoRefresh() } returns landingChecks.autoRefresh
             every { observeFlagsGroupByCategory() } returns flowOf(false)
             every { observeFlagsHideReadCategories() } returns flowOf(false)
             every { observeFlagsPerTabOverride() } returns flowOf(false)
@@ -483,14 +531,24 @@ class FlagsRefreshTriggerBudgetTest {
             },
             externalScope = backgroundScope,
             refreshDiagnostics = FlagRefreshDiagnostics(DiagnosticsLog(), networkActions = actions),
-            restAvailability = object : HfrRestAvailability by HfrRestAvailability.Available {
-                override val blockedUntil: Flow<Instant?> = blockedUntil
-                override suspend fun cooldownDeadline(): Instant? {
-                    beforeCooldownCheck()
-                    return blockedUntil.value
-                }
-            },
+            restAvailability = landingChecks,
         )
+    }
+
+    private class LandingChecks(
+        beforeAutoRefreshCheck: suspend () -> Unit,
+        private val beforeCooldownCheck: suspend () -> Unit,
+    ) : HfrRestAvailability by HfrRestAvailability.Available {
+        val autoRefresh: Flow<Boolean> = flow {
+            beforeAutoRefreshCheck()
+            emit(true)
+        }
+        override val blockedUntil = MutableStateFlow<Instant?>(null)
+
+        override suspend fun cooldownDeadline(): Instant? {
+            beforeCooldownCheck()
+            return blockedUntil.value
+        }
     }
 
     @Suppress("LongParameterList") // Each input is shared with the scenario's ViewModel or collection scope.
@@ -535,6 +593,13 @@ class FlagsRefreshTriggerBudgetTest {
             catalogue.cold = true
             flags.serverReadPage = 5
             flags.expireSnapshot(FlagType.CYAN, keepRows = stale)
+            scope.runCurrent()
+        }
+
+        fun reopenOrdinaryRoute() {
+            vm.onRouteClosed()
+            scope.runCurrent()
+            vm.onRouteOpened(returnFromTopic = false)
             scope.runCurrent()
         }
 
@@ -679,7 +744,8 @@ class FlagsRefreshTriggerBudgetTest {
                 yield()
                 val previousAnchor = snapshots.getValue(type).value?.flags?.single()?.lastPostReadId
                 val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
-                val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1).copy(lastReadPage = serverReadPage)
+                val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1)
+                    .copy(lastReadPage = serverReadPage)
                 return publish(updated, issue)
             } finally {
                 isRefreshing = false

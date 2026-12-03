@@ -384,7 +384,10 @@ class HfrApiClientTest {
 
     @Test
     fun `REST returns successful lists and leaves non-envelopes to resource decoders`() = runTest {
-        val largeTitle = "x".repeat(1_024)
+        val largeListWithErrorInTitle = LIST_WITH_ERROR_IN_TITLE.replace(
+            "title\":\"",
+            "title\":\"${"x".repeat(1_024)}",
+        )
         val bodies = listOf(
             OLD_ANONYMOUS_EMPTY,
             LIST_WITH_ERROR_IN_TITLE,
@@ -392,7 +395,7 @@ class HfrApiClientTest {
             """{"resource":{},"error":true,"error_code":403,"error_description":"Forbidden"}""",
             """{"error":"true"}""",
             """{"error":true""",
-            """{"resource":{"resources":[{"title":"$largeTitle"}]}}""",
+            largeListWithErrorInTitle,
         )
         for (body in bodies) {
             server.enqueue(MockResponse().setBody(body))

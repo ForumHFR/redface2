@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Headers
+import okhttp3.Request
 import okhttp3.Response
 
 enum class HfrRestContext { ANONYMOUS, AUTHENTICATED, UNKNOWN }
@@ -112,10 +113,12 @@ class HfrRestCircuitBreaker @Inject constructor(
         val pause = cooldown.value ?: return Admission(generation, context)
         if (!allowRecovery || remainingNanos(pause) > 0) throw HfrRestBlockedException()
         val active = recovery
-        if (active == null && pause.context != HfrRestContext.UNKNOWN && pause.context != context) {
+        // The authenticated client can send a public request when it has no session cookie.
+        // Validate that case on the exchange. A deliberately anonymous client cannot prove a session.
+        if (active == null && pause.context == HfrRestContext.AUTHENTICATED && context == HfrRestContext.ANONYMOUS) {
             throw HfrRestRecoveryPendingException()
         }
-        return active ?: Admission(generation, context, CompletableDeferred()).also { recovery = it }
+        return active ?: Admission(generation, pause.context, CompletableDeferred()).also { recovery = it }
     }
 
     private suspend fun awaitRecovery(admission: Admission, context: HfrRestContext): Admission {
@@ -149,17 +152,16 @@ class HfrRestCircuitBreaker @Inject constructor(
         val wasRecovering = recovery === admission
         if (wasRecovering) recovery = null
         if (admission.generation != generation) {
-            if (reply?.qualifying == true) extendPause(admission.context, reply)
+            if (reply?.qualifying == true) extendPause(reply.context, reply)
             admission.outcome?.complete(false)
             return
         }
-        val retryUntil = reply?.takeIf { it.qualifying }?.let(::retryDeadline)
         when {
             reply?.successful == true -> {
                 firstRefusal = null
                 if (wasRecovering) updateCooldown(null)
             }
-            retryUntil != null -> recordRefusal(admission.context, wasRecovering, retryUntil)
+            reply?.qualifying == true -> recordRefusal(reply.context, wasRecovering, retryDeadline(reply))
         }
         admission.outcome?.complete(reply?.successful == true)
     }
@@ -282,18 +284,34 @@ class HfrRestCircuitBreaker @Inject constructor(
     }
 }
 
-internal data class RestReply(val successful: Boolean, val qualifying: Boolean, val headers: Headers = Headers.EMPTY)
+internal data class RestReply(
+    val successful: Boolean,
+    val qualifying: Boolean,
+    val headers: Headers = Headers.EMPTY,
+    val context: HfrRestContext = HfrRestContext.ANONYMOUS,
+)
 
 internal val Response.isRestReply: Boolean get() = request.url.encodedPath == "/webservices/rest_api.php"
+
+internal val Response.isRestRateLimited: Boolean get() = isRestReply && code == 429
 
 internal val Response.isApacheForbiddenCandidate: Boolean
     get() = isRestReply && code == 403 &&
         header("Content-Type")?.substringBefore(';')?.trim().equals("text/html", ignoreCase = true)
 
-internal fun Response.restReply(body: String? = null): RestReply? = if (isRestReply) {
-    val qualifies = code == 429 ||
+internal fun Response.restReply(body: String? = null, error: RestErrorEnvelope? = null): RestReply? = if (isRestReply) {
+    val qualifies = isRestRateLimited ||
         (isApacheForbiddenCandidate && body?.contains("You don't have permission to access") == true)
-    RestReply(isSuccessful, qualifies, headers)
+    RestReply(isSuccessful && error == null, qualifies, headers, (networkResponse?.request ?: request).restContext())
 } else {
     null
+}
+
+internal fun Request.restContext(): HfrRestContext {
+    // OkHttp's network request includes cookie-jar headers. md_user is the same marker used at login.
+    val hasSession = headers.values("Cookie").asSequence().flatMap { it.splitToSequence(';') }.any { entry ->
+        val cookie = entry.trim()
+        cookie.substringBefore('=') == "md_user" && cookie.substringAfter('=', "").isNotBlank()
+    }
+    return if (hasSession) HfrRestContext.AUTHENTICATED else HfrRestContext.ANONYMOUS
 }

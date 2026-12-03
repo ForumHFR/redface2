@@ -375,8 +375,9 @@ class DefaultFlagRepositoryTest {
                 coEvery { api.getGlobalFlagTopics(any()) } returns """{"resource":{}}"""
                 val failed = repo.refresh(FlagType.CYAN) as FlagsResult.Success
                 assertEquals(FlagRefreshStatus.FAILED, failed.refreshStatus)
-                assertEquals(FlagFailureKind.SCHEMA, dao.getCoverage("xat", FlagType.CYAN).single { it.cat == 0 }.failure)
-                assertTrue(dao.getCoverage("xat", FlagType.CYAN).none { it.cat > 0 && it.failure != null })
+                val coverage = dao.getCoverage("xat", FlagType.CYAN)
+                assertEquals(FlagFailureKind.SCHEMA, coverage.single { it.cat == 0 }.failure)
+                assertTrue(coverage.none { it.cat > 0 && it.failure != null })
 
                 coEvery { api.getGlobalFlagTopics(any()) } returns EMPTY_PAGE
                 repo.refresh(FlagType.CYAN)
@@ -386,7 +387,7 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `global-first intermediate snapshot and a current global-only failure keep category errors in Room`() = runTest {
+    fun `global-first then failed global-only keeps category errors in Room`() = runTest {
         val (api, forum) = wireDeps {
             stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)

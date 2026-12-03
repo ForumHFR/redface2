@@ -53,7 +53,8 @@ tasks.withType<Test>().configureEach {
             "rest_categories*.json",
             "rest_topics_cat23_subcat550_p1.json",
             "rest_cat23_participated.json",
-            "rest_cat13_favorites_empty_despite_sticky.json",
+            "rest_cat32_topics_last_sticky.json",
+            "rest_oldplatform_flags_anon_empty.json",
             "rest_global_participated.json",
         )
     }).withPathSensitivity(PathSensitivity.RELATIVE)

@@ -365,6 +365,7 @@ data class TopicRoute(
      * #231 — `true` when this route is pushed from a drapeau/flag tap. The topic screen
      * still shows the cached page instantly but always refreshes afterwards (bypassing the
      * 60s snappy-cache TTL), so opening a followed topic to catch up never shows it stale.
+     * The same route field records the flag origin for the return inventory.
      * `false` on ordinary navigation (forum / deep link / back-nav) to keep the cache snappy.
      */
     val forceRefresh: Boolean = false,
@@ -1343,8 +1344,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                 ),
                 onReselectFlags = { flagsQuickConfigRequest++ },
                 onPopFlagsToRoot = {
-                    flagsReturnFromTopic = flagsBackStack.lastOrNull() is TopicRoute
-                    popToRoot(flagsBackStack)
+                    flagsReturnFromTopic = popFlagsToRoot(flagsBackStack)
                 },
                 onSwitch = { switchTab(destination) },
             )
@@ -2335,7 +2335,7 @@ private fun RedfaceNavHost(
     }
     fun popEntry() {
         if (backStack.getOrNull(backStack.lastIndex - 1) == FlagsListRoute) {
-            onFlagsRootPop(backStack.lastOrNull() is TopicRoute)
+            onFlagsRootPop(backStack.lastOrNull().isTopicOpenedFromFlag())
         }
         backStack.removeAt(backStack.lastIndex)
     }
@@ -3451,11 +3451,15 @@ private fun resetStack(
 // #679 — pop a tab's back stack down to its root, KEEPING the root entry instance (so its state is not
 // lost, unlike [resetStack] which clears and re-adds a fresh root). Removes from the top, the same idiom
 // the host uses for a single back-pop ([NavBackStack.removeAt] at lastIndex).
-private fun popToRoot(backStack: NavBackStack<NavKey>) {
+internal fun popFlagsToRoot(backStack: MutableList<NavKey>): Boolean {
+    val returnFromFlag = backStack.lastOrNull().isTopicOpenedFromFlag()
     while (backStack.size > 1) {
         backStack.removeAt(backStack.lastIndex)
     }
+    return returnFromFlag
 }
+
+private fun NavKey?.isTopicOpenedFromFlag(): Boolean = (this as? TopicRoute)?.forceRefresh == true
 
 /** In-app modo.php links open root information; Android VIEW intents keep their topic-entry flow. */
 internal class HfrInAppUriHandler(

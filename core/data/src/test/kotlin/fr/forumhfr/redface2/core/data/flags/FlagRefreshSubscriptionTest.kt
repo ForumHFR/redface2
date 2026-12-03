@@ -90,7 +90,8 @@ class FlagRefreshSubscriptionTest {
         every { auth.observeAuthState() } returns flowOf(AuthState.Authenticated("tester"))
         // Since the socle a failed catalogue is committed as a failure batch; an empty snapshot keeps its cause.
         val store = mockk<FlagCacheStore> {
-            coEvery { merge(any(), any(), any()) } returns FlagCacheSnapshot(emptyList(), emptyList())
+            coEvery { merge(any(), any(), any()) } returns
+                FlagCacheStore.Merge(FlagCacheSnapshot(emptyList(), emptyList()), shouldPersist = true)
         }
         return DefaultFlagRepository(
             apiClient = mockk(), hfrClient = mockk(), flagAddResponseParser = mockk(),

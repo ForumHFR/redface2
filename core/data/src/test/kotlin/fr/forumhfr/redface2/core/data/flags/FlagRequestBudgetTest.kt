@@ -224,7 +224,9 @@ class FlagRequestBudgetTest {
                             flag.topicId == 35395
                         }.toEntity("xat", Instant.EPOCH, FlagSource.BUCKET)
                     }
-                    if (stale) dao.replaceSnapshot("xat", FlagType.CYAN, FlagCacheSnapshot(listOf(staleRow), emptyList()))
+                    if (stale) {
+                        dao.replaceSnapshot("xat", FlagType.CYAN, FlagCacheSnapshot(listOf(staleRow), emptyList()))
+                    }
 
                     // The HTTP dispatcher holds the pull on its first wave until the return joins it.
                     val pull = if (pullInFlight) start { flags.refresh(FlagType.CYAN) } else null
@@ -261,7 +263,7 @@ class FlagRequestBudgetTest {
     }
 
     @Test
-    fun `a warm collection waits for one recovery and sends forty exchanges only on success`() = runTest {
+    fun `a warm collection sends forty exchanges after a bucket proves recovery`() = runTest {
         repositories(wire = true) {
             val old = primeCyan()
             val anchor = 2_783_260L
@@ -279,6 +281,10 @@ class FlagRequestBudgetTest {
             advanceTimeBy(1_200_000)
             http.failureCode = null
             http.headerDelayMs = 100
+            // Choose the captured nonempty bucket for recovery. Other categories are empty in this fixture set.
+            request { api.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED) }
+            assertBudget(RequestCounts(bucket = 1), peak = null)
+
             val recovered = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
             assertRead(recovered, old, cat = 23, topicId = 35395, anchor = anchor)
             assertSweep("participated", catalogueCalls = 0, peak = null)
@@ -474,7 +480,13 @@ class FlagRequestBudgetTest {
         assertEquals(expected, coverage.map { Triple(it.cat, it.source, it.failure) }.toSet())
     }
 
-    private fun assertRead(result: FlagsResult.Success, old: FlagsResult.Success, cat: Int, topicId: Int, anchor: Long) {
+    private fun assertRead(
+        result: FlagsResult.Success,
+        old: FlagsResult.Success,
+        cat: Int,
+        topicId: Int,
+        anchor: Long,
+    ) {
         assertEquals(FlagRefreshStatus.COMPLETE, result.refreshStatus)
         assertNull(result.issue)
         assertCoverage(result)
