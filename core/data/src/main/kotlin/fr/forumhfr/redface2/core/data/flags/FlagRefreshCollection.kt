@@ -7,7 +7,7 @@ import fr.forumhfr.redface2.core.network.FlagReadDeadlineException
 import java.time.Clock
 
 /** Accumulates only complete source partitions. Collection cancellation never discards completed work. */
-internal class FlagRefreshCollection(private val clock: Clock) {
+internal class FlagRefreshCollection(private val clock: Clock, private val startedOrder: Long) {
     var categories: List<Category>? = null
     private val outcomes = linkedMapOf<Pair<Int, FlagSource>, CategoryRefreshOutcome>()
     private val retained = mutableSetOf<Pair<Int, FlagSource>>()
@@ -21,7 +21,13 @@ internal class FlagRefreshCollection(private val clock: Clock) {
     }
 
     @Synchronized fun failed(error: Throwable) {
-        if (failure == null || error.toFlagFailureKind() == FlagFailureKind.SESSION) failure = error
+        val kind = error.toFlagFailureKind()
+        when {
+            failure == null || kind == FlagFailureKind.SESSION -> failure = error
+            kind == FlagFailureKind.BLOCKED && failure?.toFlagFailureKind() != FlagFailureKind.SESSION -> {
+                failure = error
+            }
+        }
     }
 
     @Synchronized fun finish(deadline: Boolean): FlagRefreshBatch {
@@ -34,6 +40,7 @@ internal class FlagRefreshCollection(private val clock: Clock) {
                     category.id, source, receivedAt = clock.instant(),
                     failure = if (deadline) FlagFailureKind.DEADLINE else
                         failure?.toFlagFailureKind() ?: FlagFailureKind.UNKNOWN,
+                    readOrder = startedOrder,
                 )
             }
         }

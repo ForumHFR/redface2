@@ -36,11 +36,19 @@ class FlagCacheStore @Inject constructor(
         result.refreshStatus == FlagRefreshStatus.COMPLETE &&
         result.coverage.oldestSuccessAt?.let { CachePolicy.isFresh(it, CachePolicy.flags, clock) } == true
 
-    /** Builds the next snapshot before the single guarded write; retained rows keep their dates. */
-    internal suspend fun merge(userId: String, type: FlagType, batch: FlagRefreshBatch): FlagCacheSnapshot =
-        withContext(ioDispatcher) {
-            mergeFlagSnapshot(flagDao.getSnapshot(userId, type), userId, type, batch)
-        }
+    /** Builds the next snapshot before the guarded write; retained rows keep their dates. */
+    internal suspend fun merge(
+        userId: String,
+        type: FlagType,
+        batch: FlagRefreshBatch,
+    ): FlagCacheSnapshot = withContext(ioDispatcher) {
+        val previous = flagDao.getSnapshot(userId, type)
+        mergeFlagSnapshot(previous, userId, type, batch)
+    }
+
+    internal suspend fun saveAll(userId: String, snapshots: Map<FlagType, FlagCacheSnapshot>) {
+        if (snapshots.isNotEmpty()) withContext(ioDispatcher) { flagDao.replaceSnapshots(userId, snapshots) }
+    }
 
     internal suspend fun save(userId: String, type: FlagType, snapshot: FlagCacheSnapshot) {
         withContext(ioDispatcher) { flagDao.replaceSnapshot(userId, type, snapshot) }

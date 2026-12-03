@@ -1576,9 +1576,19 @@ Implémenté de façon validante (host + scheme + préfixe `/api/` enforcés) da
 
 - Verbes : GET / POST / PUT supportés. PATCH renvoie 501 ; DELETE renvoie 501 sur les ressources existantes.
 - `hash_check` (CSRF) requis pour les POST / PUT, à extraire d'une page HTML auth.
-- Pagination : `?page=N&results_per_page=M`. Défaut HATEOAS = 25 ; cible Redface 2 = 50 (limite les requêtes sur les sous-cats actives).
+- Pagination avec `?page=N&results_per_page=M`. Le défaut HATEOAS est de 25 et Redface 2 demande 50 pour les listes paginées. Le balayage des épinglés demande `results_per_page=1` sur la première page de `topics/last/`. Le relevé authentifié du 27 novembre 2026 à 03:50 sur Discussions (catégorie 13) a renvoyé les cinq mêmes épinglés en tête et dans le même ordre qu’avec 50, suivis d’un sujet ordinaire. Les champs `is_read`, `flag_owntopic`, `last_position` et `last_post_read_id` étaient identiques pour chaque épinglé. L’un d’eux était dépourvu de ces champs dans les deux réponses. La réponse compressée est passée de 6 103 à 1 061 octets.
 - Le relevé initial recommandait au plus 10 connexions TCP simultanées vers HFR, avec une saturation Apache mesurée à 20. Pour le parallélisme des appels de collecte des drapeaux, voir l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride).
 - `name` / `title` peuvent contenir des entités HTML non décodées (`&amp;`) — décoder côté mapper.
+
+Le coupe-circuit REST s’ouvre après deux réponses qualifiantes sans succès REST intermédiaire. Une réponse qualifiante est un HTTP 429 de `rest_api.php` ou un HTTP 403 de ce même endpoint, au format `text/html`, dont le corps contient la signature de refus Apache. Une enveloppe d’erreur en HTTP 200 reconnue par `HfrApiClient` laisse le compteur de refus inchangé. Le premier refus qualifiant arrête les nouveaux envois de la collecte de drapeaux en cours. Le contrôle s’applique avant chaque échange HTTP, y compris les suivis et reprises d’OkHttp.
+
+La pause s’enregistre sur l’appareil avec le palier et le mode d’authentification du refus. Les paliers durent 10, 20, 40 puis 60 minutes. Le plus long `Retry-After` qualifiant, même reçu tardivement, prévaut jusqu’à deux heures. Le processus mesure la durée avec une horloge monotone. Il utilise la date murale au chargement et à l’écriture de l’échéance persistée, et l’affiche en heure locale. Si la lecture du stockage échoue, le client journalise l’erreur et démarre avec le coupe-circuit disponible.
+
+À échéance, une lecture ordinaire dans le mode d’authentification refusé peut émettre un échange, avec le User-Agent habituel. Si le catalogue est froid après un refus authentifié, la collecte des drapeaux utilise le client authentifié pour le charger. Les appels simultanés attendent l’issue de la reprise dans la limite de leur propre délai. En cas de succès, la collecte reprend normalement et Diagnostics redevient disponible. Un nouveau refus qualifiant prolonge la pause. L’attente locale sans refus HTTP ne marque aucune catégorie comme bloquée.
+
+La lecture rejette les enveloppes d’erreur avant de vérifier la preuve de reprise, et la pause reste en vigueur. La reprise authentifiée vérifie `md_user` dans la requête envoyée et recherche des clés dans le corps brut. Dans le catalogue, les liens d’une catégorie doivent présenter les clés `read_topics`, `participated_topics` et `favorite_topics`. Dans un bucket, chaque liste non vide doit présenter une clé `is_read` associée à une valeur booléenne. Pour une liste vide, la reprise s’appuie sur le cookie envoyé et la réponse de l’endpoint protégé. Une redirection vers le login signale la session expirée dès le premier échange et maintient la pause. Le décodage JSON des ressources reste dans `:core:data`.
+
+Pendant la pause, le retour d’un sujet, le geste d’actualisation des drapeaux et « Réessayer » n’envoient aucune requête REST. La décision 8 de l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride) définit la cadence, la file de lectures et le budget de réconciliation.
 
 ### Champs présents en JSON / absents en HTML
 

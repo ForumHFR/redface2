@@ -18,7 +18,7 @@ import kotlin.coroutines.CoroutineContext
 
 enum class FlagRefreshTrigger(val label: String) {
     LAUNCH("launch"), RETURN_FROM_TOPIC("return-from-topic"), RESUME("resume"),
-    TAB("tab"), PULL("pull"), INITIAL_OBSERVE("initial-observe"),
+    TAB("tab"), PULL("pull"), INITIAL_OBSERVE("initial-observe"), TOPIC_RECONCILE("topic-reconcile"),
 }
 
 enum class FlagRefreshGap {
@@ -75,14 +75,20 @@ class FlagRefreshDiagnostics @Inject constructor(
         types: List<FlagType>,
         throttled: Boolean,
         deferredTypes: List<FlagType> = emptyList(),
+        paused: Boolean = false,
     ) {
         networkActions.recordSafely(
             NetworkAction.FLAG_REFRESH_IGNORED, NetworkTrigger.fromFlags(trigger),
             (types.size - deferredTypes.size).toLong(),
         )
+        val reason = when {
+            paused -> "cooldown"
+            throttled -> "throttle"
+            else -> "reentrance"
+        }
         log.record(DiagnosticsLog.Level.INFO, TAG,
             "trigger=${trigger.label} types=${types.joinToString { it.name }} " +
-                "${policy.diagnosticLine()} ignored=${if (throttled) "throttle" else "reentrance"} " +
+                "${policy.diagnosticLine()} ignored=$reason " +
                 "deferredTypes=${deferredTypes.joinToString { it.name }}")
     }
 

@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.core.network
 
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
+import fr.forumhfr.redface2.core.domain.error.HfrRestRecoveryPendingException
 import fr.forumhfr.redface2.core.network.diagnostics.HfrCallTag
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -35,25 +37,33 @@ class FlagReadExecutor @Inject constructor(
         request: Request,
         operation: FlagReadOperation,
         session: FlagReadSession,
-        executeCall: suspend (Call) -> T,
+        executeCall: suspend (Call, () -> Unit) -> T,
     ): T {
         require(request.method == "GET")
         require(operation in ALLOWED_OPERATIONS)
         session.logicalOperation()
+        session.checkNotBlocked()
         session.checkBudget()
         val result = withTimeoutOrNull(session.remainingMillis().coerceAtLeast(1)) {
             val phase = FlagReadConnectionPhase()
             try {
                 Result.success(session.attempt(client, request, phase, retry = false, executeCall))
+            } catch (blocked: HfrRestBlockedException) {
+                Result.failure(blocked)
+            } catch (pending: HfrRestRecoveryPendingException) {
+                Result.failure(pending)
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
                 session.checkBudget()
-                if (!phase.canRetry(error) || !session.reserveRetry()) throw error
+                if (!phase.canRetry(error)) return@withTimeoutOrNull Result.failure(error)
+                session.checkNotBlocked()
+                if (!session.reserveRetry()) throw error
                 jitter.pause()
                 currentCoroutineContext().ensureActive()
                 session.checkBudget()
                 // No loop: the second application Call is the final attempt, whatever its outcome.
-                Result.success(session.attempt(client, request, FlagReadConnectionPhase(), retry = true, executeCall))
+                val retryPhase = FlagReadConnectionPhase()
+                Result.success(session.attempt(client, request, retryPhase, retry = true, executeCall))
             }
         } ?: throw FlagReadDeadlineException()
         return result.getOrThrow()
@@ -64,7 +74,7 @@ class FlagReadExecutor @Inject constructor(
         request: Request,
         phase: FlagReadConnectionPhase,
         retry: Boolean,
-        executeCall: suspend (Call) -> T,
+        executeCall: suspend (Call, () -> Unit) -> T,
     ): T {
         val tag = request.tag(HfrCallTag::class.java)
         val attemptRequest = if (tag == null) request else request.newBuilder()
@@ -73,6 +83,7 @@ class FlagReadExecutor @Inject constructor(
         return limiter.withPermit(this) {
             val session = this
             currentCoroutineContext().ensureActive()
+            session.checkNotBlocked()
             val factory = client.eventListenerFactory
             val bounded = client.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -86,8 +97,7 @@ class FlagReadExecutor @Inject constructor(
                 if (configuredNanos == 0L) remaining else minOf(remaining, configuredNanos),
                 TimeUnit.NANOSECONDS,
             )
-            session.applicationCall(retry)
-            executeCall(call).also {
+            executeCall(call) { session.applicationCall(retry) }.also {
                 session.checkBudget()
                 session.succeeded(retry)
             }
