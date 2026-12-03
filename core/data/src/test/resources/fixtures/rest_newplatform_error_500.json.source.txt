@@ -1,0 +1,1 @@
+Capture réelle du 03/12/2026 (~18:35 CET), rest_api.php (#1696). Nouvelle plateforme : categories/22/topics/last/ page 1, erreur serveur renvoyée en HTTP 200.

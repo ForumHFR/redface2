@@ -67,6 +67,11 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -883,6 +888,35 @@ class DefaultFlagRepositoryTest {
         assertTrue(summary, summary.contains("outcome=success-incomplete"))
         assertTrue(summary, summary.contains("reasons=sticky_decode"))
         assertTrue(summary, summary.contains("stickiesFailures=1"))
+    }
+
+    @Test
+    fun `REST 500 envelope on a sticky page records a server failure before decoding`() = runTest {
+        val errorBody = fixture("rest_newplatform_error_500.json")
+        val okHttp = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.queryParameter("uri")) {
+                "forums/hardwarefr/categories/23/topics/participated/" -> capturedParticipatedFixture
+                "forums/hardwarefr/categories/23/topics/last/" -> errorBody
+                else -> error("Unexpected REST request: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val api = HfrApiClient(okHttp, okHttp, "https://forum.hardware.fr/".toHttpUrl(), dispatcher)
+        val diagnostics = DiagnosticsLog()
+        val forum = stubForumRepository(sampleCategories.filter { it.id == 23 })
+        val repo = buildRepository(api, forum, diagnostics = diagnostics, testDispatcher = dispatcher)
+
+        val result = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+
+        assertEquals(35395, result.flags.single().topicId)
+        val stickyCoverage = result.coverage.categories.single { it.cat == 23 && it.source == FlagSource.STICKY }
+        assertEquals(FlagFailureKind.SERVER, stickyCoverage.failure)
+        val summary = diagnostics.entries.value.last().message
+        assertTrue(summary, "reasons=sticky_request" in summary)
+        assertTrue(summary, diagnostics.entries.value.none { "sticky_decode" in it.message })
     }
 
     @Test

@@ -1,0 +1,1 @@
+Capture réelle du 03/12/2026 (~18:35 CET), rest_api.php, nouvelle plateforme, anonyme. Paire ancienne/nouvelle plateforme prise à quelques secondes d'intervalle (#1696). Ancienne : x-served-by old-forum-web (PHP 5, HTTP/1.1). Nouvelle : x-served-by new-forum-web (PHP 8.4, HTTP/2), en test, non publique.

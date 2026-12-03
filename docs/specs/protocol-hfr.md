@@ -1520,6 +1520,32 @@ GET https://forum.hardware.fr/webservices/rest_api.php?uri=<URI>[&page=N&results
 | Drapeaux par catégorie | `forums/hardwarefr/categories/{cat}/topics/{participated,read,favorites}/` | **oui** | Format plat (resources = topics). **Voie consommée en Phase 1D-1 (#110)** : `DefaultFlagRepository` itère sur les catégories publiques pour reconstituer la liste complète des drapeaux. |
 | Drapeaux globaux | `forums/hardwarefr/topics/{participated,read,favorites}/` | **oui** | Format groupé par catégorie (resources = list of category groups). **Non consommé en Phase 1D-1** : forme groupée non capturée, à valider via fixture live + DTO dédié dans une PR de suivi (perf : remplacerait N requêtes par-cat par 1 requête globale). |
 
+### Enveloppes d’erreur et compatibilité des plateformes (#1696)
+
+Les deux plateformes peuvent signaler une erreur REST en **HTTP 200**. Le corps observé est un objet JSON de la forme
+`{"resource":null,"error":true,"error_code":N,"error_description":"…"}`.
+
+| Cas observé | Code et description | Plateforme |
+|---|---|---|
+| Erreur sur une liste de sujets | `500 Internal error` | Nouvelle |
+| Drapeaux demandés sans cookie | `403 Forbidden` | Nouvelle |
+| Catégorie inconnue | `403 Bad Request` | Ancienne et nouvelle |
+
+`HfrApiClient` inspecte les petits objets JSON après un statut HTTP 2xx. Le booléen `error: true` au premier niveau déclenche une
+`SessionExpiredException` si l’appel était authentifié et que l’enveloppe contient `403 Forbidden`, comme pour une page de connexion.
+Dans les autres cas, le client lève une `HfrServerException` avec le code de l’enveloppe (500 si absent ou non entier) et un extrait
+de la description sur une seule ligne. Un 500 sur une page d’épinglés est ainsi classé `FlagFailureKind.SERVER`.
+
+Le client doit rester compatible avec les deux plateformes pendant la transition. Les captures des catégories, sous-catégories,
+listes et métadonnées de sujets et drapeaux diffèrent par l’ordre des clés JSON. Sans cookie, la liste vide de drapeaux de
+l’ancienne plateforme reste une réponse valide.
+
+- Les cookies de session de la nouvelle plateforme ajoutent `Secure`, `SameSite=Lax` et `Max-Age`, ainsi que `HttpOnly` pour `md_passs`.
+- L’en-tête de réponse `x-served-by` alimente le champ `servedBy` des lignes `HfrCall`. Les valeurs sont `new` pour
+  `new-forum-web`, `old` pour `old-forum-web`, `-` si l’en-tête est absent et `other` pour toute autre valeur.
+- La limitation nginx de la nouvelle plateforme peut répondre **HTTP 429** sans `Retry-After`. Ce cas relève du lot 1
+  de la réduction de charge HFR. [#1684](https://github.com/ForumHFR/redface2/issues/1684)
+
 ### Endpoints HTML-only (pas de REST disponible côté HFR)
 
 - `…/posts/` (lecture posts d'un topic) → HTTP 500 inconditionnel côté serveur, vérifié exhaustivement le 2026-05-02 (18+ variantes CSRF testées). Reste HTML : `forum2.php?cat=N&post=M&page=P`.

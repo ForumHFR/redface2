@@ -13,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
 import okhttp3.EventListener
@@ -283,7 +284,7 @@ class HfrApiClientTest {
 
     @Test
     fun `authenticated HTTP 502 surfaces an HfrServerException carrying the code`() = runTest {
-        // #324 — the authenticated REST path (executeAuthenticatedJson) feeds the topic
+        // #324 — the authenticated REST path feeds the topic
         // listings and the drapeaux; a REST 5xx must be typed too or an HFR outage would
         // be classified as a network cut.
         server.enqueue(MockResponse().setResponseCode(502).setBody("bad gateway"))
@@ -296,6 +297,98 @@ class HfrApiClientTest {
             ?: throw AssertionError("expected HfrServerException, got $error")
         assertEquals(502, typed.code)
         assertTrue("missing body excerpt: ${typed.message}", "bad gateway" in typed.message.orEmpty())
+    }
+
+    @Test
+    fun `HTTP 200 REST internal errors carry the envelope code for both clients`() = runTest {
+        for (useAuth in listOf(false, true)) {
+            server.enqueue(MockResponse().setBody(INTERNAL_ERROR))
+
+            val error = runCatching { client.getTopicList(22, null, useAuth = useAuth) }.exceptionOrNull()
+
+            assertEquals(500, (error as? HfrServerException)?.code)
+            assertEquals("HFR REST error envelope 500 Internal error", error?.message)
+        }
+    }
+
+    @Test
+    fun `HTTP 200 Forbidden envelope expires only the authenticated session`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setBody(FORBIDDEN)) }
+
+        val expired = runCatching { client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED) }
+            .exceptionOrNull()
+        val anonymous = runCatching {
+            client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, useAuth = false)
+        }.exceptionOrNull()
+
+        assertTrue("expected SessionExpiredException, got $expired", expired is SessionExpiredException)
+        assertEquals(403, (anonymous as? HfrServerException)?.code)
+        assertEquals("HFR REST error envelope 403 Forbidden", anonymous?.message)
+    }
+
+    @Test
+    fun `HTTP 200 Bad Request envelope is a server exception even with auth`() = runTest {
+        server.enqueue(MockResponse().setBody(BAD_REQUEST))
+
+        val error = runCatching { client.getTopicList(999, null, useAuth = true) }.exceptionOrNull()
+
+        assertEquals(403, (error as? HfrServerException)?.code)
+        assertEquals("HFR REST error envelope 403 Bad Request", error?.message)
+    }
+
+    @Test
+    fun `missing and noninteger REST codes default to 500 with a bounded single-line description`() = runTest {
+        for (codeField in listOf("", """"error_code":"403",""", """"error_code":403.5,""")) {
+            val description = """first\r\nsecond\u2028line""" + "x".repeat(300)
+            val body = """{"error_description":"$description",$codeField"error":true}"""
+            server.enqueue(MockResponse().setBody(body))
+
+            val error = runCatching { client.getCategories() }.exceptionOrNull()
+
+            assertEquals(500, (error as? HfrServerException)?.code)
+            assertEquals(
+                "HFR REST error envelope 500 " + ("first  second line" + "x".repeat(300)).take(240),
+                error?.message,
+            )
+        }
+    }
+
+    @Test
+    fun `REST returns successful lists and leaves non-envelopes to resource decoders`() = runTest {
+        val largeTitle = "x".repeat(1_024)
+        val bodies = listOf(
+            OLD_ANONYMOUS_EMPTY,
+            LIST_WITH_ERROR_IN_TITLE,
+            """{"resource":{"error":true}}""",
+            """{"error":"true"}""",
+            """{"error":true""",
+            """{"resource":{"resources":[{"title":"$largeTitle"}]}}""",
+        )
+        for (body in bodies) {
+            server.enqueue(MockResponse().setBody(body))
+            assertEquals(body, client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, useAuth = false))
+        }
+    }
+
+    @Test
+    fun `flag read executor applies the same error and success handling`() = runTest {
+        val session = FlagReadSession()
+        withContext(Dispatchers.IO + session) {
+            server.enqueue(MockResponse().setBody(INTERNAL_ERROR))
+            val internal = runCatching { client.getTopicList(22, null, useAuth = true) }.exceptionOrNull()
+            assertEquals(500, (internal as? HfrServerException)?.code)
+
+            server.enqueue(MockResponse().setBody(FORBIDDEN))
+            val forbidden = runCatching { client.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED) }.exceptionOrNull()
+            assertTrue("expected SessionExpiredException, got $forbidden", forbidden is SessionExpiredException)
+
+            for (body in listOf(OLD_ANONYMOUS_EMPTY, LIST_WITH_ERROR_IN_TITLE)) {
+                server.enqueue(MockResponse().setBody(body))
+                assertEquals(body, client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, useAuth = false))
+            }
+        }
+        assertEquals(4L, session.counters().getValue("applicationCalls"))
+        assertEquals(0L, session.counters().getValue("retriesAttempted"))
     }
 
     @Test
@@ -465,5 +558,18 @@ class HfrApiClientTest {
         override fun callFailed(call: Call, ioe: IOException) { terminalFailure.countDown() }
     }
 
-    private companion object { const val CALL_EVENT_TIMEOUT_SECONDS = 5L }
+    private companion object {
+        const val CALL_EVENT_TIMEOUT_SECONDS = 5L
+        // Exact HFR captures from :core:data's rest_*platform_*.json fixtures for #1696.
+        const val INTERNAL_ERROR =
+            """{"resource":null,"error":true,"error_code":500,"error_description":"Internal error"}"""
+        const val FORBIDDEN = """{"resource":null,"error":true,"error_code":403,"error_description":"Forbidden"}"""
+        const val BAD_REQUEST = """{"resource":null,"error":true,"error_code":403,"error_description":"Bad Request"}"""
+        const val OLD_ANONYMOUS_EMPTY =
+            """{"resource":{"page":1,"results_count":0,"results_per_page":0,"resources":[],""" +
+                """"list_type":"list","type":"list","href":"https:\/\/forum.hardware.fr\/api\/forums\/hardwarefr\/""" +
+                """topics\/participated\/?page=1&results_per_page=25"}}"""
+        const val LIST_WITH_ERROR_IN_TITLE =
+            """{"resource":{"results_count":1,"resources":[{"id":42,"title":"Quoted \"error\":true"}]}}"""
+    }
 }

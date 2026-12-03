@@ -83,6 +83,24 @@ class HfrEventListenerFactoryTest {
     }
 
     @Test
+    fun `response platform is logged using only the allowed labels`() {
+        val headers = listOf("new-forum-web", "old-forum-web", null, "SecretUpstream")
+        for (header in headers) {
+            val (call, listener) = newCall(correlated = false)
+            at(0) { listener.callStart(call) }
+            val builder = response(call, 200).newBuilder()
+            header?.let { builder.header("X-Served-By", it) }
+            listener.responseHeadersEnd(call, builder.build())
+            at(1_500) { listener.callEnd(call) }
+        }
+        val lines = log.entries.value.filter { it.tag == "HfrCall" }.map { it.message }
+        assertEquals(listOf("new", "old", "-", "other"), lines.map {
+            it.substringAfter("servedBy=").substringBefore(' ')
+        })
+        assertTrue(lines.none { "SecretUpstream" in it })
+    }
+
+    @Test
     fun `acquired IPv4 and IPv6 family is exported for both new and reused connections`() {
         listOf(false, true).forEach { ipv6 ->
             listOf(false, true).forEach { reused ->

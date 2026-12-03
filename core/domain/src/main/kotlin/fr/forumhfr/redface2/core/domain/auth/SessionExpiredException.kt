@@ -3,7 +3,7 @@ package fr.forumhfr.redface2.core.domain.auth
 import java.io.IOException
 
 /**
- * Authenticated HFR endpoint returned the login page instead of the requested resource.
+ * Authenticated HFR endpoint returned a login page or a REST Forbidden envelope.
  * Callers must treat this as a stale session, not as an empty flags/MP/topic payload.
  */
 class SessionExpiredException(

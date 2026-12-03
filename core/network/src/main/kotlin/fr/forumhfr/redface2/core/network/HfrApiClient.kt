@@ -14,6 +14,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -32,15 +36,9 @@ import okhttp3.Response
  * top-level query parameters, **not** baked into the `uri` value, mirroring what the
  * server contract advertises and what the captured fixtures confirm.
  *
- * The client returns raw JSON [String]. Parsing lives in `:core:data` next to its
- * consuming repositories (per ADR-003, "Frontières de modules"). On non-2xx the call
- * raises [HfrServerException] (#324 — typed status code so the screens can tell a 5xx
- * outage from a network cut) with the URL, status and a short body excerpt for
- * diagnostics.
- *
- * Authenticated calls run through [executeAuthenticatedJson] which surfaces a
- * [SessionExpiredException] when HFR redirects to login or returns the login HTML
- * payload, identical to the contract [HfrClient] already exposes for HTML pages.
+ * The client returns raw JSON [String] for resource decoding in `:core:data`. HTTP
+ * failures and REST error envelopes raise [HfrServerException]. Authenticated calls
+ * raise [SessionExpiredException] for a login response or a Forbidden envelope.
  */
 @Singleton
 class HfrApiClient @Inject constructor(
@@ -117,10 +115,7 @@ class HfrApiClient @Inject constructor(
      * buckets are not really paginated server-side (the whole bucket comes back in one page),
      * but [page] / [resultsPerPage] are still sent for symmetry with [getTopicList].
      *
-     * Requires authentication — HFR redirects an anonymous request to login, surfaced as
-     * `SessionExpiredException`. `useAuth` defaults to `true` because a flags listing is by
-     * definition per-user. The bucket is taken from the [HfrRestFlagBucket] enum — no
-     * free-form string variant.
+     * `useAuth` defaults to `true` because a flags listing is per-user.
      *
      * The matching grouped global endpoint has a dedicated [getGlobalFlagTopics] method.
      */
@@ -222,20 +217,8 @@ class HfrApiClient @Inject constructor(
         }
     }
 
-    private suspend fun executeJson(call: Call, useAuth: Boolean): String = if (useAuth) {
-        call.executeAuthenticatedJson()
-    } else {
-        call.executeCancellable { response ->
-            if (!response.isSuccessful) {
-                throw HfrServerException(
-                    code = response.code,
-                    url = response.request.url.toString(),
-                    detailMessage = failureMessage(response.code, response.request.url, response.body.string()),
-                )
-            }
-            response.body.string()
-        }
-    }
+    private suspend fun executeJson(call: Call, useAuth: Boolean): String =
+        call.executeCancellable { response -> readJson(response, response.body.string(), useAuth) }
 
     /** Keep the cancellation bridge alive through both headers and body, as in [HfrClient]. */
     private suspend fun <T> Call.executeCancellable(readResponse: (Response) -> T): T = withContext(ioDispatcher) {
@@ -249,21 +232,50 @@ class HfrApiClient @Inject constructor(
         }
     }
 
-    private suspend fun Call.executeAuthenticatedJson(): String = executeCancellable { response ->
-        val body = response.body.string()
+    private fun readJson(response: Response, body: String, useAuth: Boolean): String {
+        val finalUrl = response.request.url
         if (!response.isSuccessful) {
             // #324 — typed (status code) while keeping the richer REST diagnostic line.
             throw HfrServerException(
                 code = response.code,
-                url = response.request.url.toString(),
-                detailMessage = failureMessage(response.code, response.request.url, body),
+                url = finalUrl.toString(),
+                detailMessage = failureMessage(response.code, finalUrl, body),
             )
         }
-        val finalUrl = response.request.url
-        if (finalUrl.isLoginUrl() || body.looksLikeLoginPage()) {
+        if (useAuth && (finalUrl.isLoginUrl() || body.looksLikeLoginPage())) {
             throw SessionExpiredException(finalUrl.toString())
         }
-        body
+        checkRestErrorEnvelope(body, finalUrl, useAuth)
+        return body
+    }
+
+    /** HFR can signal a REST failure inside an HTTP success. */
+    private fun checkRestErrorEnvelope(body: String, url: HttpUrl, useAuth: Boolean) {
+        val envelope = body.smallJsonObject() ?: return
+        if (envelope["error"] != JsonPrimitive(true)) return
+
+        val code = (envelope["error_code"] as? JsonPrimitive)?.takeUnless { it.isString }
+            ?.content?.toIntOrNull() ?: 500
+        val description = (envelope["error_description"] as? JsonPrimitive)?.takeIf { it.isString }
+            ?.content.orEmpty()
+        if (useAuth && code == 403 && description == "Forbidden") {
+            throw SessionExpiredException(url.toString())
+        }
+        val excerpt = description.take(BODY_EXCERPT_CHARS).replace(DIAGNOSTIC_CONTROL_CHARS, " ").trim()
+        throw HfrServerException(
+            code = code,
+            url = url.toString(),
+            detailMessage = "HFR REST error envelope $code $excerpt".trimEnd(),
+        )
+    }
+
+    private fun String.smallJsonObject(): JsonObject? {
+        if (length > MAX_ERROR_ENVELOPE_CHARS || firstOrNull { !it.isWhitespace() } != '{') return null
+        return try {
+            Json.parseToJsonElement(this) as? JsonObject
+        } catch (_: SerializationException) {
+            null // Leave malformed payloads to the resource decoder.
+        }
     }
 
     private fun failureMessage(code: Int, url: HttpUrl, body: String): String {
@@ -293,5 +305,9 @@ class HfrApiClient @Inject constructor(
         const val DEFAULT_RESULTS_PER_PAGE = 50
         const val MAX_RESULTS_PER_PAGE = 100
         const val BODY_EXCERPT_CHARS = 240
+        // Captured envelopes are under 100 characters; 1,024 leaves room for longer messages
+        // while avoiding a second JSON parse for typical resource lists.
+        const val MAX_ERROR_ENVELOPE_CHARS = 1_024
+        val DIAGNOSTIC_CONTROL_CHARS = Regex("[\\p{Cc}\\p{Zl}\\p{Zp}]")
     }
 }
