@@ -47,6 +47,7 @@ import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -72,6 +73,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -917,6 +922,50 @@ class DefaultFlagRepositoryTest {
         val summary = diagnostics.entries.value.last().message
         assertTrue(summary, "reasons=sticky_request" in summary)
         assertTrue(summary, diagnostics.entries.value.none { "sticky_decode" in it.message })
+    }
+
+    @Test
+    fun `Forbidden on one category bucket keeps cached rows and skips sticky reads`() = runTest {
+        val forbidden = fixture("rest_newplatform_error_403_forbidden.json")
+        val denyBucket = AtomicBoolean(false)
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    when (request.requestUrl?.queryParameter("uri")) {
+                        "forums/hardwarefr/categories/23/topics/participated/" ->
+                            MockResponse().setBody(if (denyBucket.get()) forbidden else capturedParticipatedFixture)
+                        "forums/hardwarefr/categories/13/topics/participated/",
+                        "forums/hardwarefr/categories/13/topics/last/",
+                        "forums/hardwarefr/categories/23/topics/last/" -> MockResponse().setBody(EMPTY_PAGE)
+                        else -> MockResponse().setResponseCode(404)
+                    }
+            }
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val okHttp = OkHttpClient()
+            val api = HfrApiClient(okHttp, okHttp, server.url("/"), dispatcher)
+            val dao = stubFlagDao()
+            val repo = buildRepository(api, stubForumRepository(sampleCategories), flagDao = dao,
+                testDispatcher = dispatcher)
+            val cached = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+            assertEquals(listOf(35395), cached.flags.map { it.topicId })
+            assertEquals(4, server.requestCount)
+            repeat(4) { server.takeRequest() }
+            denyBucket.set(true)
+
+            val result = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+
+            assertEquals(cached.flags, result.flags)
+            assertEquals(listOf(35395), dao.getFlags("xat", FlagType.CYAN).map { it.topicId })
+            assertTrue(result.coverage.covers(13, FlagSource.BUCKET))
+            val denied = result.coverage.categories.single { it.cat == 23 && it.source == FlagSource.BUCKET }
+            assertEquals(FlagFailureKind.SESSION, denied.failure)
+            assertEquals(6, server.requestCount)
+            assertEquals(
+                setOf("forums/hardwarefr/categories/13/topics/participated/",
+                    "forums/hardwarefr/categories/23/topics/participated/"),
+                List(2) { server.takeRequest().requestUrl?.queryParameter("uri") }.toSet(),
+            )
+        }
     }
 
     @Test

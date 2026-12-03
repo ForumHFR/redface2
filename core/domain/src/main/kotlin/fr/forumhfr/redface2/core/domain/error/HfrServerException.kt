@@ -21,8 +21,8 @@ import java.io.IOException
  * @param url the requested URL, embedded in the default message for diagnostics. Callers
  * sitting on a privacy boundary may pass a redacted placeholder (cf. the search
  * repository, whose URLs carry the user's query).
- * @param detailMessage optional richer diagnostic line (e.g. the REST client's body
- * excerpt) preserved verbatim as the exception message; `null` keeps the canonical
+ * @param detailMessage optional diagnostic line (e.g. the REST client's envelope
+ * code and allowlisted description) used as the exception message. `null` keeps the canonical
  * `"HFR returned <code> for <url>"` shape.
  */
 class HfrServerException(

@@ -38,7 +38,8 @@ import okhttp3.Response
  *
  * The client returns raw JSON [String] for resource decoding in `:core:data`. HTTP
  * failures and REST error envelopes raise [HfrServerException]. Authenticated calls
- * raise [SessionExpiredException] for a login response or a Forbidden envelope.
+ * raise [SessionExpiredException] for a login response or a Forbidden envelope on a flag bucket.
+ * A 500 envelope on a topic list uses the screen's generic server error message.
  */
 @Singleton
 class HfrApiClient @Inject constructor(
@@ -209,16 +210,21 @@ class HfrApiClient @Inject constructor(
         val url = builder.build()
         val request = Request.Builder().url(url).get().build().withHfrDiagnostics(currentCoroutineContext())
         val client = if (useAuth) authenticated else anonymous
+        val authenticatedFlagBucket = useAuth && flagOperation in FLAG_BUCKET_OPERATIONS
         val session = currentCoroutineContext()[FlagReadSession]
         return if (session == null || flagOperation == null) {
-            executeJson(client.newCall(request), useAuth)
+            executeJson(client.newCall(request), useAuth, authenticatedFlagBucket)
         } else {
-            flagReadExecutor.execute(client, request, flagOperation, session) { executeJson(it, useAuth) }
+            flagReadExecutor.execute(client, request, flagOperation, session) {
+                executeJson(it, useAuth, authenticatedFlagBucket)
+            }
         }
     }
 
-    private suspend fun executeJson(call: Call, useAuth: Boolean): String =
-        call.executeCancellable { response -> readJson(response, response.body.string(), useAuth) }
+    private suspend fun executeJson(call: Call, useAuth: Boolean, authenticatedFlagBucket: Boolean): String =
+        call.executeCancellable { response ->
+            readJson(response, response.body.string(), useAuth, authenticatedFlagBucket)
+        }
 
     /** Keep the cancellation bridge alive through both headers and body, as in [HfrClient]. */
     private suspend fun <T> Call.executeCancellable(readResponse: (Response) -> T): T = withContext(ioDispatcher) {
@@ -232,40 +238,34 @@ class HfrApiClient @Inject constructor(
         }
     }
 
-    private fun readJson(response: Response, body: String, useAuth: Boolean): String {
+    private fun readJson(response: Response, body: String, useAuth: Boolean, authenticatedFlagBucket: Boolean): String {
         val finalUrl = response.request.url
         if (!response.isSuccessful) {
-            // #324 — typed (status code) while keeping the richer REST diagnostic line.
-            throw HfrServerException(
-                code = response.code,
-                url = finalUrl.toString(),
-                detailMessage = failureMessage(response.code, finalUrl, body),
-            )
+            throw HfrServerException(code = response.code, url = finalUrl.toString())
         }
         if (useAuth && (finalUrl.isLoginUrl() || body.looksLikeLoginPage())) {
             throw SessionExpiredException(finalUrl.toString())
         }
-        checkRestErrorEnvelope(body, finalUrl, useAuth)
+        checkRestErrorEnvelope(body, finalUrl, authenticatedFlagBucket)
         return body
     }
 
     /** HFR can signal a REST failure inside an HTTP success. */
-    private fun checkRestErrorEnvelope(body: String, url: HttpUrl, useAuth: Boolean) {
+    private fun checkRestErrorEnvelope(body: String, url: HttpUrl, authenticatedFlagBucket: Boolean) {
         val envelope = body.smallJsonObject() ?: return
-        if (envelope["error"] != JsonPrimitive(true)) return
+        if (envelope["error"] != JsonPrimitive(true) || envelope["resource"] is JsonObject) return
 
         val code = (envelope["error_code"] as? JsonPrimitive)?.takeUnless { it.isString }
-            ?.content?.toIntOrNull() ?: 500
+            ?.content?.toIntOrNull()?.takeIf { it in 100..599 } ?: 500
         val description = (envelope["error_description"] as? JsonPrimitive)?.takeIf { it.isString }
-            ?.content.orEmpty()
-        if (useAuth && code == 403 && description == "Forbidden") {
+            ?.content?.takeIf { it in KNOWN_ERROR_DESCRIPTIONS } ?: "other"
+        if (authenticatedFlagBucket && code == 403 && description == "Forbidden") {
             throw SessionExpiredException(url.toString())
         }
-        val excerpt = description.take(BODY_EXCERPT_CHARS).replace(DIAGNOSTIC_CONTROL_CHARS, " ").trim()
         throw HfrServerException(
             code = code,
             url = url.toString(),
-            detailMessage = "HFR REST error envelope $code $excerpt".trimEnd(),
+            detailMessage = "HFR REST error envelope $code $description",
         )
     }
 
@@ -276,11 +276,6 @@ class HfrApiClient @Inject constructor(
         } catch (_: SerializationException) {
             null // Leave malformed payloads to the resource decoder.
         }
-    }
-
-    private fun failureMessage(code: Int, url: HttpUrl, body: String): String {
-        val excerpt = body.take(BODY_EXCERPT_CHARS).replace('\n', ' ')
-        return "HFR REST returned $code for $url — body[0..${excerpt.length}]: $excerpt"
     }
 
     private fun HttpUrl.isLoginUrl(): Boolean =
@@ -304,10 +299,10 @@ class HfrApiClient @Inject constructor(
         const val PARAM_RESULTS_PER_PAGE = "results_per_page"
         const val DEFAULT_RESULTS_PER_PAGE = 50
         const val MAX_RESULTS_PER_PAGE = 100
-        const val BODY_EXCERPT_CHARS = 240
         // Captured envelopes are under 100 characters; 1,024 leaves room for longer messages
         // while avoiding a second JSON parse for typical resource lists.
         const val MAX_ERROR_ENVELOPE_CHARS = 1_024
-        val DIAGNOSTIC_CONTROL_CHARS = Regex("[\\p{Cc}\\p{Zl}\\p{Zp}]")
+        val FLAG_BUCKET_OPERATIONS = setOf(FlagReadOperation.GLOBAL_BUCKET, FlagReadOperation.CATEGORY_BUCKET)
+        val KNOWN_ERROR_DESCRIPTIONS = setOf("Forbidden", "Bad Request", "Internal error", "Not found")
     }
 }

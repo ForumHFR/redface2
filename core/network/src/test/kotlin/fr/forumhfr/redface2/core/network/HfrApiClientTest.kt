@@ -41,8 +41,11 @@ class HfrApiClientTest {
     fun setUp() {
         server = MockWebServer().apply { start() }
         val okHttp = OkHttpClient.Builder().build()
+        val authenticated = okHttp.newBuilder().addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("Cookie", SESSION_COOKIES).build())
+        }.build()
         client = HfrApiClient(
-            authenticated = okHttp,
+            authenticated = authenticated,
             anonymous = okHttp,
             baseUrl = server.url("/"),
             ioDispatcher = Dispatchers.IO,
@@ -267,9 +270,7 @@ class HfrApiClientTest {
     }
 
     @Test
-    fun `HTTP 500 surfaces an HfrServerException carrying the code, URL and a body excerpt`() = runTest {
-        // #324 — the anonymous REST path must raise the TYPED exception (it feeds
-        // forum/catégories), keeping the pre-existing diagnostic message intact.
+    fun `HTTP 500 surfaces an HfrServerException with the code and URL`() = runTest {
         server.enqueue(MockResponse().setResponseCode(500).setBody("internal explode"))
 
         val error = runCatching { client.getCategories() }.exceptionOrNull()
@@ -277,9 +278,7 @@ class HfrApiClientTest {
         val typed = error as? HfrServerException
             ?: throw AssertionError("expected HfrServerException, got $error")
         assertEquals(500, typed.code)
-        val message = typed.message.orEmpty()
-        assertTrue("missing status: $message", "500" in message)
-        assertTrue("missing body excerpt: $message", "internal explode" in message)
+        assertEquals("HFR returned 500 for ${server.takeRequest().requestUrl}", typed.message)
     }
 
     @Test
@@ -296,7 +295,7 @@ class HfrApiClientTest {
         val typed = error as? HfrServerException
             ?: throw AssertionError("expected HfrServerException, got $error")
         assertEquals(502, typed.code)
-        assertTrue("missing body excerpt: ${typed.message}", "bad gateway" in typed.message.orEmpty())
+        assertEquals("HFR returned 502 for ${server.takeRequest().requestUrl}", typed.message)
     }
 
     @Test
@@ -312,18 +311,40 @@ class HfrApiClientTest {
     }
 
     @Test
-    fun `HTTP 200 Forbidden envelope expires only the authenticated session`() = runTest {
-        repeat(2) { server.enqueue(MockResponse().setBody(FORBIDDEN)) }
+    fun `HTTP 200 Forbidden envelope expires authenticated category and subcategory flag reads`() = runTest {
+        val buckets = listOf(
+            HfrRestFlagBucket.PARTICIPATED to null,
+            HfrRestFlagBucket.FAVORITES to null,
+            HfrRestFlagBucket.READ to 550,
+        )
+        for ((bucket, subcat) in buckets) {
+            server.enqueue(MockResponse().setBody(FORBIDDEN))
+            val expired = runCatching { client.getCategoryFlagTopics(23, bucket, subcat = subcat) }.exceptionOrNull()
+            assertTrue("expected SessionExpiredException, got $expired", expired is SessionExpiredException)
+        }
+    }
 
-        val expired = runCatching { client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED) }
-            .exceptionOrNull()
+    @Test
+    fun `HTTP 200 Forbidden envelope stays a server exception for anonymous flag reads`() = runTest {
+        server.enqueue(MockResponse().setBody(FORBIDDEN))
         val anonymous = runCatching {
             client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, useAuth = false)
         }.exceptionOrNull()
 
-        assertTrue("expected SessionExpiredException, got $expired", expired is SessionExpiredException)
+        assertNull(server.takeRequest().getHeader("Cookie"))
         assertEquals(403, (anonymous as? HfrServerException)?.code)
         assertEquals("HFR REST error envelope 403 Forbidden", anonymous?.message)
+    }
+
+    @Test
+    fun `HTTP 200 Forbidden envelope stays a server exception for an authenticated topic list`() = runTest {
+        server.enqueue(MockResponse().setBody(FORBIDDEN))
+
+        val error = runCatching { client.getTopicList(23, null, useAuth = true) }.exceptionOrNull()
+
+        assertEquals(SESSION_COOKIES, server.takeRequest().getHeader("Cookie"))
+        assertEquals(403, (error as? HfrServerException)?.code)
+        assertEquals("HFR REST error envelope 403 Forbidden", error?.message)
     }
 
     @Test
@@ -337,20 +358,28 @@ class HfrApiClientTest {
     }
 
     @Test
-    fun `missing and noninteger REST codes default to 500 with a bounded single-line description`() = runTest {
-        for (codeField in listOf("", """"error_code":"403",""", """"error_code":403.5,""")) {
-            val description = """first\r\nsecond\u2028line""" + "x".repeat(300)
-            val body = """{"error_description":"$description",$codeField"error":true}"""
+    fun `missing noninteger and out of range REST codes default to 500`() = runTest {
+        val codeFields = listOf("", """"error_code":"403",""", """"error_code":403.5,""",
+            """"error_code":99,""", """"error_code":600,""")
+        for (codeField in codeFields) {
+            val body = """{"error_description":"Internal error",$codeField"error":true}"""
             server.enqueue(MockResponse().setBody(body))
 
             val error = runCatching { client.getCategories() }.exceptionOrNull()
 
             assertEquals(500, (error as? HfrServerException)?.code)
-            assertEquals(
-                "HFR REST error envelope 500 " + ("first  second line" + "x".repeat(300)).take(240),
-                error?.message,
-            )
+            assertEquals("HFR REST error envelope 500 Internal error", error?.message)
         }
+    }
+
+    @Test
+    fun `REST error diagnostics replace unknown descriptions with other`() = runTest {
+        server.enqueue(MockResponse().setBody(FORBIDDEN.replace("Forbidden", "Forbidden for a user")))
+
+        val error = runCatching { client.getGlobalFlagTopics(HfrRestFlagBucket.FAVORITES) }.exceptionOrNull()
+
+        assertEquals(403, (error as? HfrServerException)?.code)
+        assertEquals("HFR REST error envelope 403 other", error?.message)
     }
 
     @Test
@@ -360,6 +389,7 @@ class HfrApiClientTest {
             OLD_ANONYMOUS_EMPTY,
             LIST_WITH_ERROR_IN_TITLE,
             """{"resource":{"error":true}}""",
+            """{"resource":{},"error":true,"error_code":403,"error_description":"Forbidden"}""",
             """{"error":"true"}""",
             """{"error":true""",
             """{"resource":{"resources":[{"title":"$largeTitle"}]}}""",
@@ -382,12 +412,17 @@ class HfrApiClientTest {
             val forbidden = runCatching { client.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED) }.exceptionOrNull()
             assertTrue("expected SessionExpiredException, got $forbidden", forbidden is SessionExpiredException)
 
+            server.enqueue(MockResponse().setBody(BAD_REQUEST))
+            val badRequest = runCatching { client.getCategoryFlagTopics(23, HfrRestFlagBucket.READ) }.exceptionOrNull()
+            assertEquals(403, (badRequest as? HfrServerException)?.code)
+            assertEquals("HFR REST error envelope 403 Bad Request", badRequest?.message)
+
             for (body in listOf(OLD_ANONYMOUS_EMPTY, LIST_WITH_ERROR_IN_TITLE)) {
                 server.enqueue(MockResponse().setBody(body))
                 assertEquals(body, client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, useAuth = false))
             }
         }
-        assertEquals(4L, session.counters().getValue("applicationCalls"))
+        assertEquals(5L, session.counters().getValue("applicationCalls"))
         assertEquals(0L, session.counters().getValue("retriesAttempted"))
     }
 
@@ -401,6 +436,18 @@ class HfrApiClientTest {
         }.exceptionOrNull()
 
         assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
+    }
+
+    @Test
+    fun `authenticated REST call detects a login form in HTTP 200 without a redirect`() = runTest {
+        server.enqueue(MockResponse().setBody(
+            """<form action="/login_validation.php"><input name="pseudo"><input name="password"></form>""",
+        ))
+
+        val error = runCatching { client.getTopicList(23, null, useAuth = true) }.exceptionOrNull()
+
+        assertEquals(server.takeRequest().requestUrl.toString(), (error as? SessionExpiredException)?.finalUrl)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
@@ -560,6 +607,7 @@ class HfrApiClientTest {
 
     private companion object {
         const val CALL_EVENT_TIMEOUT_SECONDS = 5L
+        const val SESSION_COOKIES = "md_id=42; md_user=test; md_passs=test-token"
         // Exact HFR captures from :core:data's rest_*platform_*.json fixtures for #1696.
         const val INTERNAL_ERROR =
             """{"resource":null,"error":true,"error_code":500,"error_description":"Internal error"}"""
