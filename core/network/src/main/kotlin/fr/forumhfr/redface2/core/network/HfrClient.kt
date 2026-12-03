@@ -5,6 +5,7 @@ import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
 import fr.forumhfr.redface2.core.domain.editor.EditorWriteOwner
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
+import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
@@ -42,6 +43,13 @@ class HfrClient @Inject constructor(
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .build()
+
+    private val authenticatedNoRedirect: OkHttpClient by lazy {
+        authenticated.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     suspend fun getTopicPage(
         cat: Int,
@@ -905,35 +913,23 @@ class HfrClient @Inject constructor(
     }
 
     /**
-     * Phase 2 finish (#208) — GET the public profile page for user [userId].
+     * #1689 — bounded exception to the anonymous prefetch rule (see `docs/specs/protocol-hfr.md`).
+     * HFR served Apache 403 (2026-11-27) and 404 (2026-12-02) anonymously. The authenticated read
+     * is limited to the exact profile endpoint and never follows redirects.
      *
-     * Wire shape (cf. `docs/specs/protocol-hfr.md` § Profil public):
-     * `GET /hfr/profil-{userId}.htm` — no authentication required for public profiles.
-     *
-     * The endpoint is documented in the endpoint table as `Profil public | non` (auth not
-     * required). The fixture `profile_xatrix_authenticated.html` was captured in an
-     * authenticated session but the page content is the same anonymously — the difference
-     * is only in the HFR session cookie used, not in the profile page layout.
-     *
-     * Uses the [anonymous] client: profile reads must never mark drapeaux as read (the
-     * prefetch-non-authentifié rule, cf. `docs/specs/protocol-hfr.md`). Using the
-     * anonymous client also avoids leaking the user's session to a page whose content
-     * is publicly visible.
+     * [ProfileSessionInterceptor] strips residual cookies without a non-empty `md_user` and
+     * checks [session], when supplied, against the outgoing cookies. Network statistics use
+     * the AUTH role. The editor write guard belongs to the mutation client. This client has no
+     * circuit breaker. A same-origin 302 to `/login.php` and login HTML raise [SessionExpiredException].
+     * Other non-2xx responses retain their HTTP status.
      */
-    suspend fun getProfile(userId: Int): String {
+    suspend fun getProfile(userId: Int, session: AuthState.Authenticated? = null): String {
         val url = baseUrl.newBuilder()
             .addPathSegment("hfr")
             .addPathSegment("profil-$userId.htm")
             .build()
-        val request = Request.Builder().url(url).get().build()
-        return anonymous.newDiagnosticCall(request).executeCancellable { response ->
-            if (!response.isSuccessful) {
-                // #324 — typed so the profile sheet/page can tell a 5xx outage from a
-                // local network cut (cf. core.domain.error.classifyHfrError).
-                throw HfrServerException(response.code, url.toString())
-            }
-            response.body.string()
-        }
+        val request = Request.Builder().url(url).tag(ProfileRead::class.java, ProfileRead(session)).get().build()
+        return authenticatedNoRedirect.newDiagnosticCall(request).executeAuthenticatedHtml(checkLoginRedirect = true)
     }
 
     /**
@@ -1079,8 +1075,14 @@ class HfrClient @Inject constructor(
      * `withContext` for defense in depth (notably to cover CPU-bound parsers in the same IO block),
      * but they are not required to do so to avoid `NetworkOnMainThreadException`.
      */
-    private suspend fun Call.executeAuthenticatedHtml(tracePrefix: String? = null): String =
+    private suspend fun Call.executeAuthenticatedHtml(
+        tracePrefix: String? = null,
+        checkLoginRedirect: Boolean = false,
+    ): String =
         executeCancellable(tracePrefix) { response ->
+            if (checkLoginRedirect) {
+                response.hfrLoginRedirect()?.let { throw SessionExpiredException(it.toString()) }
+            }
             if (!response.isSuccessful) {
                 // #324 — typed so the read screens can tell a 5xx outage from a local
                 // network cut (cf. core.domain.error.classifyHfrError).
@@ -1143,13 +1145,23 @@ class HfrClient @Inject constructor(
         private val REDIRECT_CODE_RANGE = 300..399
     }
 
-    private fun HttpUrl.isLoginUrl(): Boolean =
-        encodedPath.endsWith("/login.php") || encodedPath.endsWith("/login_validation.php")
+}
 
-    private fun String.looksLikeLoginPage(): Boolean {
-        val lower = lowercase()
-        return "login_validation.php" in lower &&
-            "name=\"pseudo\"" in lower &&
-            "name=\"password\"" in lower
+private fun Response.hfrLoginRedirect(): HttpUrl? {
+    if (code != 302) return null
+    val origin = request.url
+    return header("Location")?.let(origin::resolve)?.takeIf { target ->
+        target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port &&
+            target.encodedPath == "/login.php"
     }
+}
+
+private fun HttpUrl.isLoginUrl(): Boolean =
+    encodedPath.endsWith("/login.php") || encodedPath.endsWith("/login_validation.php")
+
+private fun String.looksLikeLoginPage(): Boolean {
+    val lower = lowercase()
+    return "login_validation.php" in lower &&
+        "name=\"pseudo\"" in lower &&
+        "name=\"password\"" in lower
 }

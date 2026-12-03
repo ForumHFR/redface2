@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.profile.ProfileRepository
+import fr.forumhfr.redface2.core.domain.profile.ProfileSessionChangedException
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.UserProfile
 import fr.forumhfr.redface2.core.model.blacklist.BlacklistEntry
@@ -22,6 +23,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -83,11 +86,12 @@ class ProfileViewModelTest {
         userId: Int = 54596,
         pseudo: String = "XaTriX",
         avatarUrl: String? = null,
-        authState: AuthState = AuthState.Anonymous,
+        authState: AuthState = AuthState.Authenticated("Member", 42),
+        authStates: Flow<AuthState> = MutableStateFlow(authState),
     ): ProfileViewModel = ProfileViewModel(
         profileRepository = repository,
         blacklistRepository = blacklist,
-        authRepository = mockk { every { observeAuthState() } returns MutableStateFlow(authState) },
+        authRepository = mockk { every { observeAuthState() } returns authStates },
         userId = userId,
         pseudoHint = pseudo,
         avatarUrlHint = avatarUrl,
@@ -95,7 +99,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `initial state has correct hints`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         val vm = createViewModel(pseudo = "XaTriX", avatarUrl = "https://example.com/avatar.png")
 
@@ -112,7 +116,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `successful fetch exposes Loaded state`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         val vm = createViewModel()
 
@@ -134,7 +138,7 @@ class ProfileViewModelTest {
         // Throwable is preserved on `cause` for diagnostics. #324 — a transport IOException
         // now classifies as Network (« Pas de connexion »), no longer as Other.
         val cause = IOException("network error")
-        coEvery { repository.getProfile(54596) } returns Result.failure(cause)
+        coEvery { repository.getProfile(54596, any()) } returns Result.failure(cause)
 
         val vm = createViewModel()
 
@@ -153,7 +157,7 @@ class ProfileViewModelTest {
         // #324 — getProfile raises a typed HfrServerException on a non-2xx; a 5xx must be
         // presented as « HFR est en panne » on both the sheet and the full page.
         val cause = HfrServerException(code = 500, url = "https://forum.hardware.fr/hfr/profil-54596.htm")
-        coEvery { repository.getProfile(54596) } returns Result.failure(cause)
+        coEvery { repository.getProfile(54596, any()) } returns Result.failure(cause)
 
         val vm = createViewModel()
 
@@ -167,7 +171,7 @@ class ProfileViewModelTest {
     @Test
     fun `non-IO error keeps kind Other`() = runTest {
         // #324 — parse failures and other programming errors keep the generic message.
-        coEvery { repository.getProfile(54596) } returns
+        coEvery { repository.getProfile(54596, any()) } returns
             Result.failure(IllegalStateException("parser invariant broken"))
 
         val vm = createViewModel()
@@ -180,11 +184,192 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `anonymous opening and Retry require sign-in without a request`() = runTest {
+        val vm = createViewModel(authState = AuthState.Anonymous)
+
+        assertEquals(ProfileUiState.Mode.SignInRequired, vm.state.value.mode)
+        vm.onIntent(ProfileIntent.Retry)
+        assertEquals(ProfileUiState.Mode.SignInRequired, vm.state.value.mode)
+        coVerify(exactly = 0) { repository.getProfile(any(), any()) }
+    }
+
+    @Test
+    fun `authenticated HTTP 403 and 404 keep the generic profile error`() = runTest {
+        val account = AuthState.Authenticated("Member", 42)
+        for (code in listOf(403, 404)) {
+            val cause = HfrServerException(code, "/hfr/profil-54596.htm")
+            coEvery { repository.getProfile(54596, account) } returns Result.failure(cause)
+
+            val vm = createViewModel(authState = account)
+
+            assertEquals(ProfileUiState.Mode.Error(HfrErrorKind.Other, cause), vm.state.value.mode)
+        }
+        coVerify(exactly = 2) { repository.getProfile(54596, account) }
+    }
+
+    @Test
+    fun `retry recovers after cookie renewal without an auth state change`() = runTest {
+        val account = AuthState.Authenticated("Member", 42)
+        val cause = ProfileSessionChangedException()
+        coEvery { repository.getProfile(54596, account) } returns Result.failure(cause)
+        val vm = createViewModel(authState = account)
+        val error = ProfileUiState.Mode.Error(HfrErrorKind.Other, cause)
+        assertEquals(error, vm.state.value.mode)
+
+        coEvery { repository.getProfile(54596, account) } returns Result.success(dummyProfile)
+        vm.onClosed()
+        vm.onOpened()
+        assertEquals(error, vm.state.value.mode)
+        vm.onIntent(ProfileIntent.Retry)
+
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        coVerify(exactly = 2) { repository.getProfile(54596, account) }
+    }
+
+    @Test
+    fun `signing in with the profile still visible loads it exactly once`() = runTest {
+        val auth = MutableStateFlow<AuthState>(AuthState.Anonymous)
+        val account = AuthState.Authenticated("Member", 42)
+        coEvery { repository.getProfile(54596, account) } returns Result.success(dummyProfile)
+        val vm = createViewModel(authStates = auth)
+        assertEquals(ProfileUiState.Mode.SignInRequired, vm.state.value.mode)
+
+        auth.value = account
+        runCurrent()
+
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596, account) }
+    }
+
+    @Test
+    fun `a closed profile waits to reopen after sign-in`() = runTest {
+        val auth = MutableStateFlow<AuthState>(AuthState.Anonymous)
+        val vm = createViewModel(authStates = auth)
+        assertEquals(ProfileUiState.Mode.SignInRequired, vm.state.value.mode)
+        vm.onClosed()
+
+        auth.value = AuthState.Authenticated("Member", userId = 42)
+        runCurrent()
+        coVerify(exactly = 0) { repository.getProfile(54596, any()) }
+
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
+        vm.onOpened()
+
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
+    }
+
+    @Test
+    fun `a closed loaded profile is cleared on logout and cannot be reopened anonymously`() = runTest {
+        val auth = MutableStateFlow<AuthState>(AuthState.Authenticated("First", 42))
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
+        val vm = createViewModel(authStates = auth)
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        vm.onClosed()
+
+        auth.value = AuthState.Anonymous
+        runCurrent()
+        vm.onOpened()
+
+        assertEquals(ProfileUiState.Mode.SignInRequired, vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
+    }
+
+    @Test
+    fun `switching account reloads a visible loaded profile once`() = runTest {
+        val first = AuthState.Authenticated("First", 42)
+        val second = AuthState.Authenticated("Second", 43)
+        val auth = MutableStateFlow<AuthState>(first)
+        val updated = dummyProfile.copy(location = null)
+        coEvery { repository.getProfile(54596, first) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, second) } returns Result.success(updated)
+        val vm = createViewModel(authStates = auth)
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+
+        auth.value = second
+        runCurrent()
+
+        assertEquals(ProfileUiState.Mode.Loaded(updated), vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596, first) }
+        coVerify(exactly = 1) { repository.getProfile(54596, second) }
+    }
+
+    @Test
+    fun `changing pseudo at the same userId preserves the loaded profile without a GET`() = runTest {
+        val first = AuthState.Authenticated("First", 42)
+        val auth = MutableStateFlow<AuthState>(first)
+        coEvery { repository.getProfile(54596, first) } returns Result.success(dummyProfile)
+        val vm = createViewModel(authStates = auth)
+
+        auth.value = first.copy(pseudo = "Renamed")
+        runCurrent()
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+
+        vm.onClosed()
+        vm.onOpened()
+        assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
+    }
+
+    @Test
+    fun `late response after logout and sign-in cannot replace the new session profile`() = runTest {
+        val first = AuthState.Authenticated("First", 42)
+        val second = AuthState.Authenticated("Second", 43)
+        val auth = MutableStateFlow<AuthState>(first)
+        val late = CompletableDeferred<Result<UserProfile>>()
+        val updated = dummyProfile.copy(location = null)
+        coEvery { repository.getProfile(54596, first) } coAnswers { withContext(NonCancellable) { late.await() } }
+        coEvery { repository.getProfile(54596, second) } returns Result.success(updated)
+        val vm = createViewModel(authStates = auth)
+        assertEquals(ProfileUiState.Mode.Loading, vm.state.value.mode)
+
+        auth.value = AuthState.Anonymous
+        runCurrent()
+        assertEquals(ProfileUiState.Mode.SignInRequired, vm.state.value.mode)
+        auth.value = second
+        runCurrent()
+        assertEquals(ProfileUiState.Mode.Loaded(updated), vm.state.value.mode)
+        late.complete(Result.success(dummyProfile))
+        runCurrent()
+
+        assertEquals(ProfileUiState.Mode.Loaded(updated), vm.state.value.mode)
+        coVerify(exactly = 1) { repository.getProfile(54596, first) }
+        coVerify(exactly = 1) { repository.getProfile(54596, second) }
+    }
+
+    @Test
+    fun `a response from the previous session triggers a visible reload even before the auth observer catches up`() =
+        runTest {
+            val first = AuthState.Authenticated("First", 42)
+            val second = AuthState.Authenticated("Second", 43)
+            val observed = MutableStateFlow<AuthState>(first)
+            var actual: AuthState = first
+            var subscriptions = 0
+            val auth = flow {
+                if (subscriptions++ == 0) emitAll(observed) else emit(actual)
+            }
+            val late = CompletableDeferred<Result<UserProfile>>()
+            coEvery { repository.getProfile(54596, first) } coAnswers { late.await() }
+            coEvery { repository.getProfile(54596, second) } returns Result.success(dummyProfile)
+            val vm = createViewModel(authStates = auth)
+
+            actual = second
+            late.complete(Result.failure(HfrServerException(403, "/hfr/profil-54596.htm")))
+            runCurrent()
+            assertEquals(ProfileUiState.Mode.Loaded(dummyProfile), vm.state.value.mode)
+
+            observed.value = second
+            runCurrent()
+            coVerify(exactly = 1) { repository.getProfile(54596, first) }
+            coVerify(exactly = 1) { repository.getProfile(54596, second) }
+        }
+
+    @Test
     fun `Retry intent re-triggers load after error`() = runTest {
         val firstAttempt = CompletableDeferred<Result<UserProfile>>()
         val secondAttempt = CompletableDeferred<Result<UserProfile>>()
         val attempts = ArrayDeque(listOf(firstAttempt, secondAttempt))
-        coEvery { repository.getProfile(54596) } coAnswers {
+        coEvery { repository.getProfile(54596, any()) } coAnswers {
             attempts.removeFirst().await()
         }
 
@@ -218,7 +403,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `hints are preserved in all state`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         val vm = createViewModel(pseudo = "MyHint", avatarUrl = "https://example.com/hint.png")
 
@@ -231,17 +416,17 @@ class ProfileViewModelTest {
     }
 
     @Test
-    fun `getProfile is called exactly once on init`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+    fun `getProfile is called exactly once on open`() = runTest {
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         createViewModel()
 
-        coVerify(exactly = 1) { repository.getProfile(54596) }
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
     }
 
     @Test
     fun `opening the profile never requests configuration even when HFR offers a link`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         val vm = createViewModel()
 
         vm.onOpened()
@@ -255,7 +440,7 @@ class ProfileViewModelTest {
     @Test
     fun `touching the link starts one request with the canonical pseudo without reloading the profile`() = runTest {
         val configuration = CompletableDeferred<Result<List<String>>>()
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         coEvery { repository.getUserConfiguration("XaTriX") } coAnswers { configuration.await() }
         val vm = createViewModel(pseudo = "OldHint")
 
@@ -270,13 +455,13 @@ class ProfileViewModelTest {
         assertEquals(
             ProfileUiState.ConfigurationSheet.Loaded(listOf("PC", "Écran")), vm.state.value.configurationSheet,
         )
-        coVerify(exactly = 1) { repository.getProfile(54596) }
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
     }
 
     @Test
     fun `a request while the profile loads or fails cannot use the pseudo hint`() = runTest {
         val profile = CompletableDeferred<Result<UserProfile>>()
-        coEvery { repository.getProfile(54596) } coAnswers { profile.await() }
+        coEvery { repository.getProfile(54596, any()) } coAnswers { profile.await() }
         val vm = createViewModel()
 
         vm.onConfigurationRequested()
@@ -291,7 +476,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `a loaded profile without the HFR link cannot request configuration`() = runTest {
-        coEvery { repository.getProfile(54596) } returns
+        coEvery { repository.getProfile(54596, any()) } returns
             Result.success(dummyProfile.copy(hasHardwareConfiguration = false))
         val vm = createViewModel()
 
@@ -305,7 +490,7 @@ class ProfileViewModelTest {
     @Test
     fun `configuration retry only reloads configuration and exposes its loading state`() = runTest {
         val retry = CompletableDeferred<Result<List<String>>>()
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         coEvery { repository.getUserConfiguration("XaTriX") } returns Result.failure(IOException("offline"))
         val vm = createViewModel()
         vm.onConfigurationRequested()
@@ -319,7 +504,7 @@ class ProfileViewModelTest {
         retry.complete(Result.success(emptyList()))
         runCurrent()
         assertEquals(ProfileUiState.ConfigurationSheet.Loaded(emptyList()), vm.state.value.configurationSheet)
-        coVerify(exactly = 1) { repository.getProfile(54596) }
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
         coVerify(exactly = 2) { repository.getUserConfiguration("XaTriX") }
     }
 
@@ -328,7 +513,7 @@ class ProfileViewModelTest {
         val stale = CompletableDeferred<Result<List<String>>>()
         var requestJob: Job? = null
         var lateResponseReturned = false
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         coEvery { repository.getUserConfiguration("XaTriX") } coAnswers {
             requestJob = currentCoroutineContext()[Job]
             val result = withContext(NonCancellable) { stale.await() }
@@ -353,7 +538,7 @@ class ProfileViewModelTest {
     fun `late failure from a dismissed sheet cannot replace the reopened loading state`() = runTest {
         val stale = CompletableDeferred<Result<List<String>>>()
         val fresh = CompletableDeferred<Result<List<String>>>()
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         coEvery { repository.getUserConfiguration("XaTriX") } coAnswers {
             withContext(NonCancellable) { stale.await() }
         }
@@ -375,7 +560,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `reopening configuration reloads a previously successful response`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         coEvery { repository.getUserConfiguration("XaTriX") } returnsMany listOf(
             Result.success(listOf("First PC")),
             Result.success(listOf("Updated PC")),
@@ -390,14 +575,14 @@ class ProfileViewModelTest {
 
         assertEquals(ProfileUiState.ConfigurationSheet.Loaded(listOf("Updated PC")), vm.state.value.configurationSheet)
         coVerify(exactly = 2) { repository.getUserConfiguration("XaTriX") }
-        coVerify(exactly = 1) { repository.getProfile(54596) }
+        coVerify(exactly = 1) { repository.getProfile(54596, any()) }
     }
 
     @Test
     fun `closing the card closes configuration and cancels its request`() = runTest {
         val pending = CompletableDeferred<Result<List<String>>>()
         var requestJob: Job? = null
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         coEvery { repository.getUserConfiguration("XaTriX") } coAnswers {
             requestJob = currentCoroutineContext()[Job]
             pending.await()
@@ -422,7 +607,7 @@ class ProfileViewModelTest {
     @Test
     fun `a late profile response cannot load configuration while closed or when reopened`() = runTest {
         val profile = CompletableDeferred<Result<UserProfile>>()
-        coEvery { repository.getProfile(54596) } coAnswers { profile.await() }
+        coEvery { repository.getProfile(54596, any()) } coAnswers { profile.await() }
         val vm = createViewModel()
         vm.onClosed()
 
@@ -439,7 +624,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `ToggleBlocked blocks then unblocks the previewed user and isBlocked tracks the store`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         // UnconfinedTestDispatcher runs the toggle's launch{} to completion before onIntent returns,
         // so the settled state is readable directly (the intermediate isUpdatingBlocked=true emission
@@ -459,7 +644,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `isBlocked is true on first frame when the user is already blacklisted`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
         blacklist.block("XaTriX")
 
         val vm = createViewModel(pseudo = "XaTriX")
@@ -472,7 +657,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `the blacklist toggle is hidden on one's own profile`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         // Same numeric id AND pseudo as the logged-in user → own profile.
         val vm = createViewModel(
@@ -486,7 +671,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `own profile is matched on the canonical pseudo when the auth userId is missing`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         // Older session without md_id → userId null, but the pseudo still matches (case-insensitive).
         val vm = createViewModel(
@@ -499,7 +684,7 @@ class ProfileViewModelTest {
 
     @Test
     fun `another user's profile is not flagged as own`() = runTest {
-        coEvery { repository.getProfile(54596) } returns Result.success(dummyProfile)
+        coEvery { repository.getProfile(54596, any()) } returns Result.success(dummyProfile)
 
         val vm = createViewModel(
             pseudo = "XaTriX",
@@ -518,7 +703,7 @@ class ProfileViewModelTest {
         // result. The ViewModel cancels the previous loadJob before launching a new one.
         val firstResult = Result.failure<UserProfile>(IOException("stale"))
         val secondResult = Result.success(dummyProfile)
-        coEvery { repository.getProfile(54596) }.returnsMany(firstResult, secondResult, secondResult)
+        coEvery { repository.getProfile(54596, any()) }.returnsMany(firstResult, secondResult, secondResult)
 
         val vm = createViewModel()
 

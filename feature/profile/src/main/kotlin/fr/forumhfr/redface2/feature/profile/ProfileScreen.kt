@@ -160,27 +160,23 @@ internal fun ProfileScreen(
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
 
-                is ProfileUiState.Mode.Error -> {
+                is ProfileUiState.Mode.Failure -> {
                     Spacer(Modifier.height(32.dp))
                     ProfileLoadingHero(
                         pseudo = state.pseudoHint,
                         avatarUrl = state.avatarUrlHint,
                     )
                     Spacer(Modifier.height(16.dp))
-                    // Review feedback I7: the ViewModel surfaces an error kind,
-                    // not a String — the UI maps it to the localised resource. #324 —
-                    // ServerDown / Network resolve to the shared :core:ui labels,
-                    // Other keeps the feature's generic message.
                     Text(
-                        text = stringResource(
-                            mode.kind.sharedLabelResOrNull() ?: R.string.profile_error_load_failed,
-                        ),
+                        text = stringResource(mode.profileErrorLabelRes()),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { onIntent(ProfileIntent.Retry) }) {
-                        Text(stringResource(R.string.profile_action_retry))
+                    if (mode is ProfileUiState.Mode.Error) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { onIntent(ProfileIntent.Retry) }) {
+                            Text(stringResource(R.string.profile_action_retry))
+                        }
                     }
                 }
 
@@ -197,6 +193,11 @@ internal fun ProfileScreen(
         }
     }
     ProfileConfigurationOverlay(state, onIntent)
+}
+
+internal fun ProfileUiState.Mode.Failure.profileErrorLabelRes(): Int = when (this) {
+    is ProfileUiState.Mode.Error -> kind.sharedLabelResOrNull() ?: R.string.profile_error_load_failed
+    ProfileUiState.Mode.SignInRequired -> R.string.profile_error_sign_in_required
 }
 
 @Composable

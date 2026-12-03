@@ -1161,12 +1161,11 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
         // every main screen as a trailing top-bar slot. Single ViewModel instance shared by
         // every tab (Hilt hands back the same scoped instance for an identical owner).
         val accountViewModel: AppAccountViewModel = hiltViewModel()
-        val authState by accountViewModel.authState.collectAsStateWithLifecycle()
+        val accountSession by accountViewModel.accountSession.collectAsStateWithLifecycle()
+        val (authState, accountAvatarUrl) = accountSession
         val authenticatedCanonicalPseudo = (authState as? AuthState.Authenticated)
             ?.pseudo
             ?.let(::canonicalizePseudo)
-        // #479 — avatar of the connected user for the top-bar account badge (null → pseudo initial).
-        val accountAvatarUrl by accountViewModel.avatarUrl.collectAsStateWithLifecycle()
         // #718 — GLOBAL avatar appearance (border + background) for the top-bar account badge.
         val accountAvatarAppearance by accountViewModel.avatarAppearance.collectAsStateWithLifecycle()
         // #313 — unread-MP badge on the « Messages » nav item. Same shared-instance logic as the

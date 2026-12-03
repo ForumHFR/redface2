@@ -35,5 +35,6 @@
 
     <!-- Error messages -->
     <string name="profile_error_load_failed">Impossible de charger le profil.</string>
+    <string name="profile_error_sign_in_required">Connecte-toi à HFR pour voir les profils.</string>
     <string name="profile_error_unknown">Erreur inconnue</string>
 </resources>

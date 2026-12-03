@@ -378,6 +378,33 @@ class ProfileConfigurationUiTest {
         compose.onNodeWithText("Derniers messages").performScrollTo().assertExists()
     }
 
+    @Test
+    fun `card asks for sign-in and keeps retry for other errors`() {
+        assertSignInAndRetry(fullPage = false)
+    }
+
+    @Test
+    fun `full profile asks for sign-in and keeps retry for other errors`() {
+        assertSignInAndRetry(fullPage = true)
+    }
+
+    private fun assertSignInAndRetry(fullPage: Boolean) {
+        val signIn = "Connecte-toi à HFR pour voir les profils."
+        showProfile(loadedState().copy(mode = ProfileUiState.Mode.SignInRequired), fullPage = fullPage)
+
+        compose.onNodeWithText(signIn).assertExists()
+        assertTextAbsent("Réessayer")
+
+        compose.runOnIdle {
+            state.value = state.value.copy(mode = ProfileUiState.Mode.Error(HfrErrorKind.Other))
+        }
+
+        assertTextAbsent(signIn)
+        compose.onNodeWithText("Impossible de charger le profil.").assertExists()
+        compose.onNodeWithText("Réessayer").assertExists().performClick()
+        assertEquals(listOf(ProfileIntent.Retry), intents)
+    }
+
     private fun showProfile(
         initialState: ProfileUiState = loadedState(),
         fullPage: Boolean = false,
