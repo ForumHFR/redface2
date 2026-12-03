@@ -1,3 +1,4 @@
-Redface 2 v0.72.2 — dev.
-- Drapeaux : une erreur de HFR sur une catégorie est signalée comme erreur serveur, plus comme réponse non reconnue.
-- Diagnostics : chaque appel indique quel serveur HFR a répondu.
+Redface 2 v0.73.0 — dev.
+- Drapeaux : moins de requêtes vers HFR (moins en parallèle, actualisation automatique au plus toutes les 2 min, sauf au retour d'un sujet).
+- Si HFR refuse les requêtes, l'actualisation des drapeaux est suspendue au moins 30 s au lieu d'insister ; le reste de l'app continue.
+- La bannière « Réponse HFR non reconnue » ne reste plus affichée en mode global-only.

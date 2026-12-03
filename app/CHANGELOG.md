@@ -16,13 +16,16 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## À paraître
+## `0.73.0` — `internal` (dev) — 2026-12-03
 
-- Drapeaux ([#1684](https://github.com/ForumHFR/redface2/issues/1684)) — 5 requêtes en parallèle par défaut et 10 au maximum. Le pull sur Super partage le balayage des épinglés entre ses trois types. Chaque page de ce balayage ne demande qu’un sujet ordinaire en plus des épinglés.
-- Drapeaux — au retour d’un sujet ouvert depuis une ligne de drapeau, l’onglet peut s’actualiser sans attendre deux minutes, y compris après un lien vers un autre sujet. La liste en cache reste affichée pendant l’inventaire et garde son défilement. La collecte ciblée D3 et le marquage local « lu » sont abandonnés, car aucun champ REST ne prouve l’absence de nouveau message. Le geste d’actualisation et « Réessayer » attendent 30 secondes après la dernière tentative et indiquent quand réessayer en cas d’échec. Un succès en stratégie `global-only` efface les anciennes erreurs de couverture de l’onglet, même si la réponse est vide.
-- Dès le premier HTTP 429 ou 403 Apache de l’API REST, l’app démarre une trêve en mémoire de 30 s, portée jusqu’à 5 min selon `Retry-After`. Les actualisations de drapeaux et la sonde Diagnostics redeviennent disponibles à l’échéance, tandis que les autres lectures REST continuent pendant la trêve.
-- Le test de connexion Diagnostics utilise 16 requêtes. Les statistiques réseau comptent la fermeture d’un sondage ainsi que l’ajout et le retrait d’un drapeau parmi les écritures HTML. [#1685](https://github.com/ForumHFR/redface2/issues/1685)
-- Le User-Agent identifie la version et la variante de l’app. [#1683](https://github.com/ForumHFR/redface2/issues/1683)
+Drapeaux, moins de charge sur HFR ([#1684](https://github.com/ForumHFR/redface2/issues/1684), lot 1) :
+- 5 requêtes en parallèle par défaut, 10 au maximum (15 et 20 avant). Le pull sur Super partage le balayage des épinglés entre ses trois types, et chaque page de ce balayage ne demande qu'un sujet ordinaire en plus des épinglés.
+- Actualisation automatique au plus toutes les 2 minutes par onglet (15 s avant), sauf au retour d'un sujet ouvert depuis une ligne de drapeau, y compris après un lien vers un autre sujet. La liste en cache reste affichée pendant l'actualisation et garde son défilement.
+- Le geste d'actualisation et « Réessayer » attendent 30 secondes après la dernière tentative et indiquent quand réessayer après un échec.
+- Au premier refus de l'API REST (HTTP 429, ou page 403 du serveur), les actualisations de drapeaux et le test de connexion attendent 30 s, ou la durée `Retry-After` de HFR jusqu'à 5 min. Le reste de l'app continue de lire HFR. Un bandeau l'indique.
+- En stratégie `global-only`, une actualisation réussie efface les anciennes erreurs de catégorie (la bannière « Réponse HFR non reconnue » ne reste plus affichée).
+
+Aussi : le test de connexion Diagnostics passe à 16 requêtes (36 avant) et la stratégie « Ancien » disparaît de Diagnostics (un réglage enregistré dessus retombe sur le socle) ; les statistiques réseau comptent la fermeture d'un sondage et l'ajout ou le retrait d'un drapeau parmi les écritures ([#1685](https://github.com/ForumHFR/redface2/issues/1685)) ; le User-Agent indique la version et la variante de l'app ([#1683](https://github.com/ForumHFR/redface2/issues/1683)).
 
 ## `0.72.2` — `internal` (dev) — 2026-12-03
 
