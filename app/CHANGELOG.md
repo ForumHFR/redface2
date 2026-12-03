@@ -16,6 +16,10 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.72.2` — `internal` (dev) — 2026-12-03
+
+API REST de HFR ([#1696](https://github.com/ForumHFR/redface2/issues/1696)) : une plateforme HFR en test signale ses erreurs dans le corps JSON d'une réponse HTTP 200. L'app les reconnaît désormais. Une erreur serveur sur une catégorie de drapeaux marque seulement cette catégorie comme non actualisée, au lieu d'une « réponse non reconnue ». Un refus des drapeaux faute de session signale une session expirée. Les réponses de la plateforme actuelle sont lues comme avant, sauf une catégorie inconnue, qui donne une erreur HFR au lieu d'une erreur de format. Diagnostics : chaque appel indique quelle plateforme a répondu.
+
 ## `0.72.1` — `internal` (dev) — 2026-12-03
 
 Profils ([#1689](https://github.com/ForumHFR/redface2/issues/1689)) : HFR refuse depuis fin novembre la page profil sans session (403 puis 404). L'app la lit désormais avec la session : l'avatar du compte se charge de nouveau et la fiche d'un membre s'ouvre. Déconnecté, la fiche affiche « Connecte-toi à HFR pour voir les profils. » sans envoyer de requête. Avant l'envoi, l'app vérifie que les cookies appartiennent bien au compte connecté. L'avatar du compte est gardé 24 h après un succès ; après un échec, pas de nouvel essai avant 1 h, sauf relance de l'app ou changement de session (PR [#1694](https://github.com/ForumHFR/redface2/pull/1694)).

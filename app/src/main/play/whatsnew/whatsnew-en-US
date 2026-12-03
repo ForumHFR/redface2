@@ -1,3 +1,3 @@
-Redface 2 v0.72.1 — dev.
-- Profiles: the account avatar and member profiles load again (HFR now requires being logged in).
-- Logged out, the profile sheet says to log in, without a useless request.
+Redface 2 v0.72.2 — dev.
+- Flags: an HFR error on one category is now reported as a server error instead of an unrecognized response.
+- Diagnostics: each call records which HFR server answered.
