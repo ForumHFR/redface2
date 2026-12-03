@@ -1,3 +1,3 @@
-Redface 2 v0.72.1 — dev.
-- Profils : l'avatar du compte et les fiches des membres se chargent de nouveau (HFR exige maintenant la connexion).
-- Déconnecté, la fiche indique qu'il faut se connecter, sans requête inutile.
+Redface 2 v0.72.2 — dev.
+- Drapeaux : une erreur de HFR sur une catégorie est signalée comme erreur serveur, plus comme réponse non reconnue.
+- Diagnostics : chaque appel indique quel serveur HFR a répondu.

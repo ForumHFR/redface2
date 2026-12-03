@@ -3,8 +3,8 @@ package fr.forumhfr.redface2.core.domain.error
 import java.io.IOException
 
 /**
- * HFR answered the HTTP exchange with a non-2xx status (#324): the server was reached —
- * DNS, TCP and TLS all succeeded — but it refused or failed to serve the resource. [code]
+ * HFR refused or failed to serve the resource, either with a non-2xx HTTP status (#324)
+ * or a REST error envelope in an HTTP success (#1696). [code]
  * lets consumers tell an HFR outage (5xx → [HfrErrorKind.ServerDown]) apart from a
  * client-side rejection (4xx → [HfrErrorKind.Other]); see [classifyHfrError].
  *
@@ -17,12 +17,12 @@ import java.io.IOException
  * without importing the network layer, which the Konsist architecture test forbids — same
  * precedent as [fr.forumhfr.redface2.core.domain.auth.SessionExpiredException].
  *
- * @param code the HTTP status HFR answered with.
+ * @param code the HTTP status or the REST envelope's error code.
  * @param url the requested URL, embedded in the default message for diagnostics. Callers
  * sitting on a privacy boundary may pass a redacted placeholder (cf. the search
  * repository, whose URLs carry the user's query).
- * @param detailMessage optional richer diagnostic line (e.g. the REST client's body
- * excerpt) preserved verbatim as the exception message; `null` keeps the canonical
+ * @param detailMessage optional diagnostic line (e.g. the REST client's envelope
+ * code and allowlisted description) used as the exception message. `null` keeps the canonical
  * `"HFR returned <code> for <url>"` shape.
  */
 class HfrServerException(

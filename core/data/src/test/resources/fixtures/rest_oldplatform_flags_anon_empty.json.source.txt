@@ -1,0 +1,1 @@
+Capture réelle du 03/12/2026 (~18:35 CET), rest_api.php (#1696). Ancienne plateforme : topics/participated/ sans cookie, HTTP 200, liste vide.

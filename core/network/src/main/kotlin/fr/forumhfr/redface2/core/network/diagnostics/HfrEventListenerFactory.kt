@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.HfrClientRole
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrConnectErrno
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrEndpoint
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrIpFamily
+import fr.forumhfr.redface2.core.domain.diagnostics.HfrServedBy
 import fr.forumhfr.redface2.core.domain.diagnostics.diagnosticClassName
 import fr.forumhfr.redface2.core.domain.diagnostics.elapsedDiagnosticMs
 import java.io.IOException
@@ -77,6 +78,7 @@ private class HfrTimingListener(
     private var status: Int? = null
     private var protocol: String? = null
     private var ipFamily = HfrIpFamily.UNKNOWN
+    private var servedBy = HfrServedBy.UNKNOWN
 
     @Synchronized
     override fun callStart(call: Call) {
@@ -229,6 +231,12 @@ private class HfrTimingListener(
         receivedHeaders = true
         status = response.code
         protocol = response.protocol.toString()
+        servedBy = when (response.header("x-served-by")) {
+            "new-forum-web" -> HfrServedBy.NEW
+            "old-forum-web" -> HfrServedBy.OLD
+            null -> HfrServedBy.UNKNOWN
+            else -> HfrServedBy.OTHER
+        }
     }
     @Synchronized
     override fun responseBodyStart(call: Call) { bodyStart = nanoTime() }
@@ -281,7 +289,7 @@ private class HfrTimingListener(
             connectAbandoned = connectAbandoned, failedConnectMs = failedConnectMs,
             maxFailedConnectMs = maxFailedConnectMs, failedTlsMs = failedTlsMs, maxFailedTlsMs = maxFailedTlsMs,
             ipFamily = ipFamily,
-            connectErrnos = connectErrnos.toMap(), intent = tag?.intent,
+            connectErrnos = connectErrnos.toMap(), intent = tag?.intent, servedBy = servedBy,
         ), tag?.fetch, tag?.catalogue)
         connections.clear()
         successfulConnections.clear()

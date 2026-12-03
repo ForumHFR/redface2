@@ -1167,11 +1167,14 @@ classement des favoris dans la recherche wiki. Ces comportements ne sont pas des
 
 | Cookie | Rôle | Durée |
 |---|---|---|
-| `md_user` | Pseudo utilisateur — **indicateur de session active** si non vide | 1 an |
+| `md_user` | Pseudo utilisateur — **indicateur de session active** si non vide | 30 jours après la connexion |
 | `md_id` | Identifiant numérique de l'utilisateur | — |
-| `md_passs` | Token de session | 1 an |
+| `md_passs` | Token de session | 30 jours après la connexion |
 | `md_forum` | Identifiant de forum | session |
 | Cookies divers (tracking interne HFR) | — | variable |
+
+Les durées de `md_user` et `md_passs` ont été observées sur les deux plateformes le 03/12/2026.
+La nouvelle plateforme ajoute `Max-Age=2592000`.
 
 **Indicateur de session active** : présence du cookie `md_user` non vide. Si une réponse HTTP redirige vers la page de login ou si le DOM contient le formulaire login à la place du payload demandé, la session a expiré.
 
@@ -1519,6 +1522,36 @@ GET https://forum.hardware.fr/webservices/rest_api.php?uri=<URI>[&page=N&results
 | Metadata d'un topic | `forums/hardwarefr/categories/{cat}/topics/{topic}/` | non / oui | 1 KB vs 220 KB pour la même page HTML |
 | Drapeaux par catégorie | `forums/hardwarefr/categories/{cat}/topics/{participated,read,favorites}/` | **oui** | Format plat (resources = topics). **Voie consommée en Phase 1D-1 (#110)** : `DefaultFlagRepository` itère sur les catégories publiques pour reconstituer la liste complète des drapeaux. |
 | Drapeaux globaux | `forums/hardwarefr/topics/{participated,read,favorites}/` | **oui** | Format groupé par catégorie (resources = list of category groups). **Non consommé en Phase 1D-1** : forme groupée non capturée, à valider via fixture live + DTO dédié dans une PR de suivi (perf : remplacerait N requêtes par-cat par 1 requête globale). |
+
+### Enveloppes d’erreur et compatibilité des plateformes (#1696)
+
+Les deux plateformes peuvent signaler une erreur REST en **HTTP 200**. Le corps observé est un objet JSON de la forme
+`{"resource":null,"error":true,"error_code":N,"error_description":"…"}`.
+
+| Cas observé | Code et description | Plateforme |
+|---|---|---|
+| Erreur sur une liste de sujets | `500 Internal error` | Nouvelle |
+| Drapeaux globaux, par catégorie ou par sous-catégorie demandés sans cookie | `403 Forbidden` | Nouvelle |
+| Catégorie inconnue | `403 Bad Request` | Ancienne et nouvelle |
+
+Après un statut HTTP 2xx, `HfrApiClient` traite les petits objets JSON comme des enveloppes d’erreur si `error` vaut `true` au
+premier niveau et si `resource` n’est pas un objet JSON. Seule l’enveloppe `403 Forbidden` reçue lors d’une lecture authentifiée
+de drapeaux (`participated`, `read`, `favorites`) lève une `SessionExpiredException`. Le formulaire ou la redirection de connexion
+sur une lecture authentifiée signale aussi une session expirée.
+
+Les autres enveloppes d’erreur lèvent une `HfrServerException` avec le code de l’enveloppe. Le code vaut 500 si le champ est absent,
+non entier ou hors de `100..599`. Le message reprend la description si elle vaut `Forbidden`, `Bad Request`, `Internal error`
+ou `Not found`, et indique `other` dans les autres cas. Un 500 sur une page d’épinglés est ainsi classé `FlagFailureKind.SERVER`.
+
+Le client doit rester compatible avec les deux plateformes pendant la transition. Les captures des catégories, sous-catégories,
+listes et métadonnées de sujets et drapeaux diffèrent par l’ordre des clés JSON. Sans cookie, la liste vide de drapeaux de
+l’ancienne plateforme reste une réponse valide.
+
+- Les cookies de session de la nouvelle plateforme ajoutent `Secure` et `SameSite=Lax`, ainsi que `HttpOnly` pour `md_passs`.
+- L’en-tête de réponse `x-served-by` alimente le champ `servedBy` des lignes `HfrCall`. Les valeurs sont `new` pour
+  `new-forum-web`, `old` pour `old-forum-web`, `-` si l’en-tête est absent et `other` pour toute autre valeur.
+- La limitation nginx de la nouvelle plateforme peut répondre **HTTP 429** sans `Retry-After`. Ce cas relève du lot 1
+  de la réduction de charge HFR. [#1684](https://github.com/ForumHFR/redface2/issues/1684)
 
 ### Endpoints HTML-only (pas de REST disponible côté HFR)
 

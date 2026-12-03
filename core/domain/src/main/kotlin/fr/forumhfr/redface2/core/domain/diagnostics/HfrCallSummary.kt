@@ -29,6 +29,7 @@ data class HfrEndpoint(
 enum class HfrClientRole { AUTH, ANON, MUTATION, UPLOAD }
 enum class HfrCallOutcome { OK, FAILURE, CANCELLED }
 enum class HfrIpFamily(val label: String) { V4("v4"), V6("v6"), UNKNOWN("-") }
+enum class HfrServedBy(val label: String) { NEW("new"), OLD("old"), UNKNOWN("-"), OTHER("other") }
 enum class FlagRefreshPhase { CATALOGUE, BUCKETS, STICKIES, SORT, MUTEX, ROOM }
 
 // Each duration is a separate transport landmark, not a bag of arbitrary log fields.
@@ -64,6 +65,7 @@ data class HfrCallSummary(
     val ipFamily: HfrIpFamily = HfrIpFamily.UNKNOWN,
     val connectErrnos: Map<HfrConnectErrno, Int> = emptyMap(),
     val intent: HfrCallIntent.Kind? = null,
+    val servedBy: HfrServedBy = HfrServedBy.UNKNOWN,
     // Copies retain this call-local claim, including catalogue ownership and late attachment.
     private val detailPublished: AtomicBoolean = AtomicBoolean(),
 ) {
@@ -82,7 +84,7 @@ data class HfrCallSummary(
             "headersSentToReceivedMs=${headersSentToReceivedMs ?: "-"} " +
             "bodyMs=$bodyMs totalMs=$totalMs status=${status ?: "-"} protocol=${protocol ?: "-"} " +
             "reused=$reusedConnection inFlight=$inFlightAtStart outcome=${outcome.name.lowercase()} " +
-            "exception=${exceptionClass ?: "-"} ip=${ipFamily.label}"
+            "exception=${exceptionClass ?: "-"} servedBy=${servedBy.label} ip=${ipFamily.label}"
 }
 
 /** One quota across all types, attempts and joined fetches of a refresh. */
