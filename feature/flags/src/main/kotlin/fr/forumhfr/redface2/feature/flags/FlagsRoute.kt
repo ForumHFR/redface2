@@ -213,16 +213,19 @@ fun FlagsRoute(
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val flagsTabState by viewModel.flagsTabState.collectAsStateWithLifecycle()
     val account = (authState as? AuthState.Authenticated)?.pseudo?.lowercase()
-    val flagsState = flagsTabState.flagsState.takeIf { flagsTabState.account == account }
+    val renderedTab = flagsTabState.forAccount(account)
+    val flagsState = renderedTab?.flagsState
     val restBlock by viewModel.restBlock.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val removeFlagState by viewModel.removeFlagState.collectAsStateWithLifecycle()
-    val removeFlagEvent by viewModel.removeFlagEvent.collectAsStateWithLifecycle()
+    val removalOutcome by viewModel.removeFlagEvent.collectAsStateWithLifecycle()
+    val removeFlagEvent = removalOutcome?.takeIf { it.account == account }
     val flagsViewSettings by viewModel.flagsViewSettings.collectAsStateWithLifecycle()
     // #718 — GLOBAL avatar appearance, surfaced in the « Réglages d'affichage » sheet (editing point).
     val avatarAppearance by viewModel.avatarAppearance.collectAsStateWithLifecycle()
     val flagsPerTabOverride by viewModel.flagsPerTabOverride.collectAsStateWithLifecycle()
-    val superFavoriteTopics by viewModel.superFavoriteTopics.collectAsStateWithLifecycle()
+    val superFavorites by viewModel.superFavorites.collectAsStateWithLifecycle()
+    val superFavoriteTopics = superFavorites?.takeIf { it.account == account }?.topics.orEmpty()
 
     // « +lus » suffix on the Cyan tab: shown when the Cyan tab is selected and CYAN's « non-lus
     // uniquement » filter is off (read participated topics are visible). The ViewModel derives this
@@ -320,7 +323,7 @@ fun FlagsRoute(
     // appearance controls.
     var showViewSettingsSheet by remember { mutableStateOf(false) }
     // #603 PR5 — the flag whose long-press actions sheet is open (null = closed).
-    var sheetFlag by remember { mutableStateOf<Flag?>(null) }
+    var sheetFlag by remember(account) { mutableStateOf<Flag?>(null) }
     val canConfigureView = authState is AuthState.Authenticated && selectedTab != FlagTab.Dt
     // #603 harmonisation (demande XaTriX : « top bar similaire pour tous les onglets, donc la
     // loupe/recherche ») — the search loupe is offered on every tab that holds a searchable list: the
@@ -525,7 +528,7 @@ fun FlagsRoute(
                 CompositionLocalProvider(
                     LocalFlagsContentTopPadding provides with(density) { barHeightPx.toDp() },
                 ) {
-                    authState?.let { state ->
+                    authState.forFlagsBody(renderedTab)?.let { state ->
                         when (state) {
                             AuthState.Anonymous -> AnonymousBody(onLoginRequested)
                             is AuthState.Authenticated -> CompositionLocalProvider(
@@ -625,10 +628,10 @@ fun FlagsRoute(
             sheetFlag = null
             onReplyFlag(flag)
         },
-        onToggleSuperFavorite = viewModel::toggleSuperFavorite,
+        onToggleSuperFavorite = { viewModel.toggleSuperFavorite(it, account) },
         onRemove = {
             sheetFlag = null
-            viewModel.requestRemoveFlag(it)
+            viewModel.requestRemoveFlag(it, account)
         },
         onDismiss = { sheetFlag = null },
     )
@@ -636,14 +639,17 @@ fun FlagsRoute(
     // Confirmation gate before any network call (#99). The dialog renders only while the
     // ViewModel is in the Confirming state ; confirming moves to Removing (action disabled)
     // and fires the delflag call.
-    (removeFlagState as? RemoveFlagState.Confirming)?.let { confirming ->
+    (removeFlagState as? RemoveFlagState.Confirming)?.takeIf { it.account == account }?.let { confirming ->
         RemoveFlagConfirmationDialog(
             flag = confirming.flag,
-            onConfirm = viewModel::confirmRemoveFlag,
+            onConfirm = { viewModel.confirmRemoveFlag(confirming) },
             onDismiss = viewModel::cancelRemoveFlag,
         )
     }
 }
+
+private fun AuthState?.forFlagsBody(renderedTab: FlagsTabListUiState?): AuthState? =
+    takeUnless { it is AuthState.Authenticated && renderedTab == null }
 
 @Composable
 private fun flagsSubmitAcknowledgementMessage(operation: PostSubmitOperation): String = stringResource(

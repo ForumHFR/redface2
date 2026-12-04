@@ -40,6 +40,7 @@ import fr.forumhfr.redface2.core.network.FlagReadDeadlineException
 import fr.forumhfr.redface2.core.network.FlagReadLimiter
 import fr.forumhfr.redface2.core.network.FlagReadPurpose
 import fr.forumhfr.redface2.core.network.FlagReadSession
+import fr.forumhfr.redface2.core.network.FlagRemovalAccount
 import fr.forumhfr.redface2.core.network.HfrApiClient
 import fr.forumhfr.redface2.core.network.HfrClient
 import fr.forumhfr.redface2.core.network.HfrRestFlagBucket
@@ -134,6 +135,7 @@ class DefaultFlagRepository @Inject constructor(
 ) : FlagRepository {
 
     private val cachedSuccesses: MutableMap<FlagType, FlagsResult.Success> = EnumMap(FlagType::class.java)
+    private val refreshFailures = EnumMap<FlagType, FlagsResult.Failure>(FlagType::class.java)
     // Same lifetime and lock as the cache; only the source trace of the returned result determines gaps.
     private val cachedFetchTraces: MutableMap<FlagType, FlagFetchTrace> = EnumMap(FlagType::class.java)
     private val cachedFetchKeys: MutableMap<FlagType, FetchKey> = EnumMap(FlagType::class.java)
@@ -220,6 +222,7 @@ class DefaultFlagRepository @Inject constructor(
     private class ActiveRefresh(val key: FetchKey, var callers: Int = 1) {
         // Under generationMutex; retained through publication, even after the Deferred completes.
         var fetch: ObservedFetch? = null
+        var publishedResult = false
     }
     // Accessed under cachedSuccesses; only active explicit pulls may reuse a refresh barrier.
     private val activeRefreshes = mutableMapOf<FlagType, ActiveRefresh>()
@@ -292,7 +295,13 @@ class DefaultFlagRepository @Inject constructor(
         revalidate: Boolean,
     ) {
         val cached = loadObservedSnapshot(type, session, revalidate)
-        send(PublishedFlags(session, cached?.result ?: FlagsResult.Loading))
+        val initial = cached?.result ?: readCache(session) {
+            cachedSuccesses[type] ?: when {
+                revalidate || type in activeRefreshes -> FlagsResult.Loading
+                else -> refreshFailures[type] ?: FlagsResult.NotLoaded
+            }
+        } ?: return
+        send(PublishedFlags(session, initial))
         if (!revalidate || cached?.isFresh == true) return
 
         fetchObserved(type, session) { refreshed ->
@@ -344,17 +353,35 @@ class DefaultFlagRepository @Inject constructor(
                 val failure = notAuthenticatedFailure()
                 trace.failure(failure.cause)
                 publishRefresh(type, session, failure)
+                synchronized(cachedSuccesses) { active.publishedResult = true }
                 failure
             } else {
                 fetchDeduplicated(type, session) { result ->
                     if (result is FlagsResult.Failure) trace.failure(result.cause)
                     publishRefresh(type, session, result)
+                    if (result != FlagsResult.Loading) synchronized(cachedSuccesses) { active.publishedResult = true }
                     if (result is FlagsResult.Success) trace.published()
                 }
             }
         } finally {
-            synchronized(cachedSuccesses) {
-                if (--active.callers == 0 && activeRefreshes[type] === active) activeRefreshes.remove(type)
+            finishRefresh(type, active)
+        }
+    }
+
+    private suspend fun finishRefresh(type: FlagType, active: ActiveRefresh) {
+        withContext(NonCancellable) {
+            generationMutex.withLock {
+                val session = active.key.session
+                val fallback = readCache(session) {
+                    if (--active.callers == 0 && activeRefreshes.remove(type, active) && !active.publishedResult) {
+                        cachedSuccesses[type] ?: FlagsResult.Failure(
+                            IllegalStateException("Flags refresh interrupted"),
+                        ).also { refreshFailures[type] = it }
+                    } else {
+                        null
+                    }
+                }
+                if (fallback != null) publishRefresh(type, session, fallback)
             }
         }
     }
@@ -410,6 +437,7 @@ class DefaultFlagRepository @Inject constructor(
     /** Must be called under the cache monitor. */
     private fun resetSessionCache(userId: String?): CacheSession {
         cachedSuccesses.clear()
+        refreshFailures.clear()
         cachedFetchTraces.clear()
         cachedFetchKeys.clear()
         activeRefreshes.clear()
@@ -460,14 +488,16 @@ class DefaultFlagRepository @Inject constructor(
      * as a failed [Result] via [runCatching] — no cache is mutated, matching the read path's
      * "never trust a half-finished mutation" stance.
      */
-    override suspend fun removeFlag(flag: Flag): Result<Unit> {
+    override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
         val session = currentCacheSession()
-        if (session.userId == null) {
-            return Result.failure(IllegalStateException("Removing a flag requires an authenticated HFR session"))
+        if (session.userId == null || (expectedAccount != null && session.userId != expectedAccount)) {
+            return Result.failure(IllegalStateException("Removing a flag requires the original HFR account"))
         }
 
         return runCatching {
-            val result = withContext(ioDispatcher) {
+            val context = expectedAccount?.let { ioDispatcher + FlagRemovalAccount(it) } ?: ioDispatcher
+            val result = withContext(context) {
+                check(isCurrentSession(session)) { "HFR account changed before removing a flag" }
                 val response = hfrClient.removeFlag(
                     cat = flag.cat,
                     subcat = flag.subcat,
@@ -748,12 +778,29 @@ class DefaultFlagRepository @Inject constructor(
     override suspend fun findFlag(cat: Int, topicId: Int): FlagLookup {
         val session = currentCacheSession()
         if (session.userId == null) return FlagLookup.Absent
+        return lookupFlag(session, cat, topicId)
+    }
+
+    private suspend fun lookupFlag(session: CacheSession, cat: Int, topicId: Int): FlagLookup {
         val (cachedMatch, warmTypes) = readCache(session) {
             scanCachedFlags(cat, topicId) to cachedSuccesses.filterValues {
                 !it.coverage.isGlobalObservation && it.coverage.covers(cat)
             }.keys.toSet()
         } ?: return FlagLookup.Unavailable
-        if (cachedMatch != null && isCurrentSession(session)) return FlagLookup.Found(cachedMatch)
+
+        return when {
+            !isCurrentSession(session) -> FlagLookup.Unavailable
+            cachedMatch != null -> FlagLookup.Found(cachedMatch)
+            else -> lookupColdFlag(session, cat, topicId, warmTypes)
+        }
+    }
+
+    private suspend fun lookupColdFlag(
+        session: CacheSession,
+        cat: Int,
+        topicId: Int,
+        warmTypes: Set<FlagType>,
+    ): FlagLookup {
         val coldTypes = FlagType.entries.filterNot { it in warmTypes }
         val resolutions = coroutineScope {
             coldTypes.map { type -> async { fetchDeduplicated(type, session, resolutionCat = cat) } }.awaitAll()
@@ -1399,7 +1446,15 @@ class DefaultFlagRepository @Inject constructor(
         currentUserId() == session.userId && readCache(session) { true } == true
 
     private suspend fun publishRefresh(type: FlagType, session: CacheSession, result: FlagsResult) {
-        if (isCurrentSession(session)) refreshes.getValue(type).emit(PublishedFlags(session, result))
+        if (!isCurrentSession(session)) return
+        readCache(session) {
+            when (result) {
+                is FlagsResult.Failure -> refreshFailures[type] = result
+                is FlagsResult.Success -> refreshFailures.remove(type)
+                else -> Unit
+            }
+        }
+        refreshes.getValue(type).emit(PublishedFlags(session, result))
     }
 
     private fun notAuthenticatedFailure(): FlagsResult.Failure =
@@ -1651,8 +1706,8 @@ class DefaultFlagRepository @Inject constructor(
                 catIds = cats.map { it.id },
                 purpose = session.purpose,
             )
-            val existing = stickySweeps[key]
-            if (existing != null && !existing.deferred.isCancelled) {
+            val existing = reusableStickySweep(key)
+            if (existing != null) {
                 existing.callers++
                 parentTrace?.joinedStickySweep()
                 existing.trace?.let { parentTrace?.sticky(it) }
@@ -1663,6 +1718,22 @@ class DefaultFlagRepository @Inject constructor(
             }
         }
     }
+
+    /** A targeted read can reuse completed ordinary work without joining traffic subject to a pause. */
+    private fun reusableStickySweep(key: SweepKey): ObservedSweep? {
+        val inventory = if (key.purpose == FlagReadPurpose.TARGETED_LOOKUP) {
+            stickySweeps[key.copy(purpose = FlagReadPurpose.INVENTORY)]
+                ?.takeIf { it.hasCompletedPages(key.catIds) }
+        } else {
+            null
+        }
+        return inventory ?: stickySweeps[key]?.takeUnless { it.deferred.isCancelled }
+    }
+
+    private fun ObservedSweep.hasCompletedPages(cats: List<Int>): Boolean =
+        deferred.isCompleted && !deferred.isCancelled && synchronized(bodies) {
+            cats.all { bodies[it]?.body?.isSuccess == true }
+        }
 
     private fun startStickySweep(
         cats: List<Category>,

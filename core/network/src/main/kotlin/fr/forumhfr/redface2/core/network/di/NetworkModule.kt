@@ -12,6 +12,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkRole
 import fr.forumhfr.redface2.core.network.EditorWriteOwnerInterceptor
+import fr.forumhfr.redface2.core.network.FlagRemovalAccountInterceptor
 import fr.forumhfr.redface2.core.network.HfrConstants
 import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.ProfileSessionInterceptor
@@ -93,6 +94,7 @@ object NetworkModule {
         .eventListenerFactory(listeners.hfr(HfrClientRole.MUTATION))
         .cookieJar(cookieJar)
         .addNetworkInterceptor(EditorWriteOwnerInterceptor())
+        .addNetworkInterceptor(FlagRemovalAccountInterceptor())
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .build()

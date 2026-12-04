@@ -171,6 +171,8 @@ class HfrRestPauseTest {
         nowNanos++
         pause.onForeground()
         runCurrent()
+        assertTrue(banner.isCompleted)
+        assertTrue(probe.isCompleted)
         assertNull(pause.currentBlock())
         assertNull(cadence.manualFloor("xat", listOf(type)))
         assertEquals(listOf(null, 429, null), banner.await().map { it?.statusCode })

@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Cookie
 import okhttp3.EventListener
@@ -563,6 +564,31 @@ class HfrClientTest {
         }.exceptionOrNull()
 
         assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
+    }
+
+    @Test
+    fun `owned flag removal is stopped before sending a different account cookie`() = runTest {
+        val guarded = HfrClient(
+            authenticated = taggedClient("authenticated"),
+            anonymous = taggedClient("anonymous"),
+            mutation = NetworkModule.provideMutationClient(taggedClient("mutation"), cookies, testClientListeners()),
+            baseUrl = server.url("/"),
+            ioDispatcher = Dispatchers.IO,
+        )
+        val url = server.url("/")
+        cookies.saveFromResponse(url, listOf(Cookie.Builder().name("md_user").value("Bob").hostOnlyDomain(url.host)
+            .build()))
+        server.enqueue(MockResponse().setBody("<html>ok</html>"))
+
+        val error = runCatching {
+            withContext(FlagRemovalAccount("alice")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
+        }.exceptionOrNull()
+        assertEquals("HFR account changed before removing a flag", error?.message)
+        assertEquals(0, server.requestCount)
+
+        val result = withContext(FlagRemovalAccount("bob")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
+        assertEquals("<html>ok</html>", result)
+        assertEquals("md_user=Bob", server.takeRequest().getHeader("Cookie"))
     }
 
     @Test

@@ -60,6 +60,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -1725,12 +1726,12 @@ class DefaultFlagRepositoryTest {
         authState.value = AuthState.Authenticated("Other")
         try {
             // The outgoing rows still exist, since the process observer has not purged them yet.
-            assertEquals(FlagsResult.Loading, repo.observeCached(FlagType.CYAN).first())
+            assertEquals(FlagsResult.NotLoaded, repo.observeCached(FlagType.CYAN).first())
             assertNull(repo.findCachedFlag(oldFlag.cat, oldFlag.topicId))
             assertTrue(repo.cachedCoverage().categories.isEmpty())
 
             repo.observeCached(FlagType.CYAN).test {
-                assertEquals(FlagsResult.Loading, awaitItem())
+                assertEquals(FlagsResult.NotLoaded, awaitItem())
                 val refreshed = repo.refresh(FlagType.CYAN) as FlagsResult.Success
                 assertTrue(refreshed.flags.isEmpty())
                 val publication = awaitItem()
@@ -1751,6 +1752,41 @@ class DefaultFlagRepositoryTest {
         assertEquals(3, calls)
         coVerify(exactly = 1) { dao.replaceSnapshot("xat", FlagType.CYAN, any()) }
         coVerify(exactly = 1) { dao.deleteAllForUser("xat") }
+    }
+
+    @Test
+    fun `cold failed refresh is the first passive result on remount`() = runTest {
+        val (api, _) = wireDeps {}
+        coEvery { api.getCategoryFlagTopics(23, any(), page = any(), resultsPerPage = any()) } throws
+            IOException("bucket offline")
+        val repo = buildRepository(api, stubForumRepository(sampleCategories.takeLast(1)))
+        val result = repo.refresh(FlagType.CYAN)
+        assertTrue(result is FlagsResult.Failure)
+
+        advanceTimeBy(10_000)
+        assertEquals(result, repo.observeCached(FlagType.CYAN).first())
+        coVerify(exactly = 1) { api.getCategoryFlagTopics(23, any(), page = any(), resultsPerPage = any()) }
+        coVerify(exactly = 0) { api.getTopicList(23, null, 1, any(), true) }
+    }
+
+    @Test
+    fun `cold cancelled refresh leaves an interruption for passive observers`() = runTest {
+        val (api, _) = wireDeps {}
+        val started = CompletableDeferred<Unit>()
+        coEvery { api.getCategoryFlagTopics(23, any(), page = any(), resultsPerPage = any()) } coAnswers {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val repo = buildRepository(api, stubForumRepository(sampleCategories.takeLast(1)))
+        val initial = launch { repo.refresh(FlagType.CYAN) }
+        started.await()
+        assertEquals(FlagsResult.Loading, repo.observeCached(FlagType.CYAN).first())
+        initial.cancelAndJoin()
+
+        advanceTimeBy(10_000)
+        val result = repo.observeCached(FlagType.CYAN).first() as FlagsResult.Failure
+        assertEquals("Flags refresh interrupted", result.cause.message)
+        coVerify(exactly = 1) { api.getCategoryFlagTopics(23, any(), page = any(), resultsPerPage = any()) }
     }
 
     @Test

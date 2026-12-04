@@ -27,7 +27,6 @@ import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteRepository
-import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.domain.stats.NetworkAction
@@ -59,6 +58,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -106,10 +106,11 @@ class FlagsViewModel @Inject constructor(
     private val refreshDiagnostics: FlagRefreshDiagnostics,
     private val restAvailability: HfrRestAvailability = HfrRestAvailability.Available,
     private val refreshCadence: FlagRefreshCadence,
+    private val flagTopicReturn: FlagTopicReturn,
 ) : ViewModel() {
 
     private var observedPseudo: String? = null
-    private var flagsSessionGeneration = 0L
+    @Volatile private var flagsSessionGeneration = 0L
     // The SAME issue object is replayed with its snapshot (including filter/mutation copies).
     // Reference equality avoids repeating it without suppressing a later, identical failed fetch.
     private val reportedRefreshIssues = mutableMapOf<FlagType, FlagRefreshIssue>()
@@ -148,9 +149,6 @@ class FlagsViewModel @Inject constructor(
     private var deferredLanding: DeferredLanding? = null
     private var diagnosticLandingTab: FlagTab? = null
     private var routeLanding: FlagRefreshTrigger? = null
-    // Consume only opens visible when the landing was called (#378).
-    private var flagOpenedGeneration = 0L
-    private var flagOpenedGenerationConsumed = 0L
     private var firstRouteResume = true
     private var topicReturnHandled = false
 
@@ -191,17 +189,24 @@ class FlagsViewModel @Inject constructor(
      * distinct from the server `isFavorite`. Eager so the long-press sheet and the Super tab reflect
      * the current state without a subscription warm-up.
      */
-    val superFavoriteTopics: StateFlow<Set<SuperFavoriteTopic>> =
-        superFavoriteRepository.observeSuperFavoriteTopics()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = emptySet(),
-            )
+    internal val superFavorites = superFavoriteRepository.observeSuperFavorites()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = null,
+        )
 
     /** Toggles the local super-favorite mark of [flag] (long-press sheet). */
-    fun toggleSuperFavorite(flag: Flag) {
-        viewModelScope.launch { superFavoriteRepository.toggleSuperFavorite(flag) }
+    fun toggleSuperFavorite(flag: Flag, account: String? = currentPseudo()) {
+        withCurrentFlagAccount(account) { superFavoriteRepository.toggleSuperFavorite(flag, it) }
+    }
+
+    private fun withCurrentFlagAccount(account: String?, action: suspend (String) -> Unit) {
+        if (account == null || account != currentPseudo()) return
+        val session = flagsSessionGeneration
+        viewModelScope.launch {
+            if (isCurrentFlagsSession(session, account)) action(account)
+        }
     }
 
     /**
@@ -318,8 +323,9 @@ class FlagsViewModel @Inject constructor(
                     FlagsTabListUiState(tab = tab, flagsState = null)
                 }
                 is AuthState.Authenticated -> selectedTab.flatMapLatest { tab ->
-                    authenticatedFlagsListState(tab)
-                        .map { flagsState -> FlagsTabListUiState(tab, flagsState, state.pseudo.lowercase()) }
+                    val account = state.pseudo.lowercase()
+                    authenticatedFlagsListState(tab, account)
+                        .map { flagsState -> FlagsTabListUiState(tab, flagsState, account) }
                 }
             }
         }
@@ -332,7 +338,7 @@ class FlagsViewModel @Inject constructor(
     /** Backward-compatible projection for tests/callers that only care about the list payload. */
     val flagsState: StateFlow<FlagsListUiState?> = combine(flagsTabState, authState) { tab, auth ->
         val pseudo = (auth as? AuthState.Authenticated)?.pseudo?.lowercase()
-        tab.flagsState.takeIf { tab.account == pseudo }
+        tab.forAccount(pseudo)?.flagsState
     }
         .stateIn(
             scope = viewModelScope,
@@ -521,8 +527,10 @@ class FlagsViewModel @Inject constructor(
             initialValue = false,
         )
 
-    private fun authenticatedFlagsListState(tab: FlagTab): Flow<FlagsListUiState?> = when (tab) {
-        FlagTab.Super -> superFavoriteListMapper.superFavoriteListState(superFavoriteTopics)
+    private fun authenticatedFlagsListState(tab: FlagTab, account: String): Flow<FlagsListUiState?> = when (tab) {
+        FlagTab.Super -> superFavoriteListMapper.superFavoriteListState(
+            superFavorites.filterNotNull().filter { it.account == account }.map { it.topics },
+        )
         FlagTab.Dt -> flowOf(null)
         else -> authenticatedFlagsListState(requireNotNull(tab.flagType))
     }
@@ -583,7 +591,7 @@ class FlagsViewModel @Inject constructor(
             // it to a cold centered spinner under the PullToRefreshBox indicator (double loader).
             // MUST stay before the section mapping (cf. KDoc on flagsState).
             .keepContentDuringRefresh(
-                isLoading = { it.result is FlagsResult.Loading },
+                isLoading = { it.result == FlagsResult.Loading || it.result == FlagsResult.NotLoaded },
                 isContent = { it.result is FlagsResult.Success },
             )
 
@@ -719,6 +727,7 @@ class FlagsViewModel @Inject constructor(
         }
         _selectedTab.value = tab
         if (routeLanding == FlagRefreshTrigger.RETURN_FROM_TOPIC) {
+            flagTopicReturn.take()
             routeLanding = FlagRefreshTrigger.TAB
         }
         // #106 — a real tab transition (tap OR swipe commit, both route through selectTab) recalls the
@@ -750,15 +759,16 @@ class FlagsViewModel @Inject constructor(
     }
 
     /** User tapped « Retirer le drapeau » on [flag] : raise the confirmation dialog. */
-    fun requestRemoveFlag(flag: Flag) {
-        if (!flag.resolvedFromServer) {
-            viewModelScope.launch { superFavoriteRepository.setSuperFavorite(flag, enabled = false) }
-            return
+    fun requestRemoveFlag(flag: Flag, account: String? = currentPseudo()) {
+        if (account == null || account != currentPseudo()) return
+        if (flag.resolvedFromServer) {
+            // A second request cannot replace an in-flight removal.
+            if (_removeFlagState.value !is RemoveFlagState.Removing) {
+                _removeFlagState.value = RemoveFlagState.Confirming(flag, account)
+            }
+        } else {
+            withCurrentFlagAccount(account) { superFavoriteRepository.setSuperFavorite(flag, false, it) }
         }
-        // Ignore a second request while a removal is already in flight (anti double-tap):
-        // the in-flight flag wins until it resolves.
-        if (_removeFlagState.value is RemoveFlagState.Removing) return
-        _removeFlagState.value = RemoveFlagState.Confirming(flag)
     }
 
     /** User dismissed the confirmation dialog without confirming. */
@@ -774,29 +784,36 @@ class FlagsViewModel @Inject constructor(
      * owns the cache reconciliation, so the list updates on its own on success — no optimistic
      * mutation here (addflag is not proven for every type, so we never speculatively re-add).
      */
-    fun confirmRemoveFlag() {
-        val confirming = _removeFlagState.value as? RemoveFlagState.Confirming ?: return
-        val flag = confirming.flag
-        _removeFlagState.value = RemoveFlagState.Removing(flag)
+    fun confirmRemoveFlag(
+        confirming: RemoveFlagState.Confirming? = _removeFlagState.value as? RemoveFlagState.Confirming,
+    ) {
+        if (confirming == null || _removeFlagState.value !== confirming) return
+        if (confirming.account == currentPseudo()) removeConfirmedFlag(confirming) else cancelRemoveFlag()
+    }
+
+    private fun removeConfirmedFlag(confirming: RemoveFlagState.Confirming) {
+        val (flag, account) = confirming
+        val session = flagsSessionGeneration
+        val removing = RemoveFlagState.Removing(flag, account)
+        _removeFlagState.value = removing
         viewModelScope.launch {
             try {
                 // #1144 — detached: the removal the user just confirmed must not die with the
                 // screen. The event below stays on this coroutine — with no screen left there is no
                 // snackbar to raise; the outcome trail is DiagnosticsLog, written by the repository.
-                val result = externalScope.awaitDetached { flagRepository.removeFlag(flag) }
-                _removeFlagEvent.update {
-                    if (result.isSuccess) {
-                        RemoveFlagEvent.Success(flag.title)
+                val result = externalScope.awaitDetached {
+                    if (isCurrentFlagsSession(session, account)) flagRepository.removeFlag(flag, account) else null
+                } ?: return@launch
+                if (isCurrentFlagsSession(session, account)) {
+                    _removeFlagEvent.value = if (result.isSuccess) {
+                        RemoveFlagEvent.Success(flag.title, account)
                     } else {
-                        RemoveFlagEvent.Failure(flag.title)
+                        RemoveFlagEvent.Failure(flag.title, account)
                     }
                 }
             } finally {
-                // #603 audit fix (fork #5) — always release the Removing lock, even if removeFlag
-                // throws an error not wrapped in its Result (or the coroutine is cancelled).
-                // Otherwise the state stays Removing forever and the anti-double-tap guard in
-                // [requestRemoveFlag] permanently blocks any further removal until the VM is recreated.
-                _removeFlagState.value = RemoveFlagState.Idle
+                // Release this removal even on cancellation without clearing a newer confirmation.
+                if (_removeFlagState.value === removing) _removeFlagState.value = RemoveFlagState.Idle
             }
         }
     }
@@ -1028,12 +1045,12 @@ class FlagsViewModel @Inject constructor(
 
     private fun manualRefreshDenial(types: List<FlagType>): ManualRefreshFeedback? {
         restAvailability.currentBlock()?.let { return ManualRefreshFeedback.RetryAt(it.until) }
-        val pseudo = observedPseudo ?: return null
-        val floor = refreshCadence.manualFloor(pseudo, types) ?: return null
-        return if (floor.hasFailure) {
-            ManualRefreshFeedback.RetryAt(clock.instant().plus(floor.remaining))
-        } else {
-            ManualRefreshFeedback.Updated(floor.age.seconds)
+        return observedPseudo?.let { refreshCadence.manualFloor(it, types) }?.let { floor ->
+            if (floor.hasFailure) {
+                ManualRefreshFeedback.RetryAt(clock.instant().plus(floor.remaining))
+            } else {
+                ManualRefreshFeedback.Updated(floor.age.seconds)
+            }
         }
     }
 
@@ -1047,8 +1064,9 @@ class FlagsViewModel @Inject constructor(
 
     private fun refreshSubcategoryNames(type: FlagType, result: FlagsResult?) {
         val landing = routeLanding ?: return
-        if (landing == FlagRefreshTrigger.RETURN_FROM_TOPIC || type != _selectedTab.value.flagType) return
-        if (result !is FlagsResult.Success) return
+        if (landing == FlagRefreshTrigger.RETURN_FROM_TOPIC ||
+            type != _selectedTab.value.flagType || result !is FlagsResult.Success
+        ) return
         viewModelScope.launch {
             val settings = userPreferencesRepository.observeFlagsViewSettings(type).first()
             val visible = result.flags.visibleFlags(settings.unreadOnly)
@@ -1058,12 +1076,12 @@ class FlagsViewModel @Inject constructor(
     }
 
     internal fun onFlagOpened() {
-        flagOpenedGeneration++
+        currentPseudo()?.let { flagTopicReturn.pending = FlagTopicReturn.Origin(it, _selectedTab.value) }
     }
 
     internal fun onRouteOpened(fromTabSwitch: Boolean = false) {
         routeLanding = when {
-            flagOpenedGeneration > flagOpenedGenerationConsumed -> FlagRefreshTrigger.RETURN_FROM_TOPIC
+            flagTopicReturn.pending != null -> FlagRefreshTrigger.RETURN_FROM_TOPIC
             fromTabSwitch -> FlagRefreshTrigger.TAB
             else -> FlagRefreshTrigger.LAUNCH
         }
@@ -1101,31 +1119,64 @@ class FlagsViewModel @Inject constructor(
     private fun maybeAutoRefresh(trigger: FlagRefreshTrigger, replay: DeferredLanding?) {
         val startedNanos = System.nanoTime()
         val landedAt = refreshCadence.nowNanos()
-        val tab = _selectedTab.value
         val diagnosticTrigger = replay?.trigger ?: diagnosticTriggerFor(trigger)
-        val returnCoverage = consumeTopicReturn(diagnosticTrigger, tab.flagType)
-        val type = tab.flagType ?: return
-        diagnosticLandingTab = tab
+        val returning = diagnosticTrigger == FlagRefreshTrigger.RETURN_FROM_TOPIC
+        val origin = if (returning && replay == null) flagTopicReturn.take() else null
+        val selected = _selectedTab.value
+        val returnCoverage = if (returning) topicReturnCoverage((origin?.tab ?: selected).flagType) else null
         viewModelScope.launch {
-            val account = authState.filterNotNull().first() as? AuthState.Authenticated
-            if (account == null) return@launch
-            val automatic = userPreferencesRepository.observeFlagsAutoRefresh().first()
-            val landing = if (automatic) diagnosticTrigger else FlagRefreshTrigger.INITIAL_OBSERVE
-            if (!automatic && !needsInitialFlags(type, account.pseudo, landedAt)) {
-                if (replay != null) recordDiscardedLanding(replay)
+            val account = authState.filterNotNull().first() as? AuthState.Authenticated ?: return@launch
+            val pseudo = account.pseudo.lowercase()
+            val tab = restoreTopicTab(selected, origin?.takeIf { it.account == pseudo })
+            val type = tab.flagType ?: return@launch
+            diagnosticLandingTab = tab
+            val triggerForAccount = landingTriggerForAccount(diagnosticTrigger, origin, pseudo)
+            val landing = eligibleLanding(triggerForAccount, type, pseudo, landedAt)
+            if (landing == null) {
+                replay?.let(::recordDiscardedLanding)
                 return@launch
             }
-            handleFlagsLanding(tab, landing, account, startedNanos, landedAt, returnCoverage)
+            handleFlagsLanding(
+                tab, landing, account, startedNanos, landedAt,
+                returnCoverage.takeIf { triggerForAccount == diagnosticTrigger },
+            )
         }
+    }
+
+    private fun restoreTopicTab(selected: FlagTab, origin: FlagTopicReturn.Origin?): FlagTab {
+        if (origin == null || _selectedTab.value != selected) return selected
+        _selectedTab.value = origin.tab
+        return origin.tab
+    }
+
+    private fun landingTriggerForAccount(
+        trigger: FlagRefreshTrigger,
+        origin: FlagTopicReturn.Origin?,
+        pseudo: String,
+    ): FlagRefreshTrigger {
+        if (origin == null || origin.account == pseudo) return trigger
+        if (routeLanding == FlagRefreshTrigger.RETURN_FROM_TOPIC) routeLanding = FlagRefreshTrigger.TAB
+        return FlagRefreshTrigger.TAB
+    }
+
+    private suspend fun eligibleLanding(
+        trigger: FlagRefreshTrigger,
+        type: FlagType,
+        pseudo: String,
+        landedAt: Long,
+    ): FlagRefreshTrigger? = when {
+        userPreferencesRepository.observeFlagsAutoRefresh().first() -> trigger
+        needsInitialFlags(type, pseudo, landedAt) -> FlagRefreshTrigger.INITIAL_OBSERVE
+        else -> null
     }
 
     private suspend fun needsInitialFlags(type: FlagType, pseudo: String, landedAt: Long): Boolean =
         !refreshCadence.isAutomaticThrottled(pseudo, type, landedAt) &&
-            flagRepository.observeCached(type).first() == FlagsResult.Loading
+            flagRepository.observeCached(type).first().let {
+                it == FlagsResult.NotLoaded || it == FlagsResult.Loading || it is FlagsResult.Failure
+            }
 
-    private fun consumeTopicReturn(trigger: FlagRefreshTrigger, type: FlagType?): ReturnCoverage? {
-        if (trigger != FlagRefreshTrigger.RETURN_FROM_TOPIC) return null
-        flagOpenedGenerationConsumed = flagOpenedGeneration
+    private fun topicReturnCoverage(type: FlagType?): ReturnCoverage {
         // A covering pull can finish while the return waits for preferences or cooldown.
         return ReturnCoverage(flagsSessionGeneration, refreshGeneration, type in refreshingCoveredTypes)
     }
@@ -1561,7 +1612,8 @@ class FlagsViewModel @Inject constructor(
         keepFullyReadSections: Boolean,
         markerStyle: MarkerStyle,
         subcategoryNames: Map<SubcategoryKey, String>,
-    ): FlagsListUiState = when (flagsResult) {
+    ): FlagsListUiState? = when (flagsResult) {
+        FlagsResult.NotLoaded -> null
         FlagsResult.Loading -> FlagsListUiState.Loading
         is FlagsResult.Failure -> FlagsListUiState.Failure(flagsResult.cause)
         is FlagsResult.Success -> FlagsListUiState.Success(
@@ -1645,7 +1697,10 @@ class FlagsViewModel @Inject constructor(
     private fun updateFlagsSession(state: AuthState?) {
         val pseudo = (state as? AuthState.Authenticated)?.pseudo?.lowercase()
         if (observedPseudo == pseudo) return
-        if (observedPseudo != null) {
+        observedPseudo?.let { previous ->
+            if (flagTopicReturn.pending?.account == previous) flagTopicReturn.take()
+            _removeFlagState.value = RemoveFlagState.Idle
+            _removeFlagEvent.value = null
             resetRefreshWarnings()
             resetDtState()
         }
@@ -1654,7 +1709,6 @@ class FlagsViewModel @Inject constructor(
 
     private fun resetRefreshWarnings() {
         flagsSessionGeneration++
-        flagOpenedGenerationConsumed = flagOpenedGeneration
         lastPullGeneration.clear()
         diagnosticLandingTab = null
         discardDeferredLanding()
@@ -1766,7 +1820,10 @@ data class FlagsTabListUiState(
     val tab: FlagTab,
     val flagsState: FlagsListUiState?,
     val account: String? = null,
-)
+) {
+    internal fun forAccount(pseudo: String?): FlagsTabListUiState? =
+        takeIf { pseudo != null && account == pseudo }
+}
 
 /**
  * Single route-facing UI state for the category-grouped Drapeaux list (#179). Replaces a
@@ -1817,8 +1874,6 @@ sealed interface FlagsContent {
     data class Flat(val rows: List<FlagRowUiModel>) : FlagsContent
 }
 
-private const val LOG_TAG = "FlagsViewModel"
-
 private fun List<Flag>.visibleFlags(unreadOnly: Boolean): List<Flag> =
     if (unreadOnly) filter { it.hasUnread } else this
 
@@ -1837,8 +1892,8 @@ internal sealed interface ManualRefreshFeedback {
  */
 sealed interface RemoveFlagState {
     data object Idle : RemoveFlagState
-    data class Confirming(val flag: Flag) : RemoveFlagState
-    data class Removing(val flag: Flag) : RemoveFlagState
+    data class Confirming(val flag: Flag, val account: String) : RemoveFlagState
+    data class Removing(val flag: Flag, val account: String) : RemoveFlagState
 }
 
 /**
@@ -1846,8 +1901,9 @@ sealed interface RemoveFlagState {
  * message ; no raw error detail (the repository already redacts the HFR body).
  */
 sealed interface RemoveFlagEvent {
-    data class Success(val title: String) : RemoveFlagEvent
-    data class Failure(val title: String) : RemoveFlagEvent
+    val account: String
+    data class Success(val title: String, override val account: String) : RemoveFlagEvent
+    data class Failure(val title: String, override val account: String) : RemoveFlagEvent
 }
 
 /**

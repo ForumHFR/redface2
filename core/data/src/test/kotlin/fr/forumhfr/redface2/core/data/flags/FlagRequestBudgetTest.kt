@@ -242,7 +242,7 @@ class FlagRequestBudgetTest {
                         assertBudget(RequestCounts(), peak = null)
                         val initial = displayed.last()
                         if (stale) assertEquals(staleRow.toFlag(), (initial as FlagsResult.Success).flags.single())
-                        else assertEquals(FlagsResult.Loading, initial)
+                        else assertEquals(if (pullInFlight) FlagsResult.Loading else FlagsResult.NotLoaded, initial)
 
                         if (!pullInFlight) assertFalse(http.executeAdmittedCalls())
                         val inventory = start { flags.refresh(FlagType.CYAN) }
@@ -368,6 +368,20 @@ class FlagRequestBudgetTest {
 
             assertPinned((lookup.await() as FlagLookup.Found).flag, FlagType.FAVORITE)
             assertBudget(RequestCounts(sticky = 1), peak = null)
+        }
+    }
+
+    @Test
+    fun `targeted lookup reuses a completed inventory sticky sweep in the same generation`() = runTest {
+        repositories {
+            useSingleCategoryCatalogue()
+            val inventory = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
+            assertTrue(inventory.coverage.covers(DISCUSSIONS))
+            assertBudget(RequestCounts(catalogue = 1, bucket = 1, sticky = 1), peak = null)
+
+            val lookup = request { flags.findFlag(DISCUSSIONS, FAVORITE_PIN) } as FlagLookup.Found
+            assertPinned(lookup.flag, FlagType.FAVORITE)
+            assertBudget(RequestCounts(bucket = 2), peak = null)
         }
     }
 
@@ -584,7 +598,7 @@ class FlagRequestBudgetTest {
                 flagReadExecutor = FlagReadExecutor(limiter, FlagReadJitter()),
                 restPause = restPause,
             )
-            val forum = DefaultForumRepository(api, json, dispatcher, clock)
+            val forum = DefaultForumRepository(api, json, dispatcher, clock, backgroundScope)
             val flags = DefaultFlagRepository(
                 apiClient = api,
                 hfrClient = mockk(),

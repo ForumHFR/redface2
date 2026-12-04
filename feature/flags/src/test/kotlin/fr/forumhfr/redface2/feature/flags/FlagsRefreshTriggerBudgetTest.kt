@@ -23,6 +23,7 @@ import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteRepository
+import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteSnapshot
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkAction
@@ -42,6 +43,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,7 +55,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -98,7 +99,7 @@ class FlagsRefreshTriggerBudgetTest {
     @Test
     fun `cold CYAN start runs one inventory even with the resume effect`() = runTest {
         scenario {
-            assertEquals(FlagsListUiState.Loading, flagsState())
+            assertNull(flagsState())
 
             landAndResume()
 
@@ -131,8 +132,8 @@ class FlagsRefreshTriggerBudgetTest {
 
                 recreateViaTab()
                 assertPinned(FlagTab.Cyan, FlagType.CYAN)
-                assertTrue(rendered.first() is FlagsListUiState.Success)
-                assertFalse(FlagsListUiState.Loading in rendered)
+                assertTrue(firstRender("xat") is FlagsListUiState.Success)
+                assertFalse(rendered.any { it.flagsState == FlagsListUiState.Loading })
                 assertCalls()
 
                 landAndResume()
@@ -155,14 +156,64 @@ class FlagsRefreshTriggerBudgetTest {
             startOnCyan()
             advance(10_000)
 
-            recreateViaTab { auth.value = AuthState.Authenticated("Other") }
+            val loadNewAccount = CompletableDeferred<Unit>()
+            recreateViaTab {
+                flags.cachedReadGate = loadNewAccount
+                auth.value = AuthState.Authenticated("Other")
+            }
 
-            assertEquals(FlagsListUiState.Loading, flagsState())
-            assertFalse(rendered.any { it is FlagsListUiState.Success })
+            assertNull(flagsState())
+            assertFalse(rendered.any { it.flagsState is FlagsListUiState.Success })
             assertCalls()
+            loadNewAccount.complete(Unit)
+            settle()
+            assertNull(firstRender("other"))
+            flags.serverReadPage = 7
             landAndResume()
             assertCalls(refreshes = listOf(FlagType.CYAN))
-            assertPinned(FlagTab.Cyan, FlagType.CYAN)
+            assertPinned(FlagTab.Cyan, FlagType.CYAN, readPage = 7)
+            assertEquals(listOf("other"), rendered.filter { it.flagsState is FlagsListUiState.Success }
+                .map { it.account }.distinct())
+        }
+    }
+
+    @Test
+    fun `cold failure or interruption is the first render after remount inside the window`() = runTest {
+        for (interrupted in listOf(false, true)) {
+            scenario {
+                if (interrupted) {
+                    holdNextRefresh()
+                } else {
+                    flags.failure = FlagsResult.Failure(IllegalStateException("Inventory failed"))
+                }
+                landAndResume()
+                assertCalls(refreshes = listOf(FlagType.CYAN))
+
+                advance(10_000)
+                recreateViaTab()
+                val cause = (firstRender("xat") as FlagsListUiState.Failure).cause
+                assertEquals(if (interrupted) "Inventory interrupted" else "Inventory failed", cause.message)
+                landAndResume()
+                assertTrue(flagsState() is FlagsListUiState.Failure)
+                assertFalse(rendered.any { it.flagsState == FlagsListUiState.Loading })
+                assertCalls()
+            }
+        }
+    }
+
+    @Test
+    fun `return from Cyan topic via Forum keeps one inventory across ViewModel recreation`() = runTest {
+        scenario {
+            startOnCyan()
+            leaveForTopic(stale = true, coldCatalogue = false)
+            recreateViaTab { advance(10_000) }
+            assertCalls()
+
+            landAndResume()
+
+            assertEquals(FlagRefreshTrigger.RETURN_FROM_TOPIC, flags.refreshTriggers.last())
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
         }
     }
 
@@ -550,8 +601,7 @@ class FlagsRefreshTriggerBudgetTest {
                     ignored[trigger] = ignored.getOrDefault(trigger, 0) + count.toInt()
                 }
             }
-            val cadence = FlagRefreshCadence(FlagRefreshClock { testScheduler.currentTime * 1_000_000L })
-            val createViewModel = { viewModel(flags, catalogue.repository, auth, landingChecks, actions, cadence) }
+            val createViewModel = viewModelFactory(flags, catalogue.repository, auth, landingChecks, actions)
             val scenario = Scenario(this, createViewModel, flags, catalogue, auth, landingChecks.block, ignored)
             try {
                 scenario.mount()
@@ -566,14 +616,15 @@ class FlagsRefreshTriggerBudgetTest {
         }
     }
 
-    private fun TestScope.viewModel(
+    private fun TestScope.viewModelFactory(
         flags: FlagRepository,
         forum: ForumRepository,
         auth: MutableStateFlow<AuthState>,
         landingChecks: LandingChecks,
         actions: NetworkActionRecorder,
-        cadence: FlagRefreshCadence,
-    ): FlagsViewModel {
+    ): () -> FlagsViewModel {
+        val cadence = FlagRefreshCadence(FlagRefreshClock { testScheduler.currentTime * 1_000_000L })
+        val flagTopicReturn = FlagTopicReturn()
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
             every { observeFunnyEmptyState() } returns flowOf(false)
@@ -587,27 +638,33 @@ class FlagsRefreshTriggerBudgetTest {
             }
         }
         val superFavorites = mockk<SuperFavoriteRepository> {
-            every { observeSuperFavoriteTopics() } returns flowOf(setOf(
-                SuperFavoriteTopic(cat = CATEGORY_ID, topicId = PINNED_TOPIC_ID, title = "Pinned topic", subcat = null),
-            ))
+            every { observeSuperFavorites() } answers {
+                auth.map { state ->
+                    val topic = SuperFavoriteTopic(CATEGORY_ID, PINNED_TOPIC_ID, "Pinned topic", subcat = null)
+                    SuperFavoriteSnapshot((state as? AuthState.Authenticated)?.pseudo?.lowercase(), setOf(topic))
+                }
+            }
         }
-        return FlagsViewModel(
-            authRepository = mockk<AuthRepository> {
-                every { observeAuthState() } returns auth
-            },
-            flagRepository = flags,
-            forumRepository = forum,
-            userPreferencesRepository = preferences,
-            superFavoriteRepository = superFavorites,
-            superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, preferences),
-            messagesRepository = mockk(),
-            mpStorageRepository = mockk(),
-            clock = SchedulerClock(testScheduler),
-            refreshCadence = cadence,
-            externalScope = backgroundScope,
-            refreshDiagnostics = FlagRefreshDiagnostics(DiagnosticsLog(), networkActions = actions),
-            restAvailability = landingChecks,
-        )
+        return {
+            FlagsViewModel(
+                authRepository = mockk<AuthRepository> {
+                    every { observeAuthState() } returns auth
+                },
+                flagRepository = flags,
+                forumRepository = forum,
+                userPreferencesRepository = preferences,
+                superFavoriteRepository = superFavorites,
+                superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, preferences),
+                messagesRepository = mockk(),
+                mpStorageRepository = mockk(),
+                clock = SchedulerClock(testScheduler),
+                refreshCadence = cadence,
+                flagTopicReturn = flagTopicReturn,
+                externalScope = backgroundScope,
+                refreshDiagnostics = FlagRefreshDiagnostics(DiagnosticsLog(), networkActions = actions),
+                restAvailability = landingChecks,
+            )
+        }
     }
 
     private class LandingChecks(
@@ -639,14 +696,12 @@ class FlagsRefreshTriggerBudgetTest {
     ) {
         private var vm = createViewModel()
         val feedback = mutableListOf<ManualRefreshFeedback>()
-        val rendered = mutableListOf<FlagsListUiState>()
+        val rendered = mutableListOf<FlagsTabListUiState>()
 
         fun mount(fromTabSwitch: Boolean = false) {
             vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { feedback += it } }
             vm.viewModelScope.launch { vm.restBlock.collect() }
-            vm.viewModelScope.launch {
-                vm.flagsTabState.collect { state -> state.flagsState?.let(rendered::add) }
-            }
+            vm.viewModelScope.launch { vm.flagsTabState.collect { rendered += it } }
             scope.runCurrent()
             vm.onRouteOpened(fromTabSwitch)
             scope.runCurrent()
@@ -730,6 +785,9 @@ class FlagsRefreshTriggerBudgetTest {
 
         fun flagsState() = vm.flagsTabState.value.flagsState
 
+        fun firstRender(account: String): FlagsListUiState? =
+            rendered.first { it.forAccount(account) != null }.flagsState
+
         fun resumeAfter(millis: Long) {
             scope.advanceTimeBy(millis)
             vm.maybeAutoRefresh(FlagRefreshTrigger.RESUME)
@@ -777,6 +835,7 @@ class FlagsRefreshTriggerBudgetTest {
         fun assertPinned(tab: FlagTab, type: FlagType, explicitRefreshes: Int = 1, readPage: Int = 4) {
             val tabState = vm.flagsTabState.value
             assertEquals(tab, tabState.tab)
+            assertTrue("expected a rendered list, got $tabState", tabState.flagsState is FlagsListUiState.Success)
             val state = tabState.flagsState as FlagsListUiState.Success
             assertEquals(FlagRefreshStatus.COMPLETE, state.refreshStatus)
             val row = (state.content as FlagsContent.Flat).rows.single().flag
@@ -807,9 +866,10 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     private class RecordingFlagRepository(private val auth: MutableStateFlow<AuthState>) : FlagRepository {
-        private var snapshotOwner: String? = null
+        private data class Snapshot(val owner: String?, val result: FlagsResult)
+
         private val staleTypes = mutableSetOf<FlagType>()
-        private val snapshots = FlagType.entries.associateWith { MutableStateFlow<FlagsResult.Success?>(null) }
+        private val snapshots = FlagType.entries.associateWith { MutableStateFlow<Snapshot?>(null) }
         private val cacheUpdates = MutableSharedFlow<FlagType>(extraBufferCapacity = FlagType.entries.size)
         val refreshes = mutableListOf<FlagType>()
         val refreshTriggers = mutableListOf<FlagRefreshTrigger?>()
@@ -818,24 +878,30 @@ class FlagsRefreshTriggerBudgetTest {
         var incomplete = false
         var serverReadPage = 4
         var refreshGate: CompletableDeferred<Unit>? = null
+        var cachedReadGate: CompletableDeferred<Unit>? = null
+        var failure: FlagsResult.Failure? = null
         private var isRefreshing = false
 
         override fun observe(type: FlagType): Flow<FlagsResult> = flow {
-            val snapshot = snapshots.getValue(type)
-            if (snapshot.value == null || type in staleTypes) {
+            val owner = currentAccount()
+            if (cachedSuccess(type, owner) == null || type in staleTypes) {
                 initialObserves += type
                 emit(FlagsResult.Loading)
-                publish(pinnedFlag(type, INITIAL_ANCHOR))
+                publish(owner, pinnedFlag(type, INITIAL_ANCHOR))
             }
-            emitAll(snapshot.filterNotNull())
+            emitAll(observeCached(type))
         }
 
-        override fun observeCached(type: FlagType): Flow<FlagsResult> =
-            snapshots.getValue(type).map { snapshot ->
-                snapshot?.takeIf { snapshotOwner == currentAccount() } ?: FlagsResult.Loading
-            }
+        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
+            val owner = currentAccount()
+            cachedReadGate?.await()
+            emitAll(snapshots.getValue(type).map { it?.takeIf { it.owner == owner }?.result ?: FlagsResult.NotLoaded })
+        }
 
         private fun currentAccount(): String? = (auth.value as? AuthState.Authenticated)?.pseudo
+
+        private fun cachedSuccess(type: FlagType, owner: String?): FlagsResult.Success? =
+            snapshots.getValue(type).value?.takeIf { it.owner == owner }?.result as? FlagsResult.Success
 
         fun expireSnapshot(type: FlagType, keepRows: Boolean) {
             staleTypes += type
@@ -845,6 +911,7 @@ class FlagsRefreshTriggerBudgetTest {
         override suspend fun refresh(type: FlagType): FlagsResult {
             check(!isRefreshing) { "Expected sequential refreshes" }
             isRefreshing = true
+            val owner = currentAccount()
             try {
                 refreshes += type
                 refreshTriggers += currentCoroutineContext()[FlagRefreshTrace]?.trigger
@@ -853,43 +920,50 @@ class FlagsRefreshTriggerBudgetTest {
                 refreshGate = null
                 gate?.await()
                 yield()
-                if (snapshotOwner != currentAccount()) clearSessionCache()
-                val previousAnchor = snapshots.getValue(type).value?.flags?.single()?.lastPostReadId
+                failure?.let {
+                    snapshots.getValue(type).value = Snapshot(owner, it)
+                    return it
+                }
+                val previousAnchor = cachedSuccess(type, owner)?.flags?.single()?.lastPostReadId
                 val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
                 val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1)
                     .copy(lastReadPage = serverReadPage)
-                return publish(updated, issue)
+                return publish(owner, updated, issue)
+            } catch (cancelled: CancellationException) {
+                if (cachedSuccess(type, owner) == null && currentAccount() == owner) {
+                    val interrupted = FlagsResult.Failure(IllegalStateException("Inventory interrupted"))
+                    snapshots.getValue(type).value = Snapshot(owner, interrupted)
+                }
+                throw cancelled
             } finally {
                 isRefreshing = false
             }
         }
 
-        private suspend fun publish(flag: Flag, issue: FlagRefreshIssue? = null): FlagsResult.Success =
+        private suspend fun publish(owner: String?, flag: Flag, issue: FlagRefreshIssue? = null): FlagsResult.Success =
             FlagsResult.Success(listOf(flag), issue, coverage = FlagCoverage(
                 listOf(FlagSource.BUCKET, FlagSource.STICKY).map {
                     FlagCategoryCoverage(flag.cat, it, Instant.EPOCH, Instant.EPOCH)
                 },
             )).also {
-                snapshotOwner = currentAccount()
                 staleTypes.remove(flag.type)
-                snapshots.getValue(flag.type).value = it
+                snapshots.getValue(flag.type).value = Snapshot(owner, it)
                 cacheUpdates.emit(flag.type)
             }
 
         override fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> = cacheUpdates.filter { it in types }
 
         override fun clearSessionCache() {
-            snapshotOwner = null
             snapshots.values.forEach { it.value = null }
         }
 
         override suspend fun findCachedFlag(cat: Int, topicId: Int): Flag? =
-            snapshots.values.asSequence().filter { snapshotOwner == currentAccount() }
-                .flatMap { it.value?.flags.orEmpty().asSequence() }
+            FlagType.entries.asSequence().flatMap { cachedSuccess(it, currentAccount())?.flags.orEmpty().asSequence() }
                 .firstOrNull { it.cat == cat && it.topicId == topicId }
 
         override suspend fun addFlag(context: FlagAddContext): Result<Unit> = error("Unexpected addFlag")
-        override suspend fun removeFlag(flag: Flag): Result<Unit> = error("Unexpected removeFlag")
+        override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> =
+            error("Unexpected removeFlag")
         override suspend fun resolveFavorite(cat: Int, topicId: Int): Result<Boolean> =
             error("Unexpected resolveFavorite")
         override suspend fun findFlag(cat: Int, topicId: Int): FlagLookup = error("Unexpected findFlag")

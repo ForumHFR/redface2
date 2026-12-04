@@ -37,7 +37,7 @@ interface FlagRepository {
     fun observe(type: FlagType): Flow<FlagsResult>
 
     /** Observe memory, Room and refresh publications without revalidating missing or stale data. */
-    fun observeCached(type: FlagType): Flow<FlagsResult> = flowOf(FlagsResult.Loading)
+    fun observeCached(type: FlagType): Flow<FlagsResult> = flowOf(FlagsResult.NotLoaded)
 
     /**
      * Force a fresh network fetch, update the session cache, and broadcast it to current
@@ -75,9 +75,10 @@ interface FlagRepository {
      * as a failed [Result] wrapping the underlying exception, like the read path.
      *
      * Returns [Result.success] with [Unit] on a confirmed deletion, [Result.failure]
-     * otherwise — including transport / session-expiry errors.
+     * otherwise — including transport / session-expiry errors. When supplied, [expectedAccount]
+     * is the canonical owner of the displayed row and must match the sending session.
      */
-    suspend fun removeFlag(flag: Flag): Result<Unit>
+    suspend fun removeFlag(flag: Flag, expectedAccount: String? = null): Result<Unit>
 
     /**
      * Add a favourite on one exact topic position (#986). Per ADR-003 the mutation stays
@@ -137,11 +138,13 @@ interface FlagRepository {
 }
 
 /**
- * Tri-state outcome of a flags fetch. Consumers (FlagsViewModel) map this into the
+ * Cache and fetch states for flags. Consumers (FlagsViewModel) map this into the
  * Compose UiState; keeping the domain layer free of Compose types makes it testable
  * without a Looper.
  */
 sealed class FlagsResult {
+    /** No cached snapshot or completed attempt and no active request. */
+    data object NotLoaded : FlagsResult()
     data object Loading : FlagsResult()
     data class Success(
         val flags: List<Flag>,

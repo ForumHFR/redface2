@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import app.cash.turbine.test
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
+import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteSnapshot
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
@@ -240,18 +241,31 @@ class DataStoreSuperFavoriteRepositoryTest {
             prefs[stringSetPreferencesKey("super_favorite_topic_ids_bob")] = setOf("2")
         }
 
-        repository.observeSuperFavoriteTopics().test {
+        repository.observeSuperFavorites().test {
             assertEquals(
-                setOf(SuperFavoriteTopic(cat = null, topicId = 1, title = null, subcat = null)),
+                SuperFavoriteSnapshot("alice", setOf(orphan(1))),
                 awaitItem(),
             )
             authRepository.authenticate("Bob")
             assertEquals(
-                setOf(SuperFavoriteTopic(cat = null, topicId = 2, title = null, subcat = null)),
+                SuperFavoriteSnapshot("bob", setOf(orphan(2))),
                 awaitItem(),
             )
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `a stale flag sheet cannot change the active account pins`() = runTest(dispatcher) {
+        val target = flag(topicId = 42)
+        authRepository.authenticate("Bob")
+        repository.setSuperFavorite(target, enabled = true)
+
+        repository.setSuperFavorite(target, enabled = false, expectedAccount = "alice")
+        repository.toggleSuperFavorite(flag(topicId = 99), expectedAccount = "alice")
+
+        assertEquals(SuperFavoriteSnapshot("bob", setOf(target.toStoredTopic())),
+            repository.observeSuperFavorites().first())
     }
 
     private fun orphan(topicId: Int): SuperFavoriteTopic =

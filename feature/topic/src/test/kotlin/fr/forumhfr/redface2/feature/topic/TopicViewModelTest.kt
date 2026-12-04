@@ -9341,7 +9341,7 @@ private class FakeFlagRepository(
         return addResult
     }
 
-    override suspend fun removeFlag(flag: Flag): Result<Unit> {
+    override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
         removeFlagCalls++
         lastRemovedFlag = flag
         removeFlagGate?.await()

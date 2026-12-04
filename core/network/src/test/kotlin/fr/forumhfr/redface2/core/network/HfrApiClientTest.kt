@@ -400,8 +400,8 @@ class HfrApiClientTest {
     }
 
     @Test
-    fun `envelope inspection skips decoding when resource is the first member`() {
-        val bodies = listOf("""{"resource":{"error":true}}""", " \t\r\n { \"res\\u006Furce\" : [1] }")
+    fun `envelope inspection skips decoding when a resource object is the first member`() {
+        val bodies = listOf("""{"resource":{"error":true}}""", " \t\r\n { \"res\\u006Furce\" : {} }")
         mockkObject(Json) {
             for (body in bodies) assertNull(body, body.restErrorEnvelope())
             verify(exactly = 0) { Json.parseToJsonElement(any()) }
@@ -409,6 +409,10 @@ class HfrApiClientTest {
             val resourceAfterMetadata = """{"error":true,"resource":{}}"""
             assertNull(resourceAfterMetadata.restErrorEnvelope())
             verify(exactly = 1) { Json.parseToJsonElement(resourceAfterMetadata) }
+
+            val resourceArray = """{"resource":[1]}"""
+            assertNull(resourceArray.restErrorEnvelope())
+            verify(exactly = 1) { Json.parseToJsonElement(resourceArray) }
         }
     }
 

@@ -51,6 +51,7 @@ import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.StartScreenPreference
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteRepository
+import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteSnapshot
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
@@ -98,9 +99,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -309,7 +314,7 @@ class FlagsViewModelTest {
         val flags = FakeFlagRepository().apply {
             refreshResults = mapOf(FlagType.CYAN to incompleteSuccess())
         }
-        val auth = FakeAuthRepository(AuthState.Authenticated("old"))
+        val auth = FakeAuthRepository(AuthState.Authenticated("old"), flagRepository = flags)
         val vm = viewModel(auth, flags, FakeForumRepository())
         vm.refresh()
         advanceUntilIdle()
@@ -318,6 +323,8 @@ class FlagsViewModelTest {
         fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.refresh()
         advanceUntilIdle()
+        assertTrue(vm.isRefreshing.value)
+        assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
         auth.emit(AuthState.Authenticated("new"))
         advanceUntilIdle()
         flags.refreshGate?.complete(Unit)
@@ -944,16 +951,11 @@ class FlagsViewModelTest {
         }
         val vm = viewModel(auth, flags, forum, networkActions = recorder)
         advanceUntilIdle()
-        // The initial (Cyan) tab legitimately subscribes once; Super must not add a subscription.
-        val categoriesSubscriptionsBeforeSuper = forum.observeCategoriesSubscriptions
-
         vm.selectTab(FlagTab.Super)
         advanceUntilIdle()
-        assertEquals(
-            "opening Super must not observe the categories catalogue",
-            categoriesSubscriptionsBeforeSuper,
-            forum.observeCategoriesSubscriptions,
-        )
+        // A passive subscription supplies cached names without requesting the catalogue.
+        assertEquals(2, forum.observeCategoriesSubscriptions)
+        assertEquals(0, forum.observeActiveCategoriesSubscriptions)
         assertEquals("opening Super must not refresh the categories catalogue", 0, forum.refreshCategoriesCalls)
         vm.isRefreshing.test {
             assertFalse(awaitItem())
@@ -973,7 +975,8 @@ class FlagsViewModelTest {
             expectNoEvents()
             cancelAndIgnoreRemainingEvents()
         }
-        assertEquals(categoriesSubscriptionsBeforeSuper, forum.observeCategoriesSubscriptions)
+        assertEquals(2, forum.observeCategoriesSubscriptions)
+        assertEquals(0, forum.observeActiveCategoriesSubscriptions)
         assertEquals(0, forum.refreshCategoriesCalls)
         assertEquals(2L, actions[NetworkAction.FLAG_PULL to NetworkTrigger.NONE])
         assertEquals(3L, actions[NetworkAction.FLAG_REFRESH_ADMITTED to NetworkTrigger.PULL])
@@ -1528,12 +1531,12 @@ class FlagsViewModelTest {
             assertEquals(RemoveFlagState.Idle, awaitItem())
 
             vm.requestRemoveFlag(flag)
-            assertEquals(RemoveFlagState.Confirming(flag), awaitItem())
+            assertEquals(RemoveFlagState.Confirming(flag, "xaat"), awaitItem())
 
             // Gate the repository so the Removing state is observable before it resolves.
             flags.removeFlagResult = kotlinx.coroutines.CompletableDeferred()
             vm.confirmRemoveFlag()
-            assertEquals(RemoveFlagState.Removing(flag), awaitItem())
+            assertEquals(RemoveFlagState.Removing(flag, "xaat"), awaitItem())
 
             flags.removeFlagResult.complete(Result.success(Unit))
             assertEquals(RemoveFlagState.Idle, awaitItem())
@@ -1541,7 +1544,29 @@ class FlagsViewModelTest {
         }
 
         assertEquals(listOf(flag), flags.removeFlagCalls)
-        assertEquals(RemoveFlagEvent.Success(flag.title), vm.removeFlagEvent.value)
+        assertEquals(RemoveFlagEvent.Success(flag.title, "xaat"), vm.removeFlagEvent.value)
+    }
+
+    @Test
+    fun `changing account closes flag confirmation and discards the old sheet action`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"), flagRepository = flags)
+        val vm = viewModel(auth, flags, FakeForumRepository())
+        val flag = stubFlag(1, FlagType.CYAN)
+        vm.requestRemoveFlag(flag, "alice")
+        val aliceConfirmation = vm.removeFlagState.value as RemoveFlagState.Confirming
+        assertEquals(RemoveFlagState.Confirming(flag, "alice"), aliceConfirmation)
+
+        auth.emit(AuthState.Authenticated("Bob"))
+        advanceUntilIdle()
+        assertEquals(RemoveFlagState.Idle, vm.removeFlagState.value)
+        vm.confirmRemoveFlag(aliceConfirmation)
+        vm.requestRemoveFlag(flag, "alice")
+        vm.confirmRemoveFlag()
+        advanceUntilIdle()
+
+        assertEquals(0, flags.removeFlagCalls.size)
+        assertNull(vm.removeFlagEvent.value)
     }
 
     @Test
@@ -1652,7 +1677,7 @@ class FlagsViewModelTest {
         vm.confirmRemoveFlag()
 
         assertEquals(RemoveFlagState.Idle, vm.removeFlagState.value)
-        assertEquals(RemoveFlagEvent.Failure(flag.title), vm.removeFlagEvent.value)
+        assertEquals(RemoveFlagEvent.Failure(flag.title, "xaat"), vm.removeFlagEvent.value)
     }
 
     @Test
@@ -1669,7 +1694,7 @@ class FlagsViewModelTest {
 
         // A second request while in flight must be a no-op (anti double-tap).
         vm.requestRemoveFlag(stubFlag(2, FlagType.CYAN))
-        assertEquals(RemoveFlagState.Removing(firstFlag), vm.removeFlagState.value)
+        assertEquals(RemoveFlagState.Removing(firstFlag, "xaat"), vm.removeFlagState.value)
 
         flags.removeFlagResult.complete(Result.success(Unit))
     }
@@ -1684,7 +1709,7 @@ class FlagsViewModelTest {
 
         vm.requestRemoveFlag(flag)
         vm.confirmRemoveFlag()
-        assertEquals(RemoveFlagEvent.Success(flag.title), vm.removeFlagEvent.value)
+        assertEquals(RemoveFlagEvent.Success(flag.title, "xaat"), vm.removeFlagEvent.value)
 
         vm.consumeRemoveFlagEvent()
         assertNull(vm.removeFlagEvent.value)
@@ -3090,17 +3115,57 @@ class FlagsViewModelTest {
     fun `toggleSuperFavorite adds then removes the topic in the local store`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository()
-        val auth = FakeAuthRepository(AuthState.Anonymous, flagRepository = flags)
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
         val vm = viewModel(auth, flags, forum)
         val flag = stubFlag(42, FlagType.CYAN)
 
         vm.toggleSuperFavorite(flag)
         advanceUntilIdle()
-        assertTrue(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertTrue(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
 
         vm.toggleSuperFavorite(flag)
         advanceUntilIdle()
-        assertFalse(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertFalse(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
+    }
+
+    @Test
+    fun `Super never displays Alice pins while Bob read is suspended`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"), flagRepository = flags)
+        val alice = SuperFavoriteTopic(23, 1, "Alice private title", null)
+        val bob = SuperFavoriteTopic(23, 2, "Bob private title", null)
+        val bobReadStarted = CompletableDeferred<Unit>()
+        val releaseBobRead = CompletableDeferred<Unit>()
+        val favorites = mockk<SuperFavoriteRepository> {
+            every { observeSuperFavorites() } returns flow {
+                emit(SuperFavoriteSnapshot("alice", setOf(alice)))
+                auth.observeAuthState().first { it == AuthState.Authenticated("Bob") }
+                bobReadStarted.complete(Unit)
+                releaseBobRead.await()
+                emit(SuperFavoriteSnapshot("bob", setOf(bob)))
+            }
+        }
+        val vm = viewModel(auth, flags, FakeForumRepository(), superFavorite = favorites)
+        vm.selectTab(FlagTab.Super)
+        advanceUntilIdle()
+        val aliceState = vm.flagsTabState.value.forAccount("alice")?.flagsState as FlagsListUiState.Success
+        assertEquals(listOf(alice.title), flatTopics(aliceState).map { it.title })
+
+        val observed = mutableListOf<FlagsTabListUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.flagsTabState.collect { observed += it }
+        }
+        auth.emit(AuthState.Authenticated("Bob"))
+        runCurrent()
+        assertTrue(bobReadStarted.isCompleted)
+        assertNull(vm.flagsTabState.value.forAccount("bob")?.flagsState)
+
+        releaseBobRead.complete(Unit)
+        runCurrent()
+        val bobRenders = observed.mapNotNull { it.forAccount("bob") }
+        val firstBob = bobRenders.first().flagsState as FlagsListUiState.Success
+        assertEquals(listOf(bob.title), flatTopics(firstBob).map { it.title })
+        assertEquals(FlagTab.Super, vm.flagsTabState.value.tab)
     }
 
     @Test
@@ -3293,7 +3358,7 @@ class FlagsViewModelTest {
     fun `toggleSuperFavorite before hydration uses the repository current value`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository()
-        val auth = FakeAuthRepository(AuthState.Anonymous, flagRepository = flags)
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
         val flag = stubFlag(42, FlagType.CYAN)
         val storedFavorite = SuperFavoriteTopic(
             cat = flag.cat,
@@ -3307,12 +3372,12 @@ class FlagsViewModelTest {
         )
         val vm = viewModel(auth, flags, forum, superFavorite = superFavorite)
 
-        assertFalse(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertFalse(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
         vm.toggleSuperFavorite(flag)
         advanceUntilIdle()
 
         assertFalse(superFavorite.currentTopics.any { it.matches(flag) })
-        assertFalse(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertFalse(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
     }
 
     @Suppress("LongParameterList") // test fake-builder: each repo fake is an independent collaborator
@@ -3343,6 +3408,7 @@ class FlagsViewModelTest {
             refreshCadence = FlagRefreshCadence(FlagRefreshClock {
                 Duration.between(start, fixedClock.instant()).toNanos()
             }),
+            flagTopicReturn = FlagTopicReturn(),
             externalScope = externalScope,
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics, networkActions = networkActions),
             networkActions = networkActions,
@@ -3373,6 +3439,7 @@ class FlagsViewModelTest {
             refreshCadence = FlagRefreshCadence(elapsed ?: FlagRefreshClock {
                 Duration.between(initial, clock.instant()).toNanos()
             }),
+            flagTopicReturn = FlagTopicReturn(),
             externalScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics),
         ).also { it.onRouteOpened() }
@@ -3386,8 +3453,10 @@ class FlagsViewModelTest {
         private var storedTopics: Set<SuperFavoriteTopic> = initial
         private val topics = MutableStateFlow(observedInitial)
         val currentTopics: Set<SuperFavoriteTopic> get() = storedTopics
-        override fun observeSuperFavoriteTopics(): Flow<Set<SuperFavoriteTopic>> = topics.asStateFlow()
-        override suspend fun setSuperFavorite(flag: Flag, enabled: Boolean) {
+        override fun observeSuperFavorites(): Flow<SuperFavoriteSnapshot> =
+            topics.map { SuperFavoriteSnapshot("xaat", it) }
+
+        override suspend fun setSuperFavorite(flag: Flag, enabled: Boolean, expectedAccount: String?) {
             val withoutFlag = storedTopics.filterNot { it.matches(flag) }.toSet()
             storedTopics = if (enabled) {
                 withoutFlag + SuperFavoriteTopic(
@@ -3402,7 +3471,7 @@ class FlagsViewModelTest {
             topics.value = storedTopics
         }
 
-        override suspend fun toggleSuperFavorite(flag: Flag) {
+        override suspend fun toggleSuperFavorite(flag: Flag, expectedAccount: String?) {
             val withoutFlag = storedTopics.filterNot { it.matches(flag) }.toSet()
             storedTopics = if (withoutFlag.size == storedTopics.size) {
                 withoutFlag + SuperFavoriteTopic(
@@ -3579,7 +3648,7 @@ class FlagsViewModelTest {
         var removeFlagCompletions: List<Flag> = emptyList()
             private set
 
-        override suspend fun removeFlag(flag: Flag): Result<Unit> {
+        override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
             removeFlagCalls = removeFlagCalls + flag
             val result = removeFlagResult.await()
             removeFlagCompletions = removeFlagCompletions + flag
@@ -3628,6 +3697,8 @@ class FlagsViewModelTest {
 
         var observeCategoriesSubscriptions: Int = 0
             private set
+        var observeActiveCategoriesSubscriptions: Int = 0
+            private set
         var refreshCategoriesCalls: Int = 0
             private set
         var observeCachedSubcategoriesCalls: List<Int> = emptyList()
@@ -3655,7 +3726,8 @@ class FlagsViewModelTest {
             subcategoryFlow(cat).tryEmit(result)
         }
 
-        override fun observeCategories(): Flow<ForumResult<List<Category>>> = categoriesFlow.asSharedFlow()
+        override fun observeCategories(): Flow<ForumResult<List<Category>>> =
+            categoriesFlow.asSharedFlow().onSubscription { observeActiveCategoriesSubscriptions += 1 }
 
         override fun observeCachedCategories(): Flow<ForumResult<List<Category>>?> =
             categoriesFlow.asSharedFlow().onSubscription { observeCategoriesSubscriptions += 1 }

@@ -73,7 +73,7 @@ interface ForumRepository {
 
     suspend fun refreshSubcategories(cat: Int)
 
-    /** Refresh cold or stale entries as one batch, stopping the queue after a qualifying REST refusal. */
+    /** Fetch absent entries as one batch, stopping the queue after a qualifying REST refusal. */
     suspend fun refreshMissingSubcategories(cats: List<Int>)
 
     fun observeTopicList(
