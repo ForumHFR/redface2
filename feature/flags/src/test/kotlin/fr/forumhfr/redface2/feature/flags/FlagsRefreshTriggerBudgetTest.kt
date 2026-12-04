@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshDiagnostics
+import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshTrace
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshTrigger
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
@@ -11,6 +12,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
@@ -68,16 +70,17 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Repository calls per action. Each row after startup excludes the setup calls.
- * On a first visit, the cold observation is allowed to settle before the route's landing effect.
+ * On a first visit, the passive cache subscription settles before the route landing.
  *
  * | Scenario | Explicit refresh types before → after | Cold observe fetch types before → after |
  * | --- | --- | --- |
- * | Cold start on CYAN (landing + resume) | CYAN → CYAN | CYAN → CYAN |
- * | First RED visit, then first FAVORITE visit | RED, FAVORITE → RED, FAVORITE | RED, FAVORITE → RED, FAVORITE |
+ * | Cold start on CYAN (landing + resume) | CYAN → CYAN | CYAN → 0 |
+ * | First RED visit, then first FAVORITE visit | RED, FAVORITE → RED, FAVORITE | RED, FAVORITE → 0 |
  * | Return from a CYAN topic at 10 s | CYAN → CYAN | 0 → 0 |
  * | Return from a CYAN topic during its pull | One CYAN inventory shared with the pull | 0 → 0 |
  * | Return from a topic on Super or DT | 0 → 0 | 0 → 0 |
@@ -93,29 +96,95 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class FlagsRefreshTriggerBudgetTest {
     @Test
-    fun `cold CYAN start observes and refreshes once each even with the resume effect`() = runTest {
+    fun `cold CYAN start runs one inventory even with the resume effect`() = runTest {
         scenario {
-            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 0)
+            assertEquals(FlagsListUiState.Loading, flagsState())
 
             landAndResume()
 
-            assertCalls(refreshes = listOf(FlagType.CYAN), observations = listOf(FlagType.CYAN))
+            assertCalls(refreshes = listOf(FlagType.CYAN))
             assertPinned(FlagTab.Cyan, FlagType.CYAN)
         }
     }
 
     @Test
-    fun `first RED and FAVORITE visits both observe and explicitly refresh inside the CYAN window`() = runTest {
+    fun `first RED and FAVORITE visits each run one inventory inside the CYAN window`() = runTest {
         scenario {
             startOnCyan()
 
             visit(FlagTab.Red)
-            assertCalls(refreshes = listOf(FlagType.RED), observations = listOf(FlagType.RED))
+            assertCalls(refreshes = listOf(FlagType.RED))
             assertPinned(FlagTab.Red, FlagType.RED)
 
             visit(FlagTab.Favorite)
-            assertCalls(refreshes = listOf(FlagType.FAVORITE), observations = listOf(FlagType.FAVORITE))
+            assertCalls(refreshes = listOf(FlagType.FAVORITE))
             assertPinned(FlagTab.Favorite, FlagType.FAVORITE)
+        }
+    }
+
+    @Test
+    fun recreatedFlagsKeepsCacheAndCadence() = runTest {
+        for (elapsed in listOf(10_000L, 121_000L)) {
+            scenario {
+                startOnCyan()
+                advance(elapsed)
+
+                recreateViaTab()
+                assertPinned(FlagTab.Cyan, FlagType.CYAN)
+                assertTrue(rendered.first() is FlagsListUiState.Success)
+                assertFalse(FlagsListUiState.Loading in rendered)
+                assertCalls()
+
+                landAndResume()
+                if (elapsed == 10_000L) {
+                    pull(expectAdmission = false)
+                    assertCalls()
+                    assertEquals(listOf(ManualRefreshFeedback.Updated(10)), feedback)
+                } else {
+                    assertEquals(FlagRefreshTrigger.TAB, flags.refreshTriggers.last())
+                    assertCalls(refreshes = listOf(FlagType.CYAN))
+                    assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun accountSwitchWhileFlagsAbsentClearsCache() = runTest {
+        scenario {
+            startOnCyan()
+            advance(10_000)
+
+            recreateViaTab { auth.value = AuthState.Authenticated("Other") }
+
+            assertEquals(FlagsListUiState.Loading, flagsState())
+            assertFalse(rendered.any { it is FlagsListUiState.Success })
+            assertCalls()
+            landAndResume()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertPinned(FlagTab.Cyan, FlagType.CYAN)
+        }
+    }
+
+    @Test
+    fun superReturnDoesNotArmNextCategoryReturn() = runTest {
+        scenario {
+            startOnCyan()
+            visit(FlagTab.Super)
+            leaveForTopic(stale = true, coldCatalogue = false)
+            returnFromTopic()
+            assertCalls()
+
+            visit(FlagTab.Cyan)
+            leaveForCategory()
+            advance(10_000)
+            openTopicReturn()
+            landAndResume()
+            assertCalls()
+
+            leaveForTopic(stale = true, coldCatalogue = false)
+            returnFromTopic()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
         }
     }
 
@@ -130,13 +199,7 @@ class FlagsRefreshTriggerBudgetTest {
 
                 returnFromTopic()
 
-                if (stale) {
-                    val row = displayedRow()
-                    assertEquals(pinnedFlag(FlagType.CYAN, INITIAL_ANCHOR + 1), row.flag)
-                    assertNull(row.subcatName)
-                } else {
-                    assertEquals(FlagsListUiState.Loading, flagsState())
-                }
+                assertEquals(pinnedFlag(FlagType.CYAN, INITIAL_ANCHOR + 1), displayedRow().flag)
                 finishInventory()
 
                 assertCalls(refreshes = listOf(FlagType.CYAN))
@@ -461,12 +524,12 @@ class FlagsRefreshTriggerBudgetTest {
             auth.value = AuthState.Authenticated("Other")
             settle()
             landAndResume()
-            assertCalls(refreshes = listOf(FlagType.CYAN), observations = listOf(FlagType.CYAN))
+            assertCalls(refreshes = listOf(FlagType.CYAN))
 
             auth.value = AuthState.Authenticated("Third")
             settle()
             pull()
-            assertCalls(refreshes = listOf(FlagType.CYAN), observations = listOf(FlagType.CYAN))
+            assertCalls(refreshes = listOf(FlagType.CYAN))
         }
     }
 
@@ -477,30 +540,26 @@ class FlagsRefreshTriggerBudgetTest {
     ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
-            val flags = RecordingFlagRepository()
+            val auth = MutableStateFlow<AuthState>(AuthState.Authenticated("XaT"))
+            val flags = RecordingFlagRepository(auth)
             val catalogue = RecordingCatalogue()
             val landingChecks = LandingChecks(beforeAutoRefreshCheck, beforeCooldownCheck)
-            val auth = MutableStateFlow<AuthState>(AuthState.Authenticated("XaT"))
             val ignored = mutableMapOf<NetworkTrigger, Int>()
             val actions = NetworkActionRecorder { action, trigger, count ->
                 if (action == NetworkAction.FLAG_REFRESH_IGNORED) {
                     ignored[trigger] = ignored.getOrDefault(trigger, 0) + count.toInt()
                 }
             }
-            val vm = viewModel(flags, catalogue.repository, auth, landingChecks, actions)
+            val cadence = FlagRefreshCadence(FlagRefreshClock { testScheduler.currentTime * 1_000_000L })
+            val createViewModel = { viewModel(flags, catalogue.repository, auth, landingChecks, actions, cadence) }
+            val scenario = Scenario(this, createViewModel, flags, catalogue, auth, landingChecks.block, ignored)
             try {
-                val scenario = Scenario(this, vm, flags, catalogue, auth, landingChecks.block, ignored)
-                vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { scenario.feedback += it } }
-                vm.viewModelScope.launch { vm.restBlock.collect() }
-                runCurrent()
+                scenario.mount()
                 // Eager observation starts before the first route effect.
                 scenario.assertCalls()
-                vm.onRouteOpened()
-                runCurrent()
                 scenario.block()
             } finally {
-                vm.viewModelScope.cancel()
-                runCurrent()
+                scenario.unmount()
             }
         } finally {
             Dispatchers.resetMain()
@@ -513,6 +572,7 @@ class FlagsRefreshTriggerBudgetTest {
         auth: MutableStateFlow<AuthState>,
         landingChecks: LandingChecks,
         actions: NetworkActionRecorder,
+        cadence: FlagRefreshCadence,
     ): FlagsViewModel {
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
@@ -543,9 +603,7 @@ class FlagsRefreshTriggerBudgetTest {
             messagesRepository = mockk(),
             mpStorageRepository = mockk(),
             clock = SchedulerClock(testScheduler),
-            refreshClock = mockk<FlagRefreshClock> {
-                every { nowNanos() } answers { testScheduler.currentTime * 1_000_000L }
-            },
+            refreshCadence = cadence,
             externalScope = backgroundScope,
             refreshDiagnostics = FlagRefreshDiagnostics(DiagnosticsLog(), networkActions = actions),
             restAvailability = landingChecks,
@@ -572,14 +630,40 @@ class FlagsRefreshTriggerBudgetTest {
     @Suppress("LongParameterList") // Each input is shared with the scenario's ViewModel or collection scope.
     private class Scenario(
         private val scope: TestScope,
-        private val vm: FlagsViewModel,
+        private val createViewModel: () -> FlagsViewModel,
         val flags: RecordingFlagRepository,
         private val catalogue: RecordingCatalogue,
         val auth: MutableStateFlow<AuthState>,
         val block: MutableStateFlow<HfrRestBlock?>,
         private val ignored: Map<NetworkTrigger, Int>,
     ) {
+        private var vm = createViewModel()
         val feedback = mutableListOf<ManualRefreshFeedback>()
+        val rendered = mutableListOf<FlagsListUiState>()
+
+        fun mount(fromTabSwitch: Boolean = false) {
+            vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { feedback += it } }
+            vm.viewModelScope.launch { vm.restBlock.collect() }
+            vm.viewModelScope.launch {
+                vm.flagsTabState.collect { state -> state.flagsState?.let(rendered::add) }
+            }
+            scope.runCurrent()
+            vm.onRouteOpened(fromTabSwitch)
+            scope.runCurrent()
+        }
+
+        fun unmount() {
+            vm.viewModelScope.cancel()
+            scope.runCurrent()
+        }
+
+        fun recreateViaTab(whileUnmounted: () -> Unit = {}) {
+            unmount()
+            whileUnmounted()
+            rendered.clear()
+            vm = createViewModel()
+            mount(fromTabSwitch = true)
+        }
 
         fun ignored(trigger: NetworkTrigger): Int = ignored.getOrDefault(trigger, 0)
 
@@ -589,7 +673,7 @@ class FlagsRefreshTriggerBudgetTest {
 
         fun startOnCyan() {
             landAndResume()
-            assertCalls(refreshes = listOf(FlagType.CYAN), observations = listOf(FlagType.CYAN))
+            assertCalls(refreshes = listOf(FlagType.CYAN))
             assertPinned(FlagTab.Cyan, FlagType.CYAN)
         }
 
@@ -614,6 +698,8 @@ class FlagsRefreshTriggerBudgetTest {
             flags.expireSnapshot(FlagType.CYAN, keepRows = stale)
             scope.runCurrent()
         }
+
+        fun leaveForCategory() = vm.onRouteClosed()
 
         fun reopenOrdinaryRoute() {
             vm.onRouteClosed()
@@ -674,12 +760,11 @@ class FlagsRefreshTriggerBudgetTest {
 
         fun assertCalls(
             refreshes: List<FlagType> = emptyList(),
-            observations: List<FlagType> = emptyList(),
             sharedSweep: Boolean = false,
         ) {
             assertEquals("cold catalogue or label fetches", 0, catalogue.requests)
             assertEquals("explicit refreshes", refreshes, flags.refreshes.toList())
-            assertEquals("cold observation fetches", observations, flags.initialObserves.toList())
+            assertEquals("cold observation fetches", emptyList<FlagType>(), flags.initialObserves.toList())
             val sweepBatches = flags.pullBatches.map(::requireNotNull)
             assertEquals("sticky sweep batches", if (sharedSweep) 1 else refreshes.size, sweepBatches.distinct().size)
             flags.pullBatches.clear()
@@ -717,15 +802,17 @@ class FlagsRefreshTriggerBudgetTest {
             }
             every { observeCachedCategories() } answers { flowOf(categories.takeUnless { cold }) }
             every { observeCachedSubcategories(CATEGORY_ID) } answers { flowOf(subcategories.takeUnless { cold }) }
-            coEvery { refreshSubcategories(CATEGORY_ID) } coAnswers { requests++ }
+            coEvery { refreshMissingSubcategories(any()) } coAnswers { if (cold) requests++ }
         }
     }
 
-    private class RecordingFlagRepository : FlagRepository {
+    private class RecordingFlagRepository(private val auth: MutableStateFlow<AuthState>) : FlagRepository {
+        private var snapshotOwner: String? = null
         private val staleTypes = mutableSetOf<FlagType>()
         private val snapshots = FlagType.entries.associateWith { MutableStateFlow<FlagsResult.Success?>(null) }
         private val cacheUpdates = MutableSharedFlow<FlagType>(extraBufferCapacity = FlagType.entries.size)
         val refreshes = mutableListOf<FlagType>()
+        val refreshTriggers = mutableListOf<FlagRefreshTrigger?>()
         val initialObserves = mutableListOf<FlagType>()
         val pullBatches = mutableListOf<FlagPullBatch?>()
         var incomplete = false
@@ -744,7 +831,11 @@ class FlagsRefreshTriggerBudgetTest {
         }
 
         override fun observeCached(type: FlagType): Flow<FlagsResult> =
-            snapshots.getValue(type).map { it ?: FlagsResult.Loading }
+            snapshots.getValue(type).map { snapshot ->
+                snapshot?.takeIf { snapshotOwner == currentAccount() } ?: FlagsResult.Loading
+            }
+
+        private fun currentAccount(): String? = (auth.value as? AuthState.Authenticated)?.pseudo
 
         fun expireSnapshot(type: FlagType, keepRows: Boolean) {
             staleTypes += type
@@ -756,11 +847,13 @@ class FlagsRefreshTriggerBudgetTest {
             isRefreshing = true
             try {
                 refreshes += type
+                refreshTriggers += currentCoroutineContext()[FlagRefreshTrace]?.trigger
                 pullBatches += currentCoroutineContext()[FlagPullBatch]
                 val gate = refreshGate
                 refreshGate = null
                 gate?.await()
                 yield()
+                if (snapshotOwner != currentAccount()) clearSessionCache()
                 val previousAnchor = snapshots.getValue(type).value?.flags?.single()?.lastPostReadId
                 val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
                 val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1)
@@ -777,6 +870,7 @@ class FlagsRefreshTriggerBudgetTest {
                     FlagCategoryCoverage(flag.cat, it, Instant.EPOCH, Instant.EPOCH)
                 },
             )).also {
+                snapshotOwner = currentAccount()
                 staleTypes.remove(flag.type)
                 snapshots.getValue(flag.type).value = it
                 cacheUpdates.emit(flag.type)
@@ -785,11 +879,13 @@ class FlagsRefreshTriggerBudgetTest {
         override fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> = cacheUpdates.filter { it in types }
 
         override fun clearSessionCache() {
+            snapshotOwner = null
             snapshots.values.forEach { it.value = null }
         }
 
         override suspend fun findCachedFlag(cat: Int, topicId: Int): Flag? =
-            snapshots.values.asSequence().flatMap { it.value?.flags.orEmpty().asSequence() }
+            snapshots.values.asSequence().filter { snapshotOwner == currentAccount() }
+                .flatMap { it.value?.flags.orEmpty().asSequence() }
                 .firstOrNull { it.cat == cat && it.topicId == topicId }
 
         override suspend fun addFlag(context: FlagAddContext): Result<Unit> = error("Unexpected addFlag")

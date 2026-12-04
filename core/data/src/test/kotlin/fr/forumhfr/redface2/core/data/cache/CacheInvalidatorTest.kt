@@ -1,15 +1,15 @@
 package fr.forumhfr.redface2.core.data.cache
 
 import fr.forumhfr.redface2.core.data.editor.RoomEditorDraftStore
+import fr.forumhfr.redface2.core.data.flags.DefaultFlagRepository
 import fr.forumhfr.redface2.core.data.messages.PrivateMessageThreadSessionCache
 import fr.forumhfr.redface2.core.data.messages.PrivateMessageContentCacheMaintenance
-import fr.forumhfr.redface2.core.database.dao.FlagDao
 import fr.forumhfr.redface2.core.database.dao.MpReadPositionDao
 import fr.forumhfr.redface2.core.database.dao.MpStorageLocationDao
 import fr.forumhfr.redface2.core.database.dao.UploadedImageDao
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.cache.ImageCacheMaintenance
-import fr.forumhfr.redface2.core.domain.flags.FlagRepository
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.model.AuthState
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -36,7 +36,7 @@ class CacheInvalidatorTest {
 
         state.value = AuthState.Authenticated("alice")
 
-        coVerify(exactly = 0) { fixture.flagDao.deleteAllForUser(any()) }
+        coVerify(exactly = 0) { fixture.flagRepository.purgeSessionCache(any()) }
         coVerify(exactly = 0) { fixture.mpReadPositionDao.deleteAllForUser(any()) }
         coVerify(exactly = 0) { fixture.editorDraftStore.purgePrivateForUser(any()) }
         coVerify(exactly = 0) { fixture.uploadedImageDao.deleteAllForUser(any()) }
@@ -47,7 +47,6 @@ class CacheInvalidatorTest {
             fixture.privateMessageContentCacheMaintenance.reconcileOnStartup()
         }
         verify(exactly = 0) { fixture.threadSessionCache.clearAndAdvanceGeneration() }
-        verify(exactly = 0) { fixture.flagRepository.clearSessionCache() }
     }
 
     @Test
@@ -60,8 +59,9 @@ class CacheInvalidatorTest {
             state.value = AuthState.Anonymous
 
             coVerifyOrder {
+                fixture.flagRefreshCadence.clearAccount("alice")
+                fixture.flagRepository.purgeSessionCache("alice")
                 fixture.imageCacheMaintenance.clearImageCache()
-                fixture.flagDao.deleteAllForUser("alice")
                 fixture.mpReadPositionDao.deleteAllForUser("alice")
                 fixture.editorDraftStore.purgePrivateForUser("alice")
                 fixture.uploadedImageDao.deleteAllForUser("alice")
@@ -69,7 +69,6 @@ class CacheInvalidatorTest {
                 fixture.privateMessageContentCacheMaintenance.purgeForUser("alice")
             }
             verify { fixture.threadSessionCache.clearAndAdvanceGeneration() }
-            verify { fixture.flagRepository.clearSessionCache() }
         }
 
     @Test
@@ -106,13 +105,12 @@ class CacheInvalidatorTest {
         state.value = AuthState.Anonymous
 
         coVerify(exactly = 1) { fixture.imageCacheMaintenance.clearImageCache() }
-        coVerify(exactly = 1) { fixture.flagDao.deleteAllForUser("alice") }
+        coVerify(exactly = 1) { fixture.flagRepository.purgeSessionCache("alice") }
         coVerify(exactly = 1) { fixture.mpReadPositionDao.deleteAllForUser("alice") }
         coVerify(exactly = 1) { fixture.editorDraftStore.purgePrivateForUser("alice") }
         coVerify(exactly = 1) { fixture.uploadedImageDao.deleteAllForUser("alice") }
         coVerify(exactly = 1) { fixture.mpStorageLocationDao.deleteAllForUser("alice") }
         coVerify(exactly = 1) { fixture.privateMessageContentCacheMaintenance.purgeForUser("alice") }
-        verify(exactly = 1) { fixture.flagRepository.clearSessionCache() }
     }
 
     @Test
@@ -125,21 +123,20 @@ class CacheInvalidatorTest {
 
         // Pseudo lowercased so "Alice" and "alice" both purge the same row set —
         // HFR is case-insensitive on pseudo display but cookies sometimes mix case.
-        coVerify { fixture.flagDao.deleteAllForUser("alice") }
+        coVerify { fixture.flagRepository.purgeSessionCache("alice") }
         coVerify { fixture.mpReadPositionDao.deleteAllForUser("alice") }
         coVerify { fixture.editorDraftStore.purgePrivateForUser("alice") }
         coVerify { fixture.uploadedImageDao.deleteAllForUser("alice") }
         coVerify { fixture.mpStorageLocationDao.deleteAllForUser("alice") }
         coVerify { fixture.privateMessageContentCacheMaintenance.purgeForUser("alice") }
         coVerify { fixture.imageCacheMaintenance.clearImageCache() }
-        coVerify(exactly = 0) { fixture.flagDao.deleteAllForUser("bob") }
+        coVerify(exactly = 0) { fixture.flagRepository.purgeSessionCache("bob") }
         coVerify(exactly = 0) { fixture.mpReadPositionDao.deleteAllForUser("bob") }
         coVerify(exactly = 0) { fixture.editorDraftStore.purgePrivateForUser("bob") }
         coVerify(exactly = 0) { fixture.uploadedImageDao.deleteAllForUser("bob") }
         coVerify(exactly = 0) { fixture.mpStorageLocationDao.deleteAllForUser("bob") }
         coVerify(exactly = 0) { fixture.privateMessageContentCacheMaintenance.purgeForUser("bob") }
         verify { fixture.threadSessionCache.clearAndAdvanceGeneration() }
-        verify { fixture.flagRepository.clearSessionCache() }
     }
 
     @Test
@@ -152,7 +149,7 @@ class CacheInvalidatorTest {
         // even if it didn't, the case-folding pseudo comparison must short-circuit.
         state.value = AuthState.Authenticated("Alice")
 
-        coVerify(exactly = 0) { fixture.flagDao.deleteAllForUser(any()) }
+        coVerify(exactly = 0) { fixture.flagRepository.purgeSessionCache(any()) }
         coVerify(exactly = 0) { fixture.mpReadPositionDao.deleteAllForUser(any()) }
         coVerify(exactly = 0) { fixture.editorDraftStore.purgePrivateForUser(any()) }
         coVerify(exactly = 0) { fixture.uploadedImageDao.deleteAllForUser(any()) }
@@ -160,12 +157,10 @@ class CacheInvalidatorTest {
         coVerify(exactly = 0) { fixture.imageCacheMaintenance.clearImageCache() }
         coVerify(exactly = 0) { fixture.privateMessageContentCacheMaintenance.purgeForUser(any()) }
         verify(exactly = 0) { fixture.threadSessionCache.clearAndAdvanceGeneration() }
-        verify(exactly = 0) { fixture.flagRepository.clearSessionCache() }
     }
 
     private data class Fixture(
         val invalidator: CacheInvalidator,
-        val flagDao: FlagDao,
         val mpReadPositionDao: MpReadPositionDao,
         val editorDraftStore: RoomEditorDraftStore,
         val uploadedImageDao: UploadedImageDao,
@@ -173,14 +168,14 @@ class CacheInvalidatorTest {
         val threadSessionCache: PrivateMessageThreadSessionCache,
         val imageCacheMaintenance: ImageCacheMaintenance,
         val privateMessageContentCacheMaintenance: PrivateMessageContentCacheMaintenance,
-        val flagRepository: FlagRepository,
+        val flagRepository: DefaultFlagRepository,
+        val flagRefreshCadence: FlagRefreshCadence,
     )
 
     private fun invalidator(stateFlow: Flow<AuthState>): Fixture {
         val authRepository = mockk<AuthRepository>(relaxed = true) {
             io.mockk.every { observeAuthState() } returns stateFlow
         }
-        val flagDao = mockk<FlagDao>(relaxed = true)
         val mpReadPositionDao = mockk<MpReadPositionDao>(relaxed = true)
         val editorDraftStore = mockk<RoomEditorDraftStore>(relaxed = true)
         val uploadedImageDao = mockk<UploadedImageDao>(relaxed = true)
@@ -189,15 +184,16 @@ class CacheInvalidatorTest {
         val imageCacheMaintenance = mockk<ImageCacheMaintenance>(relaxed = true)
         val privateMessageContentCacheMaintenance =
             mockk<PrivateMessageContentCacheMaintenance>(relaxed = true)
-        val flagRepository = mockk<FlagRepository>(relaxed = true)
+        val flagRepository = mockk<DefaultFlagRepository>(relaxed = true)
+        val flagRefreshCadence = mockk<FlagRefreshCadence>(relaxed = true)
         val invalidator = CacheInvalidator(
             authRepository = authRepository,
-            flagDao = flagDao,
             mpReadPositionDao = mpReadPositionDao,
             editorDraftStore = editorDraftStore,
             uploadedImageDao = uploadedImageDao,
             mpStorageLocationDao = mpStorageLocationDao,
             flagRepository = flagRepository,
+            flagRefreshCadence = flagRefreshCadence,
             privateMessageThreadSessionCache = threadSessionCache,
             privateMessageContentCacheMaintenance = privateMessageContentCacheMaintenance,
             imageCacheMaintenance = imageCacheMaintenance,
@@ -205,7 +201,6 @@ class CacheInvalidatorTest {
         )
         return Fixture(
             invalidator,
-            flagDao,
             mpReadPositionDao,
             editorDraftStore,
             uploadedImageDao,
@@ -214,6 +209,7 @@ class CacheInvalidatorTest {
             imageCacheMaintenance,
             privateMessageContentCacheMaintenance,
             flagRepository,
+            flagRefreshCadence,
         )
     }
 }

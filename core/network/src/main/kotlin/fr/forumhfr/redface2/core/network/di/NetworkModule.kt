@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.network.di
 
+import android.os.SystemClock
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -7,6 +8,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrClientRole
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkRole
 import fr.forumhfr.redface2.core.network.EditorWriteOwnerInterceptor
@@ -35,6 +37,10 @@ import okhttp3.OkHttpClient
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
+    @Provides
+    @Singleton
+    fun provideFlagRefreshClock(): FlagRefreshClock = FlagRefreshClock(SystemClock::elapsedRealtimeNanos)
+
     @Provides
     @Singleton
     @HfrBaseUrl

@@ -1330,6 +1330,8 @@ class CategoryViewModelTest {
         override fun observeCachedSubcategories(cat: Int): Flow<ForumResult<List<SubCategory>>?> =
             subcategories.asSharedFlow()
 
+        override suspend fun refreshMissingSubcategories(cats: List<Int>) = Unit
+
         override suspend fun refreshSubcategories(cat: Int) {
             suspendRefreshSubcategoriesUntil?.await()
             refreshSubcategoriesCalls = refreshSubcategoriesCalls + cat

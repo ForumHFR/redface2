@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.flowOf
  *
  * Flow semantics:
  * - [observe] serves available snapshots first; only complete, fresh coverage avoids revalidation.
- * - [refresh] always fetches the network, updates the in-memory success cache, and
+ * - An admitted [refresh] fetches the network, updates the in-memory success cache, and
  *   broadcasts the result to active observers.
  * - [observeCacheUpdates] is invalidation-only: it never fetches and never emits an initial
  *   snapshot by itself.
@@ -42,6 +42,7 @@ interface FlagRepository {
     /**
      * Force a fresh network fetch, update the session cache, and broadcast it to current
      * observers. Active observers receive [FlagsResult.Loading] before the fresh result.
+     * A cooldown rejection before admission returns a failure without replacing the snapshot.
      * Returns the published outcome for cache-only consumers (Super). A success may carry a
      * [FlagRefreshIssue]; coverage and refresh status also survive persistence, including empty lists.
      */

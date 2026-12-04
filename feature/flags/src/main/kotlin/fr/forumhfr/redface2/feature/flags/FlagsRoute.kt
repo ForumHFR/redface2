@@ -204,13 +204,16 @@ fun FlagsRoute(
     // #1301 — clear only the id whose snackbar was presented, preserving a newer pending handoff.
     onSubmitAcknowledged: (Long) -> Unit = { _ -> },
     isCurrentRoute: Boolean = true,
+    fromTabSwitch: Boolean = false,
+    onTabSwitchConsumed: () -> Unit = {},
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
     val viewModel: FlagsViewModel = hiltViewModel()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val flagsTabState by viewModel.flagsTabState.collectAsStateWithLifecycle()
-    val flagsState = flagsTabState.flagsState
+    val account = (authState as? AuthState.Authenticated)?.pseudo?.lowercase()
+    val flagsState = flagsTabState.flagsState.takeIf { flagsTabState.account == account }
     val restBlock by viewModel.restBlock.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val removeFlagState by viewModel.removeFlagState.collectAsStateWithLifecycle()
@@ -350,7 +353,7 @@ fun FlagsRoute(
         onFallback = { viewModel.selectTab(FlagTab.Cyan) },
     )
 
-    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute)
+    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute, fromTabSwitch, onTabSwitchConsumed)
 
     // One-shot snackbar for the delflag outcome (#99). Keyed on the event instance so a
     // config change does not replay it ; consumed once shown so it never re-fires.
@@ -537,7 +540,7 @@ fun FlagsRoute(
                                 AuthenticatedBody(
                                     state = FlagsBodyState(
                                         selectedTab = flagsTabState.tab,
-                                        flagsState = flagsTabState.flagsState,
+                                        flagsState = flagsState,
                                         cyanShowsRead = cyanShowsRead,
                                         isRefreshing = isRefreshing,
                                         removeFlagState = removeFlagState,
@@ -1110,9 +1113,14 @@ private fun FlagsLandingEffects(
     viewModel: FlagsViewModel,
     selectedTab: FlagTab,
     isCurrentRoute: Boolean,
+    fromTabSwitch: Boolean,
+    onTabSwitchConsumed: () -> Unit,
 ) {
     DisposableEffect(viewModel, isCurrentRoute) {
-        if (isCurrentRoute) viewModel.onRouteOpened()
+        if (isCurrentRoute) {
+            viewModel.onRouteOpened(fromTabSwitch)
+            if (fromTabSwitch) onTabSwitchConsumed()
+        }
         onDispose { if (isCurrentRoute) viewModel.onRouteClosed() }
     }
 
@@ -1156,9 +1164,7 @@ private fun QuickConfigRequestEffect(
 // current tab, so the central CircularProgressIndicator could be retired: the bar is the single loading
 // cue (manual + auto refresh + cold load). Plain function (no composition) — keeps FlagsRoute's
 // cyclomatic complexity in budget.
-// NB: the anonymous gate (`authState is Authenticated`) lives at the CALL SITE — when anonymous,
-// flagsState stays null and this would otherwise keep the bar up forever over the « Se connecter »
-// prompt (Codex review #648). Kept at 5 params here (detekt LongParameterList threshold = 6).
+// The auth gate lives at the call site. A null flag state awaits the first cache emission.
 private fun flagsLoadingBarVisible(
     selectedTab: FlagTab,
     flagsState: FlagsListUiState?,
@@ -1167,13 +1173,12 @@ private fun flagsLoadingBarVisible(
     dtIsRefreshing: Boolean,
 ): Boolean = when (selectedTab) {
     FlagTab.Dt -> dtIsRefreshing || dtListState is DtListUiState.Loading
-    else -> isRefreshing || flagsState == null || flagsState == FlagsListUiState.Loading
+    else -> isRefreshing || flagsState == FlagsListUiState.Loading
 }
 
 // #648/#728 — the GLOBAL opt-out + anonymous + manual-refresh gate, kept off FlagsRoute so the `&&`
 // short-circuit no longer counts against its cyclomatic budget (#665 pushed it over). [showLoadingBar] is
-// the user opt-out (#728): when off, the thin bar never shows. When anonymous, flagsState stays null and
-// the bar would otherwise stay up forever over the « Se connecter » prompt. When a MANUAL pull refresh is
+// the user opt-out (#728): when off, the thin bar never shows. When a MANUAL pull refresh is
 // in flight ([manualRefresh]) the rich contained indicator is the cue, so the thin bar is suppressed (no
 // double indicator). [barVisible] is a lambda so it is only evaluated when relevant — a genuine
 // short-circuit (no useless state reads when the bar is off, anonymous, or during a manual pull).

@@ -11,6 +11,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.HfrCallSummary
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrCatalogueTrace
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrClientRole
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrEndpoint
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.model.FlagType
@@ -28,6 +29,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -89,6 +91,63 @@ class DefaultForumRepositoryTest {
         coEvery { api.getSubcategories(13) } throws cancellation
         assertCancellation(cancellation,
             runCatching { repository(api).refreshSubcategories(13) }.exceptionOrNull())
+    }
+
+    @Test
+    fun subcategoryWaveStopsOn429() = runTest {
+        val categories = (1..15).toList()
+        val forumCat = 23
+        val refusal = CompletableDeferred<Unit>()
+        val forumResponse = CompletableDeferred<Unit>()
+        val calls = mutableListOf<Int>()
+        var inFlight = 0
+        var peak = 0
+        var refuse = true
+        val response = fixture("rest_subcategories_cat13.json")
+        val api = mockk<HfrApiClient> {
+            coEvery { getSubcategories(any()) } coAnswers {
+                val cat = firstArg<Int>()
+                calls += cat
+                peak = maxOf(peak, ++inFlight)
+                try {
+                    if (cat == forumCat) forumResponse.await()
+                    if (cat == categories.first() && refuse) {
+                        refusal.await()
+                        throw HfrRestBlockedException(429)
+                    }
+                    response
+                } finally {
+                    inFlight--
+                }
+            }
+        }
+        val repo = DefaultForumRepository(api, json, StandardTestDispatcher(testScheduler), Clock.systemUTC())
+        val forumRead = async { repo.observeSubcategories(forumCat).first { it != ForumResult.Loading } }
+        runCurrent()
+        val wave = async { repo.refreshMissingSubcategories(categories) }
+        runCurrent()
+        try {
+            assertEquals(listOf(forumCat, categories.first()), calls)
+            assertEquals(2, peak)
+
+            refusal.complete(Unit)
+            runCurrent()
+            assertTrue(wave.isCompleted)
+            wave.await()
+            repeat(2) { assertNull(repo.observeCachedSubcategories(categories[1]).first()) }
+            assertEquals(listOf(forumCat, categories.first()), calls)
+        } finally {
+            refusal.complete(Unit)
+            forumResponse.complete(Unit)
+        }
+        assertTrue(forumRead.await() is ForumResult.Success)
+
+        refuse = false
+        calls.clear()
+        repo.refreshMissingSubcategories(categories)
+        assertEquals(categories.toSet(), calls.toSet())
+        assertEquals(categories.size, calls.size)
+        assertEquals(2, peak)
     }
 
     @Test

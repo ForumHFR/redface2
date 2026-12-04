@@ -1694,6 +1694,66 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
+    fun accountSwitchWhileFlagsAbsentClearsCache() = runTest {
+        val authState = MutableStateFlow<AuthState>(AuthState.Authenticated("XaT"))
+        val auth = mockk<AuthRepository> { every { observeAuthState() } returns authState }
+        val (api, _) = wireDeps {}
+        val oldReadStarted = CompletableDeferred<Unit>()
+        val releaseOldRead = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery {
+            api.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, page = any(),
+                resultsPerPage = any(), useAuth = true)
+        } coAnswers {
+            when (++calls) {
+                1 -> capturedParticipatedFixture
+                2 -> withContext(NonCancellable) {
+                    oldReadStarted.complete(Unit)
+                    releaseOldRead.await()
+                    capturedParticipatedFixture
+                }
+                else -> EMPTY_PAGE
+            }
+        }
+        val dao = stubFlagDao()
+        val repo = buildRepository(api, stubForumRepository(sampleCategories.takeLast(1)), auth, dao)
+        val oldSnapshot = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        val oldFlag = oldSnapshot.flags.single { it.topicId == 35395 }
+        val late = async { runCatching { repo.refresh(FlagType.CYAN) } }
+        oldReadStarted.await()
+
+        authState.value = AuthState.Authenticated("Other")
+        try {
+            // The outgoing rows still exist, since the process observer has not purged them yet.
+            assertEquals(FlagsResult.Loading, repo.observeCached(FlagType.CYAN).first())
+            assertNull(repo.findCachedFlag(oldFlag.cat, oldFlag.topicId))
+            assertTrue(repo.cachedCoverage().categories.isEmpty())
+
+            repo.observeCached(FlagType.CYAN).test {
+                assertEquals(FlagsResult.Loading, awaitItem())
+                val refreshed = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+                assertTrue(refreshed.flags.isEmpty())
+                val publication = awaitItem()
+                assertEquals(refreshed, if (publication == FlagsResult.Loading) awaitItem() else publication)
+
+                repo.purgeSessionCache("xat")
+                assertTrue(dao.getFlags("xat", FlagType.CYAN).isEmpty())
+                releaseOldRead.complete(Unit)
+                assertTrue(late.await().isFailure)
+                runCurrent()
+                expectNoEvents()
+                assertEquals(refreshed, repo.observeCached(FlagType.CYAN).first())
+                cancelAndIgnoreRemainingEvents()
+            }
+        } finally {
+            releaseOldRead.complete(Unit)
+        }
+        assertEquals(3, calls)
+        coVerify(exactly = 1) { dao.replaceSnapshot("xat", FlagType.CYAN, any()) }
+        coVerify(exactly = 1) { dao.deleteAllForUser("xat") }
+    }
+
+    @Test
     fun `a CYAN fetch persists favorited rows under CYAN - regression 384`() = runTest {
         // Live-captured contract (rest_cat13_participated_favorites.json, 2026-06-11): the
         // participated bucket returns participated-AND-favorited topics with flag_owntopic=3.
@@ -4268,6 +4328,11 @@ class DefaultFlagRepositoryTest {
                     it.copy(source = if (it.source == FlagSource.GLOBAL) FlagSource.LEGACY_UNKNOWN else it.source)
                 },
             )
+        }
+        coEvery { dao.deleteAllForUser(any()) } coAnswers {
+            val userId = firstArg<String>()
+            snapshots.keys.removeAll { it.first == userId }
+            Unit
         }
         coEvery { dao.deleteForType(any(), any()) } coAnswers {
             snapshots.remove(firstArg<String>() to secondArg<FlagType>())

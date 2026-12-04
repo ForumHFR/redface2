@@ -2,13 +2,12 @@ package fr.forumhfr.redface2.core.network
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 internal data class RestErrorEnvelope(val code: Int, val description: String)
 
-/** Skip decoding when the first member opens a structured resource. */
+/** Skip decoding when the first member opens a resource object. */
 internal fun String.restErrorEnvelope(): RestErrorEnvelope? {
     var offset = 0
     val read = { getOrNull(offset++) }
@@ -26,10 +25,7 @@ private fun (() -> Char?).startsWithResource(): Boolean {
         decoded == expected
     }
     return matchesResource && invoke() == '"' && nextNonWhitespace() == ':' &&
-        when (nextNonWhitespace()) {
-            '{', '[' -> true
-            else -> false
-        }
+        nextNonWhitespace() == '{'
 }
 
 private fun (() -> Char?).nextNonWhitespace(): Char? {
@@ -54,7 +50,7 @@ private fun String.decodeRestErrorEnvelope(): RestErrorEnvelope? {
         null // Leave malformed payloads to the resource decoder.
     }
     val resource = root?.get("resource")
-    if (root?.get("error") != JsonPrimitive(true) || resource is JsonObject || resource is JsonArray) return null
+    if (root?.get("error") != JsonPrimitive(true) || resource is JsonObject) return null
 
     val code = (root["error_code"] as? JsonPrimitive)?.takeUnless { it.isString }
         ?.content?.toIntOrNull()?.takeIf { it in 100..599 } ?: 500

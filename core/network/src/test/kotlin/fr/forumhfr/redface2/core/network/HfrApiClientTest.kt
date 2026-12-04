@@ -328,6 +328,18 @@ class HfrApiClientTest {
     }
 
     @Test
+    fun forbiddenWithArrayResourceExpiresAuthenticatedBucket() = runTest {
+        val fields = """"error":true,"error_code":403,"error_description":"Forbidden""""
+        val resource = """"resource":[]"""
+        for (body in listOf("{$resource,$fields}", "{$fields,$resource}")) {
+            server.enqueue(MockResponse().setBody(body))
+            val error = runCatching { client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED) }
+                .exceptionOrNull()
+            assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
+        }
+    }
+
+    @Test
     fun `HTTP 200 Forbidden envelope stays a server exception for anonymous flag reads`() = runTest {
         server.enqueue(MockResponse().setBody(FORBIDDEN))
         val anonymous = runCatching {

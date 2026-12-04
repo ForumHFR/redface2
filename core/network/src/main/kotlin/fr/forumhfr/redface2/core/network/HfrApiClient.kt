@@ -203,8 +203,9 @@ class HfrApiClient @Inject constructor(
     private fun OkHttpClient.forFlagInventory(): OkHttpClient = newBuilder()
         .addNetworkInterceptor { chain ->
             // Recheck at the wire, including any follow-up, after waiting for a connection.
-            chain.call().request().tag(FlagReadSession::class.java)?.checkNotBlocked()
-            restPause.checkAllowed()
+            val session = chain.call().request().tag(FlagReadSession::class.java)
+            session?.checkNotBlocked()
+            restPause.checkAllowed(session?.purpose ?: FlagReadPurpose.INVENTORY)
             chain.proceed(chain.request())
         }
         .build()
@@ -259,7 +260,7 @@ class HfrApiClient @Inject constructor(
     ): String = try {
         session?.let {
             it.checkNotBlocked()
-            restPause.checkAllowed()
+            restPause.checkAllowed(it.purpose)
             it.checkBudget()
         }
         admitted()

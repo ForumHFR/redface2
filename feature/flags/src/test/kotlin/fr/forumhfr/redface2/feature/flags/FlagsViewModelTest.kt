@@ -14,6 +14,7 @@ import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
@@ -1151,9 +1152,7 @@ class FlagsViewModelTest {
     // Round-2 review (PR #207): the `logout clears the private flags cache before resetting
     // auth state` test moved to `AppAccountViewModelTest`. `FlagsViewModel.logout()` is gone —
     // the global account menu (#198) now drives the logout from `AppAccountViewModel` which
-    // owns the canonical `clearSessionCache → authRepository.logout` ordering. The fakes
-    // below are kept because the rest of the suite still exercises auth-state transitions
-    // through `clearFlagsCacheIfSessionChanged`.
+    // owns the canonical `clearSessionCache → authRepository.logout` ordering.
 
     @Test
     fun `flagsState propagates SessionExpiredException cause to drive the reconnect CTA`() = runTest {
@@ -1498,7 +1497,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `switching authenticated pseudo clears the private flags cache`() = runTest {
+    fun `switching authenticated pseudo drops the previous private list`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(catIds = listOf(1))
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
@@ -1511,7 +1510,8 @@ class FlagsViewModelTest {
 
             auth.emit(AuthState.Authenticated("other"))
 
-            assertEquals(2, flags.clearSessionCacheCallCount)
+            assertNull(awaitItem())
+            assertEquals(1, flags.clearSessionCacheCallCount)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -3188,7 +3188,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `flag rows re-arm cold subcategory refreshes and reuse the filled cache (#741)`() = runTest {
+    fun `subcategory names reuse the cache and refresh only on an admitted arrival`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(autoEmit = false)
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
@@ -3201,14 +3201,14 @@ class FlagsViewModelTest {
             flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag)))
             val cold = awaitItem() as FlagsListUiState.Success
             assertNull((cold.content as FlagsContent.Flat).rows.single().subcatName)
+            assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
+            flags.refreshResults = mapOf(FlagType.CYAN to FlagsResult.Success(listOf(rowFlag)))
+            vm.onRouteLanding()
             assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
 
             flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag.copy(title = "Topic 1 bis"))))
             awaitItem()
-            // The guard is now released in `finally` (the repository reports failures as
-            // ForumResult.Failure instead of throwing), so a still-cold cache is retried on the
-            // next emission instead of being latched off forever.
-            assertEquals(listOf(23, 23), forum.refreshSubcategoriesCalls)
+            assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
 
             forum.seedCachedSubcategories(23, listOf(SubCategory(id = 550, name = "Android", parentCategoryId = 23)))
             val warmed = awaitItem() as FlagsListUiState.Success
@@ -3255,13 +3255,13 @@ class FlagsViewModelTest {
             val row = (success.content as FlagsContent.Flat).rows.single()
             assertNull(row.subcatName)
             assertEquals(listOf(23), forum.observeCachedSubcategoriesCalls)
-            assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
+            assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
             cancelAndIgnoreRemainingEvents()
         }
     }
 
     @Test
-    fun `a failed subcategory fetch can be retried on the next emission`() = runTest {
+    fun `a failed subcategory fetch can be retried on the next eligible arrival`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(autoEmit = false)
         forum.refreshSubcategoriesResult = ForumResult.Failure(IllegalStateException("network down"))
@@ -3269,15 +3269,21 @@ class FlagsViewModelTest {
         val prefs = FakeUserPreferencesRepository(groupByCategory = false)
         val vm = viewModel(auth, flags, forum, prefs)
         val rowFlag = stubFlag(1, FlagType.CYAN).copy(cat = 23, subcat = 550)
+        flags.refreshResults = mapOf(FlagType.CYAN to FlagsResult.Success(listOf(rowFlag)))
 
         vm.flagsState.test {
             awaitItem()
-            flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag)))
+            vm.onRouteLanding()
             awaitItem()
             assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
 
             flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag.copy(title = "Topic changed"))))
             awaitItem()
+            assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
+
+            fixedClock.now = fixedClock.now.plusSeconds(121)
+            vm.onRouteOpened(fromTabSwitch = true)
+            vm.onRouteLanding()
             assertEquals(listOf(23, 23), forum.refreshSubcategoriesCalls)
             cancelAndIgnoreRemainingEvents()
         }
@@ -3334,9 +3340,9 @@ class FlagsViewModelTest {
             messagesRepository = messages,
             mpStorageRepository = mpStorage,
             clock = fixedClock,
-            refreshClock = mockk<FlagRefreshClock> {
-                every { nowNanos() } answers { Duration.between(start, fixedClock.instant()).toNanos() }
-            },
+            refreshCadence = FlagRefreshCadence(FlagRefreshClock {
+                Duration.between(start, fixedClock.instant()).toNanos()
+            }),
             externalScope = externalScope,
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics, networkActions = networkActions),
             networkActions = networkActions,
@@ -3364,9 +3370,9 @@ class FlagsViewModelTest {
             messagesRepository = FakeMessagesRepository(),
             mpStorageRepository = FakeMpStorageRepository(),
             clock = clock,
-            refreshClock = elapsed ?: mockk<FlagRefreshClock> {
-                every { nowNanos() } answers { Duration.between(initial, clock.instant()).toNanos() }
-            },
+            refreshCadence = FlagRefreshCadence(elapsed ?: FlagRefreshClock {
+                Duration.between(initial, clock.instant()).toNanos()
+            }),
             externalScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics),
         ).also { it.onRouteOpened() }
@@ -3475,6 +3481,9 @@ class FlagsViewModelTest {
         }
 
         fun emit(next: AuthState) {
+            val previous = (state.value as? AuthState.Authenticated)?.pseudo?.lowercase()
+            val current = (next as? AuthState.Authenticated)?.pseudo?.lowercase()
+            if (previous != null && previous != current) flagRepository?.clearSessionCache()
             state.value = next
         }
     }
@@ -3509,14 +3518,14 @@ class FlagsViewModelTest {
         // Configured server responses survive cache purges; private cached snapshots never do.
         var observationResults: Map<FlagType, FlagsResult> = emptyMap()
 
-        override fun observe(type: FlagType): Flow<FlagsResult> = flow {
+        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type)
+
+        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
             if (perType.getValue(type).replayCache.isEmpty()) {
                 observationResults[type]?.let { this@FakeFlagRepository.emit(type, it) }
             }
             emitAll(perType.getValue(type).asSharedFlow())
         }
-
-        override fun observeCached(type: FlagType): Flow<FlagsResult> = perType.getValue(type).asSharedFlow()
 
         override fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> =
             cacheUpdates.asSharedFlow().filter { it in types }
@@ -3646,7 +3655,9 @@ class FlagsViewModelTest {
             subcategoryFlow(cat).tryEmit(result)
         }
 
-        override fun observeCategories(): Flow<ForumResult<List<Category>>> =
+        override fun observeCategories(): Flow<ForumResult<List<Category>>> = categoriesFlow.asSharedFlow()
+
+        override fun observeCachedCategories(): Flow<ForumResult<List<Category>>?> =
             categoriesFlow.asSharedFlow().onSubscription { observeCategoriesSubscriptions += 1 }
 
         override suspend fun getCategories(forceRefreshIfStale: Boolean): ForumResult<List<Category>> =
@@ -3664,6 +3675,10 @@ class FlagsViewModelTest {
             observeCachedSubcategoriesCalls = observeCachedSubcategoriesCalls + cat
             emit(cachedSubcategoryResults[cat])
             emitAll(subcategoryFlow(cat).asSharedFlow())
+        }
+
+        override suspend fun refreshMissingSubcategories(cats: List<Int>) {
+            cats.filterNot { cachedSubcategoryResults[it] is ForumResult.Success }.forEach { refreshSubcategories(it) }
         }
 
         override suspend fun refreshSubcategories(cat: Int) {

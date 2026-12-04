@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.FlagFetchTrace
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshGap
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshPhase
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrCatalogueTrace
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumCategoriesUpdate
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
@@ -18,11 +19,15 @@ import fr.forumhfr.redface2.core.network.HfrApiClient
 import fr.forumhfr.redface2.core.network.HfrRestFlagBucket
 import java.time.Clock
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,7 +38,9 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -66,6 +73,8 @@ class DefaultForumRepository @Inject constructor(
     private val cachedCategories = MutableStateFlow<CachedEntry<List<Category>>?>(null)
     private val cachedSubcategories: MutableMap<Int, CachedEntry<List<SubCategory>>> = HashMap()
     private val subcategoriesLock = Any()
+    private val subcategoriesPermits = Semaphore(SUBCATEGORY_CONCURRENCY)
+    private val subcategoryRefusals = AtomicLong()
 
     // Single-flight guard for the cold categories fetch. `observeCategories()` is a cold
     // `flow {}` builder with no in-flight coalescing, so two concurrent first-collectors
@@ -132,7 +141,7 @@ class DefaultForumRepository @Inject constructor(
         } else {
             if (cached != null) emit(ForumResult.Success(cached.value))
             emit(ForumResult.Loading)
-            emit(fetchSubcategories(cat))
+            emit(checkNotNull(fetchSubcategories(cat)))
         }
         emitAll(subcategoriesFlow(cat).asSharedFlow())
     }
@@ -145,7 +154,26 @@ class DefaultForumRepository @Inject constructor(
     override suspend fun refreshSubcategories(cat: Int) {
         val flow = subcategoriesFlow(cat)
         flow.emit(ForumResult.Loading)
-        flow.emit(fetchSubcategories(cat))
+        flow.emit(checkNotNull(fetchSubcategories(cat)))
+    }
+
+    override suspend fun refreshMissingSubcategories(cats: List<Int>) = coroutineScope {
+        val wave = subcategoryRefusals.get()
+        val pending = cats.distinct().filterNot(::hasFreshSubcategories)
+        val next = AtomicInteger()
+        repeat(minOf(pending.size, SUBCATEGORY_CONCURRENCY)) {
+            launch {
+                while (subcategoryRefusals.get() == wave) {
+                    val cat = pending.getOrNull(next.getAndIncrement()) ?: break
+                    val result = fetchSubcategories(cat, wave)
+                    if (result is ForumResult.Success) subcategoriesFlow(cat).emit(result)
+                }
+            }
+        }
+    }
+
+    private fun hasFreshSubcategories(cat: Int): Boolean = synchronized(subcategoriesLock) {
+        cachedSubcategories[cat]?.let { CachePolicy.isFresh(it.fetchedAt, CachePolicy.subcategories, clock) } == true
     }
 
     override fun observeTopicList(
@@ -313,7 +341,18 @@ class DefaultForumRepository @Inject constructor(
         )
     }
 
-    private suspend fun fetchSubcategories(cat: Int): ForumResult<List<SubCategory>> = withContext(ioDispatcher) {
+    private suspend fun fetchSubcategories(cat: Int, wave: Long? = null): ForumResult<List<SubCategory>>? =
+        subcategoriesPermits.withPermit {
+            if (wave != null && (subcategoryRefusals.get() != wave || hasFreshSubcategories(cat))) {
+                return@withPermit null
+            }
+            readSubcategories(cat).also { result ->
+                val blocked = (result as? ForumResult.Failure)?.cause as? HfrRestBlockedException
+                if (blocked?.statusCode != null) subcategoryRefusals.incrementAndGet()
+            }
+        }
+
+    private suspend fun readSubcategories(cat: Int): ForumResult<List<SubCategory>> = withContext(ioDispatcher) {
         runCatching {
             val body = apiClient.getSubcategories(cat = cat)
             val envelope = json.decodeFromString<RestListEnvelope<RestSubcategory>>(body)
@@ -397,6 +436,7 @@ class DefaultForumRepository @Inject constructor(
     private companion object {
         const val LOG_TAG = "ForumRepository"
         const val DEFAULT_RESULTS_PER_PAGE = 50
+        const val SUBCATEGORY_CONCURRENCY = 2
 
         // #455 — flag buckets are not paginated server-side; request the max page size so a
         // busy (sub)category's whole bucket comes back in one call (HfrApiClient caps at 100).
