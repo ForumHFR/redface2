@@ -16,6 +16,18 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.73.5` — `internal` (dev) — 2026-12-05
+
+Drapeaux, bandeaux et actualisation manuelle, à la demande de XaTriX :
+- Tirer pour actualiser et « Réessayer » ne sont plus refusés après une actualisation (5 secondes en 0.73.3 et 0.73.4). Les messages éphémères « Actualisé il y a N s » et « Nouvel essai possible à … » disparaissent ; le second affichait, après un échec, l'heure courante à la minute près. Pendant une pause demandée par HFR (refus 429 ou 403), le geste reste sans effet, sans message : le bandeau indique la pause, avec un compte à rebours après un 429. Un geste pendant une actualisation en cours la rejoint, comme avant.
+- Chaque bandeau d'état tient sur une ligne, sous la liste : message court à gauche (« HFR limite les requêtes · 42 s », « Session HFR expirée », « 3 catégories non actualisées », « Échec · liste du 05/12 19:30 »…) et action à droite (« Réessayer », « Se connecter »). Un appui sur le message ouvre le détail : texte complet, date de la liste, catégories dont les épinglés manquent, passage par le proxy utilisateur s'il est activé. En très grande police, l'action devient une icône.
+- Stratégie expérimentale « Requête unique seule » : le bandeau permanent « Couverture limitée » disparaît. Une entrée « Limites de la requête unique » du menu de l'onglet ouvre une notice (épinglés non actualisés, drapeau retiré ailleurs encore affiché, chemin pour revenir au « Socle »). Les textes d'aide des stratégies sont corrigés. En « Requête unique d'abord, puis catégories », des catégories non relues à temps restent signalées par le bandeau.
+- Actualisation automatique désactivée (Réglages › Drapeaux) : le menu des onglets de drapeaux (pas DT) indique « Actualisation manuelle · dernière à 19:30 », l'heure de la dernière actualisation réussie (avec la date si ce n'est pas aujourd'hui).
+- Sans aucune liste (premier chargement hors ligne, session expirée), l'écran d'erreur plein écran reste inchangé.
+
+Défaut connu :
+- En « Requête unique seule », une actualisation réussie qui ne renvoie aucun sujet et ne change rien à la liste ne fait pas avancer l'heure affichée dans le menu.
+
 ## `0.73.4` — `internal` (dev) — 2026-12-05
 
 Drapeaux, stratégie expérimentale « Requête unique seule » (Diagnostics › Actualisation expérimentale des drapeaux) :

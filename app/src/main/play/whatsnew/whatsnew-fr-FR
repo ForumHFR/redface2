@@ -1,3 +1,5 @@
-Redface 2 v0.73.4 — dev.
-- Drapeaux, réglage expérimental « Requête unique seule » : un sujet lu passe enfin en lu au lieu de rester non lu à son ancienne position.
-- Déjà dans la 0.73.3 : tirer pour actualiser refusé 5 s seulement après une actualisation ; revenir sur Drapeaux après la lecture d'un sujet l'actualise.
+Redface 2 v0.73.5 — dev.
+- Drapeaux : tirer pour actualiser n'est plus jamais refusé, sauf pendant une pause demandée par HFR.
+- Les bandeaux d'état tiennent sur une ligne ; un appui ouvre le détail.
+- Réglage expérimental « Requête unique seule » : plus de bandeau permanent, les limites sont dans le menu de l'onglet.
+- Actualisation automatique coupée : le menu indique l'heure de la dernière actualisation réussie.
