@@ -65,7 +65,8 @@ class FlagCacheStoreTest {
         val initial = FlagCacheSnapshot(listOf(row(13).copy(source = FlagSource.STICKY)), coverage(listOf(13)))
         database.flagDao().replaceSnapshot("alice", FlagType.CYAN, initial)
         val observation = row(23).toFlag()
-        val batch = FlagRefreshBatch(null, emptyList(), now, globalOnly = true, observations = listOf(observation))
+        val batch = FlagRefreshBatch(null, emptyList(), now, globalOnly = true,
+            globalResponse = GlobalFlagResponse(listOf(observation)))
         store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, batch).snapshot)
         database.close()
         open()
@@ -96,7 +97,7 @@ class FlagCacheStoreTest {
                 val observation = row(23).copy(topicId = 99).toFlag()
                 store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN,
                     FlagRefreshBatch(null, emptyList(), now, globalOnly = true,
-                        observations = listOf(observation))).snapshot)
+                        globalResponse = GlobalFlagResponse(listOf(observation)))).snapshot)
                 database.close()
                 open()
                 val persisted = database.flagDao().getFlags("alice", FlagType.CYAN).single { it.topicId == 99 }

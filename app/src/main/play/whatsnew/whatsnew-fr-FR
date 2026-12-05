@@ -1,4 +1,3 @@
-Redface 2 v0.73.3 — dev.
-- Drapeaux : après une actualisation, tirer pour actualiser est refusé pendant 5 s au lieu de 30. Il reste refusé pendant une pause après un refus de HFR.
-- Après la lecture d'un sujet, ouvert de n'importe où, le retour suivant sur Drapeaux actualise l'onglet affiché sans attendre les 2 min (hors pause).
-- Déjà dans la 0.73.2 : le bandeau d'état passe sous la liste et ne la décale plus.
+Redface 2 v0.73.4 — dev.
+- Drapeaux, réglage expérimental « Requête unique seule » : un sujet lu passe enfin en lu au lieu de rester non lu à son ancienne position.
+- Déjà dans la 0.73.3 : tirer pour actualiser refusé 5 s seulement après une actualisation ; revenir sur Drapeaux après la lecture d'un sujet l'actualise.

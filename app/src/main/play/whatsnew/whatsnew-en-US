@@ -1,4 +1,3 @@
-Redface 2 v0.73.3 — dev.
-- Flags: after a refresh, pull to refresh is refused for 5 s instead of 30. It stays refused during a pause after HFR refuses a request.
-- After you read a topic, opened from anywhere, the next return to Flags refreshes the current tab without the 2 min wait (not during a pause).
-- Already in 0.73.2: the status banner sits below the list and no longer shifts it.
+Redface 2 v0.73.4 — dev.
+- Flags, experimental "Requête unique seule" (single request only) setting: a topic you have read is now shown as read instead of staying unread at its old position.
+- Already in 0.73.3: pull to refresh refused for only 5 s after a refresh; coming back to Flags after reading a topic refreshes it.

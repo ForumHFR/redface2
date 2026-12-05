@@ -9,7 +9,7 @@ import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.FlagType
 import java.time.Instant
 
-/** Never removes an absent row, updates an absent position, or certifies a bucket/sticky source. */
+/** Global observations preserve cached membership and category coverage. */
 internal fun mergeGlobalFlagSnapshot(
     old: FlagCacheSnapshot,
     userId: String,
@@ -19,50 +19,93 @@ internal fun mergeGlobalFlagSnapshot(
     val globalMarker = old.coverage.firstOrNull { it.isGlobalMarker() }
     val coverage = if (batch.strategy == FlagsRefreshStrategy.GLOBAL_ONLY && batch.cause == null) {
         old.coverage.filterNot { previous ->
-            previous.cat > 0 && previous.failure != null && previous.lastAttemptAt <= batch.attemptedAt
+            previous.cat > 0 && previous.failure != null && previous.lastAttemptAt <= batch.receivedAt
         }
     } else {
         old.coverage
     }
-    // Empty successes only change the snapshot when they resolve a persisted failure.
+    val rows = mergeGlobalFlagRows(old.rows, userId, batch)
+    // An empty success can reconcile read rows or resolve a persisted failure.
     val replaceFailedMarker = batch.strategy == FlagsRefreshStrategy.GLOBAL_ONLY && globalMarker?.failure != null
-    if (batch.isEmptyGlobalSuccess && coverage.size == old.coverage.size && !replaceFailedMarker) return old
-    val incoming = batch.observations.map { flag ->
-        val previous = old.rows.find { it.cat == flag.cat && it.topicId == flag.topicId }
-        mergeGlobalFlagRow(previous, flag, userId, batch.attemptedAt)
-    }
+    val coverageUnchanged = coverage.size == old.coverage.size && !replaceFailedMarker
+    if (batch.isEmptyGlobalSuccess && rows == old.rows && coverageUnchanged) return old
     val marker = FlagCategoryCoverageEntity(
         userId, type, GLOBAL_COVERAGE_CAT, FlagSource.GLOBAL,
-        if (batch.cause == null) batch.attemptedAt else globalMarker?.lastSuccessAt,
-        batch.attemptedAt, batch.cause?.toFlagFailureKind(),
+        if (batch.cause == null) batch.receivedAt else globalMarker?.lastSuccessAt,
+        batch.receivedAt, batch.cause?.toFlagFailureKind(),
     )
-    val rows = (old.rows + incoming).associateBy { it.cat to it.topicId }.values.toList()
     return FlagCacheSnapshot(rows, coverage.filterNot { it.isGlobalMarker() } + marker)
 }
 
-private fun mergeGlobalFlagRow(
-    previous: FlagTopicEntity?,
-    flag: Flag,
+private fun mergeGlobalFlagRows(
+    old: List<FlagTopicEntity>,
     userId: String,
-    attemptedAt: Instant,
+    batch: FlagRefreshBatch,
+): List<FlagTopicEntity> {
+    val response = batch.globalResponse
+    if (response == null || batch.cause != null) return old
+    val reconcileReadState = batch.strategy == FlagsRefreshStrategy.GLOBAL_ONLY && response.sessionOwner == userId
+    val observations = response.observations.associateBy { it.cat to it.topicId }.toMutableMap()
+    val retained = old.map { row ->
+        mergeGlobalFlagRow(row, observations.remove(row.cat to row.topicId), batch, reconcileReadState)
+    }
+    return retained + observations.values.map { it.toEntity(userId, batch.receivedAt, FlagSource.GLOBAL) }
+}
+
+private fun mergeGlobalFlagRow(
+    previous: FlagTopicEntity,
+    flag: Flag?,
+    batch: FlagRefreshBatch,
+    reconcileReadState: Boolean,
 ): FlagTopicEntity = when {
-    previous == null -> flag.toEntity(userId, attemptedAt, FlagSource.GLOBAL)
     // The global endpoint excludes stickies. Only topics/last owns their observations.
     previous.source == FlagSource.STICKY -> previous
-    // Keep the category refresh's reading anchors, identity, provenance and receipt date.
-    else -> previous.copy(
-        hasUnread = previous.hasUnread || flag.hasUnread,
-        isFavorite = previous.isFavorite || flag.isFavorite,
-        totalPages = maxOf(previous.totalPages, flag.totalPages),
-        replyCount = maxOf(previous.replyCount, flag.replyCount),
-        lastReplyAt = maxOf(previous.lastReplyAt, flag.lastReplyAt),
-        lastReplyAuthor = if (flag.lastReplyAt > previous.lastReplyAt) {
-            flag.lastReplyAuthor
-        } else {
-            previous.lastReplyAuthor
-        },
+    reconcileReadState && previous.fetchedAt > batch.attemptedAt -> previous
+    reconcileReadState && flag != null -> previous.reconcileGlobalObservation(flag, batch.receivedAt)
+    flag != null -> previous.mergeGlobalObservation(flag)
+    reconcileReadState -> previous.reconcileGlobalAbsence(batch)
+    else -> previous
+}
+
+private fun FlagTopicEntity.reconcileGlobalAbsence(batch: FlagRefreshBatch): FlagTopicEntity {
+    if (type == FlagType.FAVORITE || !hasUnread || batch.globalResponse?.covers(cat) != true) return this
+    // The last known post is at replyCount + 1. Its numreponse is unavailable in this response.
+    return copy(
+        hasUnread = false,
+        lastReadPage = totalPages,
+        lastPosition = replyCount + 1,
+        lastPostReadId = null,
+        fetchedAt = batch.receivedAt,
     )
 }
+
+private fun FlagTopicEntity.reconcileGlobalObservation(flag: Flag, receivedAt: Instant): FlagTopicEntity = copy(
+    hasUnread = flag.hasUnread,
+    isFavorite = flag.isFavorite,
+    lastReadPage = flag.lastReadPage,
+    lastPosition = flag.lastPosition,
+    lastPostReadId = flag.lastPostReadId,
+    postsPerPage = flag.postsPerPage,
+    totalPages = flag.totalPages,
+    replyCount = flag.replyCount,
+    lastReplyAt = flag.lastReplyAt,
+    lastReplyAuthor = flag.lastReplyAuthor,
+    fetchedAt = receivedAt,
+)
+
+/** A preview can add signals and growth while keeping the cached reading anchors and receipt date. */
+private fun FlagTopicEntity.mergeGlobalObservation(flag: Flag): FlagTopicEntity = copy(
+    hasUnread = hasUnread || flag.hasUnread,
+    isFavorite = isFavorite || flag.isFavorite,
+    totalPages = maxOf(totalPages, flag.totalPages),
+    replyCount = maxOf(replyCount, flag.replyCount),
+    lastReplyAt = maxOf(lastReplyAt, flag.lastReplyAt),
+    lastReplyAuthor = if (flag.lastReplyAt > lastReplyAt) {
+        flag.lastReplyAuthor
+    } else {
+        lastReplyAuthor
+    },
+)
 
 /** Read both in-memory GLOBAL and its rollback-compatible persisted encoding. */
 internal fun FlagCategoryCoverageEntity.isGlobalMarker(): Boolean =

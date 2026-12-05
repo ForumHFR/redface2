@@ -33,14 +33,17 @@ internal data class FlagRefreshBatch(
     val cause: Throwable? = null,
     val categoryNames: Map<Int, String> = emptyMap(),
     val globalOnly: Boolean = false,
-    val observations: List<Flag> = emptyList(),
+    val globalResponse: GlobalFlagResponse? = null,
     // A targeted lookup sees the catalogue but does not read its other categories.
     val unverifiedCategoryIds: List<Int> = emptyList(),
     // Only inventory-wide batches may retire the global coverage marker.
     val resolutionCat: Int? = null,
     val strategy: FlagsRefreshStrategy? = null,
+    // Global requests compare cached receipts to attemptedAt and persist the response's receipt time.
+    val receivedAt: Instant = attemptedAt,
 ) {
-    val isEmptyGlobalSuccess: Boolean get() = globalOnly && observations.isEmpty() && cause == null
+    val isEmptyGlobalSuccess: Boolean
+        get() = globalOnly && globalResponse?.observations.orEmpty().isEmpty() && cause == null
 }
 
 internal fun mergeFlagSnapshot(
