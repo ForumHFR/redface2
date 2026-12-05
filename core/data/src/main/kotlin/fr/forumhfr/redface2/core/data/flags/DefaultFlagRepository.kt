@@ -337,12 +337,13 @@ class DefaultFlagRepository @Inject constructor(
         }
     }
 
-    override suspend fun refresh(type: FlagType): FlagsResult {
+    override suspend fun refresh(type: FlagType, expectedAccount: String?): FlagsResult {
         val session = currentCacheSession()
+        if (expectedAccount != null && session.userId != expectedAccount) throw SupersededFetchException()
         var awaitingAdmission = true
         return try {
             diagnoseRefresh(type, FlagRefreshTrigger.PULL) { trace ->
-                val active = beginRefresh(type, session, currentCoroutineContext()[FlagPullBatch])
+                val active = beginRefresh(type, session, currentCoroutineContext()[FlagPullBatch], expectedAccount)
                 awaitingAdmission = false
                 if (active == null) {
                     val cause = HfrRestBlockedException()
@@ -416,8 +417,10 @@ class DefaultFlagRepository @Inject constructor(
         type: FlagType,
         session: CacheSession,
         pull: FlagPullBatch?,
+        expectedAccount: String?,
     ): ActiveRefresh? = generationMutex.withLock {
         if (restAvailability.currentBlock() != null) return@withLock null
+        if (expectedAccount != null && !isCurrentSession(session)) throw SupersededFetchException()
         val active = synchronized(cachedSuccesses) {
             if (cacheSession != session) throw SupersededFetchException()
             val current = fetchKey(type)

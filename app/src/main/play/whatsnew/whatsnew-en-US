@@ -1,3 +1,4 @@
-Redface 2 v0.73.2 — dev.
-- Flags: the status banner now sits below the list, above the bottom bar, and no longer shifts the list.
-- Already in 0.73.1: switching back from the bottom bar no longer triggers a full refresh every time; subcategories are read at most 2 at a time; if the account changes during a flag removal confirmation, nothing is removed.
+Redface 2 v0.73.3 — dev.
+- Flags: after a refresh, pull to refresh is refused for 5 s instead of 30. It stays refused during a pause after HFR refuses a request.
+- After you read a topic, opened from anywhere, the next return to Flags refreshes the current tab without the 2 min wait (not during a pause).
+- Already in 0.73.2: the status banner sits below the list and no longer shifts it.

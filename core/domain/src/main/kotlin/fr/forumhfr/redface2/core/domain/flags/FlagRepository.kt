@@ -43,10 +43,12 @@ interface FlagRepository {
      * Force a fresh network fetch, update the session cache, and broadcast it to current
      * observers. Active observers receive [FlagsResult.Loading] before the fresh result.
      * A cooldown rejection before admission returns a failure without replacing the snapshot.
+     * When supplied, [expectedAccount] is the canonical owner of the refresh and must match
+     * the sending session. A change of owner cancels the request before admission.
      * Returns the published outcome for cache-only consumers (Super). A success may carry a
      * [FlagRefreshIssue]; coverage and refresh status also survive persistence, including empty lists.
      */
-    suspend fun refresh(type: FlagType): FlagsResult
+    suspend fun refresh(type: FlagType, expectedAccount: String? = null): FlagsResult
 
     /**
      * Passive cache invalidation signal for cache-only consumers. Unlike [observe], subscribing here

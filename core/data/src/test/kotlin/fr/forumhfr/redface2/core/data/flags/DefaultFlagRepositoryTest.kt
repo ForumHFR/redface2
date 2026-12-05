@@ -27,6 +27,8 @@ import fr.forumhfr.redface2.core.domain.diagnostics.HfrCallOutcome
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrCallSummary
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrClientRole
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrEndpoint
+import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
@@ -1649,6 +1651,31 @@ class DefaultFlagRepositoryTest {
             assertTrue(awaitItem() is FlagsResult.Success)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `an account-bound refresh admits no REST read when the account changes before admission`() = runTest {
+        val authState = MutableStateFlow<AuthState>(AuthState.Authenticated("XaT"))
+        val auth = mockk<AuthRepository> { every { observeAuthState() } returns authState }
+        val availability = object : HfrRestAvailability by HfrRestAvailability.Available {
+            override fun currentBlock(): HfrRestBlock? {
+                authState.value = AuthState.Authenticated("Other")
+                return null
+            }
+        }
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
+        }
+        val repo = buildRepository(api, forum, authRepository = auth, restAvailability = availability)
+
+        val atAdmission = runCatching { repo.refresh(FlagType.CYAN, expectedAccount = "xat") }.exceptionOrNull()
+        val afterSwitch = runCatching { repo.refresh(FlagType.CYAN, expectedAccount = "xat") }.exceptionOrNull()
+
+        assertTrue(atAdmission is CancellationException)
+        assertTrue(afterSwitch is CancellationException)
+        verify { api wasNot Called }
+        assertTrue(repo.refresh(FlagType.CYAN, expectedAccount = "other") is FlagsResult.Success)
     }
 
     @Test
@@ -4348,6 +4375,7 @@ class DefaultFlagRepositoryTest {
         testDispatcher: CoroutineDispatcher = UnconfinedTestDispatcher(),
         policy: kotlinx.coroutines.flow.Flow<FlagsRefreshPolicy> =
             kotlinx.coroutines.flow.MutableStateFlow(FlagsRefreshPolicy()),
+        restAvailability: HfrRestAvailability = HfrRestAvailability.Available,
     ): DefaultFlagRepository = DefaultFlagRepository(
         apiClient = apiClient,
         hfrClient = hfrClient,
@@ -4370,6 +4398,7 @@ class DefaultFlagRepositoryTest {
             every { observeFlagsRefreshPolicy() } returns policy
         },
         readLimiter = fr.forumhfr.redface2.core.network.FlagReadLimiter(),
+        restAvailability = restAvailability,
     )
 
     private fun stubAuthRepository(pseudo: String = "XaT"): AuthRepository {

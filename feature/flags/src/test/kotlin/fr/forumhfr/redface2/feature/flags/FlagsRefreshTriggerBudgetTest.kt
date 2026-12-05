@@ -32,6 +32,7 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkTrigger
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Category
 import fr.forumhfr.redface2.core.model.Flag
+import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.SubCategory
@@ -90,7 +91,7 @@ import org.junit.Test
  * | CYAN pull | CYAN → CYAN | 0 → 0 |
  * | Super pull | CYAN, RED, FAVORITE → same types in one sweep batch (120 → 80 REST calls) | 0 → 0 |
  * | Super pull joining in-flight CYAN | CYAN, RED, FAVORITE → same types in one sweep batch (120 → 80) | 0 → 0 |
- * | Two CYAN pulls 5 s apart | CYAN, CYAN → CYAN | 0 → 0 |
+ * | Two CYAN pulls 3 s apart | CYAN, CYAN → CYAN | 0 → 0 |
  * | Banner or snackbar Retry inside the floor after an incomplete refresh | CYAN → 0 | 0 → 0 |
  * | Super pull inside the floor of one of its types | CYAN, RED, FAVORITE → 0 | 0 → 0 |
  */
@@ -138,9 +139,9 @@ class FlagsRefreshTriggerBudgetTest {
 
                 landAndResume()
                 if (elapsed == 10_000L) {
-                    pull(expectAdmission = false)
                     assertCalls()
-                    assertEquals(listOf(ManualRefreshFeedback.Updated(10)), feedback)
+                    pull()
+                    assertCalls(refreshes = listOf(FlagType.CYAN))
                 } else {
                     assertEquals(FlagRefreshTrigger.TAB, flags.refreshTriggers.last())
                     assertCalls(refreshes = listOf(FlagType.CYAN))
@@ -221,7 +222,7 @@ class FlagsRefreshTriggerBudgetTest {
     fun `return after a deep link replaces the Cyan topic does not refresh inside the window`() = runTest {
         scenario {
             startOnCyan()
-            leaveForTopic(stale = true, coldCatalogue = false)
+            leaveForTopic(stale = true, coldCatalogue = false, read = false)
             recreateViaTab {
                 flagTopicReturn.onStackReplaced()
                 advance(10_000)
@@ -239,7 +240,7 @@ class FlagsRefreshTriggerBudgetTest {
         scenario {
             startOnCyan()
             visit(FlagTab.Super)
-            leaveForTopic(stale = true, coldCatalogue = false)
+            leaveForTopic(stale = true, coldCatalogue = false, read = false)
             returnFromTopic()
             assertCalls()
 
@@ -293,6 +294,217 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
+    fun `a topic read outside Flags exempts only the first TAB arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            consumeRecallListToTop()
+            advance(20_000)
+            recreateViaTab { readTopic() }
+
+            assertCalls()
+            landAndResume()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertEquals(FlagRefreshTrigger.RETURN_FROM_TOPIC, flags.refreshTriggers.last())
+            assertTrue(recallListToTop())
+
+            advance(20_000)
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            landAndResume()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a topic read outside Flags exempts only the first LAUNCH arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            readTopic()
+            advance(20_000)
+            reopenOrdinaryRoute()
+            landAndResume()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            advance(20_000)
+            reopenOrdinaryRoute()
+            landAndResume()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a topic read outside Flags exempts only the first subsequent RESUME`() = runTest {
+        scenario {
+            startOnCyan()
+            readTopic()
+            advance(20_000)
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            advance(20_000)
+            resumeRoute()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a cancelled admission leaves one refresh due on the next arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            readTopic()
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            flags.beforeNextAdmission = { throw CancellationException("Inventory cancelled before admission") }
+
+            landAndResume()
+            assertNull(flags.beforeNextAdmission)
+            assertCalls()
+
+            advance(20_000)
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            resumeRoute()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a REST refusal with cached rows leaves one refresh due on the next arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            readTopic()
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            flags.beforeNextAdmission = { block.value = HfrRestBlock(Instant.EPOCH.plusSeconds(35), 429) }
+            flags.blocked = true
+
+            landAndResume()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            val cached = flagsState() as FlagsListUiState.Success
+            assertEquals(FlagRefreshStatus.FAILED, cached.refreshStatus)
+            assertTrue(cached.coverage.categories.any { it.failure == FlagFailureKind.BLOCKED })
+
+            advance(20_000)
+            block.value = null
+            flags.blocked = false
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            resumeRoute()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a switch before admission cannot send the previous account's exempt refresh`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            readTopic()
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            flags.beforeNextAdmission = { expectedAccount ->
+                assertEquals("xat", expectedAccount)
+                auth.value = AuthState.Authenticated("Other")
+            }
+
+            landAndResume()
+            assertNull(flags.beforeNextAdmission)
+            assertCalls()
+
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertEquals(FlagRefreshTrigger.RESUME, flags.refreshTriggers.last())
+        }
+    }
+
+    @Test
+    fun `a topic read for another account does not exempt a TAB arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            recreateViaTab { readTopic("Other") }
+
+            landAndResume()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a blocked TAB arrival keeps the topic read for the next arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            block.value = HfrRestBlock(Instant.EPOCH.plusSeconds(35), 429)
+            recreateViaTab { readTopic() }
+
+            landAndResume()
+            assertCalls()
+
+            advance(20_000)
+            block.value = null
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            landAndResume()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+        }
+    }
+
+    @Test
+    fun `a row return without a topic read restores its tab without bypassing the window`() = runTest {
+        scenario {
+            startOnCyan()
+            visit(FlagTab.Red)
+            assertCalls(refreshes = listOf(FlagType.RED))
+            leaveForTopic(stale = true, coldCatalogue = false, read = false)
+            recreateViaTab { advance(20_000) }
+
+            landAndResume()
+            assertCalls()
+            assertPinned(FlagTab.Red, FlagType.RED)
+        }
+    }
+
+    @Test
+    fun `a row return after 121 seconds refreshes without recalling the list to the top`() = runTest {
+        for (read in listOf(false, true)) {
+            scenario {
+                startOnCyan()
+                consumeRecallListToTop()
+                leaveForTopic(stale = true, coldCatalogue = false, read = read)
+                advance(121_000)
+
+                returnFromTopic()
+
+                assertCalls(refreshes = listOf(FlagType.CYAN))
+                assertFalse(recallListToTop())
+            }
+        }
+    }
+
+    @Test
+    fun `a first Red visit during a Cyan topic return refreshes Red once after Cyan`() = runTest {
+        scenario {
+            startOnCyan()
+            leaveForTopic(stale = true, coldCatalogue = false)
+            advance(20_000)
+            val finishCyan = holdNextRefresh()
+            returnFromTopic()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            selectTab(FlagTab.Red)
+            landOnRoute()
+            assertCalls()
+
+            finishCyan()
+            assertCalls(refreshes = listOf(FlagType.RED))
+            assertPinned(FlagTab.Red, FlagType.RED, readPage = 5)
+
+            selectTab(FlagTab.Cyan)
+            landOnRoute()
+            selectTab(FlagTab.Red)
+            landOnRoute()
+            assertCalls()
+        }
+    }
+
+    @Test
     fun `a return through the category banner after ten seconds does not run an inventory`() = runTest {
         scenario {
             startOnCyan()
@@ -326,6 +538,25 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
+    fun `first resume loads flags once for the account switched after landing`() = runTest {
+        scenario {
+            landOnRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertPinned(FlagTab.Cyan, FlagType.CYAN)
+
+            auth.value = AuthState.Authenticated("Other")
+            settle()
+            assertNull(flagsState())
+            assertCalls()
+
+            flags.serverReadPage = 7
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertPinned(FlagTab.Cyan, FlagType.CYAN, readPage = 7)
+        }
+    }
+
+    @Test
     fun `return joins a manual pull already in flight for the same type`() = runTest {
         scenario {
             startOnCyan()
@@ -339,6 +570,26 @@ class FlagsRefreshTriggerBudgetTest {
 
             assertCalls(refreshes = listOf(FlagType.CYAN))
             assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
+        }
+    }
+
+    @Test
+    fun `a topic read during an inventory gets a refresh after that inventory on TAB arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(6_000)
+            val finishPull = holdNextRefresh()
+            pull()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            readTopic()
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            landAndResume()
+            assertCalls()
+
+            finishPull()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertEquals(FlagRefreshTrigger.RETURN_FROM_TOPIC, flags.refreshTriggers.last())
         }
     }
 
@@ -445,11 +696,15 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `CYAN pull refreshes only CYAN inside the automatic window`() = runTest {
+    fun `CYAN pull refuses at three seconds and refreshes at six seconds after automatic success`() = runTest {
         scenario {
             startOnCyan()
-            advance(30_000)
+            advance(3_000)
+            pull(expectAdmission = false)
+            assertCalls()
+            assertEquals(listOf(ManualRefreshFeedback.Updated(3)), feedback)
 
+            advance(3_000)
             pull()
 
             assertCalls(refreshes = listOf(FlagType.CYAN))
@@ -490,7 +745,7 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `a second pull five seconds after completion sends nothing and does not arm the spinner`() = runTest {
+    fun `a second pull three seconds after completion sends nothing and does not arm the spinner`() = runTest {
         scenario {
             startOnCyan()
             advance(30_000)
@@ -500,14 +755,14 @@ class FlagsRefreshTriggerBudgetTest {
             finish()
             assertCalls(refreshes = listOf(FlagType.CYAN))
 
-            advance(5_000)
+            advance(3_000)
             pull(expectAdmission = false)
             assertCalls()
-            assertEquals(listOf(ManualRefreshFeedback.Updated(5)), feedback)
+            assertEquals(listOf(ManualRefreshFeedback.Updated(3)), feedback)
             assertEquals(1, ignored(NetworkTrigger.PULL))
             assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2)
 
-            advance(25_000)
+            advance(2_000)
             pull()
             assertCalls(refreshes = listOf(FlagType.CYAN))
         }
@@ -521,12 +776,12 @@ class FlagsRefreshTriggerBudgetTest {
             flags.incomplete = true
             pull()
             assertCalls(refreshes = listOf(FlagType.CYAN))
-            advance(5_000)
+            advance(3_000)
 
             retryWarning()
             pull(expectAdmission = false)
             assertCalls()
-            val retry = ManualRefreshFeedback.RetryAt(Instant.EPOCH.plusSeconds(60))
+            val retry = ManualRefreshFeedback.RetryAt(Instant.EPOCH.plusSeconds(35))
             assertEquals(listOf(retry, retry), feedback)
             assertEquals(2, ignored(NetworkTrigger.PULL))
         }
@@ -536,19 +791,19 @@ class FlagsRefreshTriggerBudgetTest {
     fun `Super is refused as a whole when any backing type is inside the floor`() = runTest {
         scenario {
             startOnCyan()
-            advance(5_000)
+            advance(3_000)
             visit(FlagTab.Super)
             pull(expectAdmission = false)
 
             assertCalls()
             assertEquals(3, ignored(NetworkTrigger.PULL))
-            assertEquals(listOf(ManualRefreshFeedback.Updated(5)), feedback)
+            assertEquals(listOf(ManualRefreshFeedback.Updated(3)), feedback)
             assertPinned(FlagTab.Super, FlagType.CYAN)
 
-            advance(25_000)
+            advance(2_000)
             pull()
             assertCalls(refreshes = FlagType.entries, sharedSweep = true)
-            advance(5_000)
+            advance(3_000)
             pull(expectAdmission = false)
             assertCalls()
         }
@@ -558,7 +813,7 @@ class FlagsRefreshTriggerBudgetTest {
     fun `a blocked pull returns the pause deadline and a topic return is also held`() = runTest {
         scenario {
             startOnCyan()
-            advance(30_000)
+            advance(3_000)
             val deadline = Instant.EPOCH.plusSeconds(45)
             block.value = HfrRestBlock(deadline, 429)
             settle()
@@ -572,10 +827,9 @@ class FlagsRefreshTriggerBudgetTest {
             assertCalls()
             assertEquals(ignoredBefore + 1, ignored(NetworkTrigger.RETURN_FROM_TOPIC))
 
-            advance(10_000)
+            advance(42_000)
             block.value = null
             settle()
-            advance(5_000)
             pull()
             assertCalls(refreshes = listOf(FlagType.CYAN))
             assertEquals(listOf(ManualRefreshFeedback.RetryAt(deadline)), feedback)
@@ -639,8 +893,7 @@ class FlagsRefreshTriggerBudgetTest {
         auth: MutableStateFlow<AuthState>,
         landingChecks: LandingChecks,
         actions: NetworkActionRecorder,
-    ): (FlagTopicReturn) -> FlagsViewModel {
-        val cadence = FlagRefreshCadence(FlagRefreshClock { testScheduler.currentTime * 1_000_000L })
+    ): (FlagTopicReturn, FlagRefreshCadence) -> FlagsViewModel {
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
             every { observeFunnyEmptyState() } returns flowOf(false)
@@ -661,7 +914,7 @@ class FlagsRefreshTriggerBudgetTest {
                 }
             }
         }
-        return { flagTopicReturn ->
+        return { flagTopicReturn, cadence ->
             FlagsViewModel(
                 authRepository = mockk<AuthRepository> {
                     every { observeAuthState() } returns auth
@@ -703,7 +956,7 @@ class FlagsRefreshTriggerBudgetTest {
     @Suppress("LongParameterList") // Each input is shared with the scenario's ViewModel or collection scope.
     private class Scenario(
         private val scope: TestScope,
-        private val createViewModel: (FlagTopicReturn) -> FlagsViewModel,
+        private val createViewModel: (FlagTopicReturn, FlagRefreshCadence) -> FlagsViewModel,
         val flags: RecordingFlagRepository,
         private val catalogue: RecordingCatalogue,
         val auth: MutableStateFlow<AuthState>,
@@ -711,7 +964,8 @@ class FlagsRefreshTriggerBudgetTest {
         private val ignored: Map<NetworkTrigger, Int>,
     ) {
         val flagTopicReturn = FlagTopicReturn()
-        private var vm = createViewModel(flagTopicReturn)
+        private val cadence = FlagRefreshCadence(FlagRefreshClock { scope.testScheduler.currentTime * 1_000_000L })
+        private var vm = createViewModel(flagTopicReturn, cadence)
         val feedback = mutableListOf<ManualRefreshFeedback>()
         val rendered = mutableListOf<FlagsTabListUiState>()
 
@@ -733,7 +987,7 @@ class FlagsRefreshTriggerBudgetTest {
             unmount()
             whileUnmounted()
             rendered.clear()
-            vm = createViewModel(flagTopicReturn)
+            vm = createViewModel(flagTopicReturn, cadence)
             mount(fromTabSwitch = true)
         }
 
@@ -755,16 +1009,21 @@ class FlagsRefreshTriggerBudgetTest {
             scope.runCurrent()
         }
 
-        fun visit(tab: FlagTab) {
+        fun selectTab(tab: FlagTab) {
             vm.selectTab(tab)
             scope.runCurrent()
+        }
+
+        fun visit(tab: FlagTab) {
+            selectTab(tab)
             vm.maybeAutoRefresh()
             scope.runCurrent()
         }
 
-        fun leaveForTopic(stale: Boolean, coldCatalogue: Boolean = true) {
+        fun leaveForTopic(stale: Boolean, coldCatalogue: Boolean = true, read: Boolean = true) {
             vm.onFlagOpened()
             vm.onRouteClosed()
+            if (read) readTopic()
             catalogue.cold = coldCatalogue
             flags.serverReadPage = 5
             flags.expireSnapshot(FlagType.CYAN, keepRows = stale)
@@ -773,10 +1032,16 @@ class FlagsRefreshTriggerBudgetTest {
 
         fun leaveForCategory() = vm.onRouteClosed()
 
-        fun reopenOrdinaryRoute() {
+        fun readTopic(pseudo: String = "XaT") = cadence.recordTopicRead(pseudo, cadence.beginTopicRead())
+
+        fun consumeRecallListToTop() = vm.consumeRecallListToTop()
+
+        fun recallListToTop(): Boolean = vm.recallListToTop.value
+
+        fun reopenOrdinaryRoute(fromTabSwitch: Boolean = false) {
             vm.onRouteClosed()
             scope.runCurrent()
-            vm.onRouteOpened()
+            vm.onRouteOpened(fromTabSwitch)
             scope.runCurrent()
         }
 
@@ -897,6 +1162,8 @@ class FlagsRefreshTriggerBudgetTest {
         var refreshGate: CompletableDeferred<Unit>? = null
         var cachedReadGate: CompletableDeferred<Unit>? = null
         var failure: FlagsResult.Failure? = null
+        var beforeNextAdmission: ((String?) -> Unit)? = null
+        var blocked = false
         private var isRefreshing = false
 
         override fun observe(type: FlagType): Flow<FlagsResult> = flow {
@@ -925,10 +1192,16 @@ class FlagsRefreshTriggerBudgetTest {
             if (!keepRows) snapshots.getValue(type).value = null
         }
 
-        override suspend fun refresh(type: FlagType): FlagsResult {
+        override suspend fun refresh(type: FlagType, expectedAccount: String?): FlagsResult {
+            val beforeAdmission = beforeNextAdmission
+            beforeNextAdmission = null
+            beforeAdmission?.invoke(expectedAccount)
+            val owner = currentAccount()
+            if (expectedAccount != null && owner?.lowercase() != expectedAccount) {
+                throw CancellationException("Flags account changed before admission")
+            }
             check(!isRefreshing) { "Expected sequential refreshes" }
             isRefreshing = true
-            val owner = currentAccount()
             try {
                 refreshes += type
                 refreshTriggers += currentCoroutineContext()[FlagRefreshTrace]?.trigger
@@ -937,15 +1210,19 @@ class FlagsRefreshTriggerBudgetTest {
                 refreshGate = null
                 gate?.await()
                 yield()
-                failure?.let {
-                    snapshots.getValue(type).value = Snapshot(owner, it)
-                    return it
+                val failed = failure
+                val previous = cachedSuccess(type, owner)
+                return when {
+                    failed != null -> failed.also { snapshots.getValue(type).value = Snapshot(owner, it) }
+                    blocked -> publishBlocked(type, owner, requireNotNull(previous))
+                    else -> {
+                        val previousAnchor = previous?.flags?.single()?.lastPostReadId
+                        val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
+                        val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1)
+                            .copy(lastReadPage = serverReadPage)
+                        publish(owner, updated, issue)
+                    }
                 }
-                val previousAnchor = cachedSuccess(type, owner)?.flags?.single()?.lastPostReadId
-                val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
-                val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1)
-                    .copy(lastReadPage = serverReadPage)
-                return publish(owner, updated, issue)
             } catch (cancelled: CancellationException) {
                 if (cachedSuccess(type, owner) == null && currentAccount() == owner) {
                     val interrupted = FlagsResult.Failure(IllegalStateException("Inventory interrupted"))
@@ -956,6 +1233,12 @@ class FlagsRefreshTriggerBudgetTest {
                 isRefreshing = false
             }
         }
+
+        private fun publishBlocked(type: FlagType, owner: String?, cached: FlagsResult.Success): FlagsResult.Success =
+            cached.copy(
+                coverage = FlagCoverage(cached.coverage.categories.map { it.copy(failure = FlagFailureKind.BLOCKED) }),
+                refreshStatus = FlagRefreshStatus.FAILED,
+            ).also { snapshots.getValue(type).value = Snapshot(owner, it) }
 
         private suspend fun publish(owner: String?, flag: Flag, issue: FlagRefreshIssue? = null): FlagsResult.Success =
             FlagsResult.Success(listOf(flag), issue, coverage = FlagCoverage(
