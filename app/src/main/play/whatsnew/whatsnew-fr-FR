@@ -1,4 +1,6 @@
-Redface 2 v0.73.0 — dev.
-- Drapeaux : moins de requêtes vers HFR (moins en parallèle, actualisation automatique au plus toutes les 2 min, sauf au retour d'un sujet).
-- Si HFR refuse les requêtes, l'actualisation des drapeaux est suspendue au moins 30 s au lieu d'insister ; le reste de l'app continue.
-- La bannière « Réponse HFR non reconnue » ne reste plus affichée en mode global-only.
+Redface 2 v0.73.1 — dev.
+- Drapeaux : revenir par la barre du bas ne relance plus chaque fois une actualisation complète ; la liste en cache s'affiche aussitôt.
+- Sous-catégories : au plus 2 lectures à la fois (jusqu'à 15 avant), arrêt au premier refus de HFR.
+- En pause après un refus de HFR, l'appui long sur un sujet retrouve encore le drapeau à retirer.
+- Pauses et délais s'écoulent aussi en veille.
+- Compte changé pendant la confirmation d'un retrait de drapeau : rien n'est retiré.
