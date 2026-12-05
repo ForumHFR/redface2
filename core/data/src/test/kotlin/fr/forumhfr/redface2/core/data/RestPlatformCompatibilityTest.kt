@@ -84,7 +84,7 @@ class RestPlatformCompatibilityTest {
             val body = api.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED)
 
             assertNull(server.takeRequest().getHeader("Cookie"))
-            assertTrue(decodeGlobalFlags(flagsJson, body, FlagType.CYAN).isEmpty())
+            assertTrue(decodeGlobalFlags(flagsJson, body, FlagType.CYAN).observations.isEmpty())
         }
     }
 

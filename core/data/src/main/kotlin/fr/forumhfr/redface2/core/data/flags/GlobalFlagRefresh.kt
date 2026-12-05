@@ -13,21 +13,26 @@ import kotlinx.serialization.json.Json
 
 /** Global-first and its category continuation share the original admission budget. */
 internal class GlobalFlagRefresh(private val api: HfrApiClient, private val json: Json, private val clock: Clock) {
-    suspend fun collect(type: FlagType): FlagRefreshBatch = try {
-        val session = checkNotNull(currentCoroutineContext()[FlagReadSession])
-        val flags = withTimeoutOrNull(session.remainingMillis().coerceAtLeast(1)) {
-            session.checkBudget()
-            val bucket = when (type) {
-                FlagType.CYAN -> HfrRestFlagBucket.PARTICIPATED
-                FlagType.RED -> HfrRestFlagBucket.READ
-                FlagType.FAVORITE -> HfrRestFlagBucket.FAVORITES
-            }
-            decodeGlobalFlags(json, api.getGlobalFlagTopics(bucket), type).also { session.checkBudget() }
-        } ?: throw FlagReadDeadlineException()
-        FlagRefreshBatch(null, emptyList(), clock.instant(), globalOnly = true, observations = flags)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-        FlagRefreshBatch(null, emptyList(), clock.instant(), cause = error, globalOnly = true)
+    suspend fun collect(type: FlagType): FlagRefreshBatch {
+        val attemptedAt = clock.instant()
+        return try {
+            val session = checkNotNull(currentCoroutineContext()[FlagReadSession])
+            val response = withTimeoutOrNull(session.remainingMillis().coerceAtLeast(1)) {
+                session.checkBudget()
+                val bucket = when (type) {
+                    FlagType.CYAN -> HfrRestFlagBucket.PARTICIPATED
+                    FlagType.RED -> HfrRestFlagBucket.READ
+                    FlagType.FAVORITE -> HfrRestFlagBucket.FAVORITES
+                }
+                decodeGlobalFlags(json, api.getGlobalFlagTopics(bucket), type).also { session.checkBudget() }
+            } ?: throw FlagReadDeadlineException()
+            FlagRefreshBatch(null, emptyList(), attemptedAt, globalOnly = true,
+                globalResponse = response, receivedAt = clock.instant())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
+            FlagRefreshBatch(null, emptyList(), attemptedAt, cause = error, globalOnly = true,
+                receivedAt = clock.instant())
+        }
     }
 }

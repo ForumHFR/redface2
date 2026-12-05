@@ -302,7 +302,7 @@
     <string name="diagnostics_flags_global_only">Requête unique seule</string>
     <string name="diagnostics_flags_global_first">Requête unique d’abord, puis catégories</string>
     <string name="diagnostics_flags_baseline_help">Catégories et épinglés, avec une limite de requêtes simultanées.</string>
-    <string name="diagnostics_flags_global_only_help">La requête unique ne voit ni les épinglés ni les drapeaux lus sans favori. Leur état précédent est conservé.</string>
+    <string name="diagnostics_flags_global_only_help">La requête unique ne voit pas les épinglés. Un drapeau cyan ou rouge qu’elle ne renvoie plus passe en lu.</string>
     <string name="diagnostics_flags_global_first_help">La requête unique affiche les premiers résultats, sans épinglés ni drapeaux lus sans favori ; les catégories complètent ensuite dans le temps restant.</string>
     <string name="diagnostics_flags_n">N choisi : %1$d</string>
     <string name="diagnostics_flags_effective_n">N effectif : %1$d</string>

@@ -149,7 +149,7 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `successful global empty is a no-op on cold and warm caches without any Room write - P2c fix`() = runTest {
+    fun `empty global only marks a warm unread cyan row read and keeps cold cache behavior`() = runTest {
         val (api, forum) = wireDeps {
             stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
@@ -167,9 +167,38 @@ class DefaultFlagRepositoryTest {
         coVerify(exactly = 0) { dao.replaceSnapshot(any(), any(), any()) }
         policy.value = FlagsRefreshPolicy()
         val baseline = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        val previous = baseline.flags.single()
+        assertTrue(previous.hasUnread)
         policy.value = policy.value.copy(strategy = FlagsRefreshStrategy.GLOBAL_ONLY)
-        assertEquals(baseline, repo.refresh(FlagType.CYAN))
-        coVerify(exactly = 1) { dao.replaceSnapshot(any(), any(), any()) }
+        val result = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        assertEquals(previous.copy(hasUnread = false, lastReadPage = previous.totalPages,
+            lastPosition = previous.replyCount + 1, lastPostReadId = null), result.flags.single())
+        assertEquals(result, repo.observe(FlagType.CYAN).first())
+        coVerify(exactly = 2) { dao.replaceSnapshot(any(), any(), any()) }
+    }
+
+    @Test
+    fun `global only publishes a cached cyan row as read when its complete group omits it`() = runTest {
+        val (api, forum) = wireDeps {}
+        coEvery { api.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED) } returns
+            fixture("rest_newplatform_global_participated.json")
+        val policy = MutableStateFlow(FlagsRefreshPolicy(strategy = FlagsRefreshStrategy.GLOBAL_ONLY))
+        val dao = stubFlagDao()
+        val flag = sampleFlag()
+        val previous = flag.toEntity("xat", Instant.parse("2026-05-03T11:00:00Z"), FlagSource.BUCKET)
+        dao.replaceSnapshot("xat", FlagType.CYAN, FlagCacheSnapshot(listOf(previous), emptyList()))
+        val repo = buildRepository(api, forum, flagDao = dao, policy = policy)
+
+        val refreshed = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        val expected = flag.copy(hasUnread = false, lastReadPage = flag.totalPages,
+            lastPosition = flag.replyCount + 1, lastPostReadId = null)
+        assertEquals(expected, refreshed.flags.single { it.cat == flag.cat && it.topicId == flag.topicId })
+        assertEquals(refreshed, repo.observe(FlagType.CYAN).first())
+        assertEquals(expected, dao.getFlags("xat", FlagType.CYAN).single {
+            it.cat == flag.cat && it.topicId == flag.topicId
+        }.toFlag())
+        coVerify(exactly = 0) { api.getCategoryFlagTopics(any(), any(), page = any(),
+            resultsPerPage = any(), useAuth = true) }
     }
 
     @Test
@@ -199,7 +228,7 @@ class DefaultFlagRepositoryTest {
 
     @Test
     fun `targeted lookup keeps global marker until an inventory refresh - P2c fix2`() = runTest {
-        val observed = decodeGlobalFlags(json, fixture("rest_global_participated.json"), FlagType.CYAN)
+        val observed = decodeGlobalFlags(json, fixture("rest_global_participated.json"), FlagType.CYAN).observations
         val categories = sampleCategories + observed.map { Category(it.cat, "Observed category", false, 0) }
         val (api, forum) = wireDeps {
             categories.forEach { cat ->

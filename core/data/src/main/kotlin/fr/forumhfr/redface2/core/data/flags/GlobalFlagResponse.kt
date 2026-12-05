@@ -25,25 +25,36 @@ internal data class RestGlobalFlagLinks(val category: RestGlobalFlagCategory)
 @Serializable
 internal data class RestGlobalFlagCategory(val href: String)
 
+internal data class GlobalFlagResponse(
+    val observations: List<Flag>,
+    private val categoryCompleteness: Map<Int, Boolean> = emptyMap(),
+    private val rootComplete: Boolean = false,
+) {
+    fun covers(cat: Int): Boolean = categoryCompleteness[cat] ?: rootComplete
+}
+
 /**
- * Positive observations only: the global counter cannot prove completeness of any category.
  * Identical duplicates collapse into one observation; conflicting duplicates reject the batch.
- * An empty list is a successful no-op: it must not write rows, dates or a coverage marker.
+ * Group counts certify their own categories. The root count only covers categories without a group.
  */
-internal fun decodeGlobalFlags(json: Json, body: String, type: FlagType): List<Flag> {
+internal fun decodeGlobalFlags(json: Json, body: String, type: FlagType): GlobalFlagResponse {
     val root = json.parseToJsonElement(body) as? JsonObject
     val resource = root?.get("resource") as? JsonObject
     if (resource == null || "resources" !in resource || "results_count" !in resource) {
         throw SerializationException("Missing global flags list schema")
     }
-    val groups = json.decodeFromString<RestListEnvelope<RestGlobalFlagGroup>>(body).resource.resources
-    val flags = groups.flatMap { group ->
+    val list = json.decodeFromString<RestListEnvelope<RestGlobalFlagGroup>>(body).resource
+    val categoryCompleteness = mutableMapOf<Int, Boolean>()
+    val flags = list.resources.flatMap { group ->
         val cat = globalCategoryId(group.links.category.href)
             ?: throw SerializationException("Invalid global flags category")
         validateGlobalGroup(group, cat)
+        categoryCompleteness[cat] = categoryCompleteness[cat] != false && group.resultsCount == group.resources.size
         RestFlagMappers.toFlags(RestListEnvelope(RestList(resources = group.resources)), type, cat)
     }
-    return distinctGlobalFlags(flags)
+    return GlobalFlagResponse(
+        distinctGlobalFlags(flags), categoryCompleteness, rootComplete = list.resultsCount == list.resources.size,
+    )
 }
 
 private fun validateGlobalGroup(group: RestGlobalFlagGroup, cat: Int) {
