@@ -44,9 +44,10 @@ private fun mergeGlobalFlagRows(
 ): List<FlagTopicEntity> {
     val response = batch.globalResponse
     if (response == null || batch.cause != null) return old
+    val reconcileReadState = batch.strategy == FlagsRefreshStrategy.GLOBAL_ONLY && response.sessionOwner == userId
     val observations = response.observations.associateBy { it.cat to it.topicId }.toMutableMap()
     val retained = old.map { row ->
-        mergeGlobalFlagRow(row, observations.remove(row.cat to row.topicId), batch)
+        mergeGlobalFlagRow(row, observations.remove(row.cat to row.topicId), batch, reconcileReadState)
     }
     return retained + observations.values.map { it.toEntity(userId, batch.receivedAt, FlagSource.GLOBAL) }
 }
@@ -55,16 +56,15 @@ private fun mergeGlobalFlagRow(
     previous: FlagTopicEntity,
     flag: Flag?,
     batch: FlagRefreshBatch,
-): FlagTopicEntity {
-    val reconcileReadState = batch.strategy == FlagsRefreshStrategy.GLOBAL_ONLY
-    return when {
-        // The global endpoint excludes stickies. Only topics/last owns their observations.
-        previous.source == FlagSource.STICKY -> previous
-        reconcileReadState && previous.fetchedAt > batch.attemptedAt -> previous
-        flag != null -> mergeObservedFlag(previous, flag, batch.receivedAt, reconcileReadState)
-        reconcileReadState -> previous.reconcileGlobalAbsence(batch)
-        else -> previous
-    }
+    reconcileReadState: Boolean,
+): FlagTopicEntity = when {
+    // The global endpoint excludes stickies. Only topics/last owns their observations.
+    previous.source == FlagSource.STICKY -> previous
+    reconcileReadState && previous.fetchedAt > batch.attemptedAt -> previous
+    reconcileReadState && flag != null -> previous.reconcileGlobalObservation(flag, batch.receivedAt)
+    flag != null -> previous.mergeGlobalObservation(flag)
+    reconcileReadState -> previous.reconcileGlobalAbsence(batch)
+    else -> previous
 }
 
 private fun FlagTopicEntity.reconcileGlobalAbsence(batch: FlagRefreshBatch): FlagTopicEntity {
@@ -79,40 +79,33 @@ private fun FlagTopicEntity.reconcileGlobalAbsence(batch: FlagRefreshBatch): Fla
     )
 }
 
-private fun mergeObservedFlag(
-    previous: FlagTopicEntity,
-    flag: Flag,
-    receivedAt: Instant,
-    reconcileReadState: Boolean,
-): FlagTopicEntity {
-    val grown = previous.copy(
-        totalPages = maxOf(previous.totalPages, flag.totalPages),
-        replyCount = maxOf(previous.replyCount, flag.replyCount),
-        lastReplyAt = maxOf(previous.lastReplyAt, flag.lastReplyAt),
-        lastReplyAuthor = if (flag.lastReplyAt > previous.lastReplyAt) {
-            flag.lastReplyAuthor
-        } else {
-            previous.lastReplyAuthor
-        },
-    )
-    return if (reconcileReadState) {
-        grown.copy(
-            hasUnread = flag.hasUnread,
-            isFavorite = flag.isFavorite,
-            lastReadPage = flag.lastReadPage,
-            lastPosition = flag.lastPosition,
-            lastPostReadId = flag.lastPostReadId,
-            postsPerPage = flag.postsPerPage,
-            fetchedAt = receivedAt,
-        )
+private fun FlagTopicEntity.reconcileGlobalObservation(flag: Flag, receivedAt: Instant): FlagTopicEntity = copy(
+    hasUnread = flag.hasUnread,
+    isFavorite = flag.isFavorite,
+    lastReadPage = flag.lastReadPage,
+    lastPosition = flag.lastPosition,
+    lastPostReadId = flag.lastPostReadId,
+    postsPerPage = flag.postsPerPage,
+    totalPages = flag.totalPages,
+    replyCount = flag.replyCount,
+    lastReplyAt = flag.lastReplyAt,
+    lastReplyAuthor = flag.lastReplyAuthor,
+    fetchedAt = receivedAt,
+)
+
+/** A preview can add signals and growth while keeping the cached reading anchors and receipt date. */
+private fun FlagTopicEntity.mergeGlobalObservation(flag: Flag): FlagTopicEntity = copy(
+    hasUnread = hasUnread || flag.hasUnread,
+    isFavorite = isFavorite || flag.isFavorite,
+    totalPages = maxOf(totalPages, flag.totalPages),
+    replyCount = maxOf(replyCount, flag.replyCount),
+    lastReplyAt = maxOf(lastReplyAt, flag.lastReplyAt),
+    lastReplyAuthor = if (flag.lastReplyAt > lastReplyAt) {
+        flag.lastReplyAuthor
     } else {
-        // The global-first preview only adds signals until the category refresh reconciles them.
-        grown.copy(
-            hasUnread = previous.hasUnread || flag.hasUnread,
-            isFavorite = previous.isFavorite || flag.isFavorite,
-        )
-    }
-}
+        lastReplyAuthor
+    },
+)
 
 /** Read both in-memory GLOBAL and its rollback-compatible persisted encoding. */
 internal fun FlagCategoryCoverageEntity.isGlobalMarker(): Boolean =

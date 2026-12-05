@@ -10,6 +10,10 @@ import fr.forumhfr.redface2.core.model.FlagType
 import java.time.Instant
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,6 +44,19 @@ class GlobalFlagResponseTest {
         val conflicting = fixture("duplicate").replaceFirst("Sujet 1", "Conflicting observation")
         assertTrue(runCatching { decodeGlobalFlags(json, conflicting, FlagType.CYAN) }.exceptionOrNull()
             is SerializationException)
+    }
+
+    @Test
+    fun `a duplicate category with a mismatched count stays uncovered in either order`() {
+        val body = fixture("read").replaceFirst("\"results_count\": 6", "\"results_count\": 4")
+        val root = json.parseToJsonElement(body).jsonObject
+        val list = root.getValue("resource").jsonObject
+        val reversed = JsonObject(list + ("resources" to JsonArray(list.getValue("resources").jsonArray.reversed())))
+        for (payload in listOf(body, JsonObject(root + ("resource" to reversed)).toString())) {
+            val response = decodeGlobalFlags(json, payload, FlagType.RED)
+            assertTrue(response.covers(23))
+            assertFalse(response.covers(1))
+        }
     }
 
     @Test
@@ -136,9 +153,9 @@ class GlobalFlagResponseTest {
     fun `global only marks absent cyan and red rows read in complete groups by category and topic`() {
         val groups = listOf(Triple("participated", FlagType.CYAN, 16), Triple("read", FlagType.RED, 30))
         for ((bucket, type, cat) in groups) {
-            val response = decodeGlobalFlags(json, fixture(bucket), type)
+            val response = decodeAuthenticated(fixture(bucket), type)
             val row = unreadRow(type, cat).copy(topicId = response.observations.first().topicId)
-            val merged = mergeOnly(response, listOf(row))
+            val merged = mergeGlobal(response, listOf(row))
             val retained = merged.rows.single { it.cat == cat && it.topicId == row.topicId }
             assertEquals(row.copy(hasUnread = false, lastReadPage = 7, lastPosition = 241,
                 lastPostReadId = null, fetchedAt = receivedAt), retained)
@@ -149,89 +166,121 @@ class GlobalFlagResponseTest {
     fun `global only requires root completeness for categories without a group`() {
         val body = fixture("participated")
         val row = unreadRow(FlagType.CYAN, cat = 23)
-        val incomplete = decodeGlobalFlags(json, body, row.type)
+        val incomplete = decodeAuthenticated(body, row.type)
         val completeBody = body.replaceFirst("\"results_count\": 20", "\"results_count\": 4")
-        val complete = decodeGlobalFlags(json, completeBody, row.type)
-        assertEquals(row, mergeOnly(incomplete, listOf(row)).rows.first())
-        assertFalse(mergeOnly(complete, listOf(row)).rows.first().hasUnread)
+        val complete = decodeAuthenticated(completeBody, row.type)
+        assertEquals(row, mergeGlobal(incomplete, listOf(row)).rows.first())
+        assertFalse(mergeGlobal(complete, listOf(row)).rows.first().hasUnread)
     }
 
     @Test
     fun `global only retains rows absent from an incomplete group even when the root is complete`() {
         val body = fixture("read").replaceFirst("\"results_count\": 6", "\"results_count\": 4")
-        val response = decodeGlobalFlags(json, body, FlagType.RED)
+        val response = decodeAuthenticated(body, FlagType.RED)
         val row = unreadRow(FlagType.RED, cat = 1)
         assertTrue(response.covers(23))
-        assertEquals(row, mergeOnly(response, listOf(row)).rows.first())
+        assertEquals(row, mergeGlobal(response, listOf(row)).rows.first())
     }
 
     @Test
-    fun `global only accepts the server reading anchors and favorite state for a present row`() {
-        val response = decodeGlobalFlags(json, fixture("favorites"), FlagType.FAVORITE)
+    fun `global only takes smaller server totals and reading anchors while global first keeps cache maxima`() {
+        val response = decodeAuthenticated(fixture("favorites"), FlagType.FAVORITE)
         val observed = response.observations.first().copy(
-            hasUnread = false, isFavorite = false, lastReadPage = 7, lastPosition = 241, lastPostReadId = 700L,
-            postsPerPage = 40, totalPages = 7, replyCount = 240, lastReplyAt = "2026-11-16 12:00",
-            lastReplyAuthor = "new author",
+            hasUnread = false, isFavorite = false, lastReadPage = 5, lastPosition = 161, lastPostReadId = 700L,
+            postsPerPage = 40, totalPages = 5, replyCount = 160, lastReplyAt = "2026-11-14 12:00",
+            lastReplyAuthor = "server author",
         )
         val previous = unreadRow(observed.type, observed.cat).copy(
-            topicId = observed.topicId, postsPerPage = 20, totalPages = 6, replyCount = 200,
-            lastReplyAt = "2026-11-15 12:00", lastReplyAuthor = "old author",
+            topicId = observed.topicId, postsPerPage = 20, totalPages = 9, replyCount = 170,
+            lastReplyAt = "2026-11-15 12:00", lastReplyAuthor = "cached author",
         )
-        val merged = mergeOnly(response.copy(observations = listOf(observed)), listOf(previous)).rows.single()
+        val onlyObserved = response.copy(observations = listOf(observed))
+        val merged = mergeGlobal(onlyObserved, listOf(previous)).rows.single()
         assertEquals(previous.copy(
-            hasUnread = false, isFavorite = false, lastReadPage = 7, lastPosition = 241, lastPostReadId = 700L,
-            postsPerPage = 40, totalPages = 7, replyCount = 240, lastReplyAt = observed.lastReplyAt,
+            hasUnread = false, isFavorite = false, lastReadPage = 5, lastPosition = 161, lastPostReadId = 700L,
+            postsPerPage = 40, totalPages = 5, replyCount = 160, lastReplyAt = observed.lastReplyAt,
             lastReplyAuthor = observed.lastReplyAuthor, fetchedAt = receivedAt,
         ), merged)
+        val preview = mergeGlobal(onlyObserved, listOf(previous), FlagsRefreshStrategy.GLOBAL_FIRST)
+        assertEquals(previous, preview.rows.single())
+    }
+
+    @Test
+    fun `global only without a proven owner merges present rows monotonically and keeps covered absences`() {
+        val response = decodeGlobalFlags(json, fixture("participated"), FlagType.CYAN)
+        val observed = response.observations.first { it.cat == 16 }.copy(
+            hasUnread = false, isFavorite = false, lastReadPage = 7, totalPages = 9, replyCount = 320,
+        )
+        val absent = unreadRow(observed.type, observed.cat)
+        val previous = absent.copy(topicId = observed.topicId, lastReplyAt = observed.lastReplyAt)
+        val onlyObserved = response.copy(observations = listOf(observed))
+        assertTrue(onlyObserved.covers(absent.cat))
+        val merged = mergeGlobal(onlyObserved, listOf(previous, absent))
+        assertEquals(listOf(previous.copy(totalPages = 9, replyCount = 320), absent), merged.rows)
     }
 
     @Test
     fun `global only leaves newer cached rows and present stickies untouched`() {
-        val response = decodeGlobalFlags(json, fixture("participated"), FlagType.CYAN)
+        val response = decodeAuthenticated(fixture("participated"), FlagType.CYAN)
         val observed = response.observations.first().copy(hasUnread = false, lastReadPage = 7)
         val row = unreadRow(observed.type, observed.cat).copy(topicId = observed.topicId)
         val newer = row.copy(fetchedAt = now.plusSeconds(1))
         val newerAbsent = newer.copy(topicId = 999)
         val sticky = row.copy(source = FlagSource.STICKY)
         val onlyObserved = response.copy(observations = listOf(observed))
-        assertEquals(listOf(newer, newerAbsent), mergeOnly(onlyObserved, listOf(newer, newerAbsent)).rows)
-        assertEquals(listOf(sticky), mergeOnly(onlyObserved, listOf(sticky)).rows)
+        assertEquals(listOf(newer, newerAbsent), mergeGlobal(onlyObserved, listOf(newer, newerAbsent)).rows)
+        assertEquals(listOf(sticky), mergeGlobal(onlyObserved, listOf(sticky)).rows)
+    }
+
+    @Test
+    fun `global only reconciles rows received exactly when the request starts`() {
+        val response = decodeAuthenticated(fixture("participated"), FlagType.CYAN)
+        val observed = response.observations.first { it.cat == 16 }.copy(hasUnread = false)
+        val absent = unreadRow(FlagType.CYAN, observed.cat).copy(fetchedAt = now)
+        val present = absent.copy(topicId = observed.topicId)
+        val rows = mergeGlobal(response.copy(observations = listOf(observed)), listOf(present, absent)).rows
+        assertTrue(rows.none { it.hasUnread })
+        assertEquals(listOf(receivedAt, receivedAt), rows.map { it.fetchedAt })
     }
 
     @Test
     fun `empty global only marks all unread cyan rows read except stickies and retains absent favorites`() {
         val body = """{"resource":{"resources":[],"results_count":0}}"""
-        val cyan = decodeGlobalFlags(json, body, FlagType.CYAN)
+        val cyan = decodeAuthenticated(body, FlagType.CYAN)
         val unread = unreadRow(FlagType.CYAN, cat = 23)
         val other = unread.copy(cat = 13)
         val sticky = unread.copy(topicId = 1000, source = FlagSource.STICKY)
         val alreadyRead = unread.copy(topicId = 1001, hasUnread = false)
-        val merged = mergeOnly(cyan, listOf(unread, other, sticky, alreadyRead))
+        val merged = mergeGlobal(cyan, listOf(unread, other, sticky, alreadyRead))
         assertEquals(listOf(23, 13), merged.rows.take(2).map { it.cat })
         assertTrue(merged.rows.take(2).none { it.hasUnread })
         assertEquals(listOf(sticky, alreadyRead), merged.rows.drop(2))
 
         val favorite = unreadRow(FlagType.FAVORITE, cat = 23)
-        assertEquals(listOf(favorite), mergeOnly(decodeGlobalFlags(json, body, favorite.type), listOf(favorite)).rows)
+        assertEquals(listOf(favorite), mergeGlobal(decodeAuthenticated(body, favorite.type), listOf(favorite)).rows)
     }
 
     @Test
     fun `failed global only preserves rows and their dates`() {
         val row = unreadRow(FlagType.CYAN, cat = 16)
-        val response = decodeGlobalFlags(json, fixture("participated"), row.type)
-        val merged = mergeOnly(response, listOf(row), cause = SerializationException("Invalid response"))
+        val response = decodeAuthenticated(fixture("participated"), row.type)
+        val merged = mergeGlobal(response, listOf(row), cause = SerializationException("Invalid response"))
         assertEquals(listOf(row), merged.rows)
         assertEquals(FlagRefreshStatus.FAILED, merged.toResult().refreshStatus)
     }
 
-    private fun mergeOnly(
+    private fun decodeAuthenticated(body: String, type: FlagType): GlobalFlagResponse =
+        decodeGlobalFlags(json, body, type).copy(sessionOwner = "agent")
+
+    private fun mergeGlobal(
         response: GlobalFlagResponse,
         rows: List<FlagTopicEntity>,
+        strategy: FlagsRefreshStrategy = FlagsRefreshStrategy.GLOBAL_ONLY,
         cause: Throwable? = null,
     ): FlagCacheSnapshot = mergeFlagSnapshot(
         FlagCacheSnapshot(rows, emptyList()), "agent", rows.first().type,
         FlagRefreshBatch(null, emptyList(), now, cause = cause, globalOnly = true, globalResponse = response,
-            strategy = FlagsRefreshStrategy.GLOBAL_ONLY, receivedAt = receivedAt),
+            strategy = strategy, receivedAt = receivedAt),
     )
 
     private fun unreadRow(type: FlagType, cat: Int): FlagTopicEntity =

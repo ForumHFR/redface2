@@ -1,17 +1,34 @@
 package fr.forumhfr.redface2.core.data
 
 import fr.forumhfr.redface2.core.data.flags.FlagsJsonModule
+import fr.forumhfr.redface2.core.data.flags.GlobalFlagRefresh
 import fr.forumhfr.redface2.core.data.flags.RestFlagMappers
 import fr.forumhfr.redface2.core.data.flags.decodeFlagPage
 import fr.forumhfr.redface2.core.data.flags.decodeGlobalFlags
+import fr.forumhfr.redface2.core.data.flags.mergeFlagSnapshot
+import fr.forumhfr.redface2.core.data.flags.toEntity
 import fr.forumhfr.redface2.core.data.forum.ForumJsonModule
 import fr.forumhfr.redface2.core.data.forum.RestForumMappers
+import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
+import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
+import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.network.FlagReadSession
 import fr.forumhfr.redface2.core.network.HfrApiClient
-import fr.forumhfr.redface2.core.network.HfrRestFlagBucket
+import fr.forumhfr.redface2.core.network.cookie.CookieStore
+import fr.forumhfr.redface2.core.network.cookie.PersistentCookieJar
+import io.mockk.every
+import io.mockk.mockk
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import okhttp3.Cookie
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -75,16 +92,48 @@ class RestPlatformCompatibilityTest {
     }
 
     @Test
-    fun `old platform global flags without cookies decode as a valid empty list`() = runTest {
+    fun `old platform empty global flags reconcile only with the cache owner cookie on the wire`() = runTest {
+        val now = Instant.parse("2026-11-15T12:00:00Z")
+        val type = FlagType.CYAN
+        val body = fixture("rest_oldplatform_global_participated.json")
+        val row = decodeGlobalFlags(flagsJson, body, type).observations.first().copy(hasUnread = true)
+            .toEntity("xat", now.minusSeconds(1), FlagSource.BUCKET)
+        val sticky = row.copy(topicId = row.topicId + 1, source = FlagSource.STICKY)
+        val old = FlagCacheSnapshot(listOf(row, sticky), emptyList())
+        val cases = listOf(
+            Triple("md_user=XaT; Max-Age=0", null, null),
+            Triple("md_user=Other", "md_user=Other", "other"),
+            Triple("md_user=XaT", "md_user=XaT", "xat"),
+        )
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody(fixture("rest_oldplatform_flags_anon_empty.json")))
-            val noCookies = OkHttpClient()
-            val api = HfrApiClient(noCookies, noCookies, server.url("/"), Dispatchers.IO)
+            for ((storedCookie, sentCookie, owner) in cases) {
+                server.enqueue(MockResponse().setBody(fixture("rest_oldplatform_flags_anon_empty.json")))
+                val url = server.url("/")
+                val cookie = requireNotNull(Cookie.parse(url, storedCookie))
+                val store = mockk<CookieStore>()
+                every { store.observe() } returns flowOf(listOf(cookie))
+                PersistentCookieJar(store, Dispatchers.Unconfined).use { jar ->
+                    val authenticated = OkHttpClient.Builder().cookieJar(jar).build()
+                    val api = HfrApiClient(authenticated, OkHttpClient(), url, Dispatchers.Unconfined)
+                    val refresh = GlobalFlagRefresh(api, flagsJson, Clock.fixed(now, ZoneOffset.UTC))
 
-            val body = api.getGlobalFlagTopics(HfrRestFlagBucket.PARTICIPATED)
+                    val batch = withContext(FlagReadSession()) { refresh.collect(type) }
+                        .copy(strategy = FlagsRefreshStrategy.GLOBAL_ONLY)
 
-            assertNull(server.takeRequest().getHeader("Cookie"))
-            assertTrue(decodeGlobalFlags(flagsJson, body, FlagType.CYAN).observations.isEmpty())
+                    assertNull(batch.cause)
+                    val request = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+                    assertEquals(storedCookie, sentCookie, request.getHeader("Cookie"))
+                    val response = requireNotNull(batch.globalResponse)
+                    assertTrue(response.observations.isEmpty())
+                    assertEquals(storedCookie, owner, response.sessionOwner)
+                    val merged = mergeFlagSnapshot(old, row.userId, type, batch)
+                    val expected = if (owner == row.userId) listOf(row.copy(
+                        hasUnread = false, lastReadPage = row.totalPages, lastPosition = row.replyCount + 1,
+                        lastPostReadId = null, fetchedAt = now,
+                    ), sticky) else old.rows
+                    assertEquals(storedCookie, expected, merged.rows)
+                }
+            }
         }
     }
 

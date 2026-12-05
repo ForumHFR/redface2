@@ -29,6 +29,7 @@ internal data class GlobalFlagResponse(
     val observations: List<Flag>,
     private val categoryCompleteness: Map<Int, Boolean> = emptyMap(),
     private val rootComplete: Boolean = false,
+    val sessionOwner: String? = null,
 ) {
     fun covers(cat: Int): Boolean = categoryCompleteness[cat] ?: rootComplete
 }

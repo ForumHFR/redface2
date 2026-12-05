@@ -24,7 +24,9 @@ internal class GlobalFlagRefresh(private val api: HfrApiClient, private val json
                     FlagType.RED -> HfrRestFlagBucket.READ
                     FlagType.FAVORITE -> HfrRestFlagBucket.FAVORITES
                 }
-                decodeGlobalFlags(json, api.getGlobalFlagTopics(bucket), type).also { session.checkBudget() }
+                val topics = api.getGlobalFlagTopics(bucket)
+                decodeGlobalFlags(json, topics.body, type).copy(sessionOwner = topics.sessionOwner)
+                    .also { session.checkBudget() }
             } ?: throw FlagReadDeadlineException()
             FlagRefreshBatch(null, emptyList(), attemptedAt, globalOnly = true,
                 globalResponse = response, receivedAt = clock.instant())

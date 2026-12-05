@@ -21,6 +21,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
+data class HfrGlobalFlagTopicsResponse(val body: String, val sessionOwner: String?)
+
 /**
  * REST client for the JSON HFR API exposed at `/webservices/rest_api.php`. Phase 1C-A
  * per ADR-003: the browsing layer (categories, subcategories, topic listings, topic
@@ -53,12 +55,17 @@ class HfrApiClient @Inject constructor(
     suspend fun getCategories(useAuth: Boolean = false): String =
         get(uri = CATEGORIES_URI, useAuth = useAuth, flagOperation = FlagReadOperation.CATALOGUE)
 
-    /** Grouped-by-category envelope; this dedicated URI is never decoded as a flat topic list. */
-    suspend fun getGlobalFlagTopics(bucket: HfrRestFlagBucket): String = get(
-        uri = "forums/hardwarefr/topics/${bucket.uriSegment}/",
-        useAuth = true,
-        flagOperation = FlagReadOperation.GLOBAL_BUCKET,
-    )
+    /** Returns the grouped envelope and the cookie owner of the actual network request, when available. */
+    suspend fun getGlobalFlagTopics(bucket: HfrRestFlagBucket): HfrGlobalFlagTopicsResponse {
+        var sessionOwner: String? = null
+        val body = get(
+            uri = "forums/hardwarefr/topics/${bucket.uriSegment}/",
+            useAuth = true,
+            flagOperation = FlagReadOperation.GLOBAL_BUCKET,
+            onSessionRead = { sessionOwner = it },
+        )
+        return HfrGlobalFlagTopicsResponse(body, sessionOwner)
+    }
 
     suspend fun getSubcategories(cat: Int): String =
         get(uri = "${CATEGORIES_URI}$cat/subcategories/", useAuth = false)
@@ -215,6 +222,7 @@ class HfrApiClient @Inject constructor(
         useAuth: Boolean,
         extraParams: Map<String, String> = emptyMap(),
         flagOperation: FlagReadOperation? = null,
+        onSessionRead: ((String) -> Unit)? = null,
     ): String {
         val builder = baseUrl.newBuilder()
             .encodedPath(REST_API_PATH)
@@ -226,12 +234,13 @@ class HfrApiClient @Inject constructor(
         val request = Request.Builder().url(url).get()
         return if (session == null || flagOperation == null) {
             val client = if (useAuth) authenticated else anonymous
-            client.newCall(request.build().withHfrDiagnostics(coroutine)).executeCancellable(useAuth, flagOperation)
+            client.newCall(request.build().withHfrDiagnostics(coroutine))
+                .executeCancellable(useAuth, flagOperation, onSessionRead = onSessionRead)
         } else {
             val client = if (useAuth) authenticatedFlags else anonymousFlags
             val flagRequest = request.tag(FlagReadSession::class.java, session).build().withHfrDiagnostics(coroutine)
             flagReadExecutor.execute(client, flagRequest, flagOperation, session) { call, admitted ->
-                call.executeCancellable(useAuth, flagOperation, session, admitted)
+                call.executeCancellable(useAuth, flagOperation, session, admitted, onSessionRead)
             }
         }
     }
@@ -242,12 +251,13 @@ class HfrApiClient @Inject constructor(
         flagOperation: FlagReadOperation?,
         session: FlagReadSession? = null,
         admitted: () -> Unit = {},
+        onSessionRead: ((String) -> Unit)? = null,
     ): String = withContext(ioDispatcher) {
         val call = this@executeCancellable
         suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             continuation.resumeWith(runCatching {
-                call.readRestResponse(useAuth, flagOperation, session, admitted)
+                call.readRestResponse(useAuth, flagOperation, session, admitted, onSessionRead)
             })
         }
     }
@@ -257,6 +267,7 @@ class HfrApiClient @Inject constructor(
         flagOperation: FlagReadOperation?,
         session: FlagReadSession?,
         admitted: () -> Unit,
+        onSessionRead: ((String) -> Unit)?,
     ): String = try {
         session?.let {
             it.checkNotBlocked()
@@ -268,6 +279,7 @@ class HfrApiClient @Inject constructor(
         execute().use { response ->
             val body = if (response.isRestRateLimited) "" else response.body.string()
             response.restFailure(body, useAuth, flagOperation)?.let { throw it }
+            onSessionRead?.let { report -> response.networkResponse?.request?.hfrCookieOwner()?.let(report) }
             body
         }
     } catch (blocked: HfrRestBlockedException) {
