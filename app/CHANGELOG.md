@@ -16,6 +16,18 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.73.4` — `internal` (dev) — 2026-12-05
+
+Drapeaux, stratégie expérimentale « Requête unique seule » (Diagnostics › Actualisation expérimentale des drapeaux) :
+- Un sujet lu passe maintenant en lu. Depuis l'arrivée de cette stratégie en 0.71.0, l'actualisation partait mais un sujet lu restait affiché non lu, à son ancienne position : pour les drapeaux cyan et rouges, la requête unique ne renvoie que les sujets non lus, et l'app ne tenait jamais compte de leur disparition.
+- Un drapeau cyan ou rouge non lu que la requête unique ne renvoie plus passe en lu et reste dans la liste (« Non-lus uniquement » le masque) ; il s'ouvre à sa dernière page connue. Un sujet encore renvoyé reprend l'état de HFR : lu ou non, favori, position de lecture.
+- Ces deux mises à jour n'ont lieu que si la requête est partie avec la session du compte affiché : une requête partie sans cookie (session expirée sur l'appareil), à laquelle HFR répond par une liste vide, ne modifie aucun drapeau.
+- Les épinglés, absents de cette requête, et les favoris qu'elle ne renvoie plus gardent leur état précédent. Les stratégies « Socle » (par défaut) et « Requête unique d'abord, puis catégories » sont inchangées.
+
+Défauts connus :
+- Si HFR refuse une session pourtant envoyée et répond par une liste vide, les drapeaux cyan et rouges non lus passent en lu jusqu'à la prochaine actualisation avec une session valide.
+- Un sujet épinglé après sa mise en cache, qui n'apparaît plus dans la requête unique, peut passer en lu à tort.
+
 ## `0.73.3` — `internal` (dev) — 2026-12-05
 
 Drapeaux, actualisation assouplie après usage de la 0.73.x :
