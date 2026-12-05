@@ -42,7 +42,6 @@ import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
 import fr.forumhfr.redface2.core.model.mpstorage.MpStorageFlagEntry
 import fr.forumhfr.redface2.core.model.mpstorage.MpStorageResult
-import java.time.Clock
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -52,11 +51,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -98,7 +95,6 @@ class FlagsViewModel @Inject constructor(
     private val superFavoriteListMapper: SuperFavoriteListMapper,
     private val messagesRepository: MessagesRepository,
     private val mpStorageRepository: MpStorageRepository,
-    private val clock: Clock,
     // #1144 — process-lifetime scope for the ONE HFR mutation this ViewModel owns (« Retirer le
     // drapeau »). Since #1083 the delflag GET is genuinely cancellable, so leaving the Drapeaux
     // screen right after confirming would abort it; [awaitDetached] re-parents it here. Every read
@@ -120,8 +116,10 @@ class FlagsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
     private val refreshWarnings = MutableStateFlow<Map<FlagTab, FlagsRefreshWarning>>(emptyMap())
 
-    private val _manualRefreshFeedback = MutableSharedFlow<ManualRefreshFeedback>(extraBufferCapacity = 1)
-    internal val manualRefreshFeedback = _manualRefreshFeedback.asSharedFlow()
+    internal val flagsAutoRefresh = userPreferencesRepository.observeFlagsAutoRefresh()
+    internal val userProxyEnabled = userPreferencesRepository.observeProxyConfig()
+        .map { it.enabled }
+        .distinctUntilChanged()
 
     /**
      * #743 — the [FlagType] currently being refreshed behind [isRefreshing], the set of types this
@@ -323,11 +321,7 @@ class FlagsViewModel @Inject constructor(
                 null, AuthState.Anonymous -> selectedTab.map { tab ->
                     FlagsTabListUiState(tab = tab, flagsState = null)
                 }
-                is AuthState.Authenticated -> selectedTab.flatMapLatest { tab ->
-                    val account = state.pseudo.lowercase()
-                    authenticatedFlagsListState(tab, account)
-                        .map { flagsState -> FlagsTabListUiState(tab, flagsState, account) }
-                }
+                is AuthState.Authenticated -> authenticatedFlagsTabState(state.pseudo.lowercase())
             }
         }
         .stateIn(
@@ -335,6 +329,17 @@ class FlagsViewModel @Inject constructor(
             started = SharingStarted.Eagerly,
             initialValue = FlagsTabListUiState(tab = _selectedTab.value, flagsState = null),
         )
+
+    private fun authenticatedFlagsTabState(account: String): Flow<FlagsTabListUiState> {
+        // A later failure or an unfinished category pass does not replace a known success.
+        val lastSuccessByTab = mutableMapOf<FlagTab, Instant>()
+        return selectedTab.flatMapLatest { tab ->
+            authenticatedFlagsListState(tab, account).map { flagsState ->
+                flagsState.lastSuccessfulRefreshAt?.let { lastSuccessByTab[tab] = it }
+                FlagsTabListUiState(tab, flagsState, account, lastSuccessByTab[tab])
+            }
+        }
+    }
 
     /** Backward-compatible projection for tests/callers that only care about the list payload. */
     val flagsState: StateFlow<FlagsListUiState?> = combine(flagsTabState, authState) { tab, auth ->
@@ -1010,10 +1015,8 @@ class FlagsViewModel @Inject constructor(
     }
 
     private fun requestManualRefresh(types: List<FlagType>, warningTab: FlagTab): Boolean {
-        val feedback = manualRefreshDenial(types)
-        if (feedback != null) {
+        if (restAvailability.currentBlock() != null) {
             refreshDiagnostics.ignored(FlagRefreshTrigger.PULL, types, throttled = true)
-            _manualRefreshFeedback.tryEmit(feedback)
             return false
         }
         // #743 — a pull on the tab whose landing is waiting behind an in-flight refresh IS that
@@ -1043,17 +1046,6 @@ class FlagsViewModel @Inject constructor(
             startManualRefresh(types, warningTab)
         }
         return true
-    }
-
-    private fun manualRefreshDenial(types: List<FlagType>): ManualRefreshFeedback? {
-        restAvailability.currentBlock()?.let { return ManualRefreshFeedback.RetryAt(it.until) }
-        return observedPseudo?.let { refreshCadence.manualFloor(it, types) }?.let { floor ->
-            if (floor.hasFailure) {
-                ManualRefreshFeedback.RetryAt(clock.instant().plus(floor.remaining))
-            } else {
-                ManualRefreshFeedback.Updated(floor.age.seconds)
-            }
-        }
     }
 
     private fun startManualRefresh(types: List<FlagType>, warningTab: FlagTab) {
@@ -1180,7 +1172,7 @@ class FlagsViewModel @Inject constructor(
         pseudo: String,
         landedAt: Long,
     ): FlagRefreshTrigger? = when {
-        userPreferencesRepository.observeFlagsAutoRefresh().first() -> trigger
+        flagsAutoRefresh.first() -> trigger
         needsInitialFlags(type, pseudo, landedAt) -> FlagRefreshTrigger.INITIAL_OBSERVE
         else -> null
     }
@@ -1818,10 +1810,20 @@ data class FlagsTabListUiState(
     val tab: FlagTab,
     val flagsState: FlagsListUiState?,
     val account: String? = null,
+    val lastSuccessfulRefreshAt: Instant? = null,
 ) {
     internal fun forAccount(pseudo: String?): FlagsTabListUiState? =
         takeIf { pseudo != null && account == pseudo }
 }
+
+internal val FlagsListUiState?.showsGlobalLimits: Boolean
+    get() = this is FlagsListUiState.Success && coverage.isGlobalObservation &&
+        coverage.categories.none { it.failure != null }
+
+internal val FlagsListUiState?.lastSuccessfulRefreshAt: Instant?
+    get() = (this as? FlagsListUiState.Success)
+        ?.takeIf { it.refreshStatus == FlagRefreshStatus.COMPLETE || it.showsGlobalLimits }
+        ?.coverage?.categories?.mapNotNull { it.lastSuccessAt }?.maxOrNull()
 
 /**
  * Single route-facing UI state for the category-grouped Drapeaux list (#179). Replaces a
@@ -1882,11 +1884,6 @@ private fun FlagsResult.coversTopicRead(): Boolean = when (this) {
     is FlagsResult.Success -> coverage.categories.none { it.failure == FlagFailureKind.BLOCKED }
     is FlagsResult.Failure -> cause !is HfrRestBlockedException && cause !is CancellationException
     FlagsResult.Loading, FlagsResult.NotLoaded -> false
-}
-
-internal sealed interface ManualRefreshFeedback {
-    data class Updated(val seconds: Long) : ManualRefreshFeedback
-    data class RetryAt(val instant: Instant) : ManualRefreshFeedback
 }
 
 /**

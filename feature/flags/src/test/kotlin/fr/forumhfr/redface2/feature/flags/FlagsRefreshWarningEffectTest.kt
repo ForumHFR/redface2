@@ -7,9 +7,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
+import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
+import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
+import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.FlagType
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -38,7 +44,61 @@ class FlagsRefreshWarningEffectTest {
                 host = host,
                 onConsumed = { consumed++; warning.value = null },
                 onRetry = { error("Retry belongs to the banner") },
-                hasRefreshBanner = true,
+                suppressSnackbar = true,
+            )
+        }
+        compose.waitForIdle()
+        assertNull(host.currentSnackbarData)
+        assertEquals(1, consumed)
+    }
+
+    @Test
+    fun `successive global-only refreshes consume warnings without showing a snackbar`() {
+        val now = Instant.EPOCH
+        val coverage = FlagCoverage(listOf(FlagCategoryCoverage(0, FlagSource.GLOBAL, now, now)))
+        val snapshot = FlagsListUiState.Success(
+            FlagsContent.Flat(emptyList()),
+            coverage,
+            FlagRefreshStatus.PARTIAL,
+        )
+        val warning = mutableStateOf<FlagsRefreshWarning?>(warning())
+        val host = SnackbarHostState()
+        var consumed = 0
+        compose.setContent {
+            FlagsRefreshWarningEffect(
+                warning = warning.value,
+                authSessionKey = "old",
+                selectedTab = FlagTab.Cyan,
+                host = host,
+                onConsumed = { consumed++; warning.value = null },
+                onRetry = { error("Global-only coverage has no retry action") },
+                suppressSnackbar = snapshot.suppressesRefreshWarning(null),
+            )
+        }
+        compose.waitForIdle()
+        assertNull(host.currentSnackbarData)
+        assertEquals(1, consumed)
+        compose.runOnIdle { warning.value = warning() }
+        compose.waitForIdle()
+        assertNull(host.currentSnackbarData)
+        assertEquals(2, consumed)
+    }
+
+    @Test
+    fun `an active HFR pause consumes an incomplete refresh warning silently`() {
+        val snapshot = FlagsListUiState.Success(FlagsContent.Flat(emptyList()))
+        val block = HfrRestBlock(Instant.EPOCH.plusSeconds(30), 429)
+        val host = SnackbarHostState()
+        var consumed = 0
+        compose.setContent {
+            FlagsRefreshWarningEffect(
+                warning = warning(),
+                authSessionKey = "old",
+                selectedTab = FlagTab.Cyan,
+                host = host,
+                onConsumed = { consumed++ },
+                onRetry = { error("Refresh is paused") },
+                suppressSnackbar = snapshot.suppressesRefreshWarning(block),
             )
         }
         compose.waitForIdle()

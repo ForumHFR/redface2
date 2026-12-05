@@ -24,6 +24,7 @@ import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageCorners
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageMaxWidth
+import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingTileOutline
 import fr.forumhfr.redface2.core.ui.theme.LocalSmileyPickerDecoration
 import fr.forumhfr.redface2.core.ui.theme.LocalShowScrollbar
@@ -75,6 +76,7 @@ fun RedfaceTheme(
     CompositionLocalProvider(
         LocalReadingTileOutline provides tileOutline,
         LocalDisplayMetrics provides DisplayMetrics.of(reading.density),
+        LocalReadingFontScale provides reading.fontScale.factor,
         // #332 — expose the « fold long quotes » preference to the post renderer (read via
         // LocalFoldLongQuotes.current in QuoteBlock) so flipping the toggle re-renders posts.
         LocalFoldLongQuotes provides reading.foldLongQuotes,

@@ -1,3 +1,5 @@
-Redface 2 v0.73.4 — dev.
-- Flags, experimental "Requête unique seule" (single request only) setting: a topic you have read is now shown as read instead of staying unread at its old position.
-- Already in 0.73.3: pull to refresh refused for only 5 s after a refresh; coming back to Flags after reading a topic refreshes it.
+Redface 2 v0.73.5 — dev.
+- Flags: pull to refresh is never refused anymore, except during a pause requested by HFR.
+- Status banners fit on one line; tap one for details.
+- Experimental "Requête unique seule" (single request only) setting: no more permanent banner, its limits are in the tab menu.
+- Automatic refresh off: the menu shows the time of the last successful refresh.
