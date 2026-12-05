@@ -388,7 +388,11 @@ class FlagsRefreshBannerTest {
     @Test
     fun `at font scale 1 point 3 login is a separate accessible icon`() {
         var logins = 0
-        mount(state(FlagRefreshStatus.FAILED, FlagFailureKind.SESSION), onLogin = { logins++ }, fonts = MountFonts(system = 1.3f))
+        mount(
+            state(FlagRefreshStatus.FAILED, FlagFailureKind.SESSION),
+            onLogin = { logins++ },
+            fonts = MountFonts(system = 1.3f),
+        )
         assertOneLine("Session HFR expirée")
         compose.onNodeWithText("Se connecter").assertDoesNotExist()
         compose.onNodeWithContentDescription("Se connecter").assertHasClickAction().performClick()
