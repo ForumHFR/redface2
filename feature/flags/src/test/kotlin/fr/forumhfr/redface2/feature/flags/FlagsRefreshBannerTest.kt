@@ -378,7 +378,7 @@ class FlagsRefreshBannerTest {
     @Test
     fun `at font scale 1 point 3 retry is a separate accessible icon`() {
         var retries = 0
-        mount(state(FlagRefreshStatus.PARTIAL), onRetry = { retries++ }, fontScale = 1.3f)
+        mount(state(FlagRefreshStatus.PARTIAL), onRetry = { retries++ }, fonts = MountFonts(system = 1.3f))
         assertOneLine("1 catégorie non actualisée")
         compose.onNodeWithText("Réessayer").assertDoesNotExist()
         compose.onNodeWithContentDescription("Réessayer").assertHasClickAction().performClick()
@@ -388,7 +388,7 @@ class FlagsRefreshBannerTest {
     @Test
     fun `at font scale 1 point 3 login is a separate accessible icon`() {
         var logins = 0
-        mount(state(FlagRefreshStatus.FAILED, FlagFailureKind.SESSION), onLogin = { logins++ }, fontScale = 1.3f)
+        mount(state(FlagRefreshStatus.FAILED, FlagFailureKind.SESSION), onLogin = { logins++ }, fonts = MountFonts(system = 1.3f))
         assertOneLine("Session HFR expirée")
         compose.onNodeWithText("Se connecter").assertDoesNotExist()
         compose.onNodeWithContentDescription("Se connecter").assertHasClickAction().performClick()
@@ -397,7 +397,7 @@ class FlagsRefreshBannerTest {
 
     @Test
     fun `the reading font preset combines with the system font scale for the retry icon`() {
-        mount(state(FlagRefreshStatus.PARTIAL), fontScale = 1.15f, fontScalePreference = FontScalePreference.L)
+        mount(state(FlagRefreshStatus.PARTIAL), fonts = MountFonts(system = 1.15f, app = FontScalePreference.L))
 
         compose.onNodeWithText("Réessayer").assertDoesNotExist()
         compose.onNodeWithContentDescription("Réessayer").assertIsDisplayed().assertHasClickAction()
@@ -435,17 +435,16 @@ class FlagsRefreshBannerTest {
         onRetry: () -> Unit = {},
         onLogin: () -> Unit = {},
         userProxyEnabled: Boolean = false,
-        fontScale: Float = 1f,
-        fontScalePreference: FontScalePreference = FontScalePreference.M,
+        fonts: MountFonts = MountFonts(),
     ) {
         compose.setContent {
-            val density = Density(LocalDensity.current.density, fontScale)
+            val density = Density(LocalDensity.current.density, fonts.system)
             CompositionLocalProvider(LocalDensity provides density) {
                 RedfaceTheme(
                     darkTheme = false,
                     amoledTheme = false,
                     dynamicColor = false,
-                    reading = ReadingDisplaySettings(fontScale = fontScalePreference),
+                    reading = ReadingDisplaySettings(fontScale = fonts.app),
                 ) {
                     FlagsRefreshBanner(state, onRetry, onLogin, userProxyEnabled)
                 }
@@ -518,3 +517,9 @@ class FlagsRefreshBannerTest {
             cachedAt = Instant.parse("2026-05-03T10:00:00Z"),
         )
 }
+
+/** System font scale and app reading preset for one mounted banner. */
+private data class MountFonts(
+    val system: Float = 1f,
+    val app: FontScalePreference = FontScalePreference.M,
+)
