@@ -148,7 +148,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * the same CompositionLocal style as [fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder] — avoids
  * threading a `contentTopPadding` param through AuthenticatedBody → 3 lists + empty states.
  */
-private val LocalFlagsContentTopPadding = compositionLocalOf { 0.dp }
+internal val LocalFlagsContentTopPadding = compositionLocalOf { 0.dp }
 
 /**
  * Home tab entry point.
@@ -1612,7 +1612,6 @@ internal fun FlagListBody(
     rowActionsEnabled: (FlagRowUiModel) -> Boolean = { true },
     rowClickEnabled: (FlagRowUiModel) -> Boolean = { true },
 ) {
-    val selectedTab = state.selectedTab
     // Pull-to-refresh (swipe down) replaces the legacy header « Actualiser » button, matching
     // feature/forum. It wraps the whole flag body so the indicator stays anchored over the
     // existing content during the refresh round-trip (Material 3 stable, cf. Context7).
@@ -1624,8 +1623,6 @@ internal fun FlagListBody(
     val pushRelease = pullPushReleaseFactor(state.isRefreshing, settling)
     val restBlocked = state.restBlock != null || state.flagsState.isRestBlocked
     val snapshot = (state.flagsState as? FlagsListUiState.Success)?.takeIf { it.hasRefreshBanner }
-    val hasBanner = restBlocked || snapshot != null
-    val contentTopPadding = LocalFlagsContentTopPadding.current
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
         // #728 — flag this refresh as MANUAL (gesture-driven): the rich contained indicator shows here
@@ -1656,28 +1653,23 @@ internal fun FlagListBody(
                 .graphicsLayer {
                     translationY = pullState.distanceFraction.coerceIn(0f, 1f) * pushRelease() *
                         MAX_PULL_PUSH.toPx()
-                }
-                .padding(top = if (hasBanner) contentTopPadding else 0.dp),
+                },
         ) {
+            // The banner shares the pull translation and takes space from the bottom of the list.
+            // The list keeps its padding for the overlaid top bar.
+            Box(modifier = Modifier.weight(1f)) {
+                FlagListContent(
+                    state = state,
+                    actions = actions,
+                    listState = listState,
+                    rowActionsEnabled = rowActionsEnabled,
+                    rowClickEnabled = rowClickEnabled,
+                )
+            }
             if (restBlocked) {
                 FlagsRestBlockedBanner(state.restBlock, actions.onRefresh)
             } else if (snapshot != null) {
                 FlagsRefreshBanner(snapshot, actions.onRefresh, actions.onLoginRequested)
-            }
-            // The persistent banner sits below the overlaid bar. Consume its inset once here;
-            // the list and its filtered/empty states then start directly below the banner.
-            CompositionLocalProvider(
-                LocalFlagsContentTopPadding provides if (hasBanner) 0.dp else contentTopPadding,
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    FlagListContent(
-                        state = state,
-                        actions = actions,
-                        listState = listState,
-                        rowActionsEnabled = rowActionsEnabled,
-                        rowClickEnabled = rowClickEnabled,
-                    )
-                }
             }
         }
     }

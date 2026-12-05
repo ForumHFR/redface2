@@ -1,19 +1,32 @@
 package fr.forumhfr.redface2.feature.flags
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
-import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
-import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
+import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
+import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagSource
+import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +38,46 @@ import org.robolectric.annotation.Config
 class FlagsRefreshBannerTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    @Config(qualifiers = "fr-rFR-w360dp-h780dp-xxhdpi")
+    fun `both banners sit below the list without moving the first row`() {
+        val content = FlagsContent.Flat(listOf(flagRow()))
+        val ready = FlagsListUiState.Success(content)
+        val displayed = mutableStateOf(ready)
+        val topBarHeight = 64.dp
+        mountFlagList(displayed, topBarHeight)
+
+        val firstRow = compose.onNodeWithText("Android")
+        val list = compose.onNodeWithTag(FLAGS_LIST_TEST_TAG)
+        val banner = compose.onNodeWithTag(FLAGS_STATUS_BANNER_TEST_TAG)
+        val initialListBounds = list.getUnclippedBoundsInRoot()
+        val initialRowTop = firstRow.getUnclippedBoundsInRoot().top
+        assertTrue(initialRowTop >= initialListBounds.top + topBarHeight)
+        banner.assertDoesNotExist()
+
+        val refreshFailed = state(FlagRefreshStatus.FAILED).copy(content = content)
+        val restBlocked = state(FlagRefreshStatus.FAILED, FlagFailureKind.BLOCKED).copy(content = content)
+        val cases = listOf(
+            refreshFailed to "Actualisation impossible.",
+            restBlocked to "HFR refuse temporairement les requêtes de l’app.",
+        )
+        for ((snapshot, message) in cases) {
+            compose.runOnIdle { displayed.value = snapshot }
+
+            compose.onNodeWithText(message, substring = true).assertIsDisplayed()
+            val bounds = banner.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertEquals(initialRowTop, firstRow.getUnclippedBoundsInRoot().top)
+            assertEquals(list.getUnclippedBoundsInRoot().bottom, bounds.top)
+            assertEquals(initialListBounds.bottom, bounds.bottom)
+            assertEquals(initialListBounds.left, bounds.left)
+            assertEquals(initialListBounds.right, bounds.right)
+
+            compose.runOnIdle { displayed.value = ready }
+            banner.assertDoesNotExist()
+            assertEquals(initialRowTop, firstRow.getUnclippedBoundsInRoot().top)
+        }
+    }
 
     @Test
     fun `429 shows the remaining seconds and hides retry`() {
@@ -217,6 +270,55 @@ class FlagsRefreshBannerTest {
             }
         }
     }
+
+    private fun mountFlagList(displayed: State<FlagsListUiState.Success>, topBarHeight: Dp) {
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(LocalFlagsContentTopPadding provides topBarHeight) {
+                    FlagListBody(
+                        state = FlagsBodyState(
+                            selectedTab = FlagTab.Cyan,
+                            flagsState = displayed.value,
+                            cyanShowsRead = false,
+                            isRefreshing = false,
+                            removeFlagState = RemoveFlagState.Idle,
+                            showDtTab = false,
+                            dtListState = DtListUiState.Loading,
+                            dtShowsRead = false,
+                            dtIsRefreshing = false,
+                        ),
+                        actions = AuthenticatedActions(
+                            onSelectTab = {},
+                            onOpenFlag = {},
+                            onRefresh = {},
+                            onLoginRequested = {},
+                            onLongPressFlag = {},
+                            onOpenCategory = {},
+                        ),
+                        listState = rememberLazyListState(),
+                        manualRefresh = false,
+                        onManualRefresh = {},
+                    )
+                }
+            }
+        }
+    }
+
+    private fun flagRow() = Flag(
+        cat = 23,
+        subcat = null,
+        topicId = 1,
+        title = "Android",
+        totalPages = 1,
+        replyCount = 0,
+        type = FlagType.CYAN,
+        hasUnread = true,
+        lastReadPage = 1,
+        lastPostReadId = null,
+        firstPostAuthor = "",
+        lastReplyAuthor = "",
+        lastReplyAt = "",
+    ).toFlagRowUiModel(MarkerStyle.STRIPE)
 
     private fun state(status: FlagRefreshStatus, failure: FlagFailureKind = FlagFailureKind.NETWORK) =
         FlagsListUiState.Success(

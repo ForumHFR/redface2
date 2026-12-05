@@ -1,6 +1,3 @@
-Redface 2 v0.73.1 — dev.
-- Drapeaux : revenir par la barre du bas ne relance plus chaque fois une actualisation complète ; la liste en cache s'affiche aussitôt.
-- Sous-catégories : au plus 2 lectures à la fois (jusqu'à 15 avant), arrêt au premier refus de HFR.
-- En pause après un refus de HFR, l'appui long sur un sujet retrouve encore le drapeau à retirer.
-- Pauses et délais s'écoulent aussi en veille.
-- Compte changé pendant la confirmation d'un retrait de drapeau : rien n'est retiré.
+Redface 2 v0.73.2 — dev.
+- Drapeaux : le bandeau d'état passe sous la liste, au-dessus de la barre du bas, et ne décale plus la liste.
+- Déjà dans la 0.73.1 : revenir par la barre du bas ne relance plus chaque fois une actualisation complète ; sous-catégories lues 2 à la fois au plus ; si le compte change pendant la confirmation d'un retrait de drapeau, rien n'est retiré.
