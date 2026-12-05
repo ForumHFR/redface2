@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -23,6 +24,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
+
+internal const val FLAGS_STATUS_BANNER_TEST_TAG = "flags-status-banner"
 
 internal val FlagsListUiState.Success.hasRefreshBanner: Boolean
     get() = refreshStatus == FlagRefreshStatus.PARTIAL || refreshStatus == FlagRefreshStatus.FAILED
@@ -43,7 +46,10 @@ internal fun FlagsRestBlockedBanner(block: HfrRestBlock?, onRetry: () -> Unit) {
         block?.statusCode == 403 -> stringResource(R.string.flags_hfr_version_refused)
         else -> stringResource(R.string.flags_hfr_blocked)
     }
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth().testTag(FLAGS_STATUS_BANNER_TEST_TAG),
+    ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(message, style = MaterialTheme.typography.bodyMedium)
             if (block == null) TextButton(onClick = onRetry) { Text(stringResource(R.string.flags_retry)) }
@@ -78,7 +84,10 @@ internal fun FlagsRefreshBanner(
     val failures = state.coverage.categories.filter { it.failure != null }
     val sessionExpired = failures.any { it.failure == FlagFailureKind.SESSION }
     val message = refreshBannerMessage(state, sessionExpired)
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth().testTag(FLAGS_STATUS_BANNER_TEST_TAG),
+    ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(message, style = MaterialTheme.typography.bodyMedium)
             state.refreshIssue?.takeIf {
