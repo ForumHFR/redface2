@@ -22,6 +22,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.ui.redfaceBootstrapWindowBackground
+import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
 import fr.forumhfr.redface2.feature.settings.AppLauncherIconController
 import fr.forumhfr.redface2.navigation.IntentDelivery
 import fr.forumhfr.redface2.navigation.RedfaceApp
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var launcherIconController: AppLauncherIconController
     @Inject lateinit var foregroundDiagnostics: AppForegroundDiagnostics
     @Inject lateinit var restPause: HfrRestPause
+    @Inject lateinit var flagTopicReturn: FlagTopicReturn
 
     private var latestIntentDelivery by mutableStateOf<IntentDelivery?>(null)
     private var nextIntentDeliveryId = INITIAL_INTENT_DELIVERY_ID
@@ -58,7 +60,7 @@ class MainActivity : ComponentActivity() {
         // Recreated activities keep the existing timestamp until an actual background/resume.
         foregroundDiagnostics.foregrounded()
         setContent {
-            RedfaceApp(intentDelivery = latestIntentDelivery)
+            RedfaceApp(intentDelivery = latestIntentDelivery, flagTopicReturn = flagTopicReturn)
         }
         reconcileLauncherIconOnStartup()
     }

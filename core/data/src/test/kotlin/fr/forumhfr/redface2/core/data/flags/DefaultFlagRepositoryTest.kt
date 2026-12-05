@@ -27,6 +27,8 @@ import fr.forumhfr.redface2.core.domain.diagnostics.HfrCallSummary
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrClientRole
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrEndpoint
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
@@ -47,6 +49,7 @@ import io.mockk.every
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.verify
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
@@ -65,6 +68,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -1787,6 +1791,38 @@ class DefaultFlagRepositoryTest {
         val result = repo.observeCached(FlagType.CYAN).first() as FlagsResult.Failure
         assertEquals("Flags refresh interrupted", result.cause.message)
         coVerify(exactly = 1) { api.getCategoryFlagTopics(23, any(), page = any(), resultsPerPage = any()) }
+    }
+
+    @Test
+    fun `cold remount shows the interruption when refresh was cancelled during policy read`() = runTest {
+        val (api, forum) = wireDeps {}
+        val policyRead = CompletableDeferred<Unit>()
+        var policyCollectors = 0
+        val policy = flow<FlagsRefreshPolicy> {
+            if (policyCollectors++ == 0) {
+                emit(FlagsRefreshPolicy()) // The repository's background observer.
+            } else {
+                policyRead.complete(Unit) // The explicit refresh's read.
+                awaitCancellation()
+            }
+        }
+        val repo = buildRepository(
+            api, forum, testDispatcher = UnconfinedTestDispatcher(testScheduler), policy = policy,
+        )
+        val cadence = FlagRefreshCadence(FlagRefreshClock { testScheduler.currentTime * 1_000_000L })
+        val initial = launch {
+            cadence.recordAutomaticAttempt("xat", FlagType.CYAN)
+            repo.refresh(FlagType.CYAN)
+        }
+        policyRead.await()
+        assertEquals(FlagsResult.NotLoaded, repo.observeCached(FlagType.CYAN).first())
+        initial.cancelAndJoin()
+
+        advanceTimeBy(10_000)
+        assertTrue(cadence.isAutomaticThrottled("xat", FlagType.CYAN, cadence.nowNanos()))
+        val first = repo.observeCached(FlagType.CYAN).first() as FlagsResult.Failure
+        assertEquals("Flags refresh interrupted", first.cause.message)
+        verify { listOf(api, forum) wasNot Called }
     }
 
     @Test
@@ -4309,7 +4345,7 @@ class DefaultFlagRepositoryTest {
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
         flagReadClock: FlagReadClock = FlagReadClock(),
         testDispatcher: CoroutineDispatcher = UnconfinedTestDispatcher(),
-        policy: kotlinx.coroutines.flow.StateFlow<FlagsRefreshPolicy> =
+        policy: kotlinx.coroutines.flow.Flow<FlagsRefreshPolicy> =
             kotlinx.coroutines.flow.MutableStateFlow(FlagsRefreshPolicy()),
     ): DefaultFlagRepository = DefaultFlagRepository(
         apiClient = apiClient,

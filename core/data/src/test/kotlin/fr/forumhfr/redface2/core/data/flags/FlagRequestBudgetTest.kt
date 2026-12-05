@@ -386,6 +386,27 @@ class FlagRequestBudgetTest {
     }
 
     @Test
+    fun `targeted lookup reuses the inventory sticky HTTP 500 in the same generation`() = runTest {
+        repositories {
+            useSingleCategoryCatalogue()
+            val inventory = start { flags.refresh(FlagType.CYAN) }
+            driveWave() // Catalogue.
+            driveWave() // Cyan bucket.
+            http.failureCode = 500
+            driveWave() // topics/last only.
+            val result = inventory.await() as FlagsResult.Success
+            val sticky = result.coverage.categories.single { it.source == FlagSource.STICKY }
+            assertEquals(FlagFailureKind.SERVER, sticky.failure)
+            assertBudget(RequestCounts(catalogue = 1, bucket = 1, sticky = 1), peak = null)
+
+            http.failureCode = null
+            val lookup = request { flags.findFlag(DISCUSSIONS, FAVORITE_PIN) }
+            assertBudget(RequestCounts(bucket = 2), peak = null)
+            assertEquals(FlagLookup.Unavailable, lookup)
+        }
+    }
+
+    @Test
     fun `an admitted inventory cannot join a targeted sticky sweep after a refusal`() = runTest {
         repositories(wire = true) {
             useSingleCategoryCatalogue()

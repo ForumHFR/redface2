@@ -8,6 +8,11 @@ import javax.inject.Singleton
 class FlagTopicReturn @Inject constructor() {
     internal var pending: Origin? = null
 
+    /** A replacement of the Flags stack discards the topic opened from the row. */
+    fun onStackReplaced() {
+        pending = null
+    }
+
     internal fun take(): Origin? = pending.also { pending = null }
 
     internal data class Origin(val account: String, val tab: FlagTab)

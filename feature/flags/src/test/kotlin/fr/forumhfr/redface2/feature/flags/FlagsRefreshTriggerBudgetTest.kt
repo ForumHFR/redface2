@@ -218,6 +218,23 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
+    fun `return after a deep link replaces the Cyan topic does not refresh inside the window`() = runTest {
+        scenario {
+            startOnCyan()
+            leaveForTopic(stale = true, coldCatalogue = false)
+            recreateViaTab {
+                flagTopicReturn.onStackReplaced()
+                advance(10_000)
+            }
+
+            landAndResume()
+
+            assertCalls()
+            assertPinned(FlagTab.Cyan, FlagType.CYAN)
+        }
+    }
+
+    @Test
     fun superReturnDoesNotArmNextCategoryReturn() = runTest {
         scenario {
             startOnCyan()
@@ -622,9 +639,8 @@ class FlagsRefreshTriggerBudgetTest {
         auth: MutableStateFlow<AuthState>,
         landingChecks: LandingChecks,
         actions: NetworkActionRecorder,
-    ): () -> FlagsViewModel {
+    ): (FlagTopicReturn) -> FlagsViewModel {
         val cadence = FlagRefreshCadence(FlagRefreshClock { testScheduler.currentTime * 1_000_000L })
-        val flagTopicReturn = FlagTopicReturn()
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
             every { observeFunnyEmptyState() } returns flowOf(false)
@@ -645,7 +661,7 @@ class FlagsRefreshTriggerBudgetTest {
                 }
             }
         }
-        return {
+        return { flagTopicReturn ->
             FlagsViewModel(
                 authRepository = mockk<AuthRepository> {
                     every { observeAuthState() } returns auth
@@ -687,14 +703,15 @@ class FlagsRefreshTriggerBudgetTest {
     @Suppress("LongParameterList") // Each input is shared with the scenario's ViewModel or collection scope.
     private class Scenario(
         private val scope: TestScope,
-        private val createViewModel: () -> FlagsViewModel,
+        private val createViewModel: (FlagTopicReturn) -> FlagsViewModel,
         val flags: RecordingFlagRepository,
         private val catalogue: RecordingCatalogue,
         val auth: MutableStateFlow<AuthState>,
         val block: MutableStateFlow<HfrRestBlock?>,
         private val ignored: Map<NetworkTrigger, Int>,
     ) {
-        private var vm = createViewModel()
+        val flagTopicReturn = FlagTopicReturn()
+        private var vm = createViewModel(flagTopicReturn)
         val feedback = mutableListOf<ManualRefreshFeedback>()
         val rendered = mutableListOf<FlagsTabListUiState>()
 
@@ -716,7 +733,7 @@ class FlagsRefreshTriggerBudgetTest {
             unmount()
             whileUnmounted()
             rendered.clear()
-            vm = createViewModel()
+            vm = createViewModel(flagTopicReturn)
             mount(fromTabSwitch = true)
         }
 

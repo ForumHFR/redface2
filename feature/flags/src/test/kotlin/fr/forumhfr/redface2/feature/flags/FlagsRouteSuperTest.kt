@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.flags
 
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -91,6 +92,47 @@ class FlagsRouteSuperTest {
 
         composeTestRule.onNodeWithText("Aucun super favori").assertExists()
         composeTestRule.onNodeWithText("Les sujets marqués « Super favori » apparaissent ici.").assertExists()
+    }
+
+    @Test
+    fun `Switching account drops the outgoing Super pane on the first frame`() {
+        val aliceSuper = superBodyState(
+            content = FlagsContent.Flat(listOf(row(title = "Alice private title"))),
+            hideReadActive = false,
+            categoryBandStyle = CategoryBandStyle.MINIMAL,
+        )
+        val aliceCyan = aliceSuper.copy(
+            selectedTab = FlagTab.Cyan,
+            flagsState = FlagsListUiState.Success(FlagsContent.Flat(emptyList())),
+        )
+        val bobCyan = aliceCyan.copy(
+            flagsState = FlagsListUiState.Success(FlagsContent.Flat(listOf(row(title = "Bob title")))),
+        )
+        val current = mutableStateOf("alice" to aliceSuper)
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                val (account, state) = current.value
+                AuthenticatedBody(
+                    account = account,
+                    state = state,
+                    actions = actions(onRefresh = {}),
+                    listStates = rememberFlagTabListStates(),
+                    manualRefresh = false,
+                    onManualRefresh = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Alice private title").assertExists()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { current.value = "alice" to aliceCyan }
+        repeat(2) { composeTestRule.mainClock.advanceTimeByFrame() }
+        composeTestRule.onNodeWithText("Alice private title").assertExists()
+
+        composeTestRule.runOnIdle { current.value = "bob" to bobCyan }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.onNodeWithText("Bob title").assertExists()
+        composeTestRule.onNodeWithText("Alice private title").assertDoesNotExist()
     }
 
     private fun mountSuperFlagList(

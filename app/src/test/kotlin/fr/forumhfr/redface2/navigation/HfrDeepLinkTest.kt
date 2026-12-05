@@ -2,11 +2,17 @@ package fr.forumhfr.redface2.navigation
 
 import android.content.Intent
 import android.net.Uri
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
+import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
+import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 /**
  * Regression coverage for HFR inbound links. Before Phase 1C-A the legacy
@@ -75,6 +81,25 @@ class HfrDeepLinkTest {
         val expectedRoute = TopicRoute(cat = 23, post = 35395, page = 12, scrollTo = 12_345)
         assertEquals(expectedRoute, parsed?.route)
         assertEquals(TopLevelDestination.Flags, parsed?.destination)
+    }
+
+    @Test
+    fun `external topic link clears the origin when replacing the Flags stack`() {
+        val flags = TopLevelDestination.Flags
+        val stack = NavBackStack<NavKey>(FlagsListRoute, TopicRoute(cat = 23, post = 100, page = 1))
+        val flagTopicReturn = mockk<FlagTopicReturn>(relaxUnitFun = true)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://forum.hardware.fr/forum2.php?cat=23&post=200"))
+
+        applyDeepLinkResolution(
+            intent = intent,
+            context = RuntimeEnvironment.getApplication(),
+            switchTab = { assertEquals(flags, it) },
+            backStacks = mapOf(flags to stack),
+            flagTopicReturn = flagTopicReturn,
+        )
+
+        verify(exactly = 1) { flagTopicReturn.onStackReplaced() }
+        assertEquals(listOf(FlagsListRoute, TopicRoute(cat = 23, post = 200, page = 1)), stack.toList())
     }
 
     @Test

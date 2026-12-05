@@ -337,19 +337,32 @@ class DefaultFlagRepository @Inject constructor(
         }
     }
 
-    override suspend fun refresh(type: FlagType): FlagsResult = diagnoseRefresh(
-        type, FlagRefreshTrigger.PULL,
-    ) { trace ->
+    override suspend fun refresh(type: FlagType): FlagsResult {
         val session = currentCacheSession()
-        val active = beginRefresh(type, session, currentCoroutineContext()[FlagPullBatch])
-        if (active == null) {
-            val cause = HfrRestBlockedException()
-            trace.failure(cause)
-            return@diagnoseRefresh FlagsResult.Failure(cause)
+        var awaitingAdmission = true
+        return try {
+            diagnoseRefresh(type, FlagRefreshTrigger.PULL) { trace ->
+                val active = beginRefresh(type, session, currentCoroutineContext()[FlagPullBatch])
+                awaitingAdmission = false
+                if (active == null) {
+                    val cause = HfrRestBlockedException()
+                    trace.failure(cause)
+                    FlagsResult.Failure(cause)
+                } else {
+                    refreshAdmitted(type, active, trace)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            if (awaitingAdmission) rememberInterruptedAdmission(type, session)
+            throw cancelled
         }
+    }
+
+    private suspend fun refreshAdmitted(type: FlagType, active: ActiveRefresh, trace: FlagRefreshTrace): FlagsResult {
+        val session = active.key.session
         try {
             publishRefresh(type, session, FlagsResult.Loading)
-            if (session.userId == null) {
+            return if (session.userId == null) {
                 val failure = notAuthenticatedFailure()
                 trace.failure(failure.cause)
                 publishRefresh(type, session, failure)
@@ -368,15 +381,25 @@ class DefaultFlagRepository @Inject constructor(
         }
     }
 
+    private suspend fun rememberInterruptedAdmission(type: FlagType, session: CacheSession) {
+        // Policy synchronization can suspend before beginRefresh owns a generation.
+        withContext(NonCancellable) {
+            generationMutex.withLock {
+                val cold = readCache(session) {
+                    type !in cachedSuccesses && type !in refreshFailures && type !in activeRefreshes
+                } == true
+                if (cold) publishRefresh(type, session, interruptedRefreshFailure())
+            }
+        }
+    }
+
     private suspend fun finishRefresh(type: FlagType, active: ActiveRefresh) {
         withContext(NonCancellable) {
             generationMutex.withLock {
                 val session = active.key.session
                 val fallback = readCache(session) {
                     if (--active.callers == 0 && activeRefreshes.remove(type, active) && !active.publishedResult) {
-                        cachedSuccesses[type] ?: FlagsResult.Failure(
-                            IllegalStateException("Flags refresh interrupted"),
-                        ).also { refreshFailures[type] = it }
+                        cachedSuccesses[type] ?: interruptedRefreshFailure().also { refreshFailures[type] = it }
                     } else {
                         null
                     }
@@ -385,6 +408,9 @@ class DefaultFlagRepository @Inject constructor(
             }
         }
     }
+
+    private fun interruptedRefreshFailure(): FlagsResult.Failure =
+        FlagsResult.Failure(IllegalStateException("Flags refresh interrupted"))
 
     private suspend fun beginRefresh(
         type: FlagType,
@@ -1719,21 +1745,16 @@ class DefaultFlagRepository @Inject constructor(
         }
     }
 
-    /** A targeted read can reuse completed ordinary work without joining traffic subject to a pause. */
+    /** Outside a pause, a targeted read can reuse a finished inventory sweep, including failed pages. */
     private fun reusableStickySweep(key: SweepKey): ObservedSweep? {
-        val inventory = if (key.purpose == FlagReadPurpose.TARGETED_LOOKUP) {
+        val inventory = if (key.purpose == FlagReadPurpose.TARGETED_LOOKUP && restAvailability.currentBlock() == null) {
             stickySweeps[key.copy(purpose = FlagReadPurpose.INVENTORY)]
-                ?.takeIf { it.hasCompletedPages(key.catIds) }
+                ?.takeIf { it.deferred.isCompleted && !it.deferred.isCancelled }
         } else {
             null
         }
         return inventory ?: stickySweeps[key]?.takeUnless { it.deferred.isCancelled }
     }
-
-    private fun ObservedSweep.hasCompletedPages(cats: List<Int>): Boolean =
-        deferred.isCompleted && !deferred.isCancelled && synchronized(bodies) {
-            cats.all { bodies[it]?.body?.isSuccess == true }
-        }
 
     private fun startStickySweep(
         cats: List<Category>,

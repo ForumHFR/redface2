@@ -62,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -541,6 +542,7 @@ fun FlagsRoute(
                                 LocalFlagMarkerBorder provides flagsViewSettings.markerBorder,
                             ) {
                                 AuthenticatedBody(
+                                    account = state.pseudo.lowercase(),
                                     state = FlagsBodyState(
                                         selectedTab = flagsTabState.tab,
                                         flagsState = flagsState,
@@ -1314,7 +1316,8 @@ private fun AnonymousBody(onLoginRequested: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedBody(
+internal fun AuthenticatedBody(
+    account: String,
     state: FlagsBodyState,
     actions: AuthenticatedActions,
     // #660 — hoisted holder: the Shared Axis X AnimatedContent below composes two panes during a
@@ -1324,7 +1327,8 @@ private fun AuthenticatedBody(
     // while the rich contained indicator shows; the bodies arm it from their pull gesture.
     manualRefresh: Boolean,
     onManualRefresh: () -> Unit,
-) {
+) = key(account) {
+    // The outgoing pane retains its rows until the slide ends. Dispose it on account changes.
     val selectedTab = state.selectedTab
     // #603 PR2 — the text PrimaryTabRow is gone: the app-bar flag picker (FlagsTopBar) now
     // both indicates the current tab and switches it, and the « +lus » re-tap survives there
@@ -1792,7 +1796,7 @@ private fun FlagListContent(
  * — recreating a [LazyListState] inside the transition would lose it and reintroduce the cross-tab bleed.
  */
 @Stable
-private class FlagTabListStates(
+internal class FlagTabListStates(
     val cyan: LazyListState,
     val red: LazyListState,
     val favorite: LazyListState,
@@ -1826,7 +1830,7 @@ private class FlagTabListStates(
 }
 
 @Composable
-private fun rememberFlagTabListStates(): FlagTabListStates {
+internal fun rememberFlagTabListStates(): FlagTabListStates {
     val cyan = rememberLazyListState()
     val red = rememberLazyListState()
     val favorite = rememberLazyListState()
