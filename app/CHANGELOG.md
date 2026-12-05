@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.73.3` — `internal` (dev) — 2026-12-05
+
+Drapeaux, actualisation assouplie après usage de la 0.73.x :
+- Tirer pour actualiser et « Réessayer » sont refusés pendant 5 secondes après la fin d'une actualisation, automatique comprise, au lieu de 30 secondes (0.73.0 à 0.73.2). Ils restent refusés pendant une pause après un refus de HFR (HTTP 429 ou 403), jusqu'à son échéance, et sans effet pendant une actualisation en cours.
+- Après la lecture d'une page de sujet, quel que soit le chemin (ligne de drapeau, Forum, recherche, lien), l'arrivée suivante sur Drapeaux (retour, onglet du bas, retour dans l'app) actualise l'onglet affiché sans attendre la fin des 2 minutes, en gardant la position dans la liste. Une lecture donne au plus une actualisation par type de drapeau. Avant, seul le retour d'un sujet ouvert depuis une ligne de drapeau avait cet effet.
+- Sans lecture de sujet, changer d'onglet ou revenir dans l'app reste limité à une actualisation automatique toutes les 2 minutes par onglet.
+- Pendant une pause après un refus de HFR, aucune actualisation ne part : elle attend l'arrivée suivante sur Drapeaux après la pause.
+
 ## `0.73.2` — `internal` (dev) — 2026-12-05
 
 Drapeaux :

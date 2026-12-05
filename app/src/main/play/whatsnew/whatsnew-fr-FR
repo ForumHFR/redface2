@@ -1,3 +1,4 @@
-Redface 2 v0.73.2 — dev.
-- Drapeaux : le bandeau d'état passe sous la liste, au-dessus de la barre du bas, et ne décale plus la liste.
-- Déjà dans la 0.73.1 : revenir par la barre du bas ne relance plus chaque fois une actualisation complète ; sous-catégories lues 2 à la fois au plus ; si le compte change pendant la confirmation d'un retrait de drapeau, rien n'est retiré.
+Redface 2 v0.73.3 — dev.
+- Drapeaux : après une actualisation, tirer pour actualiser est refusé pendant 5 s au lieu de 30. Il reste refusé pendant une pause après un refus de HFR.
+- Après la lecture d'un sujet, ouvert de n'importe où, le retour suivant sur Drapeaux actualise l'onglet affiché sans attendre les 2 min (hors pause).
+- Déjà dans la 0.73.2 : le bandeau d'état passe sous la liste et ne la décale plus.
