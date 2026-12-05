@@ -113,8 +113,7 @@ class FlagsRouteSuperTest {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 val (account, state) = current.value
                 AuthenticatedBody(
-                    account = account,
-                    state = state,
+                    state = state.copy(account = account),
                     actions = actions(onRefresh = {}),
                     listStates = rememberFlagTabListStates(),
                     manualRefresh = false,

@@ -13,6 +13,7 @@ import fr.forumhfr.redface2.core.database.entities.FlagCategoryCoverageEntity
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagSource
+import io.mockk.Called
 import io.mockk.MockKMatcherScope
 import fr.forumhfr.redface2.core.database.entities.FetchMode
 import fr.forumhfr.redface2.core.database.entities.FlagTopicEntity

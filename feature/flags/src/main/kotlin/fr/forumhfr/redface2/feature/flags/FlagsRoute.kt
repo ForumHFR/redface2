@@ -542,8 +542,8 @@ fun FlagsRoute(
                                 LocalFlagMarkerBorder provides flagsViewSettings.markerBorder,
                             ) {
                                 AuthenticatedBody(
-                                    account = state.pseudo.lowercase(),
                                     state = FlagsBodyState(
+                                        account = state.pseudo.lowercase(),
                                         selectedTab = flagsTabState.tab,
                                         flagsState = flagsState,
                                         cyanShowsRead = cyanShowsRead,
@@ -1317,7 +1317,6 @@ private fun AnonymousBody(onLoginRequested: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AuthenticatedBody(
-    account: String,
     state: FlagsBodyState,
     actions: AuthenticatedActions,
     // #660 — hoisted holder: the Shared Axis X AnimatedContent below composes two panes during a
@@ -1327,7 +1326,7 @@ internal fun AuthenticatedBody(
     // while the rich contained indicator shows; the bodies arm it from their pull gesture.
     manualRefresh: Boolean,
     onManualRefresh: () -> Unit,
-) = key(account) {
+) = key(state.account) {
     // The outgoing pane retains its rows until the slide ends. Dispose it on account changes.
     val selectedTab = state.selectedTab
     // #603 PR2 — the text PrimaryTabRow is gone: the app-bar flag picker (FlagsTopBar) now
@@ -2906,6 +2905,8 @@ private fun DtUnreadDot(unread: Boolean) {
  * detekt parameter-count threshold and mirrors the [AuthenticatedActions] callback bundle.
  */
 internal data class FlagsBodyState(
+    /** Current account (lowercase); keys the animated body so no pane outlives an account switch. */
+    val account: String = "",
     val selectedTab: FlagTab,
     val flagsState: FlagsListUiState?,
     /** Whether the Cyan tab currently shows read topics (« +lus » suffix), #317. */
