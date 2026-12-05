@@ -9,6 +9,9 @@ import javax.inject.Singleton
 @Singleton
 class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock) {
     private val attempts = mutableMapOf<Pair<String, FlagType>, Attempt>()
+    private val pendingTopicReads = mutableMapOf<String, Long>()
+    private val topicReadCutoffs = mutableMapOf<String, Long>()
+    private var topicReadSequence = 0L
 
     fun nowNanos(): Long = clock.nowNanos()
 
@@ -40,8 +43,29 @@ class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock
     }
 
     @Synchronized
+    fun beginTopicRead(): Long = ++topicReadSequence
+
+    @Synchronized
+    fun recordTopicRead(pseudo: String, read: Long) {
+        val account = pseudo.lowercase()
+        if (read > (topicReadCutoffs[account] ?: 0L)) pendingTopicReads[account] = read
+    }
+
+    @Synchronized
+    fun pendingTopicRead(pseudo: String): Long? = pendingTopicReads[pseudo.lowercase()]
+
+    @Synchronized
+    fun consumeTopicRead(pseudo: String, read: Long) {
+        pendingTopicReads.remove(pseudo.lowercase(), read)
+    }
+
+    @Synchronized
     fun clearAccount(pseudo: String) {
-        attempts.keys.removeAll { it.first == pseudo.lowercase() }
+        val account = pseudo.lowercase()
+        attempts.keys.removeAll { it.first == account }
+        pendingTopicReads.remove(account)
+        // A topic response from the previous session can still be in flight.
+        topicReadCutoffs[account] = topicReadSequence
     }
 
     data class ManualFloor(val age: Duration, val hasFailure: Boolean) {
@@ -53,6 +77,6 @@ class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock
 
     private companion object {
         val AUTOMATIC_WINDOW: Duration = Duration.ofMinutes(2)
-        val MANUAL_FLOOR: Duration = Duration.ofSeconds(30)
+        val MANUAL_FLOOR: Duration = Duration.ofSeconds(5)
     }
 }

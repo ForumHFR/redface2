@@ -51,11 +51,13 @@ class HfrClient @Inject constructor(
             .build()
     }
 
+    /** Reports the cookie owner to [onSessionRead] after a successful network read. */
     suspend fun getTopicPage(
         cat: Int,
         post: Int,
         page: Int,
         useAuth: Boolean = true,
+        onSessionRead: ((String) -> Unit)? = null,
     ): String {
         val url = baseUrl.newBuilder()
             .addPathSegment("forum2.php")
@@ -72,7 +74,10 @@ class HfrClient @Inject constructor(
             // caller can surface a reconnect CTA instead of a misleading empty screen. The
             // `rf2.topic` prefix scopes the trace sections to the topic feature only — other
             // callers (MP list, …) opt out of tracing by omitting the prefix.
-            authenticated.newDiagnosticCall(request).executeAuthenticatedHtml(tracePrefix = TOPIC_TRACE_PREFIX)
+            authenticated.newDiagnosticCall(request).executeAuthenticatedHtml(tracePrefix = TOPIC_TRACE_PREFIX) {
+                // The wire request includes the cookies selected by OkHttp for this response.
+                it.networkResponse?.request?.hfrCookieOwner()?.let { owner -> onSessionRead?.invoke(owner) }
+            }
         } else {
             // `rf2.topic.network` covers DNS + connect + TLS + headers (the part OkHttp returns
             // before we touch the body). `rf2.topic.body_read` covers the bytes-on-the-wire
@@ -1080,6 +1085,7 @@ class HfrClient @Inject constructor(
     private suspend fun Call.executeAuthenticatedHtml(
         tracePrefix: String? = null,
         checkLoginRedirect: Boolean = false,
+        onRead: (Response) -> Unit = {},
     ): String =
         executeCancellable(tracePrefix) { response ->
             if (checkLoginRedirect) {
@@ -1102,6 +1108,7 @@ class HfrClient @Inject constructor(
             if (finalUrl.isLoginUrl() || html.looksLikeLoginPage()) {
                 throw SessionExpiredException(finalUrl.toString())
             }
+            onRead(response)
             html
         }
 

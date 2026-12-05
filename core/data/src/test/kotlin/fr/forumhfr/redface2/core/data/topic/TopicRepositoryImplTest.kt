@@ -6,6 +6,8 @@ import app.cash.turbine.test
 import fr.forumhfr.redface2.core.database.RedfaceDatabase
 import fr.forumhfr.redface2.core.database.dao.TopicDao
 import fr.forumhfr.redface2.core.database.entities.FetchMode
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
@@ -41,6 +43,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -65,6 +70,7 @@ class TopicRepositoryImplTest {
     private lateinit var database: RedfaceDatabase
     private lateinit var dao: TopicDao
     private lateinit var client: HfrClient
+    private val flagRefreshCadence = FlagRefreshCadence(FlagRefreshClock(System::nanoTime))
 
     @Before
     fun setUp() {
@@ -77,8 +83,13 @@ class TopicRepositoryImplTest {
         dao = database.topicDao()
 
         val okHttp = OkHttpClient.Builder().build()
+        val session = Cookie.Builder().name("md_user").value("XaT+Test").hostOnlyDomain(server.url("/").host).build()
+        val cookieJar = object : CookieJar {
+            override fun loadForRequest(url: HttpUrl): List<Cookie> = listOf(session)
+            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
+        }
         client = HfrClient(
-            authenticated = okHttp,
+            authenticated = okHttp.newBuilder().cookieJar(cookieJar).build(),
             anonymous = okHttp,
             mutation = okHttp.newBuilder().retryOnConnectionFailure(false).build(),
             baseUrl = server.url("/"),
@@ -90,6 +101,29 @@ class TopicRepositoryImplTest {
     fun tearDown() {
         database.close()
         server.shutdown()
+    }
+
+    @Test
+    fun `authenticated topic read signals Flags for the account sent on the wire`() = runTest {
+        server.enqueue(MockResponse().setBody(fixtureHtml("topic_page_single.html")))
+        val repository = repository(now = Instant.parse("2026-04-26T18:00:00Z"))
+
+        repository.refreshTopicPage(1, 999_395, 1)
+
+        assertNotNull(flagRefreshCadence.pendingTopicRead("xat test"))
+    }
+
+    @Test
+    fun `anonymous prefetch leaves Flags untouched with an active session`() = runTest {
+        server.enqueue(MockResponse().setBody(fixtureHtml("topic_page_single.html")))
+        val repository = repository(now = Instant.parse("2026-04-26T18:00:00Z"))
+
+        repository.prefetch(1, 999_395, 1)
+
+        assertEquals(1, server.requestCount)
+        assertNull(server.takeRequest().getHeader("Cookie"))
+        assertEquals(FetchMode.ANONYMOUS, dao.getTopicPage(1, 999_395, 1)?.authMode)
+        assertNull(flagRefreshCadence.pendingTopicRead("xat test"))
     }
 
     @Test
@@ -603,6 +637,7 @@ class TopicRepositoryImplTest {
         clock = Clock.fixed(now, ZoneOffset.UTC),
         userPreferencesRepository = userPreferences,
         ioDispatcher = Dispatchers.Unconfined,
+        flagRefreshCadence = flagRefreshCadence,
     )
 
     private fun fixtureHtml(name: String): String {

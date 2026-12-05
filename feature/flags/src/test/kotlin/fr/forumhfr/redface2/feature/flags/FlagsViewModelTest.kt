@@ -343,7 +343,7 @@ class FlagsViewModelTest {
             every { nowNanos() } answers { testScheduler.currentTime * 1_000_000L }
         }
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"))
-        val vm = viewModelWithClock(auth, flags, clock, elapsed = elapsed)
+        val vm = viewModelWithClock(auth, flags, clock, cadence = FlagRefreshCadence(elapsed))
         vm.maybeAutoRefresh()
         advanceUntilIdle()
 
@@ -2243,13 +2243,16 @@ class FlagsViewModelTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
         val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
+        val initial = clock.instant()
+        val cadence = FlagRefreshCadence(FlagRefreshClock { Duration.between(initial, clock.instant()).toNanos() })
+        val vm = viewModelWithClock(auth, flags, clock, cadence = cadence)
 
         vm.maybeAutoRefresh() // landing refresh → raises the signal
         vm.consumeRecallListToTop() // screen scrolled and consumed it
         clock.now = clock.now.plusSeconds(10)
         vm.onFlagOpened()
         vm.onRouteClosed()
+        cadence.recordTopicRead("XaT", cadence.beginTopicRead())
         vm.onRouteOpened()
         vm.onRouteLanding()
         vm.onRouteResume()
@@ -3421,7 +3424,7 @@ class FlagsViewModelTest {
         flags: FakeFlagRepository,
         clock: Clock,
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
-        elapsed: FlagRefreshClock? = null,
+        cadence: FlagRefreshCadence? = null,
     ): FlagsViewModel {
         val forum = FakeForumRepository()
         val prefs = FakeUserPreferencesRepository()
@@ -3436,7 +3439,7 @@ class FlagsViewModelTest {
             messagesRepository = FakeMessagesRepository(),
             mpStorageRepository = FakeMpStorageRepository(),
             clock = clock,
-            refreshCadence = FlagRefreshCadence(elapsed ?: FlagRefreshClock {
+            refreshCadence = cadence ?: FlagRefreshCadence(FlagRefreshClock {
                 Duration.between(initial, clock.instant()).toNanos()
             }),
             flagTopicReturn = FlagTopicReturn(),
