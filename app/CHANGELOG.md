@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.73.2` — `internal` (dev) — 2026-12-05
+
+Drapeaux :
+- Le bandeau d'état (pause après un refus de HFR ; mise à jour partielle ou échouée, avec Réessayer ou Se connecter à HFR) s'affiche maintenant sous la liste, au-dessus de la barre de navigation de l'app. Avant, il apparaissait en haut et décalait toute la liste quand il apparaissait ou disparaissait. Contenu, textes et boutons inchangés.
+
+Défaut connu :
+- Une snackbar (par exemple un geste d'actualisation refusé pendant une pause) s'affiche au même endroit que le bandeau et le masque jusqu'à sa disparition.
+
 ## `0.73.1` — `internal` (dev) — 2026-12-05
 
 Drapeaux, suite du lot 1 de [#1684](https://github.com/ForumHFR/redface2/issues/1684) (défauts trouvés sur appareil et en relecture) :
