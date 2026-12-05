@@ -25,7 +25,7 @@ Drapeaux, actualisation assouplie après usage de la 0.73.x :
 - Pendant une pause après un refus de HFR, aucune actualisation ne part : elle attend l'arrivée suivante sur Drapeaux après la pause.
 
 Défaut connu :
-- Si le compte change pendant le court instant où une actualisation exemptée attend son tour, elle peut partir sous le nouveau compte, avec ses propres cookies : une actualisation de plus pour ce compte, sans échange de données entre comptes.
+- Si l'on change de compte juste au moment où part une actualisation lancée sans attendre la fin des 2 minutes, elle peut partir avec les cookies du nouveau compte : une actualisation de plus pour celui-ci, sans qu'aucune donnée d'un compte n'apparaisse sous l'autre.
 
 ## `0.73.2` — `internal` (dev) — 2026-12-05
 
