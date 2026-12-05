@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.domain.flags
 import fr.forumhfr.redface2.core.model.FlagType
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -10,19 +11,19 @@ import org.junit.Test
 
 class FlagRefreshCadenceTest {
     @Test
-    fun `manual floor expires after five seconds while automatic landings remain throttled`() {
+    fun `completions leave the two minute automatic window anchored to its attempt`() {
         var now = 0L
         val cadence = FlagRefreshCadence(FlagRefreshClock { now })
-        val types = listOf(FlagType.CYAN)
         cadence.recordAutomaticAttempt("Alice", FlagType.CYAN)
+
+        now = Duration.ofSeconds(30).toNanos()
         cadence.recordCompletion("Alice", FlagType.CYAN, successful = true)
+        now = Duration.ofSeconds(119).toNanos()
+        cadence.recordCompletion("Alice", FlagType.CYAN, successful = false)
 
-        now = Duration.ofSeconds(3).toNanos()
-        assertEquals(Duration.ofSeconds(3), cadence.manualFloor("Alice", types)?.age)
-
-        now = Duration.ofSeconds(6).toNanos()
-        assertNull(cadence.manualFloor("Alice", types))
         assertTrue(cadence.isAutomaticThrottled("Alice", FlagType.CYAN, now))
+        now = Duration.ofMinutes(2).toNanos()
+        assertFalse(cadence.isAutomaticThrottled("Alice", FlagType.CYAN, now))
     }
 
     @Test

@@ -22,6 +22,7 @@ import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.ProxyConfig
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteRepository
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteSnapshot
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
@@ -40,10 +41,7 @@ import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +59,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -91,9 +88,8 @@ import org.junit.Test
  * | CYAN pull | CYAN → CYAN | 0 → 0 |
  * | Super pull | CYAN, RED, FAVORITE → same types in one sweep batch (120 → 80 REST calls) | 0 → 0 |
  * | Super pull joining in-flight CYAN | CYAN, RED, FAVORITE → same types in one sweep batch (120 → 80) | 0 → 0 |
- * | Two CYAN pulls 3 s apart | CYAN, CYAN → CYAN | 0 → 0 |
- * | Banner or snackbar Retry inside the floor after an incomplete refresh | CYAN → 0 | 0 → 0 |
- * | Super pull inside the floor of one of its types | CYAN, RED, FAVORITE → 0 | 0 → 0 |
+ * | Two CYAN pulls 1 s apart | CYAN, CYAN | 0 → 0 |
+ * | Pull or Retry during an HFR pause | 0 | 0 → 0 |
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FlagsRefreshTriggerBudgetTest {
@@ -696,19 +692,16 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `CYAN pull refuses at three seconds and refreshes at six seconds after automatic success`() = runTest {
+    fun `Cyan pull sends a request one second after a successful refresh`() = runTest {
         scenario {
             startOnCyan()
-            advance(3_000)
-            pull(expectAdmission = false)
-            assertCalls()
-            assertEquals(listOf(ManualRefreshFeedback.Updated(3)), feedback)
-
-            advance(3_000)
+            val ignoredBefore = ignored(NetworkTrigger.PULL)
+            advance(1_000)
             pull()
 
             assertCalls(refreshes = listOf(FlagType.CYAN))
             assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2)
+            assertEquals(ignoredBefore, ignored(NetworkTrigger.PULL))
         }
     }
 
@@ -745,81 +738,81 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `a second pull three seconds after completion sends nothing and does not arm the spinner`() = runTest {
+    fun `a second pull for the same tab joins its in-flight refresh`() = runTest {
         scenario {
             startOnCyan()
-            advance(30_000)
             val finish = holdNextRefresh()
+            val ignoredBefore = ignored(NetworkTrigger.PULL)
             pull()
-            advance(35_000)
+            pull()
             finish()
-            assertCalls(refreshes = listOf(FlagType.CYAN))
 
-            advance(3_000)
-            pull(expectAdmission = false)
-            assertCalls()
-            assertEquals(listOf(ManualRefreshFeedback.Updated(3)), feedback)
-            assertEquals(1, ignored(NetworkTrigger.PULL))
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertEquals(ignoredBefore + 1, ignored(NetworkTrigger.PULL))
             assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2)
-
-            advance(2_000)
-            pull()
-            assertCalls(refreshes = listOf(FlagType.CYAN))
         }
     }
 
     @Test
-    fun `banner and snackbar Retry obey the same floor after a failed refresh`() = runTest {
+    fun `Cyan pull sends a request one second after a failed refresh`() = runTest {
         scenario {
             startOnCyan()
-            advance(30_000)
+            flags.failure = FlagsResult.Failure(IllegalStateException("Inventory failed"))
+            pull()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertTrue(flagsState() is FlagsListUiState.Failure)
+            assertEquals(Instant.EPOCH, lastSuccessfulRefreshAt())
+
+            flags.failure = null
+            advance(1_000)
+            pull()
+
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertTrue(flagsState() is FlagsListUiState.Success)
+        }
+    }
+
+    @Test
+    fun `retry sends a request one second after an incomplete refresh`() = runTest {
+        scenario {
+            startOnCyan()
             flags.incomplete = true
             pull()
             assertCalls(refreshes = listOf(FlagType.CYAN))
-            advance(3_000)
 
+            advance(1_000)
             retryWarning()
-            pull(expectAdmission = false)
-            assertCalls()
-            val retry = ManualRefreshFeedback.RetryAt(Instant.EPOCH.plusSeconds(35))
-            assertEquals(listOf(retry, retry), feedback)
-            assertEquals(2, ignored(NetworkTrigger.PULL))
+
+            assertCalls(refreshes = listOf(FlagType.CYAN))
         }
     }
 
     @Test
-    fun `Super is refused as a whole when any backing type is inside the floor`() = runTest {
+    fun `Super can pull immediately after a backing type completed`() = runTest {
         scenario {
             startOnCyan()
-            advance(3_000)
             visit(FlagTab.Super)
-            pull(expectAdmission = false)
 
-            assertCalls()
-            assertEquals(3, ignored(NetworkTrigger.PULL))
-            assertEquals(listOf(ManualRefreshFeedback.Updated(3)), feedback)
-            assertPinned(FlagTab.Super, FlagType.CYAN)
-
-            advance(2_000)
             pull()
+
             assertCalls(refreshes = FlagType.entries, sharedSweep = true)
-            advance(3_000)
-            pull(expectAdmission = false)
-            assertCalls()
+            assertPinned(FlagTab.Super, FlagType.CYAN, explicitRefreshes = 2)
         }
     }
 
     @Test
-    fun `a blocked pull returns the pause deadline and a topic return is also held`() = runTest {
+    fun `an HFR pause silently blocks pulls and holds topic returns`() = runTest {
         scenario {
             startOnCyan()
             advance(3_000)
             val deadline = Instant.EPOCH.plusSeconds(45)
             block.value = HfrRestBlock(deadline, 429)
             settle()
+            val ignoredBeforePull = ignored(NetworkTrigger.PULL)
             pull(expectAdmission = false)
             assertCalls()
-            assertEquals(listOf(ManualRefreshFeedback.RetryAt(deadline)), feedback)
+            assertEquals(ignoredBeforePull + 1, ignored(NetworkTrigger.PULL))
+            assertNoRefreshWarning()
 
             leaveForTopic(stale = true)
             val ignoredBefore = ignored(NetworkTrigger.RETURN_FROM_TOPIC)
@@ -832,14 +825,13 @@ class FlagsRefreshTriggerBudgetTest {
             settle()
             pull()
             assertCalls(refreshes = listOf(FlagType.CYAN))
-            assertEquals(listOf(ManualRefreshFeedback.RetryAt(deadline)), feedback)
             landAndResume()
             assertCalls()
         }
     }
 
     @Test
-    fun `changing account clears both refresh windows`() = runTest {
+    fun `changing account clears the automatic refresh window`() = runTest {
         scenario {
             startOnCyan()
             advance(5_000)
@@ -897,6 +889,7 @@ class FlagsRefreshTriggerBudgetTest {
         val preferences = mockk<UserPreferencesRepository> {
             every { observeShowDtSection() } returns flowOf(false)
             every { observeFunnyEmptyState() } returns flowOf(false)
+            every { observeProxyConfig() } returns flowOf(ProxyConfig())
             every { observeAvatarAppearance() } returns flowOf(AvatarAppearance())
             every { observeFlagsAutoRefresh() } returns landingChecks.autoRefresh
             every { observeFlagsGroupByCategory() } returns flowOf(false)
@@ -926,7 +919,6 @@ class FlagsRefreshTriggerBudgetTest {
                 superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, preferences),
                 messagesRepository = mockk(),
                 mpStorageRepository = mockk(),
-                clock = SchedulerClock(testScheduler),
                 refreshCadence = cadence,
                 flagTopicReturn = flagTopicReturn,
                 externalScope = backgroundScope,
@@ -966,11 +958,9 @@ class FlagsRefreshTriggerBudgetTest {
         val flagTopicReturn = FlagTopicReturn()
         private val cadence = FlagRefreshCadence(FlagRefreshClock { scope.testScheduler.currentTime * 1_000_000L })
         private var vm = createViewModel(flagTopicReturn, cadence)
-        val feedback = mutableListOf<ManualRefreshFeedback>()
         val rendered = mutableListOf<FlagsTabListUiState>()
 
         fun mount(fromTabSwitch: Boolean = false) {
-            vm.viewModelScope.launch { vm.manualRefreshFeedback.collect { feedback += it } }
             vm.viewModelScope.launch { vm.restBlock.collect() }
             vm.viewModelScope.launch { vm.flagsTabState.collect { rendered += it } }
             scope.runCurrent()
@@ -992,6 +982,8 @@ class FlagsRefreshTriggerBudgetTest {
         }
 
         fun ignored(trigger: NetworkTrigger): Int = ignored.getOrDefault(trigger, 0)
+
+        fun assertNoRefreshWarning() = assertNull(vm.refreshWarning.value)
 
         fun advance(millis: Long) = scope.advanceTimeBy(millis)
 
@@ -1066,6 +1058,8 @@ class FlagsRefreshTriggerBudgetTest {
         }
 
         fun flagsState() = vm.flagsTabState.value.flagsState
+
+        fun lastSuccessfulRefreshAt() = vm.flagsTabState.value.lastSuccessfulRefreshAt
 
         fun firstRender(account: String): FlagsListUiState? =
             rendered.first { it.forAccount(account) != null }.flagsState
@@ -1267,15 +1261,6 @@ class FlagsRefreshTriggerBudgetTest {
         override suspend fun resolveFavorite(cat: Int, topicId: Int): Result<Boolean> =
             error("Unexpected resolveFavorite")
         override suspend fun findFlag(cat: Int, topicId: Int): FlagLookup = error("Unexpected findFlag")
-    }
-
-    private class SchedulerClock(
-        private val scheduler: TestCoroutineScheduler,
-        private val zone: ZoneId = ZoneOffset.UTC,
-    ) : Clock() {
-        override fun instant(): Instant = Instant.EPOCH.plusMillis(scheduler.currentTime)
-        override fun getZone(): ZoneId = zone
-        override fun withZone(zone: ZoneId): Clock = SchedulerClock(scheduler, zone)
     }
 
     private companion object {

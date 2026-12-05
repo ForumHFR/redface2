@@ -34,15 +34,6 @@ class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock
     }
 
     @Synchronized
-    fun manualFloor(pseudo: String, types: List<FlagType>): ManualFloor? {
-        val now = clock.nowNanos()
-        val completions = types.mapNotNull { attempts[pseudo.lowercase() to it]?.completion }
-        val youngest = completions.map { now - it.at }.filter { it in 0 until MANUAL_FLOOR.toNanos() }.minOrNull()
-            ?: return null
-        return ManualFloor(Duration.ofNanos(youngest), completions.any { !it.successful })
-    }
-
-    @Synchronized
     fun beginTopicRead(): Long = ++topicReadSequence
 
     @Synchronized
@@ -69,15 +60,10 @@ class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock
         topicReadCutoffs[account] = topicReadSequence
     }
 
-    data class ManualFloor(val age: Duration, val hasFailure: Boolean) {
-        val remaining: Duration get() = MANUAL_FLOOR.minus(age)
-    }
-
     private class Attempt(var automaticAt: Long? = null, var completion: Completion? = null)
     private data class Completion(val at: Long, val successful: Boolean)
 
     private companion object {
         val AUTOMATIC_WINDOW: Duration = Duration.ofMinutes(2)
-        val MANUAL_FLOOR: Duration = Duration.ofSeconds(5)
     }
 }

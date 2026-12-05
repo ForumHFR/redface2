@@ -336,7 +336,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `wall clock jumps neither rearm the automatic window nor shorten the manual floor`() = runTest {
+    fun `wall clock jumps do not rearm the automatic refresh window`() = runTest {
         val flags = FakeFlagRepository()
         val clock = SteppingClock(fixedClock.instant())
         val elapsed = mockk<FlagRefreshClock> {
@@ -349,23 +349,19 @@ class FlagsViewModelTest {
 
         clock.now = clock.now.plusSeconds(86_400)
         vm.maybeAutoRefresh()
-        vm.refresh()
         advanceUntilIdle()
         assertEquals(1, flags.refreshCalls.size)
 
-        advanceTimeBy(30_000)
-        vm.refresh()
-        advanceUntilIdle()
-        assertEquals(2, flags.refreshCalls.size)
-
         clock.now = clock.now.minusSeconds(172_800)
+        advanceTimeBy(119_000)
         vm.maybeAutoRefresh()
         advanceUntilIdle()
-        assertEquals(2, flags.refreshCalls.size)
-        advanceTimeBy(90_000)
+        assertEquals(1, flags.refreshCalls.size)
+
+        advanceTimeBy(1_000)
         vm.maybeAutoRefresh()
         advanceUntilIdle()
-        assertEquals(listOf(FlagType.CYAN, FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
+        assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
     }
 
     @Test
@@ -2362,7 +2358,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `a manual refresh past its floor still runs within the automatic window (#743)`() = runTest {
+    fun `a manual refresh still runs within the automatic window (#743)`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
         val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
@@ -2372,8 +2368,7 @@ class FlagsViewModelTest {
         clock.now = clock.now.plusSeconds(2)
         vm.selectTab(FlagTab.Red)
         vm.maybeAutoRefresh() // Red @ t0+2, arms Red's window
-        clock.now = clock.now.plusSeconds(30)
-        vm.refresh() // Red is past its manual floor and still inside the auto window.
+        vm.refresh() // Red is still inside the auto window.
 
         assertEquals(listOf(FlagType.CYAN, FlagType.RED, FlagType.RED), flags.refreshCalls)
     }
@@ -3407,7 +3402,6 @@ class FlagsViewModelTest {
             superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, prefs),
             messagesRepository = messages,
             mpStorageRepository = mpStorage,
-            clock = fixedClock,
             refreshCadence = FlagRefreshCadence(FlagRefreshClock {
                 Duration.between(start, fixedClock.instant()).toNanos()
             }),
@@ -3438,7 +3432,6 @@ class FlagsViewModelTest {
             superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, prefs),
             messagesRepository = FakeMessagesRepository(),
             mpStorageRepository = FakeMpStorageRepository(),
-            clock = clock,
             refreshCadence = cadence ?: FlagRefreshCadence(FlagRefreshClock {
                 Duration.between(initial, clock.instant()).toNanos()
             }),

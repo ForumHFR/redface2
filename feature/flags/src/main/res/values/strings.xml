@@ -150,6 +150,10 @@
         <item quantity="one">Liste partiellement actualisée : %1$d catégorie non actualisée.</item>
         <item quantity="other">Liste partiellement actualisée : %1$d catégories non actualisées.</item>
     </plurals>
+    <plurals name="flags_partially_updated_short">
+        <item quantity="one">%1$d catégorie non actualisée</item>
+        <item quantity="other">%1$d catégories non actualisées</item>
+    </plurals>
     <plurals name="flags_missing_stickies">
         <item quantity="one">Épinglés non chargés pour la catégorie %1$s.</item>
         <item quantity="other">Épinglés non chargés pour les catégories %1$s.</item>
@@ -160,13 +164,31 @@
     </plurals>
     <string name="flags_cached_update_failed">Liste du %1$s. Actualisation impossible.</string>
     <string name="flags_hfr_blocked">HFR refuse temporairement les requêtes de l’app.</string>
-    <string name="flags_hfr_rate_limited">HFR limite les requêtes. Nouvel essai dans %1$d s.</string>
+    <string name="flags_hfr_rate_limited">HFR limite les requêtes. Nouvel essai possible à %1$s.</string>
     <string name="flags_hfr_version_refused">HFR refuse les requêtes de cette version de l’app.</string>
     <string name="flags_update_failed">Actualisation impossible. Les données disponibles sont affichées.</string>
     <string name="flags_invalid_response">Réponse HFR non reconnue. Les données disponibles sont affichées.</string>
     <string name="flags_retry">Réessayer</string>
-    <string name="flags_refreshed_ago">Actualisé il y a %1$d s</string>
-    <string name="flags_retry_at">Nouvel essai possible à %1$s</string>
+    <string name="flags_banner_rate_limited">HFR limite les requêtes · %1$s</string>
+    <string name="flags_banner_seconds">%1$d s</string>
+    <string name="flags_banner_minutes">%1$d min %2$02d</string>
+    <string name="flags_banner_version_refused">Version de l’app refusée par HFR</string>
+    <string name="flags_banner_blocked">Requêtes refusées par HFR</string>
+    <string name="flags_banner_session_expired">Session HFR expirée</string>
+    <string name="flags_banner_login">Se connecter</string>
+    <string name="flags_banner_invalid_response">Réponse HFR non reconnue</string>
+    <string name="flags_banner_cached_failure">Échec · liste du %1$s</string>
+    <string name="flags_banner_failed">Actualisation impossible</string>
+    <string name="flags_banner_cache_date">Liste du %1$s.</string>
+    <string name="flags_banner_details">Détails</string>
+    <string name="flags_banner_details_title">Détails de l’actualisation</string>
+    <string name="flags_banner_proxy">Requêtes via votre proxy</string>
+    <string name="flags_dialog_close">Fermer</string>
+    <string name="flags_global_limits_menu">Limites de la requête unique</string>
+    <string name="flags_global_limits_title">Requête unique : ce qui n’est pas actualisé</string>
+    <string name="flags_global_limits_body">L’actualisation par requête unique (réglage expérimental) allège la charge sur HFR, mais HFR ne renvoie pas tout par cette voie : les sujets épinglés gardent leur dernier état connu, et un drapeau retiré ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR et à propos › Ouvrir le diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».</string>
+    <string name="flags_manual_refresh">Actualisation manuelle</string>
+    <string name="flags_manual_refresh_at">Actualisation manuelle · dernière à %1$s</string>
     <!-- #984 — best-effort list warning; %1$s contains the missing parts of this refresh. -->
     <string name="flags_incomplete">Liste incomplète : %1$s</string>
     <!-- At most two catalogue names, then +N. -->
@@ -302,8 +324,8 @@
     <string name="diagnostics_flags_global_only">Requête unique seule</string>
     <string name="diagnostics_flags_global_first">Requête unique d’abord, puis catégories</string>
     <string name="diagnostics_flags_baseline_help">Catégories et épinglés, avec une limite de requêtes simultanées.</string>
-    <string name="diagnostics_flags_global_only_help">La requête unique ne voit pas les épinglés. Un drapeau cyan ou rouge qu’elle ne renvoie plus passe en lu.</string>
-    <string name="diagnostics_flags_global_first_help">La requête unique affiche les premiers résultats, sans épinglés ni drapeaux lus sans favori ; les catégories complètent ensuite dans le temps restant.</string>
+    <string name="diagnostics_flags_global_only_help">Une requête par type, charge minimale pour HFR. Non actualisés : les épinglés et les drapeaux retirés ailleurs. Un cyan ou rouge non lu qui n’est plus renvoyé passe en lu.</string>
+    <string name="diagnostics_flags_global_first_help">Premiers résultats par requête unique, puis les catégories complètent (épinglés, drapeaux lus) dans le temps restant. Les catégories non relues sont signalées.</string>
     <string name="diagnostics_flags_n">N choisi : %1$d</string>
     <string name="diagnostics_flags_effective_n">N effectif : %1$d</string>
     <string name="diagnostics_flags_decrease">Diminuer N</string>
@@ -312,5 +334,4 @@
     <string name="diagnostics_flags_apply">Appliquer</string>
     <string name="diagnostics_flags_cancel">Annuler</string>
     <string name="diagnostics_flags_save_failed">Enregistrement impossible. Veuillez réessayer.</string>
-    <string name="flags_global_limited">Couverture limitée : les épinglés et les drapeaux lus sans favori ne sont pas actualisés.</string>
 </resources>

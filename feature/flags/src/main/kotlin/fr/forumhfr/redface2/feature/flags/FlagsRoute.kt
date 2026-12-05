@@ -216,6 +216,9 @@ fun FlagsRoute(
     val account = (authState as? AuthState.Authenticated)?.pseudo?.lowercase()
     val renderedTab = flagsTabState.forAccount(account)
     val flagsState = renderedTab?.flagsState
+    val selectedFlagsSnapshot = renderedTab?.takeIf { it.tab == selectedTab }
+    val flagsAutoRefresh by viewModel.flagsAutoRefresh.collectAsStateWithLifecycle(initialValue = true)
+    val userProxyEnabled by viewModel.userProxyEnabled.collectAsStateWithLifecycle(initialValue = false)
     val restBlock by viewModel.restBlock.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val removeFlagState by viewModel.removeFlagState.collectAsStateWithLifecycle()
@@ -279,9 +282,8 @@ fun FlagsRoute(
         host = snackbarHostState,
         onConsumed = viewModel::consumeRefreshWarning,
         onRetry = viewModel::retryRefreshWarning,
-        hasRefreshBanner = flagsState.showsRefreshBanner(restBlock),
+        suppressSnackbar = flagsState.suppressesRefreshWarning(restBlock),
     )
-    ManualRefreshFeedbackEffect(viewModel.manualRefreshFeedback, authSessionKey, snackbarHostState)
 
     // #385 — hoisted list state + scroll-to-top when the unread filter flips (cf.
     // FilterFlipScrollResetEffect).
@@ -479,6 +481,9 @@ fun FlagsRoute(
                         plusLusIndicatorStyle = flagsViewSettings.plusLusIndicatorStyle,
                         // #603/#665 — GLOBAL left-container glyph shape (flag icon vs. pastille dot).
                         flagGlyphStyle = flagsViewSettings.flagGlyphStyle,
+                        showGlobalLimits = selectedFlagsSnapshot?.flagsState.showsGlobalLimits,
+                        flagsAutoRefresh = flagsAutoRefresh,
+                        lastSuccessfulRefreshAt = selectedFlagsSnapshot?.lastSuccessfulRefreshAt,
                     ),
                     onSelectTab = viewModel::selectTab,
                     onQueryChange = { searchQuery = it },
@@ -558,6 +563,7 @@ fun FlagsRoute(
                                         funnyEmptyState = funnyEmptyState,
                                         hideReadActive = flagsViewSettings.hideReadCategories,
                                         restBlock = restBlock,
+                                        userProxyEnabled = userProxyEnabled,
                                     ),
                                     actions = AuthenticatedActions(
                                         onSelectTab = viewModel::selectTab,
@@ -1215,7 +1221,7 @@ private fun flagTitleMaxLines(singleLineTitle: Boolean): Int = if (singleLineTit
 
 // #603 — arm the display-settings sheet only on a configurable tab. Extracted (like barLoadingGated) so
 // its `if` stays off FlagsRoute's cyclomatic budget (already at the detekt threshold of 15). Defensive
-// twin of the TabPickerDropdown gating: even if a setter is reached on DT, the
+// twin of the TabPickerMenuItems gating: even if a setter is reached on DT, the
 // `showViewSettingsSheet=true` is never armed, so it can't persist under the render gate and pop on the
 // next configurable tab.
 private inline fun armViewSettingsSheet(canConfigureView: Boolean, open: () -> Unit) {
@@ -1621,8 +1627,6 @@ internal fun FlagListBody(
     val pullState = rememberPullToRefreshState()
     val settling = rememberPullSettling(pullState, state.isRefreshing)
     val pushRelease = pullPushReleaseFactor(state.isRefreshing, settling)
-    val restBlocked = state.restBlock != null || state.flagsState.isRestBlocked
-    val snapshot = (state.flagsState as? FlagsListUiState.Success)?.takeIf { it.hasRefreshBanner }
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
         // #728 — flag this refresh as MANUAL (gesture-driven): the rich contained indicator shows here
@@ -1666,12 +1670,24 @@ internal fun FlagListBody(
                     rowClickEnabled = rowClickEnabled,
                 )
             }
-            if (restBlocked) {
-                FlagsRestBlockedBanner(state.restBlock, actions.onRefresh)
-            } else if (snapshot != null) {
-                FlagsRefreshBanner(snapshot, actions.onRefresh, actions.onLoginRequested)
-            }
+            FlagsListStatusBanner(state, actions)
         }
+    }
+}
+
+@Composable
+private fun FlagsListStatusBanner(state: FlagsBodyState, actions: AuthenticatedActions) {
+    val displayed = state.flagsState
+    val block = state.restBlock
+    when {
+        block != null || displayed.isRestBlocked ->
+            FlagsRestBlockedBanner(
+                block, actions.onRefresh, displayed as? FlagsListUiState.Success, state.userProxyEnabled,
+            )
+        displayed is FlagsListUiState.Success ->
+            FlagsRefreshBanner(displayed, actions.onRefresh, actions.onLoginRequested, state.userProxyEnabled)
+        displayed is FlagsListUiState.Failure ->
+            FlagsRefreshBanner(displayed, actions.onRefresh, actions.onLoginRequested, state.userProxyEnabled)
     }
 }
 
@@ -1684,9 +1700,8 @@ private fun FlagListContent(
     rowClickEnabled: (FlagRowUiModel) -> Boolean = { true },
 ) {
     val selectedTab = state.selectedTab
-    val current = state.flagsState.takeUnless { it is FlagsListUiState.Failure && it.isRestBlocked }
-    when (current) {
-        null, FlagsListUiState.Loading -> Box(
+    when (val current = state.flagsState) {
+        null, FlagsListUiState.Loading, is FlagsListUiState.Failure -> Box(
             // #603 — central spinner retired: the top FlagsLoadingBar is now the single loading cue
             // (it covers the initial load too). An empty but scrollable box keeps the surrounding
             // PullToRefreshBox a swipe target (#229).
@@ -1694,46 +1709,6 @@ private fun FlagListContent(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
         )
-
-        is FlagsListUiState.Failure -> Column(
-            // #229 — scrollable so the PullToRefreshBox still captures a swipe-to-refresh
-            // on this short, listless state (an un-scrollable body gives the pull gesture
-            // nothing to anchor on).
-            modifier = Modifier
-                .fillMaxSize()
-                // #665 — sit below the overlaid bar.
-                .padding(top = LocalFlagsContentTopPadding.current)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val sessionExpired = current.cause is SessionExpiredException
-            Text(
-                text = stringResource(
-                    // The dedicated session branch stays FIRST — the #324 classifier
-                    // only refines the remaining failures (shared ServerDown/Network
-                    // labels vs the generic flags_error), so the reconnect CTA below
-                    // never regresses.
-                    if (sessionExpired) {
-                        R.string.flags_session_expired
-                    } else {
-                        classifyHfrError(current.cause).sharedLabelResOrNull()
-                            ?: R.string.flags_error
-                    },
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-            if (sessionExpired) {
-                TextButton(onClick = actions.onLoginRequested) {
-                    Text(stringResource(R.string.flags_login_cta))
-                }
-            } else {
-                TextButton(onClick = actions.onRefresh) {
-                    Text(stringResource(R.string.flags_retry))
-                }
-            }
-        }
 
         is FlagsListUiState.Success -> {
             // #603 PR2 — apply the client-side search filter (no-op on a blank query) before
@@ -2927,6 +2902,7 @@ internal data class FlagsBodyState(
      */
     val hideReadActive: Boolean = false,
     val restBlock: HfrRestBlock? = null,
+    val userProxyEnabled: Boolean = false,
 )
 
 internal data class AuthenticatedActions(
