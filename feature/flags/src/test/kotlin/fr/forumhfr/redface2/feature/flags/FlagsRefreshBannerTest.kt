@@ -26,18 +26,24 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
+import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
+import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
+import java.io.IOException
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -181,6 +187,15 @@ class FlagsRefreshBannerTest {
     }
 
     @Test
+    fun `active HFR pause takes precedence over a global marker without failure`() {
+        val global = withGlobalMarker(state(FlagRefreshStatus.PARTIAL).copy(coverage = FlagCoverage()))
+        mountFlagList(mutableStateOf(global), restBlock = HfrRestBlock(Instant.now().plusSeconds(30), 403))
+
+        assertOneLine("Version de l’app refusée par HFR")
+        compose.onNodeWithText("Réessayer").assertDoesNotExist()
+    }
+
+    @Test
     fun `unfinished category verification counts unverified categories`() {
         val initial = state(FlagRefreshStatus.PARTIAL)
         mount(initial.copy(coverage = FlagCoverage(initial.coverage.categories.map {
@@ -283,12 +298,58 @@ class FlagsRefreshBannerTest {
 
     @Test
     fun `failure without cache shows the short message and retry`() {
-        val displayed = mutableStateOf(FlagsListUiState.Failure(IllegalStateException("Inventory failed")))
-        mountFlagList(displayed, 64.dp)
+        val displayed = mutableStateOf(state(FlagRefreshStatus.FAILED).copy(cachedAt = null))
+        var retries = 0
+        mountFlagList(displayed, onRefresh = { retries++ })
+
         assertOneLine("Actualisation impossible")
-        compose.onNodeWithText("Réessayer").assertHasClickAction()
-        openDetails("Impossible de récupérer les drapeaux. Vérifiez votre connexion ou réessayez.")
+        compose.onNodeWithText("Réessayer").performClick()
+        assertEquals(1, retries)
+        val description = "Actualisation impossible. Les données disponibles sont affichées."
+        openDetails(description)
+        compose.onNodeWithText(description).assertIsDisplayed()
         compose.onNodeWithText("Liste du", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `listless network and server failures show a full screen error with retry`() {
+        val displayed = mutableStateOf(FlagsListUiState.Failure(IOException("Offline")))
+        var retries = 0
+        mountFlagList(displayed, topBarHeight = 64.dp, onRefresh = { retries++ })
+
+        compose.onNodeWithTag(FLAGS_STATUS_BANNER_TEST_TAG).assertDoesNotExist()
+        compose.onNodeWithText("Pas de connexion").assertIsDisplayed()
+        compose.onNodeWithText("Réessayer").performClick()
+        assertEquals(1, retries)
+
+        compose.runOnIdle { displayed.value = FlagsListUiState.Failure(HfrServerException(503, "redacted")) }
+        compose.onNodeWithTag(FLAGS_STATUS_BANNER_TEST_TAG).assertDoesNotExist()
+        compose.onNodeWithText("HFR est en panne (erreur serveur)").assertIsDisplayed()
+        compose.onNodeWithText("Réessayer").assertHasClickAction()
+    }
+
+    @Test
+    fun `listless session expiry shows a full screen error with the HFR login action`() {
+        val displayed = mutableStateOf(FlagsListUiState.Failure(SessionExpiredException("redacted")))
+        var logins = 0
+        mountFlagList(displayed, topBarHeight = 64.dp, onLogin = { logins++ })
+
+        compose.onNodeWithTag(FLAGS_STATUS_BANNER_TEST_TAG).assertDoesNotExist()
+        compose.onNodeWithText("Session HFR expirée. Reconnectez-vous pour actualiser vos drapeaux.")
+            .assertIsDisplayed()
+        compose.onNodeWithText("Réessayer").assertDoesNotExist()
+        compose.onNodeWithText("Se connecter à HFR").performClick()
+        assertEquals(1, logins)
+    }
+
+    @Test
+    fun `listless HFR pause shows only the pause banner`() {
+        val displayed = mutableStateOf(FlagsListUiState.Failure(HfrRestBlockedException(403)))
+        mountFlagList(displayed, restBlock = HfrRestBlock(Instant.now().plusSeconds(30), 403))
+
+        assertOneLine("Version de l’app refusée par HFR")
+        compose.onNodeWithText("Pas de connexion").assertDoesNotExist()
+        compose.onNodeWithText("Réessayer").assertDoesNotExist()
     }
 
     @Test
@@ -334,6 +395,14 @@ class FlagsRefreshBannerTest {
         assertEquals(1, logins)
     }
 
+    @Test
+    fun `the reading font preset combines with the system font scale for the retry icon`() {
+        mount(state(FlagRefreshStatus.PARTIAL), fontScale = 1.15f, fontScalePreference = FontScalePreference.L)
+
+        compose.onNodeWithText("Réessayer").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Réessayer").assertIsDisplayed().assertHasClickAction()
+    }
+
     private fun summary(label: String, substring: Boolean = false) =
         compose.onNodeWithText(label, substring = substring, useUnmergedTree = true)
 
@@ -367,18 +436,30 @@ class FlagsRefreshBannerTest {
         onLogin: () -> Unit = {},
         userProxyEnabled: Boolean = false,
         fontScale: Float = 1f,
+        fontScalePreference: FontScalePreference = FontScalePreference.M,
     ) {
         compose.setContent {
             val density = Density(LocalDensity.current.density, fontScale)
             CompositionLocalProvider(LocalDensity provides density) {
-                RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                RedfaceTheme(
+                    darkTheme = false,
+                    amoledTheme = false,
+                    dynamicColor = false,
+                    reading = ReadingDisplaySettings(fontScale = fontScalePreference),
+                ) {
                     FlagsRefreshBanner(state, onRetry, onLogin, userProxyEnabled)
                 }
             }
         }
     }
 
-    private fun mountFlagList(displayed: State<FlagsListUiState>, topBarHeight: Dp) {
+    private fun mountFlagList(
+        displayed: State<FlagsListUiState>,
+        topBarHeight: Dp = 0.dp,
+        restBlock: HfrRestBlock? = null,
+        onRefresh: () -> Unit = {},
+        onLogin: () -> Unit = {},
+    ) {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(LocalFlagsContentTopPadding provides topBarHeight) {
@@ -393,12 +474,13 @@ class FlagsRefreshBannerTest {
                             dtListState = DtListUiState.Loading,
                             dtShowsRead = false,
                             dtIsRefreshing = false,
+                            restBlock = restBlock,
                         ),
                         actions = AuthenticatedActions(
                             onSelectTab = {},
                             onOpenFlag = {},
-                            onRefresh = {},
-                            onLoginRequested = {},
+                            onRefresh = onRefresh,
+                            onLoginRequested = onLogin,
                             onLongPressFlag = {},
                             onOpenCategory = {},
                         ),

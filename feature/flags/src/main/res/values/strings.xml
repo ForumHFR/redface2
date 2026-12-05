@@ -189,6 +189,7 @@
     <string name="flags_global_limits_body">L’actualisation par requête unique (réglage expérimental) allège la charge sur HFR, mais HFR ne renvoie pas tout par cette voie : les sujets épinglés gardent leur dernier état connu, et un drapeau retiré ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR et à propos › Ouvrir le diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».</string>
     <string name="flags_manual_refresh">Actualisation manuelle</string>
     <string name="flags_manual_refresh_at">Actualisation manuelle · dernière à %1$s</string>
+    <string name="flags_manual_refresh_on">Actualisation manuelle · dernière le %1$s</string>
     <!-- #984 — best-effort list warning; %1$s contains the missing parts of this refresh. -->
     <string name="flags_incomplete">Liste incomplète : %1$s</string>
     <!-- At most two catalogue names, then +N. -->

@@ -17,6 +17,9 @@ import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,12 +67,14 @@ class FlagsTopBarTest {
 
     @Test
     fun `manual mode shows a read-only label with the time when known and automatic mode hides it`() {
-        val displayed = mutableStateOf(snapshot(listOf(global), FlagRefreshStatus.PARTIAL))
+        val today = Instant.now()
+        val marker = global.copy(lastSuccessAt = today, lastAttemptAt = today)
+        val displayed = mutableStateOf(snapshot(listOf(marker), FlagRefreshStatus.PARTIAL))
         val automatic = mutableStateOf(false)
         mount(displayed, automatic)
         menu().performClick()
 
-        val time = lastSuccess.formatInLocalTime("HH:mm")
+        val time = today.formatInLocalTime("HH:mm")
         val timed = compose.onNodeWithText("Actualisation manuelle · dernière à $time")
         timed.assertIsDisplayed().assertHasNoClickAction()
 
@@ -83,20 +88,50 @@ class FlagsTopBarTest {
         timed.assertDoesNotExist()
     }
 
+    @Test
+    fun `manual mode omits the refresh label on the DT tab`() {
+        mount(mutableStateOf(null), automatic = mutableStateOf(false), currentTab = FlagTab.Dt)
+        compose.onNodeWithContentDescription("Onglet : DT").performClick()
+
+        compose.onNodeWithText("Cyan").assertIsDisplayed()
+        compose.onNodeWithText("Actualisation manuelle", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `manual mode shows the date and time for a refresh on another day`() {
+        val zone = ZoneId.systemDefault()
+        val yesterday = LocalDate.now(zone).minusDays(1)
+        val previousRefresh = yesterday.atTime(19, 30).atZone(zone).toInstant()
+        val marker = global.copy(lastSuccessAt = previousRefresh, lastAttemptAt = previousRefresh)
+        mount(mutableStateOf(snapshot(listOf(marker), FlagRefreshStatus.PARTIAL)), automatic = mutableStateOf(false))
+        menu().performClick()
+
+        val date = yesterday.format(DateTimeFormatter.ofPattern("dd/MM"))
+        compose.onNodeWithText("Actualisation manuelle · dernière le $date à 19:30")
+            .assertIsDisplayed().assertHasNoClickAction()
+    }
+
     private fun menu() = compose.onNodeWithContentDescription("Onglet : Mes sujets")
 
-    private fun mount(displayed: State<FlagsListUiState>, automatic: State<Boolean> = mutableStateOf(true)) {
+    private fun mount(
+        displayed: State<FlagsListUiState?>,
+        automatic: State<Boolean> = mutableStateOf(true),
+        currentTab: FlagTab = FlagTab.Cyan,
+    ) {
         compose.setContent {
             RedfaceTheme {
                 val snapshot = displayed.value
                 FlagsTopBar(
                     state = FlagsAppBarState(
                         currentTabColor = Color.Cyan,
-                        tabs = listOf(FlagTabEntry(FlagTab.Cyan, "Cyan", Color.Cyan)),
+                        tabs = listOf(
+                            FlagTabEntry(FlagTab.Cyan, "Cyan", Color.Cyan),
+                            FlagTabEntry(FlagTab.Dt, "DT", Color.Gray),
+                        ),
                         searchEnabled = false,
                         query = "",
                         searchActive = false,
-                        currentTab = FlagTab.Cyan,
+                        currentTab = currentTab,
                         readFilterShowsRead = null,
                         showGlobalLimits = snapshot.showsGlobalLimits,
                         flagsAutoRefresh = automatic.value,

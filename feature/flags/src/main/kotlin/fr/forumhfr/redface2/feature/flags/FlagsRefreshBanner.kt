@@ -38,21 +38,18 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
-import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.model.FlagFailureKind
-import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
+import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
-import kotlinx.serialization.SerializationException
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 
 internal const val FLAGS_STATUS_BANNER_TEST_TAG = "flags-status-banner"
@@ -68,8 +65,7 @@ internal val FlagsListUiState?.isRestBlocked: Boolean get() = when (this) {
 }
 
 internal fun FlagsListUiState?.showsRefreshBanner(block: HfrRestBlock?): Boolean =
-    block != null || isRestBlocked || this is FlagsListUiState.Failure ||
-        (this as? FlagsListUiState.Success)?.hasRefreshBanner == true
+    block != null || isRestBlocked || (this as? FlagsListUiState.Success)?.hasRefreshBanner == true
 
 internal fun FlagsListUiState?.suppressesRefreshWarning(block: HfrRestBlock?): Boolean =
     showsGlobalLimits || showsRefreshBanner(block)
@@ -150,28 +146,6 @@ internal fun FlagsRefreshBanner(
             retryAction(onRetry)
         },
         details = bannerDetails(state.cachedAt.takeUnless { failed }, state.refreshIssue, userProxyEnabled),
-    )
-}
-
-@Composable
-internal fun FlagsRefreshBanner(
-    state: FlagsListUiState.Failure,
-    onRetry: () -> Unit,
-    onLogin: () -> Unit,
-    userProxyEnabled: Boolean = false,
-) {
-    val message = when (val cause = state.cause) {
-        is SessionExpiredException -> sessionBannerMessage()
-        is SerializationException -> schemaBannerMessage()
-        else -> BannerMessage(
-            stringResource(R.string.flags_banner_failed),
-            stringResource(classifyHfrError(cause).sharedLabelResOrNull() ?: R.string.flags_error),
-        )
-    }
-    FlagsStatusBanner(
-        message = message,
-        action = if (state.cause is SessionExpiredException) loginAction(onLogin) else retryAction(onRetry),
-        details = bannerDetails(null, null, userProxyEnabled),
     )
 }
 
@@ -285,7 +259,8 @@ private fun FlagsStatusBanner(message: BannerMessage, action: BannerAction?, det
 @Composable
 private fun BannerActionButton(action: BannerAction) {
     val label = stringResource(action.label)
-    if (LocalDensity.current.fontScale >= 1.3f) {
+    val effectiveFontScale = LocalDensity.current.fontScale * LocalReadingFontScale.current
+    if (effectiveFontScale >= 1.3f) {
         IconButton(onClick = action.onClick) {
             RedfaceVectorIcon(resId = action.icon, contentDescription = label)
         }
@@ -332,5 +307,5 @@ private fun BannerCloseButton(onDismiss: () -> Unit) {
     TextButton(onClick = onDismiss) { Text(stringResource(R.string.flags_dialog_close)) }
 }
 
-internal fun Instant.formatInLocalTime(pattern: String): String =
-    DateTimeFormatter.ofPattern(pattern).withZone(ZoneId.systemDefault()).format(this)
+internal fun Instant.formatInLocalTime(pattern: String, zone: ZoneId = ZoneId.systemDefault()): String =
+    DateTimeFormatter.ofPattern(pattern).withZone(zone).format(this)

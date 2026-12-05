@@ -1686,8 +1686,6 @@ private fun FlagsListStatusBanner(state: FlagsBodyState, actions: AuthenticatedA
             )
         displayed is FlagsListUiState.Success ->
             FlagsRefreshBanner(displayed, actions.onRefresh, actions.onLoginRequested, state.userProxyEnabled)
-        displayed is FlagsListUiState.Failure ->
-            FlagsRefreshBanner(displayed, actions.onRefresh, actions.onLoginRequested, state.userProxyEnabled)
     }
 }
 
@@ -1700,8 +1698,9 @@ private fun FlagListContent(
     rowClickEnabled: (FlagRowUiModel) -> Boolean = { true },
 ) {
     val selectedTab = state.selectedTab
-    when (val current = state.flagsState) {
-        null, FlagsListUiState.Loading, is FlagsListUiState.Failure -> Box(
+    val current = state.flagsState.takeUnless { it is FlagsListUiState.Failure && it.isRestBlocked }
+    when (current) {
+        null, FlagsListUiState.Loading -> Box(
             // #603 — central spinner retired: the top FlagsLoadingBar is now the single loading cue
             // (it covers the initial load too). An empty but scrollable box keeps the surrounding
             // PullToRefreshBox a swipe target (#229).
@@ -1709,6 +1708,46 @@ private fun FlagListContent(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
         )
+
+        is FlagsListUiState.Failure -> Column(
+            // #229 — scrollable so the PullToRefreshBox still captures a swipe-to-refresh
+            // on this short, listless state (an un-scrollable body gives the pull gesture
+            // nothing to anchor on).
+            modifier = Modifier
+                .fillMaxSize()
+                // #665 — sit below the overlaid bar.
+                .padding(top = LocalFlagsContentTopPadding.current)
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val sessionExpired = current.cause is SessionExpiredException
+            Text(
+                text = stringResource(
+                    // The dedicated session branch stays FIRST — the #324 classifier
+                    // only refines the remaining failures (shared ServerDown/Network
+                    // labels vs the generic flags_error), so the reconnect CTA below
+                    // never regresses.
+                    if (sessionExpired) {
+                        R.string.flags_session_expired
+                    } else {
+                        classifyHfrError(current.cause).sharedLabelResOrNull()
+                            ?: R.string.flags_error
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            if (sessionExpired) {
+                TextButton(onClick = actions.onLoginRequested) {
+                    Text(stringResource(R.string.flags_login_cta))
+                }
+            } else {
+                TextButton(onClick = actions.onRefresh) {
+                    Text(stringResource(R.string.flags_retry))
+                }
+            }
+        }
 
         is FlagsListUiState.Success -> {
             // #603 PR2 — apply the client-side search filter (no-op on a blank query) before

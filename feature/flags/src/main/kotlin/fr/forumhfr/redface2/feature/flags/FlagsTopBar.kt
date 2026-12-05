@@ -59,6 +59,8 @@ import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 
 /** One selectable tab of the Drapeaux top-bar picker. [label] already carries the « +lus » suffix. */
@@ -464,30 +466,34 @@ private fun TabPickerMenuItems(
             onClick = { onSelectTab(entry.tab) },
         )
     }
-    // DT has its own conversation list and does not offer topic display settings (#737).
+    // DT has its own conversation list (#737). These entries apply to flags only.
     if (state.currentTab != FlagTab.Dt) {
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text(stringResource(R.string.flags_appbar_menu_display_settings)) },
             onClick = onOpenViewSettings,
         )
+        if (state.showGlobalLimits) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.flags_global_limits_menu)) },
+                onClick = onOpenLimits,
+            )
+        }
+        if (!state.flagsAutoRefresh) ManualRefreshMenuLabel(state.lastSuccessfulRefreshAt)
     }
-    if (state.showGlobalLimits) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.flags_global_limits_menu)) },
-            onClick = onOpenLimits,
-        )
-    }
-    if (!state.flagsAutoRefresh) ManualRefreshMenuLabel(state.lastSuccessfulRefreshAt)
 }
 
 @Composable
 private fun ManualRefreshMenuLabel(lastSuccessfulRefreshAt: Instant?) {
-    val time = lastSuccessfulRefreshAt?.formatInLocalTime("HH:mm")
-    val label = if (time == null) {
-        stringResource(R.string.flags_manual_refresh)
-    } else {
-        stringResource(R.string.flags_manual_refresh_at, time)
+    val zone = ZoneId.systemDefault()
+    val label = when {
+        lastSuccessfulRefreshAt == null -> stringResource(R.string.flags_manual_refresh)
+        lastSuccessfulRefreshAt.atZone(zone).toLocalDate() == LocalDate.now(zone) ->
+            stringResource(R.string.flags_manual_refresh_at, lastSuccessfulRefreshAt.formatInLocalTime("HH:mm", zone))
+        else -> stringResource(
+            R.string.flags_manual_refresh_on,
+            lastSuccessfulRefreshAt.formatInLocalTime("dd/MM à HH:mm", zone),
+        )
     }
     Text(
         text = label,
