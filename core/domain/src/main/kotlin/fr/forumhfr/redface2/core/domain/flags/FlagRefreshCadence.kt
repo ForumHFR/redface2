@@ -9,7 +9,7 @@ import javax.inject.Singleton
 @Singleton
 class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock) {
     private val attempts = mutableMapOf<Pair<String, FlagType>, Attempt>()
-    private val pendingTopicReads = mutableMapOf<String, Long>()
+    private val pendingTopicReads = mutableMapOf<Pair<String, FlagType>, Long>()
     private val topicReadCutoffs = mutableMapOf<String, Long>()
     private var topicReadSequence = 0L
 
@@ -48,22 +48,23 @@ class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock
     @Synchronized
     fun recordTopicRead(pseudo: String, read: Long) {
         val account = pseudo.lowercase()
-        if (read > (topicReadCutoffs[account] ?: 0L)) pendingTopicReads[account] = read
+        if (read <= (topicReadCutoffs[account] ?: 0L)) return
+        FlagType.entries.forEach { pendingTopicReads[account to it] = read }
     }
 
     @Synchronized
-    fun pendingTopicRead(pseudo: String): Long? = pendingTopicReads[pseudo.lowercase()]
+    fun pendingTopicRead(pseudo: String, type: FlagType): Long? = pendingTopicReads[pseudo.lowercase() to type]
 
     @Synchronized
-    fun consumeTopicRead(pseudo: String, read: Long) {
-        pendingTopicReads.remove(pseudo.lowercase(), read)
+    fun consumeTopicRead(pseudo: String, type: FlagType, read: Long) {
+        pendingTopicReads.remove(pseudo.lowercase() to type, read)
     }
 
     @Synchronized
     fun clearAccount(pseudo: String) {
         val account = pseudo.lowercase()
         attempts.keys.removeAll { it.first == account }
-        pendingTopicReads.remove(account)
+        pendingTopicReads.keys.removeAll { it.first == account }
         // A topic response from the previous session can still be in flight.
         topicReadCutoffs[account] = topicReadSequence
     }

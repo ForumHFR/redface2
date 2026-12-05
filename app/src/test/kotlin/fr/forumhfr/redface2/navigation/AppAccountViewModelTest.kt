@@ -235,7 +235,7 @@ class AppAccountViewModelTest {
         override fun observe(type: FlagType): Flow<FlagsResult> =
             perType.getValue(type).asSharedFlow()
 
-        override suspend fun refresh(type: FlagType): FlagsResult =
+        override suspend fun refresh(type: FlagType, expectedAccount: String?): FlagsResult =
             error("AppAccountViewModel must not refresh flags")
 
         override fun clearSessionCache() {

@@ -35,25 +35,29 @@ class FlagRefreshCadenceTest {
         cadence.clearAccount("alice")
         cadence.recordTopicRead("Alice", lateRead)
 
-        assertNull(cadence.pendingTopicRead("Alice"))
-        assertNotNull(cadence.pendingTopicRead("Bob"))
+        FlagType.entries.forEach { type ->
+            assertNull(cadence.pendingTopicRead("Alice", type))
+            assertNotNull(cadence.pendingTopicRead("Bob", type))
+        }
 
         cadence.recordTopicRead("Alice", cadence.beginTopicRead())
-        assertNotNull(cadence.pendingTopicRead("alice"))
+        assertNotNull(cadence.pendingTopicRead("alice", FlagType.CYAN))
     }
 
     @Test
-    fun `a refresh only consumes the topic read it covers`() {
+    fun `a refresh only consumes the covered read for its own type`() {
         val cadence = FlagRefreshCadence(FlagRefreshClock { 0L })
         val firstRead = cadence.beginTopicRead()
         val secondRead = cadence.beginTopicRead()
         cadence.recordTopicRead("Alice", firstRead)
         cadence.recordTopicRead("Alice", secondRead)
 
-        cadence.consumeTopicRead("Alice", firstRead)
-        assertEquals(secondRead, cadence.pendingTopicRead("alice"))
+        cadence.consumeTopicRead("Alice", FlagType.CYAN, firstRead)
+        assertEquals(secondRead, cadence.pendingTopicRead("alice", FlagType.CYAN))
 
-        cadence.consumeTopicRead("Alice", secondRead)
-        assertNull(cadence.pendingTopicRead("alice"))
+        cadence.consumeTopicRead("Alice", FlagType.CYAN, secondRead)
+        assertNull(cadence.pendingTopicRead("alice", FlagType.CYAN))
+        assertEquals(secondRead, cadence.pendingTopicRead("alice", FlagType.RED))
+        assertEquals(secondRead, cadence.pendingTopicRead("alice", FlagType.FAVORITE))
     }
 }

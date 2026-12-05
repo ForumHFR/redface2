@@ -3611,7 +3611,7 @@ class FlagsViewModelTest {
         var refreshResults: Map<FlagType, FlagsResult> = emptyMap()
         private var sessionGeneration = 0
 
-        override suspend fun refresh(type: FlagType): FlagsResult {
+        override suspend fun refresh(type: FlagType, expectedAccount: String?): FlagsResult {
             refreshCalls = refreshCalls + type
             val session = sessionGeneration
             val result = refreshResults[type] ?: FlagsResult.Success(emptyList())

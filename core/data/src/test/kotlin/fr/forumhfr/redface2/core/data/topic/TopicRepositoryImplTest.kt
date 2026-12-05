@@ -110,7 +110,7 @@ class TopicRepositoryImplTest {
 
         repository.refreshTopicPage(1, 999_395, 1)
 
-        assertNotNull(flagRefreshCadence.pendingTopicRead("xat test"))
+        FlagType.entries.forEach { assertNotNull(flagRefreshCadence.pendingTopicRead("xat test", it)) }
     }
 
     @Test
@@ -123,7 +123,7 @@ class TopicRepositoryImplTest {
         assertEquals(1, server.requestCount)
         assertNull(server.takeRequest().getHeader("Cookie"))
         assertEquals(FetchMode.ANONYMOUS, dao.getTopicPage(1, 999_395, 1)?.authMode)
-        assertNull(flagRefreshCadence.pendingTopicRead("xat test"))
+        FlagType.entries.forEach { assertNull(flagRefreshCadence.pendingTopicRead("xat test", it)) }
     }
 
     @Test

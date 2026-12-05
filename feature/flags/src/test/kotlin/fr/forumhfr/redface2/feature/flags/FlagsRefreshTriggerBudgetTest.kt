@@ -32,6 +32,7 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkTrigger
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Category
 import fr.forumhfr.redface2.core.model.Flag
+import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.SubCategory
@@ -293,7 +294,7 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `a topic read outside Flags refreshes only the first TAB arrival and preserves scroll`() = runTest {
+    fun `a topic read outside Flags exempts only the first TAB arrival`() = runTest {
         scenario {
             startOnCyan()
             consumeRecallListToTop()
@@ -304,12 +305,113 @@ class FlagsRefreshTriggerBudgetTest {
             landAndResume()
             assertCalls(refreshes = listOf(FlagType.CYAN))
             assertEquals(FlagRefreshTrigger.RETURN_FROM_TOPIC, flags.refreshTriggers.last())
-            assertFalse(recallListToTop())
+            assertTrue(recallListToTop())
 
             advance(20_000)
             reopenOrdinaryRoute(fromTabSwitch = true)
             landAndResume()
             assertCalls()
+        }
+    }
+
+    @Test
+    fun `a topic read outside Flags exempts only the first LAUNCH arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            readTopic()
+            advance(20_000)
+            reopenOrdinaryRoute()
+            landAndResume()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            advance(20_000)
+            reopenOrdinaryRoute()
+            landAndResume()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a topic read outside Flags exempts only the first subsequent RESUME`() = runTest {
+        scenario {
+            startOnCyan()
+            readTopic()
+            advance(20_000)
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            advance(20_000)
+            resumeRoute()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a cancelled admission leaves one refresh due on the next arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            readTopic()
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            flags.beforeNextAdmission = { throw CancellationException("Inventory cancelled before admission") }
+
+            landAndResume()
+            assertNull(flags.beforeNextAdmission)
+            assertCalls()
+
+            advance(20_000)
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            resumeRoute()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a REST refusal with cached rows leaves one refresh due on the next arrival`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            readTopic()
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            flags.beforeNextAdmission = { block.value = HfrRestBlock(Instant.EPOCH.plusSeconds(35), 429) }
+            flags.blocked = true
+
+            landAndResume()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            val cached = flagsState() as FlagsListUiState.Success
+            assertEquals(FlagRefreshStatus.FAILED, cached.refreshStatus)
+            assertTrue(cached.coverage.categories.any { it.failure == FlagFailureKind.BLOCKED })
+
+            advance(20_000)
+            block.value = null
+            flags.blocked = false
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            resumeRoute()
+            assertCalls()
+        }
+    }
+
+    @Test
+    fun `a switch before admission cannot send the previous account's exempt refresh`() = runTest {
+        scenario {
+            startOnCyan()
+            advance(20_000)
+            readTopic()
+            reopenOrdinaryRoute(fromTabSwitch = true)
+            flags.beforeNextAdmission = { expectedAccount ->
+                assertEquals("xat", expectedAccount)
+                auth.value = AuthState.Authenticated("Other")
+            }
+
+            landAndResume()
+            assertNull(flags.beforeNextAdmission)
+            assertCalls()
+
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertEquals(FlagRefreshTrigger.RESUME, flags.refreshTriggers.last())
         }
     }
 
@@ -356,6 +458,49 @@ class FlagsRefreshTriggerBudgetTest {
             landAndResume()
             assertCalls()
             assertPinned(FlagTab.Red, FlagType.RED)
+        }
+    }
+
+    @Test
+    fun `a row return after 121 seconds refreshes without recalling the list to the top`() = runTest {
+        for (read in listOf(false, true)) {
+            scenario {
+                startOnCyan()
+                consumeRecallListToTop()
+                leaveForTopic(stale = true, coldCatalogue = false, read = read)
+                advance(121_000)
+
+                returnFromTopic()
+
+                assertCalls(refreshes = listOf(FlagType.CYAN))
+                assertFalse(recallListToTop())
+            }
+        }
+    }
+
+    @Test
+    fun `a first Red visit during a Cyan topic return refreshes Red once after Cyan`() = runTest {
+        scenario {
+            startOnCyan()
+            leaveForTopic(stale = true, coldCatalogue = false)
+            advance(20_000)
+            val finishCyan = holdNextRefresh()
+            returnFromTopic()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+
+            selectTab(FlagTab.Red)
+            landOnRoute()
+            assertCalls()
+
+            finishCyan()
+            assertCalls(refreshes = listOf(FlagType.RED))
+            assertPinned(FlagTab.Red, FlagType.RED, readPage = 5)
+
+            selectTab(FlagTab.Cyan)
+            landOnRoute()
+            selectTab(FlagTab.Red)
+            landOnRoute()
+            assertCalls()
         }
     }
 
@@ -845,9 +990,13 @@ class FlagsRefreshTriggerBudgetTest {
             scope.runCurrent()
         }
 
-        fun visit(tab: FlagTab) {
+        fun selectTab(tab: FlagTab) {
             vm.selectTab(tab)
             scope.runCurrent()
+        }
+
+        fun visit(tab: FlagTab) {
+            selectTab(tab)
             vm.maybeAutoRefresh()
             scope.runCurrent()
         }
@@ -994,6 +1143,8 @@ class FlagsRefreshTriggerBudgetTest {
         var refreshGate: CompletableDeferred<Unit>? = null
         var cachedReadGate: CompletableDeferred<Unit>? = null
         var failure: FlagsResult.Failure? = null
+        var beforeNextAdmission: ((String?) -> Unit)? = null
+        var blocked = false
         private var isRefreshing = false
 
         override fun observe(type: FlagType): Flow<FlagsResult> = flow {
@@ -1022,10 +1173,16 @@ class FlagsRefreshTriggerBudgetTest {
             if (!keepRows) snapshots.getValue(type).value = null
         }
 
-        override suspend fun refresh(type: FlagType): FlagsResult {
+        override suspend fun refresh(type: FlagType, expectedAccount: String?): FlagsResult {
+            val beforeAdmission = beforeNextAdmission
+            beforeNextAdmission = null
+            beforeAdmission?.invoke(expectedAccount)
+            val owner = currentAccount()
+            if (expectedAccount != null && owner?.lowercase() != expectedAccount) {
+                throw CancellationException("Flags account changed before admission")
+            }
             check(!isRefreshing) { "Expected sequential refreshes" }
             isRefreshing = true
-            val owner = currentAccount()
             try {
                 refreshes += type
                 refreshTriggers += currentCoroutineContext()[FlagRefreshTrace]?.trigger
@@ -1034,15 +1191,19 @@ class FlagsRefreshTriggerBudgetTest {
                 refreshGate = null
                 gate?.await()
                 yield()
-                failure?.let {
-                    snapshots.getValue(type).value = Snapshot(owner, it)
-                    return it
+                val failed = failure
+                val previous = cachedSuccess(type, owner)
+                return when {
+                    failed != null -> failed.also { snapshots.getValue(type).value = Snapshot(owner, it) }
+                    blocked -> publishBlocked(type, owner, requireNotNull(previous))
+                    else -> {
+                        val previousAnchor = previous?.flags?.single()?.lastPostReadId
+                        val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
+                        val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1)
+                            .copy(lastReadPage = serverReadPage)
+                        publish(owner, updated, issue)
+                    }
                 }
-                val previousAnchor = cachedSuccess(type, owner)?.flags?.single()?.lastPostReadId
-                val issue = if (incomplete) FlagRefreshIssue(paginationTruncated = true) else null
-                val updated = pinnedFlag(type, (previousAnchor ?: INITIAL_ANCHOR) + 1)
-                    .copy(lastReadPage = serverReadPage)
-                return publish(owner, updated, issue)
             } catch (cancelled: CancellationException) {
                 if (cachedSuccess(type, owner) == null && currentAccount() == owner) {
                     val interrupted = FlagsResult.Failure(IllegalStateException("Inventory interrupted"))
@@ -1053,6 +1214,12 @@ class FlagsRefreshTriggerBudgetTest {
                 isRefreshing = false
             }
         }
+
+        private fun publishBlocked(type: FlagType, owner: String?, cached: FlagsResult.Success): FlagsResult.Success =
+            cached.copy(
+                coverage = FlagCoverage(cached.coverage.categories.map { it.copy(failure = FlagFailureKind.BLOCKED) }),
+                refreshStatus = FlagRefreshStatus.FAILED,
+            ).also { snapshots.getValue(type).value = Snapshot(owner, it) }
 
         private suspend fun publish(owner: String?, flag: Flag, issue: FlagRefreshIssue? = null): FlagsResult.Success =
             FlagsResult.Success(listOf(flag), issue, coverage = FlagCoverage(

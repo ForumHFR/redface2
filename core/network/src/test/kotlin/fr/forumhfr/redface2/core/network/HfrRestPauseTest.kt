@@ -163,9 +163,13 @@ class HfrRestPauseTest {
         cadence.recordCompletion("XaT", type, successful = true)
         runCurrent()
 
+        nowNanos = 4_999_999_999L
+        assertTrue(cadence.manualFloor("xat", listOf(type)) != null)
+        nowNanos++
+        assertNull(cadence.manualFloor("xat", listOf(type)))
+
         nowNanos = 29_999_999_999L
         assertTrue(pause.currentBlock() != null)
-        assertTrue(cadence.manualFloor("xat", listOf(type)) != null)
         assertTrue(cadence.isAutomaticThrottled("xat", type, nowNanos))
 
         nowNanos++
@@ -174,7 +178,6 @@ class HfrRestPauseTest {
         assertTrue(banner.isCompleted)
         assertTrue(probe.isCompleted)
         assertNull(pause.currentBlock())
-        assertNull(cadence.manualFloor("xat", listOf(type)))
         assertEquals(listOf(null, 429, null), banner.await().map { it?.statusCode })
         assertEquals(listOf(false, true, false), probe.await())
 
