@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.network.di
 
+import android.os.SystemClock
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -7,9 +8,11 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrClientRole
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkRole
 import fr.forumhfr.redface2.core.network.EditorWriteOwnerInterceptor
+import fr.forumhfr.redface2.core.network.FlagRemovalAccountInterceptor
 import fr.forumhfr.redface2.core.network.HfrConstants
 import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.ProfileSessionInterceptor
@@ -35,6 +38,10 @@ import okhttp3.OkHttpClient
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
+    @Provides
+    @Singleton
+    fun provideFlagRefreshClock(): FlagRefreshClock = FlagRefreshClock(SystemClock::elapsedRealtimeNanos)
+
     @Provides
     @Singleton
     @HfrBaseUrl
@@ -87,6 +94,7 @@ object NetworkModule {
         .eventListenerFactory(listeners.hfr(HfrClientRole.MUTATION))
         .cookieJar(cookieJar)
         .addNetworkInterceptor(EditorWriteOwnerInterceptor())
+        .addNetworkInterceptor(FlagRemovalAccountInterceptor())
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .build()

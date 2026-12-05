@@ -328,6 +328,18 @@ class HfrApiClientTest {
     }
 
     @Test
+    fun forbiddenWithArrayResourceExpiresAuthenticatedBucket() = runTest {
+        val fields = """"error":true,"error_code":403,"error_description":"Forbidden""""
+        val resource = """"resource":[]"""
+        for (body in listOf("{$resource,$fields}", "{$fields,$resource}")) {
+            server.enqueue(MockResponse().setBody(body))
+            val error = runCatching { client.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED) }
+                .exceptionOrNull()
+            assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
+        }
+    }
+
+    @Test
     fun `HTTP 200 Forbidden envelope stays a server exception for anonymous flag reads`() = runTest {
         server.enqueue(MockResponse().setBody(FORBIDDEN))
         val anonymous = runCatching {
@@ -388,8 +400,8 @@ class HfrApiClientTest {
     }
 
     @Test
-    fun `envelope inspection skips decoding when resource is the first member`() {
-        val bodies = listOf("""{"resource":{"error":true}}""", " \t\r\n { \"res\\u006Furce\" : [1] }")
+    fun `envelope inspection skips decoding when a resource object is the first member`() {
+        val bodies = listOf("""{"resource":{"error":true}}""", " \t\r\n { \"res\\u006Furce\" : {} }")
         mockkObject(Json) {
             for (body in bodies) assertNull(body, body.restErrorEnvelope())
             verify(exactly = 0) { Json.parseToJsonElement(any()) }
@@ -397,6 +409,10 @@ class HfrApiClientTest {
             val resourceAfterMetadata = """{"error":true,"resource":{}}"""
             assertNull(resourceAfterMetadata.restErrorEnvelope())
             verify(exactly = 1) { Json.parseToJsonElement(resourceAfterMetadata) }
+
+            val resourceArray = """{"resource":[1]}"""
+            assertNull(resourceArray.restErrorEnvelope())
+            verify(exactly = 1) { Json.parseToJsonElement(resourceArray) }
         }
     }
 

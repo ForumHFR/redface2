@@ -80,6 +80,10 @@ class FlagCacheStore @Inject constructor(
         }
     }
 
+    internal suspend fun purgeUser(userId: String) {
+        withContext(ioDispatcher) { flagDao.deleteAllForUser(userId) }
+    }
+
     data class CachedFlags(
         val result: FlagsResult.Success,
         val isFresh: Boolean,

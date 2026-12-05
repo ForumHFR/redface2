@@ -1,8 +1,9 @@
 package fr.forumhfr.redface2.core.network
 
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
-import io.mockk.every
-import io.mockk.mockk
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
+import fr.forumhfr.redface2.core.model.FlagType
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -18,6 +19,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -39,7 +41,7 @@ class HfrRestPauseTest {
 
     private val clock = Clock.fixed(Instant.parse("2026-11-27T12:00:00Z"), ZoneOffset.UTC)
     private var nowNanos = 0L
-    private val elapsed = mockk<FlagReadClock> { every { nowNanos() } answers { this@HfrRestPauseTest.nowNanos } }
+    private val elapsed = FlagRefreshClock { nowNanos }
     private val pause = HfrRestPause(clock, elapsed)
     private val client = OkHttpClient()
 
@@ -145,6 +147,42 @@ class HfrRestPauseTest {
         // The inventory timeout runs in real time alongside MockWebServer.
         assertEquals("inventory", withContext(Dispatchers.IO + FlagReadSession()) { api.getCategories() })
         assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun elapsedSleepExpiresPauseAndCadence() = runTest {
+        val banner = async { pause.block.take(3).toList() }
+        val probe = async { pause.probeBlocked.take(3).toList() }
+        val cadence = FlagRefreshCadence(elapsed)
+        val type = FlagType.CYAN
+        val collection = FlagReadSession(nanoTime = { 0L })
+        runCurrent()
+
+        pause.recordRefusal(RestReply(429, successful = false, qualifying = true, headers = Headers.Builder().build()))
+        cadence.recordAutomaticAttempt("XaT", type)
+        cadence.recordCompletion("XaT", type, successful = true)
+        runCurrent()
+
+        nowNanos = 29_999_999_999L
+        assertTrue(pause.currentBlock() != null)
+        assertTrue(cadence.manualFloor("xat", listOf(type)) != null)
+        assertTrue(cadence.isAutomaticThrottled("xat", type, nowNanos))
+
+        nowNanos++
+        pause.onForeground()
+        runCurrent()
+        assertTrue(banner.isCompleted)
+        assertTrue(probe.isCompleted)
+        assertNull(pause.currentBlock())
+        assertNull(cadence.manualFloor("xat", listOf(type)))
+        assertEquals(listOf(null, 429, null), banner.await().map { it?.statusCode })
+        assertEquals(listOf(false, true, false), probe.await())
+
+        nowNanos = 119_999_999_999L
+        assertTrue(cadence.isAutomaticThrottled("xat", type, nowNanos))
+        nowNanos++
+        assertFalse(cadence.isAutomaticThrottled("xat", type, nowNanos))
+        assertEquals(FlagReadSession.COLLECTION_TIMEOUT_MS, collection.remainingMillis())
     }
 
     @Test

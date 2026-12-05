@@ -17,6 +17,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshDiagnostics
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
@@ -107,7 +108,6 @@ import org.robolectric.annotation.Config
  * | HTTP 429 with Retry-After, cold catalogue, two pulls | 1 + 1 → 1 + 0 | 1 → 1 |
  * | Pull during an active cooldown, warm / cold catalogue | 20 / 1 → 0 / 0 | 15 / 1 → 0 / 0 |
  * | Cold RED observation during the pause | 1 → 0 | 1 → 0 |
- * | Uncached findFlag during the pause | 3 → 0 | 3 → 0 |
  * | Subcategories during the pause | 1 → 1 | 1 → 1 |
  * | findFlag, cold catalogue / cached hit | 5 / 0 → 5 / 0 | 3 / 0 → 3 / 0 |
  * | resolveFavorite, sticky hit / memo hit | 2 / 0 → 2 / 0 | 1 / 0 → 1 / 0 |
@@ -242,7 +242,7 @@ class FlagRequestBudgetTest {
                         assertBudget(RequestCounts(), peak = null)
                         val initial = displayed.last()
                         if (stale) assertEquals(staleRow.toFlag(), (initial as FlagsResult.Success).flags.single())
-                        else assertEquals(FlagsResult.Loading, initial)
+                        else assertEquals(if (pullInFlight) FlagsResult.Loading else FlagsResult.NotLoaded, initial)
 
                         if (!pullInFlight) assertFalse(http.executeAdmittedCalls())
                         val inventory = start { flags.refresh(FlagType.CYAN) }
@@ -345,6 +345,96 @@ class FlagRequestBudgetTest {
             assertBudget(RequestCounts(subcategories = 1), peak = null)
             warmCatalogue()
             assertEquals(startedAt, currentTime)
+        }
+    }
+
+    @Test
+    fun pausedInventoryCannotJoinTargetedLookup() = runTest {
+        repositories(wire = true) {
+            useSingleCategoryCatalogue()
+            http.failureCode = 429
+            assertBlockedCold(code = 429)
+            http.failureCode = null
+
+            val lookup = start { flags.findFlag(DISCUSSIONS, FAVORITE_PIN) }
+            driveWave() // Catalogue.
+            driveWave() // The three targeted buckets; the shared sticky read is now queued.
+            assertFalse(lookup.isCompleted)
+            assertBudget(RequestCounts(catalogue = 1, bucket = 3), peak = null)
+
+            assertBlockedCold(code = null)
+            assertFalse(lookup.isCompleted)
+            driveWave()
+
+            assertPinned((lookup.await() as FlagLookup.Found).flag, FlagType.FAVORITE)
+            assertBudget(RequestCounts(sticky = 1), peak = null)
+        }
+    }
+
+    @Test
+    fun `targeted lookup reuses a completed inventory sticky sweep in the same generation`() = runTest {
+        repositories {
+            useSingleCategoryCatalogue()
+            val inventory = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
+            assertTrue(inventory.coverage.covers(DISCUSSIONS))
+            assertBudget(RequestCounts(catalogue = 1, bucket = 1, sticky = 1), peak = null)
+
+            val lookup = request { flags.findFlag(DISCUSSIONS, FAVORITE_PIN) } as FlagLookup.Found
+            assertPinned(lookup.flag, FlagType.FAVORITE)
+            assertBudget(RequestCounts(bucket = 2), peak = null)
+        }
+    }
+
+    @Test
+    fun `targeted lookup reuses the inventory sticky HTTP 500 in the same generation`() = runTest {
+        repositories {
+            useSingleCategoryCatalogue()
+            val inventory = start { flags.refresh(FlagType.CYAN) }
+            driveWave() // Catalogue.
+            driveWave() // Cyan bucket.
+            http.failureCode = 500
+            driveWave() // topics/last only.
+            val result = inventory.await() as FlagsResult.Success
+            val sticky = result.coverage.categories.single { it.source == FlagSource.STICKY }
+            assertEquals(FlagFailureKind.SERVER, sticky.failure)
+            assertBudget(RequestCounts(catalogue = 1, bucket = 1, sticky = 1), peak = null)
+
+            http.failureCode = null
+            val lookup = request { flags.findFlag(DISCUSSIONS, FAVORITE_PIN) }
+            assertBudget(RequestCounts(bucket = 2), peak = null)
+            assertEquals(FlagLookup.Unavailable, lookup)
+        }
+    }
+
+    @Test
+    fun `an admitted inventory cannot join a targeted sticky sweep after a refusal`() = runTest {
+        repositories(wire = true) {
+            useSingleCategoryCatalogue()
+            request { forum.getCategories() }
+            assertBudget(RequestCounts(catalogue = 1), peak = null)
+
+            val inventory = start { flags.refresh(FlagType.CYAN) }
+            driveWave() // The bucket reached HFR before the pause.
+            val inventorySticky = http.takeAdmittedCalls()
+            assertEquals(1, inventorySticky.size)
+            assertBudget(RequestCounts(bucket = 1), peak = null)
+
+            http.failureCode = 429
+            request { forum.refreshSubcategories(DISCUSSIONS) }
+            assertBudget(RequestCounts(subcategories = 1), peak = null)
+            http.failureCode = null
+
+            val lookup = start { flags.findFlag(DISCUSSIONS, FAVORITE_PIN) }
+            driveWave()
+            driveWave()
+            assertPinned((lookup.await() as FlagLookup.Found).flag, FlagType.FAVORITE)
+            assertBudget(RequestCounts(bucket = 3, sticky = 1), peak = null)
+            assertFalse(inventory.isCompleted)
+
+            http.resumeAdmittedCalls(inventorySticky)
+            driveWave()
+            assertTrue(inventory.await() is FlagsResult.Success)
+            assertBudget(RequestCounts(), peak = null)
         }
     }
 
@@ -519,7 +609,7 @@ class FlagRequestBudgetTest {
                     .build()
                 chain.proceed(request)
             }.build() else client
-            val restPause = HfrRestPause(clock, monotonicClock)
+            val restPause = HfrRestPause(clock, FlagRefreshClock { testScheduler.currentTime * 1_000_000L })
             val dao = snapshotDao()
             val api = HfrApiClient(
                 authenticated = authenticatedClient,
@@ -529,7 +619,7 @@ class FlagRequestBudgetTest {
                 flagReadExecutor = FlagReadExecutor(limiter, FlagReadJitter()),
                 restPause = restPause,
             )
-            val forum = DefaultForumRepository(api, json, dispatcher, clock)
+            val forum = DefaultForumRepository(api, json, dispatcher, clock, backgroundScope)
             val flags = DefaultFlagRepository(
                 apiClient = api,
                 hfrClient = mockk(),
@@ -546,6 +636,7 @@ class FlagRequestBudgetTest {
                 flagReadClock = monotonicClock,
                 preferences = preferences,
                 readLimiter = limiter,
+                restAvailability = restPause,
             )
             Repositories(this, flags, forum, http, dao).block()
         }
@@ -597,6 +688,16 @@ class FlagRequestBudgetTest {
             ))))
         }
 
+        fun useSingleCategoryCatalogue() {
+            http.overrideBody(RecordedRequest(Kind.CATALOGUE), json.encodeToString(catalogue.copy(
+                resource = catalogue.resource.copy(
+                    resources = categories.filter { it.id == DISCUSSIONS },
+                    resultsCount = 1,
+                    resultsPerPage = 1,
+                ),
+            )))
+        }
+
         suspend fun warmCatalogue() {
             val result = request { forum.getCategories() } as ForumResult.Success
             assertEquals(20, result.value.size)
@@ -611,11 +712,18 @@ class FlagRequestBudgetTest {
         }
 
         suspend fun assertBlockedWarm(cached: FlagsResult.Success, bucketCalls: Int) {
-            val result = request { flags.refresh(FlagType.CYAN) } as FlagsResult.Success
-            assertEquals(FlagRefreshStatus.FAILED, result.refreshStatus)
-            assertEquals(cached.flags, result.flags)
-            assertEquals(cached.cachedAt, result.cachedAt)
-            assertCoverage(result, failure = FlagFailureKind.BLOCKED)
+            val result = request { flags.refresh(FlagType.CYAN) }
+            if (bucketCalls == 0) {
+                val cause = (result as FlagsResult.Failure).cause as HfrRestBlockedException
+                assertNull(cause.statusCode)
+                assertEquals(cached.flags, (flags.observeCached(FlagType.CYAN).first() as FlagsResult.Success).flags)
+            } else {
+                val partial = result as FlagsResult.Success
+                assertEquals(FlagRefreshStatus.FAILED, partial.refreshStatus)
+                assertEquals(cached.flags, partial.flags)
+                assertEquals(cached.cachedAt, partial.cachedAt)
+                assertCoverage(partial, failure = FlagFailureKind.BLOCKED)
+            }
             val calls = assertBudget(RequestCounts(bucket = bucketCalls), peak = if (http.wire) null else bucketCalls)
             assertEquals(bucketCalls, calls.map { it.cat }.distinct().size)
             assertTrue(calls.all { it.cat in categoryIds && it.bucket == "participated" && it.page == 1 })
@@ -713,8 +821,14 @@ class FlagRequestBudgetTest {
             pending.add(block)
         }
 
+        fun takeAdmittedCalls(): List<Runnable> = generateSequence(pending::poll).toList()
+
+        fun resumeAdmittedCalls(calls: List<Runnable>) {
+            pending.addAll(calls)
+        }
+
         fun executeAdmittedCalls(): Boolean {
-            val admitted = generateSequence(pending::poll).toList()
+            val admitted = takeAdmittedCalls()
             if (admitted.isEmpty()) return false
             wave = CountDownLatch(admitted.size)
             val work = admitted.map { block ->

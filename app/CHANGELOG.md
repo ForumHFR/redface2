@@ -16,6 +16,21 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.73.1` — `internal` (dev) — 2026-12-05
+
+Drapeaux, suite du lot 1 de [#1684](https://github.com/ForumHFR/redface2/issues/1684) (défauts trouvés sur appareil et en relecture) :
+- Revenir sur l'onglet Drapeaux par la barre du bas ne relance plus à chaque fois une actualisation complète : la liste en cache s'affiche tout de suite, et l'attente de 2 minutes comme le délai de 30 secondes du geste d'actualisation sont conservés, par compte et par type. En 0.73.0, chaque retour recréait l'écran, vidait le cache des drapeaux et remettait ces deux délais à zéro.
+- Sous-catégories : 2 lectures simultanées au plus pour toute l'app, Forum compris (jusqu'à 15 au démarrage avant). La série s'arrête au premier refus de HFR (HTTP 429 ou 403), et seules les catégories absentes du cache sont relues.
+- Pendant une pause après un refus de HFR, seule la recherche du drapeau à retirer (appui long sur un titre de sujet) passe encore ; les actualisations restent en pause.
+- La pause après un refus, l'attente de 2 minutes et le délai de 30 secondes s'écoulent aussi pendant la veille profonde (l'horloge utilisée s'arrêtait en veille).
+- Ouvrir un sujet depuis l'onglet Super ne déclenche plus une actualisation superflue par la suite.
+- Si le compte change pendant la confirmation du retrait d'un drapeau, aucun retrait n'est envoyé. En 0.73.0, il pouvait partir avec la session du nouveau compte.
+- API REST : une réponse d'erreur dont le champ `resource` est un tableau est de nouveau classée comme erreur.
+
+Défauts connus (relecture statique) :
+- Si un lien ouvre un sujet dans une seconde fenêtre de Redface, revenir d'un sujet dans la première peut laisser les drapeaux en cache sans actualisation jusqu'à la fin de l'attente de 2 minutes.
+- Si HFR limite les requêtes après une actualisation d'une seule catégorie, retirer le drapeau d'un sujet épinglé peut demander une seconde lecture de cette catégorie, et échouer si HFR la refuse.
+
 ## `0.73.0` — `internal` (dev) — 2026-12-03
 
 Drapeaux, moins de charge sur HFR ([#1684](https://github.com/ForumHFR/redface2/issues/1684), lot 1) :

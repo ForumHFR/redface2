@@ -301,6 +301,8 @@ class ForumViewModelTest {
         override fun observeCachedSubcategories(cat: Int): Flow<ForumResult<List<SubCategory>>?> =
             MutableSharedFlow<ForumResult<List<SubCategory>>?>(replay = 1).asSharedFlow()
 
+        override suspend fun refreshMissingSubcategories(cats: List<Int>) = Unit
+
         override suspend fun refreshSubcategories(cat: Int) = Unit
 
         override fun observeTopicList(

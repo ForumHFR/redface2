@@ -62,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -204,22 +205,28 @@ fun FlagsRoute(
     // #1301 — clear only the id whose snackbar was presented, preserving a newer pending handoff.
     onSubmitAcknowledged: (Long) -> Unit = { _ -> },
     isCurrentRoute: Boolean = true,
+    fromTabSwitch: Boolean = false,
+    onTabSwitchConsumed: () -> Unit = {},
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
     val viewModel: FlagsViewModel = hiltViewModel()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val flagsTabState by viewModel.flagsTabState.collectAsStateWithLifecycle()
-    val flagsState = flagsTabState.flagsState
+    val account = (authState as? AuthState.Authenticated)?.pseudo?.lowercase()
+    val renderedTab = flagsTabState.forAccount(account)
+    val flagsState = renderedTab?.flagsState
     val restBlock by viewModel.restBlock.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val removeFlagState by viewModel.removeFlagState.collectAsStateWithLifecycle()
-    val removeFlagEvent by viewModel.removeFlagEvent.collectAsStateWithLifecycle()
+    val removalOutcome by viewModel.removeFlagEvent.collectAsStateWithLifecycle()
+    val removeFlagEvent = removalOutcome?.takeIf { it.account == account }
     val flagsViewSettings by viewModel.flagsViewSettings.collectAsStateWithLifecycle()
     // #718 — GLOBAL avatar appearance, surfaced in the « Réglages d'affichage » sheet (editing point).
     val avatarAppearance by viewModel.avatarAppearance.collectAsStateWithLifecycle()
     val flagsPerTabOverride by viewModel.flagsPerTabOverride.collectAsStateWithLifecycle()
-    val superFavoriteTopics by viewModel.superFavoriteTopics.collectAsStateWithLifecycle()
+    val superFavorites by viewModel.superFavorites.collectAsStateWithLifecycle()
+    val superFavoriteTopics = superFavorites?.takeIf { it.account == account }?.topics.orEmpty()
 
     // « +lus » suffix on the Cyan tab: shown when the Cyan tab is selected and CYAN's « non-lus
     // uniquement » filter is off (read participated topics are visible). The ViewModel derives this
@@ -317,7 +324,7 @@ fun FlagsRoute(
     // appearance controls.
     var showViewSettingsSheet by remember { mutableStateOf(false) }
     // #603 PR5 — the flag whose long-press actions sheet is open (null = closed).
-    var sheetFlag by remember { mutableStateOf<Flag?>(null) }
+    var sheetFlag by remember(account) { mutableStateOf<Flag?>(null) }
     val canConfigureView = authState is AuthState.Authenticated && selectedTab != FlagTab.Dt
     // #603 harmonisation (demande XaTriX : « top bar similaire pour tous les onglets, donc la
     // loupe/recherche ») — the search loupe is offered on every tab that holds a searchable list: the
@@ -350,7 +357,7 @@ fun FlagsRoute(
         onFallback = { viewModel.selectTab(FlagTab.Cyan) },
     )
 
-    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute)
+    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute, fromTabSwitch, onTabSwitchConsumed)
 
     // One-shot snackbar for the delflag outcome (#99). Keyed on the event instance so a
     // config change does not replay it ; consumed once shown so it never re-fires.
@@ -522,7 +529,7 @@ fun FlagsRoute(
                 CompositionLocalProvider(
                     LocalFlagsContentTopPadding provides with(density) { barHeightPx.toDp() },
                 ) {
-                    authState?.let { state ->
+                    authState.forFlagsBody(renderedTab)?.let { state ->
                         when (state) {
                             AuthState.Anonymous -> AnonymousBody(onLoginRequested)
                             is AuthState.Authenticated -> CompositionLocalProvider(
@@ -536,8 +543,9 @@ fun FlagsRoute(
                             ) {
                                 AuthenticatedBody(
                                     state = FlagsBodyState(
+                                        account = state.pseudo.lowercase(),
                                         selectedTab = flagsTabState.tab,
-                                        flagsState = flagsTabState.flagsState,
+                                        flagsState = flagsState,
                                         cyanShowsRead = cyanShowsRead,
                                         isRefreshing = isRefreshing,
                                         removeFlagState = removeFlagState,
@@ -622,10 +630,10 @@ fun FlagsRoute(
             sheetFlag = null
             onReplyFlag(flag)
         },
-        onToggleSuperFavorite = viewModel::toggleSuperFavorite,
+        onToggleSuperFavorite = { viewModel.toggleSuperFavorite(it, account) },
         onRemove = {
             sheetFlag = null
-            viewModel.requestRemoveFlag(it)
+            viewModel.requestRemoveFlag(it, account)
         },
         onDismiss = { sheetFlag = null },
     )
@@ -633,14 +641,17 @@ fun FlagsRoute(
     // Confirmation gate before any network call (#99). The dialog renders only while the
     // ViewModel is in the Confirming state ; confirming moves to Removing (action disabled)
     // and fires the delflag call.
-    (removeFlagState as? RemoveFlagState.Confirming)?.let { confirming ->
+    (removeFlagState as? RemoveFlagState.Confirming)?.takeIf { it.account == account }?.let { confirming ->
         RemoveFlagConfirmationDialog(
             flag = confirming.flag,
-            onConfirm = viewModel::confirmRemoveFlag,
+            onConfirm = { viewModel.confirmRemoveFlag(confirming) },
             onDismiss = viewModel::cancelRemoveFlag,
         )
     }
 }
+
+private fun AuthState?.forFlagsBody(renderedTab: FlagsTabListUiState?): AuthState? =
+    takeUnless { it is AuthState.Authenticated && renderedTab == null }
 
 @Composable
 private fun flagsSubmitAcknowledgementMessage(operation: PostSubmitOperation): String = stringResource(
@@ -1110,9 +1121,14 @@ private fun FlagsLandingEffects(
     viewModel: FlagsViewModel,
     selectedTab: FlagTab,
     isCurrentRoute: Boolean,
+    fromTabSwitch: Boolean,
+    onTabSwitchConsumed: () -> Unit,
 ) {
     DisposableEffect(viewModel, isCurrentRoute) {
-        if (isCurrentRoute) viewModel.onRouteOpened()
+        if (isCurrentRoute) {
+            viewModel.onRouteOpened(fromTabSwitch)
+            if (fromTabSwitch) onTabSwitchConsumed()
+        }
         onDispose { if (isCurrentRoute) viewModel.onRouteClosed() }
     }
 
@@ -1156,9 +1172,7 @@ private fun QuickConfigRequestEffect(
 // current tab, so the central CircularProgressIndicator could be retired: the bar is the single loading
 // cue (manual + auto refresh + cold load). Plain function (no composition) — keeps FlagsRoute's
 // cyclomatic complexity in budget.
-// NB: the anonymous gate (`authState is Authenticated`) lives at the CALL SITE — when anonymous,
-// flagsState stays null and this would otherwise keep the bar up forever over the « Se connecter »
-// prompt (Codex review #648). Kept at 5 params here (detekt LongParameterList threshold = 6).
+// The auth gate lives at the call site. A null flag state awaits the first cache emission.
 private fun flagsLoadingBarVisible(
     selectedTab: FlagTab,
     flagsState: FlagsListUiState?,
@@ -1167,13 +1181,12 @@ private fun flagsLoadingBarVisible(
     dtIsRefreshing: Boolean,
 ): Boolean = when (selectedTab) {
     FlagTab.Dt -> dtIsRefreshing || dtListState is DtListUiState.Loading
-    else -> isRefreshing || flagsState == null || flagsState == FlagsListUiState.Loading
+    else -> isRefreshing || flagsState == FlagsListUiState.Loading
 }
 
 // #648/#728 — the GLOBAL opt-out + anonymous + manual-refresh gate, kept off FlagsRoute so the `&&`
 // short-circuit no longer counts against its cyclomatic budget (#665 pushed it over). [showLoadingBar] is
-// the user opt-out (#728): when off, the thin bar never shows. When anonymous, flagsState stays null and
-// the bar would otherwise stay up forever over the « Se connecter » prompt. When a MANUAL pull refresh is
+// the user opt-out (#728): when off, the thin bar never shows. When a MANUAL pull refresh is
 // in flight ([manualRefresh]) the rich contained indicator is the cue, so the thin bar is suppressed (no
 // double indicator). [barVisible] is a lambda so it is only evaluated when relevant — a genuine
 // short-circuit (no useless state reads when the bar is off, anonymous, or during a manual pull).
@@ -1303,7 +1316,7 @@ private fun AnonymousBody(onLoginRequested: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedBody(
+internal fun AuthenticatedBody(
     state: FlagsBodyState,
     actions: AuthenticatedActions,
     // #660 — hoisted holder: the Shared Axis X AnimatedContent below composes two panes during a
@@ -1313,7 +1326,8 @@ private fun AuthenticatedBody(
     // while the rich contained indicator shows; the bodies arm it from their pull gesture.
     manualRefresh: Boolean,
     onManualRefresh: () -> Unit,
-) {
+) = key(state.account) {
+    // The outgoing pane retains its rows until the slide ends. Dispose it on account changes.
     val selectedTab = state.selectedTab
     // #603 PR2 — the text PrimaryTabRow is gone: the app-bar flag picker (FlagsTopBar) now
     // both indicates the current tab and switches it, and the « +lus » re-tap survives there
@@ -1781,7 +1795,7 @@ private fun FlagListContent(
  * — recreating a [LazyListState] inside the transition would lose it and reintroduce the cross-tab bleed.
  */
 @Stable
-private class FlagTabListStates(
+internal class FlagTabListStates(
     val cyan: LazyListState,
     val red: LazyListState,
     val favorite: LazyListState,
@@ -1815,7 +1829,7 @@ private class FlagTabListStates(
 }
 
 @Composable
-private fun rememberFlagTabListStates(): FlagTabListStates {
+internal fun rememberFlagTabListStates(): FlagTabListStates {
     val cyan = rememberLazyListState()
     val red = rememberLazyListState()
     val favorite = rememberLazyListState()
@@ -2891,6 +2905,8 @@ private fun DtUnreadDot(unread: Boolean) {
  * detekt parameter-count threshold and mirrors the [AuthenticatedActions] callback bundle.
  */
 internal data class FlagsBodyState(
+    /** Current account (lowercase); keys the animated body so no pane outlives an account switch. */
+    val account: String = "",
     val selectedTab: FlagTab,
     val flagsState: FlagsListUiState?,
     /** Whether the Cyan tab currently shows read topics (« +lus » suffix), #317. */

@@ -26,7 +26,7 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkTrigger
 import fr.forumhfr.redface2.core.domain.stats.NoRequestReason
 import fr.forumhfr.redface2.core.network.HfrApiClient
 import fr.forumhfr.redface2.core.network.HfrFavoriteSmileyClient
-import fr.forumhfr.redface2.core.network.FlagReadClock
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.network.FlagReadSession
 import fr.forumhfr.redface2.core.network.HfrRestPause
 import fr.forumhfr.redface2.core.network.di.NetworkClientListeners
@@ -311,7 +311,7 @@ class NetworkStatsEventListenerTest {
         server.enqueue(MockResponse().setResponseCode(429))
         server.enqueue(MockResponse().setBody("category"))
         val client = NetworkModule.provideAnonymousClient(base, listeners)
-        val elapsed = mockk<FlagReadClock>()
+        val elapsed = mockk<FlagRefreshClock>()
         every { elapsed.nowNanos() } returns 0L
         val restPause = HfrRestPause(clock, elapsed)
         val api = HfrApiClient(client, client, url("/"), Dispatchers.IO, restPause = restPause)

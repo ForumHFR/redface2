@@ -11,6 +11,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.HfrCallSummary
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrCatalogueTrace
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrClientRole
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrEndpoint
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.model.FlagType
@@ -28,6 +29,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -89,6 +92,104 @@ class DefaultForumRepositoryTest {
         coEvery { api.getSubcategories(13) } throws cancellation
         assertCancellation(cancellation,
             runCatching { repository(api).refreshSubcategories(13) }.exceptionOrNull())
+    }
+
+    @Test
+    fun subcategoryWaveStopsOn429() = runTest {
+        val categories = (1..15).toList()
+        val forumCat = 23
+        val refusal = CompletableDeferred<Unit>()
+        val forumResponse = CompletableDeferred<Unit>()
+        val calls = mutableListOf<Int>()
+        var inFlight = 0
+        var peak = 0
+        var refuse = true
+        val response = fixture("rest_subcategories_cat13.json")
+        val api = mockk<HfrApiClient> {
+            coEvery { getSubcategories(any()) } coAnswers {
+                val cat = firstArg<Int>()
+                calls += cat
+                peak = maxOf(peak, ++inFlight)
+                try {
+                    if (cat == forumCat) forumResponse.await()
+                    if (cat == categories.first() && refuse) {
+                        refusal.await()
+                        throw HfrRestBlockedException(429)
+                    }
+                    response
+                } finally {
+                    inFlight--
+                }
+            }
+        }
+        val repo = DefaultForumRepository(api, json, StandardTestDispatcher(testScheduler), Clock.systemUTC(),
+            backgroundScope)
+        val forumRead = async { repo.observeSubcategories(forumCat).first { it != ForumResult.Loading } }
+        runCurrent()
+        val wave = async { repo.refreshMissingSubcategories(categories) }
+        runCurrent()
+        try {
+            assertEquals(listOf(forumCat, categories.first()), calls)
+            assertEquals(2, peak)
+
+            refusal.complete(Unit)
+            runCurrent()
+            assertTrue(wave.isCompleted)
+            wave.await()
+            repeat(2) { assertNull(repo.observeCachedSubcategories(categories[1]).first()) }
+            assertEquals(listOf(forumCat, categories.first()), calls)
+        } finally {
+            refusal.complete(Unit)
+            forumResponse.complete(Unit)
+        }
+        assertTrue(forumRead.await() is ForumResult.Success)
+
+        refuse = false
+        calls.clear()
+        repo.refreshMissingSubcategories(categories)
+        assertEquals(categories.toSet(), calls.toSet())
+        assertEquals(categories.size, calls.size)
+        assertEquals(2, peak)
+    }
+
+    @Test
+    fun `Flags reuses cached subcategory names after their Forum TTL`() = runTest {
+        val api = mockk<HfrApiClient>()
+        coEvery { api.getSubcategories(13) } returns fixture("rest_subcategories_cat13.json")
+        val clock = MutableClock(Instant.EPOCH)
+        val repo = repository(api, clock)
+        repo.refreshSubcategories(13)
+        clock.advance(java.time.Duration.ofHours(7))
+
+        repo.refreshMissingSubcategories(listOf(13))
+
+        assertTrue(repo.observeCachedSubcategories(13).first() is ForumResult.Success)
+        coVerify(exactly = 1) { api.getSubcategories(13) }
+    }
+
+    @Test
+    fun `overlapping Flags waves and Forum share one cold subcategory read`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val api = mockk<HfrApiClient>()
+        coEvery { api.getSubcategories(13) } coAnswers {
+            release.await()
+            fixture("rest_subcategories_cat13.json")
+        }
+        val repo = repository(api)
+        val firstWave = async { repo.refreshMissingSubcategories(listOf(13)) }
+        runCurrent()
+        val secondWave = async { repo.refreshMissingSubcategories(listOf(13)) }
+        val forum = async { repo.observeSubcategories(13).first { it != ForumResult.Loading } }
+        runCurrent()
+        coVerify(exactly = 1) { api.getSubcategories(13) }
+        assertFalse(secondWave.isCompleted)
+        assertFalse(forum.isCompleted)
+
+        release.complete(Unit)
+        firstWave.await()
+        secondWave.await()
+        assertTrue(forum.await() is ForumResult.Success)
+        coVerify(exactly = 1) { api.getSubcategories(13) }
     }
 
     @Test
@@ -620,7 +721,7 @@ class DefaultForumRepositoryTest {
         assertEquals(expected.message, actual?.message)
     }
 
-    private fun repository(
+    private fun TestScope.repository(
         apiClient: HfrApiClient,
         clock: Clock = Clock.fixed(Instant.parse("2026-04-26T18:00:00Z"), ZoneOffset.UTC),
     ): DefaultForumRepository =
@@ -629,6 +730,7 @@ class DefaultForumRepositoryTest {
             json = json,
             ioDispatcher = UnconfinedTestDispatcher(),
             clock = clock,
+            applicationScope = backgroundScope,
         )
 
     /**

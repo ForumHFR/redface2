@@ -17,6 +17,9 @@ class FlagReadClock @Inject constructor() {
 /** Closed read intent list; mutations never enter the flags executor. */
 enum class FlagReadOperation { CATALOGUE, CATEGORY_BUCKET, STICKY_LAST, GLOBAL_BUCKET }
 
+/** Only a lookup for removing a specific flag may run during the REST pause. */
+enum class FlagReadPurpose { INVENTORY, TARGETED_LOOKUP }
+
 class FlagReadDeadlineException : IOException("Flags collection deadline reached")
 
 /** One admitted type refresh. Joiners inherit this instance and can never extend its deadline. */
@@ -25,24 +28,26 @@ class FlagReadSession private constructor(
     val policy: FlagsRefreshPolicy,
     private val deadline: Long,
     private val progress: Progress,
+    val purpose: FlagReadPurpose,
 ) : AbstractCoroutineContextElement(Key) {
     constructor(
         nanoTime: () -> Long = System::nanoTime,
         policy: FlagsRefreshPolicy = FlagsRefreshPolicy(),
         deadline: Long = nanoTime() + COLLECTION_TIMEOUT_MS * NANOS_PER_MS,
-    ) : this(nanoTime, policy, deadline, Progress())
+        purpose: FlagReadPurpose = FlagReadPurpose.INVENTORY,
+    ) : this(nanoTime, policy, deadline, Progress(), purpose)
 
     constructor(nanoTime: () -> Long) : this(nanoTime, FlagsRefreshPolicy())
 
     fun withPolicy(policy: FlagsRefreshPolicy): FlagReadSession =
-        FlagReadSession(nanoTime, policy, deadline)
+        FlagReadSession(nanoTime, policy, deadline, purpose)
 
     /**
      * Request bar E2 (#1684): the nominal sweep keeps its own 12 s even on a slow line. The old
      * common deadline could stop before sending all categories. The retry quota remains shared.
      */
     fun startStickyPhase(): FlagReadSession =
-        FlagReadSession(nanoTime, policy, nanoTime() + STICKY_TIMEOUT_MS * NANOS_PER_MS, progress)
+        FlagReadSession(nanoTime, policy, nanoTime() + STICKY_TIMEOUT_MS * NANOS_PER_MS, progress, purpose)
 
     internal fun abort(error: IOException) { progress.blocked.compareAndSet(null, error) }
     internal fun checkNotBlocked() { progress.blocked.get()?.let { throw it } }

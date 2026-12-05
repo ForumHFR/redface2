@@ -1,4 +1,6 @@
-Redface 2 v0.73.0 — dev.
-- Flags: fewer requests to HFR (less parallelism, automatic refresh at most every 2 min, except when returning from a topic).
-- If HFR refuses requests, flag refresh pauses for at least 30 s instead of insisting; the rest of the app keeps working.
-- The "unrecognized HFR response" banner no longer sticks in global-only mode.
+Redface 2 v0.73.1 — dev.
+- Flags: switching back from the bottom bar no longer triggers a full refresh every time; the cached list shows up right away.
+- Subcategories: at most 2 reads at a time (up to 15 before), stopping at the first refusal from HFR.
+- While paused after an HFR refusal, long-pressing a topic still finds the flag to remove.
+- Pauses and delays keep running while the device sleeps.
+- If the account changes during a flag removal confirmation, nothing is removed.

@@ -118,6 +118,7 @@ import fr.forumhfr.redface2.feature.editor.TopicFormRequest
 import fr.forumhfr.redface2.feature.editor.PostEditorScreen
 import fr.forumhfr.redface2.feature.editor.TopicFormMode
 import fr.forumhfr.redface2.feature.editor.TopicFormScreen
+import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
 import fr.forumhfr.redface2.feature.flags.FlagsRoute
 import fr.forumhfr.redface2.feature.forum.CategoryRequest
 import fr.forumhfr.redface2.feature.forum.ForumCategoryScreen
@@ -970,7 +971,7 @@ private data class ProfileSheetRequest(
 // Stays at detekt's method threshold even after extracting the deep-link `when` (applyDeepLinkResolution).
 @Suppress("CyclomaticComplexMethod")
 @Composable
-internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
+internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTopicReturn) {
     // #286 — resolve the persisted theme selection before applying RedfaceTheme. SYSTEM (default)
     // keeps the historical isSystemInDarkTheme() behaviour; LIGHT/DARK force the app theme.
     val themeViewModel: AppThemeViewModel = hiltViewModel()
@@ -1129,18 +1130,23 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
             )
         }
 
-        // #667 — single entry point for every tab change (tap, deep link, root-back) so the visited-tab
-        // history stays consistent. A reselect of the current tab leaves the history untouched.
+        var flagsTabArrivalPending by rememberSaveable { mutableStateOf(false) }
+        fun activateTab(target: TopLevelDestination) {
+            if (target != currentDestination) flagsTabArrivalPending = target == TopLevelDestination.Flags
+            currentDestination = target
+        }
+
+        // #667 — a reselect of the current tab leaves the visited-tab history untouched.
         val switchTab: (TopLevelDestination) -> Unit = { target ->
             tabHistory = tabHistoryOnSwitch(tabHistory, currentDestination, target)
-            currentDestination = target
+            activateTab(target)
         }
         // #667 — back at a secondary tab's root: pop the most-recent visited tab (fallback Flags). A pop,
         // NOT a forward switch (no re-push), so successive backs walk the history out without oscillating.
         val onRootTabBack: () -> Unit = {
             val result = tabBackTarget(tabHistory, TopLevelDestination.Flags)
             tabHistory = result.history
-            currentDestination = result.target
+            activateTab(result.target)
         }
 
         val context = LocalContext.current
@@ -1154,7 +1160,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
             }
             lastResolvedDeepLinkDeliveryId = delivery.id
 
-            applyDeepLinkResolution(delivery.intent, context, switchTab, backStacks)
+            applyDeepLinkResolution(delivery.intent, context, switchTab, backStacks, flagTopicReturn)
         }
 
         // Issue #198 — global account menu hoisted out of `Messages` and re-injected into
@@ -1420,6 +1426,8 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                             onRootBack = onRootTabBack,
                             accountMenu = accountMenu,
                             isAuthenticated = authState is AuthState.Authenticated,
+                            flagsTabArrivalPending = flagsTabArrivalPending,
+                            onFlagsTabArrivalConsumed = { flagsTabArrivalPending = false },
                             flagsQuickConfigRequest = flagsQuickConfigRequest,
                             // #603 bug fix — reset the counter once FlagsRoute handled it, so a re-mount
                             // (return from a category/topic) does not replay the sheet open (Codex review).
@@ -1677,7 +1685,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                             ),
                         )
                         // Switch back to the origin tab so the new entry is visible.
-                        currentDestination = request.origin
+                        activateTab(request.origin)
                     },
                 )
             }
@@ -2276,6 +2284,8 @@ private fun RedfaceNavHost(
     onRootBack: () -> Unit,
     accountMenu: @Composable () -> Unit,
     isAuthenticated: Boolean,
+    flagsTabArrivalPending: Boolean,
+    onFlagsTabArrivalConsumed: () -> Unit,
     // #603 PR6 — increments on each Drapeaux-tab re-tap; FlagsRoute opens its quick-config sheet on change.
     flagsQuickConfigRequest: Int,
     // #603 bug fix — FlagsRoute calls this once it has handled a request, resetting the counter to 0 so a
@@ -2380,6 +2390,8 @@ private fun RedfaceNavHost(
             entry<FlagsListRoute> {
                 FlagsRoute(
                     isCurrentRoute = currentBackStack.value.lastOrNull() == FlagsListRoute,
+                    fromTabSwitch = flagsTabArrivalPending,
+                    onTabSwitchConsumed = onFlagsTabArrivalConsumed,
                     // #676 v2 — [page] is chosen by the caller: row tap + sheet « Ouvrir » resume at
                     // lastReadPage, « 1er non-lu » jumps to lastReadPage+1, « dernière page » to totalPages.
                     onOpenFlag = { flag, page ->
@@ -3391,11 +3403,12 @@ private fun RedfaceNavHost(
 // #1032 PR2 — apply a resolved HFR deep link. Extracted from RedfaceApp's LaunchedEffect so the
 // three-branch resolution `when` does not push the composable over detekt's complexity threshold.
 // Pure dispatch: the delivery guard (rememberSaveable) stays in the effect above.
-private fun applyDeepLinkResolution(
+internal fun applyDeepLinkResolution(
     intent: Intent,
     context: Context,
     switchTab: (TopLevelDestination) -> Unit,
     backStacks: Map<TopLevelDestination, NavBackStack<NavKey>>,
+    flagTopicReturn: FlagTopicReturn,
 ) {
     if (restoreAppIconRoute(intent, switchTab, backStacks)) return
     when (val resolution = resolveHfrDeepLink(intent)) {
@@ -3406,6 +3419,7 @@ private fun applyDeepLinkResolution(
                 backStack = backStacks.getValue(parsed.destination),
                 root = parsed.destination.rootRoute,
                 route = parsed.route,
+                flagTopicReturn = flagTopicReturn,
             )
         }
 
@@ -3421,7 +3435,9 @@ private fun resetStack(
     backStack: NavBackStack<NavKey>,
     root: RedfaceNavKey,
     route: RedfaceNavKey,
+    flagTopicReturn: FlagTopicReturn,
 ) {
+    if (root == FlagsListRoute) flagTopicReturn.onStackReplaced()
     backStack.clear()
     backStack.add(root)
     if (route != root) {

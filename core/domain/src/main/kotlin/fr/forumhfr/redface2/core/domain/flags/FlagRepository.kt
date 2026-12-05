@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.flowOf
  *
  * Flow semantics:
  * - [observe] serves available snapshots first; only complete, fresh coverage avoids revalidation.
- * - [refresh] always fetches the network, updates the in-memory success cache, and
+ * - An admitted [refresh] fetches the network, updates the in-memory success cache, and
  *   broadcasts the result to active observers.
  * - [observeCacheUpdates] is invalidation-only: it never fetches and never emits an initial
  *   snapshot by itself.
@@ -37,11 +37,12 @@ interface FlagRepository {
     fun observe(type: FlagType): Flow<FlagsResult>
 
     /** Observe memory, Room and refresh publications without revalidating missing or stale data. */
-    fun observeCached(type: FlagType): Flow<FlagsResult> = flowOf(FlagsResult.Loading)
+    fun observeCached(type: FlagType): Flow<FlagsResult> = flowOf(FlagsResult.NotLoaded)
 
     /**
      * Force a fresh network fetch, update the session cache, and broadcast it to current
      * observers. Active observers receive [FlagsResult.Loading] before the fresh result.
+     * A cooldown rejection before admission returns a failure without replacing the snapshot.
      * Returns the published outcome for cache-only consumers (Super). A success may carry a
      * [FlagRefreshIssue]; coverage and refresh status also survive persistence, including empty lists.
      */
@@ -74,9 +75,10 @@ interface FlagRepository {
      * as a failed [Result] wrapping the underlying exception, like the read path.
      *
      * Returns [Result.success] with [Unit] on a confirmed deletion, [Result.failure]
-     * otherwise — including transport / session-expiry errors.
+     * otherwise — including transport / session-expiry errors. When supplied, [expectedAccount]
+     * is the canonical owner of the displayed row and must match the sending session.
      */
-    suspend fun removeFlag(flag: Flag): Result<Unit>
+    suspend fun removeFlag(flag: Flag, expectedAccount: String? = null): Result<Unit>
 
     /**
      * Add a favourite on one exact topic position (#986). Per ADR-003 the mutation stays
@@ -136,11 +138,13 @@ interface FlagRepository {
 }
 
 /**
- * Tri-state outcome of a flags fetch. Consumers (FlagsViewModel) map this into the
+ * Cache and fetch states for flags. Consumers (FlagsViewModel) map this into the
  * Compose UiState; keeping the domain layer free of Compose types makes it testable
  * without a Looper.
  */
 sealed class FlagsResult {
+    /** No cached snapshot or completed attempt and no active request. */
+    data object NotLoaded : FlagsResult()
     data object Loading : FlagsResult()
     data class Success(
         val flags: List<Flag>,

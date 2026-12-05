@@ -908,7 +908,9 @@ class HfrClient @Inject constructor(
             .addQueryParameter("owntopic", type.toOwntopic().toString())
             .addQueryParameter("new", "0")
             .build()
-        val request = Request.Builder().url(url).get().build()
+        val request = Request.Builder().url(url).get()
+            .tag(FlagRemovalAccount::class.java, currentCoroutineContext()[FlagRemovalAccount])
+            .build()
         return mutation.newDiagnosticCall(request).executeAuthenticatedHtml()
     }
 

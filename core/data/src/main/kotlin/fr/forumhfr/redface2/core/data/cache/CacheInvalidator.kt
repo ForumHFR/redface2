@@ -2,16 +2,16 @@ package fr.forumhfr.redface2.core.data.cache
 
 import android.util.Log
 import fr.forumhfr.redface2.core.data.editor.RoomEditorDraftStore
+import fr.forumhfr.redface2.core.data.flags.DefaultFlagRepository
 import fr.forumhfr.redface2.core.data.messages.PrivateMessageThreadSessionCache
 import fr.forumhfr.redface2.core.data.messages.PrivateMessageContentCacheMaintenance
-import fr.forumhfr.redface2.core.database.dao.FlagDao
 import fr.forumhfr.redface2.core.database.dao.MpReadPositionDao
 import fr.forumhfr.redface2.core.database.dao.MpStorageLocationDao
 import fr.forumhfr.redface2.core.database.dao.UploadedImageDao
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.cache.ImageCacheMaintenance
 import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
-import fr.forumhfr.redface2.core.domain.flags.FlagRepository
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.model.AuthState
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -74,7 +74,7 @@ import kotlinx.coroutines.plus
  *
  * On a `Authenticated(A) → Authenticated(B)` switch (login, then logout, then
  * login as someone else), we wipe rows owned by A explicitly. The session
- * cache held in [FlagRepository.clearSessionCache] is also flushed so that the
+ * cache held in [DefaultFlagRepository.purgeSessionCache] is also flushed so that the
  * new account does not inherit the previous in-memory results. The private-message page cache is
  * cleared first and its generation advanced synchronously, before any suspending database purge.
  *
@@ -89,12 +89,12 @@ import kotlinx.coroutines.plus
 @Suppress("LongParameterList") // Injected cache seams aggregated behind the auth transition.
 class CacheInvalidator @Inject internal constructor(
     private val authRepository: AuthRepository,
-    private val flagDao: FlagDao,
     private val mpReadPositionDao: MpReadPositionDao,
     private val editorDraftStore: RoomEditorDraftStore,
     private val uploadedImageDao: UploadedImageDao,
     private val mpStorageLocationDao: MpStorageLocationDao,
-    private val flagRepository: FlagRepository,
+    private val flagRepository: DefaultFlagRepository,
+    private val flagRefreshCadence: FlagRefreshCadence,
     private val privateMessageThreadSessionCache: PrivateMessageThreadSessionCache,
     private val privateMessageContentCacheMaintenance: PrivateMessageContentCacheMaintenance,
     private val imageCacheMaintenance: ImageCacheMaintenance,
@@ -128,10 +128,11 @@ class CacheInvalidator @Inject internal constructor(
                     // lands while they run must already carry an obsolete generation and be unable
                     // to refill the RAM cache or reach the UI under the next account (#1080).
                     privateMessageThreadSessionCache.clearAndAdvanceGeneration()
+                    flagRefreshCadence.clearAccount(previousPseudo)
+                    runCatching { flagRepository.purgeSessionCache(previousPseudo) }
+                        .onFailure { Log.w(LOG_TAG, "Failed to purge flag cache for $previousPseudo", it) }
                     runCatching { imageCacheMaintenance.clearImageCache() }
                         .onFailure { Log.w(LOG_TAG, "Failed to purge global image cache", it) }
-                    runCatching { flagDao.deleteAllForUser(previousPseudo) }
-                        .onFailure { Log.w(LOG_TAG, "Failed to purge flag cache for $previousPseudo", it) }
                     runCatching { mpReadPositionDao.deleteAllForUser(previousPseudo) }
                         .onFailure { Log.w(LOG_TAG, "Failed to purge MP positions for $previousPseudo", it) }
                     runCatching { editorDraftStore.purgePrivateForUser(previousPseudo) }
@@ -145,7 +146,6 @@ class CacheInvalidator @Inject internal constructor(
                     // above is scrubbed too.
                     runCatching { privateMessageContentCacheMaintenance.purgeForUser(previousPseudo) }
                         .onFailure { Log.w(LOG_TAG, "Failed to purge private message content") }
-                    flagRepository.clearSessionCache()
                 }
             }
             .launchIn(scope)

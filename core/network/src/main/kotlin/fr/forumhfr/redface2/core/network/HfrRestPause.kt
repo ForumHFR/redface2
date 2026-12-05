@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.network
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -22,7 +23,7 @@ import okhttp3.Response
 @Singleton
 class HfrRestPause @Inject constructor(
     private val clock: Clock,
-    private val elapsed: FlagReadClock = FlagReadClock(),
+    private val elapsed: FlagRefreshClock,
 ) : HfrRestAvailability {
     private val active = MutableStateFlow<Pause?>(null)
 
@@ -37,16 +38,23 @@ class HfrRestPause @Inject constructor(
             }
         }
         emit(null)
-    }
+    }.distinctUntilChanged()
 
     override val probeBlocked: Flow<Boolean> = block.map { it != null }.distinctUntilChanged()
 
     override fun currentBlock(): HfrRestBlock? = active.value?.takeIf { remainingNanos(it) > 0 }?.block
 
+    /** Recheck a subscribed banner after waking, even if its scheduled delay is still pending. */
+    @Synchronized
+    fun onForeground() {
+        val pause = active.value ?: return
+        active.value = pause.takeIf { remainingNanos(it) > 0 }?.let { Pause(it.deadlineNanos, it.block) }
+    }
+
     override suspend fun checkProbeAllowed() = checkAllowed()
 
-    internal fun checkAllowed() {
-        if (currentBlock() != null) throw HfrRestBlockedException()
+    internal fun checkAllowed(purpose: FlagReadPurpose = FlagReadPurpose.INVENTORY) {
+        if (purpose == FlagReadPurpose.INVENTORY && currentBlock() != null) throw HfrRestBlockedException()
     }
 
     @Synchronized
@@ -59,13 +67,13 @@ class HfrRestPause @Inject constructor(
 
     private fun remainingNanos(pause: Pause): Long = pause.deadlineNanos - elapsed.nowNanos()
 
-    private data class Pause(val deadlineNanos: Long, val block: HfrRestBlock)
+    private class Pause(val deadlineNanos: Long, val block: HfrRestBlock)
 
     companion object {
         private val MIN_PAUSE = Duration.ofSeconds(30)
         private val MAX_PAUSE = Duration.ofMinutes(5)
 
-        internal fun inMemory() = HfrRestPause(Clock.systemUTC())
+        internal fun inMemory() = HfrRestPause(Clock.systemUTC(), FlagRefreshClock(System::nanoTime))
 
         private fun Headers.retryAfterDelay(now: Instant): Duration {
             val value = get("Retry-After").orEmpty()
