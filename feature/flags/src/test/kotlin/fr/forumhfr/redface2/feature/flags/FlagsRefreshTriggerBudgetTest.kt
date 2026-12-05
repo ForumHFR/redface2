@@ -538,6 +538,25 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
+    fun `first resume loads flags once for the account switched after landing`() = runTest {
+        scenario {
+            landOnRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertPinned(FlagTab.Cyan, FlagType.CYAN)
+
+            auth.value = AuthState.Authenticated("Other")
+            settle()
+            assertNull(flagsState())
+            assertCalls()
+
+            flags.serverReadPage = 7
+            resumeRoute()
+            assertCalls(refreshes = listOf(FlagType.CYAN))
+            assertPinned(FlagTab.Cyan, FlagType.CYAN, readPage = 7)
+        }
+    }
+
+    @Test
     fun `return joins a manual pull already in flight for the same type`() = runTest {
         scenario {
             startOnCyan()

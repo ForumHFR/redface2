@@ -151,7 +151,7 @@ class FlagsViewModel @Inject constructor(
     private var routeLanding: FlagRefreshTrigger? = null
     private var routeGeneration = 0L
     private var firstRouteResume = true
-    private var routeLandingHandled = false
+    private val routeLandingAccounts = mutableSetOf<String>()
 
     private val _selectedTab = MutableStateFlow<FlagTab>(FlagTab.Cyan)
     val selectedTab: StateFlow<FlagTab> = _selectedTab.asStateFlow()
@@ -726,7 +726,7 @@ class FlagsViewModel @Inject constructor(
             handleReTap(tab)
             return
         }
-        routeLandingHandled = false
+        routeLandingAccounts.clear()
         if (routeLanding == FlagRefreshTrigger.RETURN_FROM_TOPIC) {
             flagTopicReturn.take()
             routeLanding = FlagRefreshTrigger.TAB
@@ -1089,7 +1089,7 @@ class FlagsViewModel @Inject constructor(
             else -> FlagRefreshTrigger.LAUNCH
         }
         firstRouteResume = true
-        routeLandingHandled = false
+        routeLandingAccounts.clear()
     }
 
     internal fun onRouteClosed() {
@@ -1109,32 +1109,31 @@ class FlagsViewModel @Inject constructor(
         refreshOnRoute(trigger)
     }
 
-    private fun refreshOnRoute(trigger: FlagRefreshTrigger) {
-        // The route effect and its first resume share a landing, even if its fetch is interrupted.
-        if (trigger != FlagRefreshTrigger.RESUME) {
-            if (routeLandingHandled) return
-            routeLandingHandled = true
-        }
-        maybeAutoRefresh(trigger)
-    }
+    private fun refreshOnRoute(trigger: FlagRefreshTrigger) =
+        maybeAutoRefresh(trigger, replay = null, deduplicateRouteLanding = trigger != FlagRefreshTrigger.RESUME)
 
     /** Refreshes the selected real tab according to its landing policy. */
     fun maybeAutoRefresh(trigger: FlagRefreshTrigger = FlagRefreshTrigger.LAUNCH) =
         maybeAutoRefresh(trigger, replay = null)
 
-    private fun maybeAutoRefresh(trigger: FlagRefreshTrigger, replay: AutomaticLanding?) {
+    private fun maybeAutoRefresh(
+        trigger: FlagRefreshTrigger,
+        replay: AutomaticLanding?,
+        deduplicateRouteLanding: Boolean = false,
+    ) {
         val startedNanos = System.nanoTime()
         val landedAt = refreshCadence.nowNanos()
         val route = routeGeneration
         val diagnosticTrigger = replay?.arrivalTrigger ?: diagnosticTriggerFor(trigger)
-        val origin = flagTopicReturn.takeIf {
-            trigger == FlagRefreshTrigger.RETURN_FROM_TOPIC && replay == null
-        }?.take()
         val selected = _selectedTab.value
         viewModelScope.launch {
-            val account = authState.filterNotNull().first() as? AuthState.Authenticated ?: return@launch
-            val pseudo = replay?.pseudo ?: account.pseudo.lowercase()
-            if (!isCurrentLanding(route, pseudo, selected)) return@launch
+            val account = authState.filterNotNull().first()
+            val pseudo = replay?.pseudo ?: (account as? AuthState.Authenticated)?.pseudo?.lowercase()
+            if (!claimLanding(route, pseudo, selected, deduplicateRouteLanding)) return@launch
+            val origin = flagTopicReturn.takeIf {
+                trigger == FlagRefreshTrigger.RETURN_FROM_TOPIC && replay == null
+            }?.take()
+            if (pseudo == null) return@launch
             val tab = restoreTopicTab(selected, origin?.takeIf { it.account == pseudo })
             val type = tab.flagType ?: return@launch
             diagnosticLandingTab = tab
@@ -1160,7 +1159,13 @@ class FlagsViewModel @Inject constructor(
         }
     }
 
-    private fun isCurrentLanding(route: Long, pseudo: String, tab: FlagTab): Boolean =
+    private fun claimLanding(route: Long, pseudo: String?, tab: FlagTab, deduplicateRouteLanding: Boolean): Boolean {
+        if (!isCurrentLanding(route, pseudo, tab)) return false
+        // The route effect and first resume share one landing per account, even if its fetch is interrupted.
+        return !deduplicateRouteLanding || pseudo == null || routeLandingAccounts.add(pseudo)
+    }
+
+    private fun isCurrentLanding(route: Long, pseudo: String?, tab: FlagTab): Boolean =
         route == routeGeneration && currentPseudo() == pseudo && tab == _selectedTab.value
 
     private fun restoreTopicTab(selected: FlagTab, origin: FlagTopicReturn.Origin?): FlagTab {
