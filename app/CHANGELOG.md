@@ -24,6 +24,9 @@ Drapeaux, actualisation assouplie après usage de la 0.73.x :
 - Sans lecture de sujet, changer d'onglet ou revenir dans l'app reste limité à une actualisation automatique toutes les 2 minutes par onglet.
 - Pendant une pause après un refus de HFR, aucune actualisation ne part : elle attend l'arrivée suivante sur Drapeaux après la pause.
 
+Défaut connu :
+- Si le compte change pendant le court instant où une actualisation exemptée attend son tour, elle peut partir sous le nouveau compte, avec ses propres cookies : une actualisation de plus pour ce compte, sans échange de données entre comptes.
+
 ## `0.73.2` — `internal` (dev) — 2026-12-05
 
 Drapeaux :
