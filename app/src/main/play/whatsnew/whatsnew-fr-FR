@@ -1,5 +1,7 @@
-Redface 2 v0.73.5 — dev.
-- Drapeaux : tirer pour actualiser n'est plus jamais refusé, sauf pendant une pause demandée par HFR.
-- Les bandeaux d'état tiennent sur une ligne ; un appui ouvre le détail.
-- Réglage expérimental « Requête unique seule » : plus de bandeau permanent, les limites sont dans le menu de l'onglet.
-- Actualisation automatique coupée : le menu indique l'heure de la dernière actualisation réussie.
+Redface 2 v0.74.0 — bêta.
+- Drapeaux : moins de requêtes envoyées à HFR, et la liste reste affichée si une partie de l'actualisation échoue.
+- Tirer pour actualiser marche toujours, sauf pendant une pause demandée par HFR.
+- Bandeaux d'état sur une ligne : un appui ouvre le détail.
+- Profils : l'avatar et les fiches des membres s'affichent de nouveau.
+- Statistiques réseau, gardées sur l'appareil (Réglages › Maintenance).
+- Éditeur : plus de plantage à l'ouverture sur certains écrans.
