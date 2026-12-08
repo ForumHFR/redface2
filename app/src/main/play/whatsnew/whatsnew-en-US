@@ -1,5 +1,7 @@
-Redface 2 v0.73.5 — dev.
-- Flags: pull to refresh is never refused anymore, except during a pause requested by HFR.
+Redface 2 v0.74.0 — beta.
+- Flags: fewer requests sent to HFR, and the list stays on screen if part of a refresh fails.
+- Pull to refresh always works, except during a pause requested by HFR.
 - Status banners fit on one line; tap one for details.
-- Experimental "Requête unique seule" (single request only) setting: no more permanent banner, its limits are in the tab menu.
-- Automatic refresh off: the menu shows the time of the last successful refresh.
+- Profiles: your avatar and member profiles show again.
+- Network statistics, kept on the device (Réglages › Maintenance).
+- Editor: no more crash on opening on some screens.
