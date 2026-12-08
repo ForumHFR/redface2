@@ -20,18 +20,17 @@ import org.jsoup.nodes.TextNode
  * </tr>
  * ```
  *
- * The parser is intentionally tolerant: missing rows return `null` instead of
+ * Once the profile body is identified, missing rows return `null` instead of
  * throwing, because HFR's profile page structure has changed over time and may
  * differ between authenticated/anonymous sessions, user privacy settings, and
  * account types.
  *
  * Known verified fixtures:
- * - `profile_xatrix_anonymous.html` (userId=54596, anonymous configuration link)
  * - `profile_xatrix_authenticated.html` (userId=54596, authenticated)
  * - `profile_ezzz_anonymous.html` (userId=15867, anonymous)
  *
  * Contrat HFR (docs/specs/protocol-hfr.md § Profil public):
- * - Endpoint: `GET /hfr/profil-{userId}.htm` — no auth required.
+ * - Endpoint: `GET /hfr/profil-{userId}.htm` — requires a session (#1689).
  * - Emails are obfuscated by HFR: `Vous n'avez pas accès à cette information`.
  */
 class ProfileParser {
@@ -46,6 +45,7 @@ class ProfileParser {
      */
     fun parse(html: String, userId: Int): UserProfile {
         val document = Jsoup.parse(html)
+        require(document.body().id() == "unique__user_page__view_user_profile") { "Expected an HFR profile page" }
 
         // Collect all key/value rows from the profile table.
         val rows = mutableMapOf<String, String>()

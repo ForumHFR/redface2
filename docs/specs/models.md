@@ -143,7 +143,7 @@ Résolu par `AuthorRoleRepository` (interface dans `:core:domain/author`, impl
   (`canonicalizePseudo`). Cache mémoire **unique** + TTL 24h ; single-flight unique. Échec réseau →
   **cache périmé** s'il existe (sans avancer son timestamp), sinon `emptyMap()` ; un parse vide
   n'écrase pas un cache valide.
-- **`suspend fun getRole(profileId: Int): AuthorRole?`** — GET anonyme de la page profil ; cache LRU
+- **`suspend fun getRole(profileId: Int): AuthorRole?`** — lecture du [profil](protocol-hfr.md#profil-public--hfrprofil-useridhtm-208-phase-2-finish) ; cache LRU
   borné (~512) + TTL 24h, `null` (cache négatif) inclus ; single-flight par id ; échec réseau → `null`
   non caché.
 

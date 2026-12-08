@@ -118,6 +118,7 @@ import fr.forumhfr.redface2.feature.editor.TopicFormRequest
 import fr.forumhfr.redface2.feature.editor.PostEditorScreen
 import fr.forumhfr.redface2.feature.editor.TopicFormMode
 import fr.forumhfr.redface2.feature.editor.TopicFormScreen
+import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
 import fr.forumhfr.redface2.feature.flags.FlagsRoute
 import fr.forumhfr.redface2.feature.forum.CategoryRequest
 import fr.forumhfr.redface2.feature.forum.ForumCategoryScreen
@@ -133,6 +134,7 @@ import fr.forumhfr.redface2.feature.profile.ProfilePreviewSheet
 import fr.forumhfr.redface2.feature.profile.ProfileRoute
 import fr.forumhfr.redface2.feature.profile.ProfileViewModel
 import fr.forumhfr.redface2.feature.search.SearchScreen
+import fr.forumhfr.redface2.feature.settings.NetworkStatsScreen
 import fr.forumhfr.redface2.feature.settings.MyImagesScreen
 import fr.forumhfr.redface2.feature.settings.SanctionsScreen
 import fr.forumhfr.redface2.feature.settings.SettingsAccountAboutScreen
@@ -436,6 +438,9 @@ data object LoginRoute : RedfaceNavKey
 
 @Serializable
 data object DiagnosticsRoute : RedfaceNavKey
+
+@Serializable
+data object NetworkStatsRoute : RedfaceNavKey
 
 @Serializable
 data object SettingsRoute : RedfaceNavKey
@@ -966,7 +971,7 @@ private data class ProfileSheetRequest(
 // Stays at detekt's method threshold even after extracting the deep-link `when` (applyDeepLinkResolution).
 @Suppress("CyclomaticComplexMethod")
 @Composable
-internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
+internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTopicReturn) {
     // #286 — resolve the persisted theme selection before applying RedfaceTheme. SYSTEM (default)
     // keeps the historical isSystemInDarkTheme() behaviour; LIGHT/DARK force the app theme.
     val themeViewModel: AppThemeViewModel = hiltViewModel()
@@ -1125,18 +1130,23 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
             )
         }
 
-        // #667 — single entry point for every tab change (tap, deep link, root-back) so the visited-tab
-        // history stays consistent. A reselect of the current tab leaves the history untouched.
+        var flagsTabArrivalPending by rememberSaveable { mutableStateOf(false) }
+        fun activateTab(target: TopLevelDestination) {
+            if (target != currentDestination) flagsTabArrivalPending = target == TopLevelDestination.Flags
+            currentDestination = target
+        }
+
+        // #667 — a reselect of the current tab leaves the visited-tab history untouched.
         val switchTab: (TopLevelDestination) -> Unit = { target ->
             tabHistory = tabHistoryOnSwitch(tabHistory, currentDestination, target)
-            currentDestination = target
+            activateTab(target)
         }
         // #667 — back at a secondary tab's root: pop the most-recent visited tab (fallback Flags). A pop,
         // NOT a forward switch (no re-push), so successive backs walk the history out without oscillating.
         val onRootTabBack: () -> Unit = {
             val result = tabBackTarget(tabHistory, TopLevelDestination.Flags)
             tabHistory = result.history
-            currentDestination = result.target
+            activateTab(result.target)
         }
 
         val context = LocalContext.current
@@ -1150,19 +1160,18 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
             }
             lastResolvedDeepLinkDeliveryId = delivery.id
 
-            applyDeepLinkResolution(delivery.intent, context, switchTab, backStacks)
+            applyDeepLinkResolution(delivery.intent, context, switchTab, backStacks, flagTopicReturn)
         }
 
         // Issue #198 — global account menu hoisted out of `Messages` and re-injected into
         // every main screen as a trailing top-bar slot. Single ViewModel instance shared by
         // every tab (Hilt hands back the same scoped instance for an identical owner).
         val accountViewModel: AppAccountViewModel = hiltViewModel()
-        val authState by accountViewModel.authState.collectAsStateWithLifecycle()
+        val accountSession by accountViewModel.accountSession.collectAsStateWithLifecycle()
+        val (authState, accountAvatarUrl) = accountSession
         val authenticatedCanonicalPseudo = (authState as? AuthState.Authenticated)
             ?.pseudo
             ?.let(::canonicalizePseudo)
-        // #479 — avatar of the connected user for the top-bar account badge (null → pseudo initial).
-        val accountAvatarUrl by accountViewModel.avatarUrl.collectAsStateWithLifecycle()
         // #718 — GLOBAL avatar appearance (border + background) for the top-bar account badge.
         val accountAvatarAppearance by accountViewModel.avatarAppearance.collectAsStateWithLifecycle()
         // #313 — unread-MP badge on the « Messages » nav item. Same shared-instance logic as the
@@ -1334,7 +1343,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                     flagsAtRoot = flagsBackStack.size <= 1,
                 ),
                 onReselectFlags = { flagsQuickConfigRequest++ },
-                onPopFlagsToRoot = { popToRoot(flagsBackStack) },
+                onPopFlagsToRoot = { popFlagsToRoot(flagsBackStack) },
                 onSwitch = { switchTab(destination) },
             )
         }
@@ -1417,6 +1426,8 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                             onRootBack = onRootTabBack,
                             accountMenu = accountMenu,
                             isAuthenticated = authState is AuthState.Authenticated,
+                            flagsTabArrivalPending = flagsTabArrivalPending,
+                            onFlagsTabArrivalConsumed = { flagsTabArrivalPending = false },
                             flagsQuickConfigRequest = flagsQuickConfigRequest,
                             // #603 bug fix — reset the counter once FlagsRoute handled it, so a re-mount
                             // (return from a category/topic) does not replay the sheet open (Codex review).
@@ -1674,7 +1685,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
                             ),
                         )
                         // Switch back to the origin tab so the new entry is visible.
-                        currentDestination = request.origin
+                        activateTab(request.origin)
                     },
                 )
             }
@@ -2273,6 +2284,8 @@ private fun RedfaceNavHost(
     onRootBack: () -> Unit,
     accountMenu: @Composable () -> Unit,
     isAuthenticated: Boolean,
+    flagsTabArrivalPending: Boolean,
+    onFlagsTabArrivalConsumed: () -> Unit,
     // #603 PR6 — increments on each Drapeaux-tab re-tap; FlagsRoute opens its quick-config sheet on change.
     flagsQuickConfigRequest: Int,
     // #603 bug fix — FlagsRoute calls this once it has handled a request, resetting the counter to 0 so a
@@ -2318,6 +2331,7 @@ private fun RedfaceNavHost(
             )
         }
     }
+
     NavDisplay(
         backStack = backStack,
         onBack = {
@@ -2375,6 +2389,9 @@ private fun RedfaceNavHost(
             }
             entry<FlagsListRoute> {
                 FlagsRoute(
+                    isCurrentRoute = currentBackStack.value.lastOrNull() == FlagsListRoute,
+                    fromTabSwitch = flagsTabArrivalPending,
+                    onTabSwitchConsumed = onFlagsTabArrivalConsumed,
                     // #676 v2 — [page] is chosen by the caller: row tap + sheet « Ouvrir » resume at
                     // lastReadPage, « 1er non-lu » jumps to lastReadPage+1, « dernière page » to totalPages.
                     onOpenFlag = { flag, page ->
@@ -2473,6 +2490,7 @@ private fun RedfaceNavHost(
             }
             entry<ForumRoute> {
                 ForumScreen(
+                    isCurrentRoute = { currentBackStack.value.lastOrNull() == ForumRoute },
                     onOpenCategory = { category ->
                         backStack.add(CategoryRoute(cat = category.id, subcat = null, page = 1))
                     },
@@ -2523,6 +2541,7 @@ private fun RedfaceNavHost(
             }
             entry<MessagesRoute> {
                 MessagesScreen(
+                    isCurrentRoute = { currentBackStack.value.lastOrNull() == MessagesRoute },
                     readThreadIds = privateMessageNavState.readThreadIds,
                     onOpenThread = { threadId, isMultiRecipient, openAtPage, wasUnread, openedAtDate ->
                         // Record the multi-recipient hint in memory only; the route stays opaque.
@@ -2776,6 +2795,15 @@ private fun RedfaceNavHost(
                     topBarActions = accountMenu,
                 )
             }
+            entry<NetworkStatsRoute> {
+                NetworkStatsScreen(
+                    onBack = {
+                        if (backStack.size > 1) {
+                            backStack.removeAt(backStack.lastIndex)
+                        }
+                    },
+                )
+            }
             entry<SettingsMaintenanceRoute> {
                 SettingsMaintenanceScreen(
                     onBack = {
@@ -2784,6 +2812,7 @@ private fun RedfaceNavHost(
                         }
                     },
                     onOpenDiagnostics = { backStack.add(DiagnosticsRoute) },
+                    onOpenNetworkStats = { backStack.add(NetworkStatsRoute) },
                     onOpenMpStorageInspector = { backStack.add(MpStorageInspectorRoute) },
                     // #445 — expose the debug bounds overlay toggle on the dev channel only.
                     debugOverlayAvailable = BuildConfig.FLAVOR == DEV_CHANNEL,
@@ -3374,11 +3403,12 @@ private fun RedfaceNavHost(
 // #1032 PR2 — apply a resolved HFR deep link. Extracted from RedfaceApp's LaunchedEffect so the
 // three-branch resolution `when` does not push the composable over detekt's complexity threshold.
 // Pure dispatch: the delivery guard (rememberSaveable) stays in the effect above.
-private fun applyDeepLinkResolution(
+internal fun applyDeepLinkResolution(
     intent: Intent,
     context: Context,
     switchTab: (TopLevelDestination) -> Unit,
     backStacks: Map<TopLevelDestination, NavBackStack<NavKey>>,
+    flagTopicReturn: FlagTopicReturn,
 ) {
     if (restoreAppIconRoute(intent, switchTab, backStacks)) return
     when (val resolution = resolveHfrDeepLink(intent)) {
@@ -3389,6 +3419,7 @@ private fun applyDeepLinkResolution(
                 backStack = backStacks.getValue(parsed.destination),
                 root = parsed.destination.rootRoute,
                 route = parsed.route,
+                flagTopicReturn = flagTopicReturn,
             )
         }
 
@@ -3404,7 +3435,9 @@ private fun resetStack(
     backStack: NavBackStack<NavKey>,
     root: RedfaceNavKey,
     route: RedfaceNavKey,
+    flagTopicReturn: FlagTopicReturn,
 ) {
+    if (root == FlagsListRoute) flagTopicReturn.onStackReplaced()
     backStack.clear()
     backStack.add(root)
     if (route != root) {
@@ -3415,7 +3448,7 @@ private fun resetStack(
 // #679 — pop a tab's back stack down to its root, KEEPING the root entry instance (so its state is not
 // lost, unlike [resetStack] which clears and re-adds a fresh root). Removes from the top, the same idiom
 // the host uses for a single back-pop ([NavBackStack.removeAt] at lastIndex).
-private fun popToRoot(backStack: NavBackStack<NavKey>) {
+internal fun popFlagsToRoot(backStack: MutableList<NavKey>) {
     while (backStack.size > 1) {
         backStack.removeAt(backStack.lastIndex)
     }

@@ -10,6 +10,27 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
 
 ---
 
+## [0.13.6] - 2026-12-08
+
+**Promotion bêta 0.74.0** : les pages publiques passent à la nouvelle bêta, et les évolutions de specs depuis la bêta 0.70.0 sont tracées ci-dessous.
+
+### Changed
+
+- Pages d'entrée (`README.md`, `AGENTS.md`, `docs/index.md`, `docs/guides/contributing.md`) : état du projet = bêta publique **0.74.0**, canal dev aligné sur la bêta au 08/12/2026. La refonte de la vue Éditeur ([#1417](https://github.com/ForumHFR/redface2/issues/1417)) y figure parmi les livraisons de la phase 4, et la milestone courante devient *Vue · Éditeur 3* ([#1666](https://github.com/ForumHFR/redface2/pull/1666)).
+- `docs/specs/roadmap.md` : la plage de livraison de la refonte UI va jusqu'à la bêta **0.74.0**. La refonte de la vue Éditeur est cochée, livrée en bêta 0.70.0, avec ses reliquats en *Vue · Éditeur 3* ; les couleurs configurables répondent à #296, l'aperçu en direct des autres réglages d'affichage reste suivi par #595 ([#1666](https://github.com/ForumHFR/redface2/pull/1666)).
+- `docs/adr/003-api-rest-hfr-hybride.md` :
+  - lectures de drapeaux limitées à 5 en parallèle par défaut et 10 au maximum, avec un budget de 12 s pour l'inventaire et un autre pour le balayage des épinglés ([#984](https://github.com/ForumHFR/redface2/issues/984), [#1667](https://github.com/ForumHFR/redface2/pull/1667), [#1676](https://github.com/ForumHFR/redface2/pull/1676), [#1684](https://github.com/ForumHFR/redface2/issues/1684)) ;
+  - décision 8 : cadence d'actualisation des drapeaux, retour de lecture et pause REST après un refus de HFR ([#1684](https://github.com/ForumHFR/redface2/issues/1684), [#1699](https://github.com/ForumHFR/redface2/pull/1699)).
+- `docs/specs/mvi.md` : `FlagRepository.observeCached`, partitions en échec conservées dans Room, retour de lecture qui arme l'actualisation du type affiché ([#1684](https://github.com/ForumHFR/redface2/issues/1684), [#1699](https://github.com/ForumHFR/redface2/pull/1699)).
+- `docs/specs/protocol-hfr.md` :
+  - profil lu avec la session, en exception bornée à la règle de préchargement anonyme, et table des cookies de session mise à jour ([#1689](https://github.com/ForumHFR/redface2/issues/1689), [#1694](https://github.com/ForumHFR/redface2/pull/1694)) ;
+  - messages d'erreur du serveur HFR mieux lus ([#1696](https://github.com/ForumHFR/redface2/issues/1696)) ;
+  - balayage des épinglés à un sujet ordinaire par page et pause REST après un refus de HFR ([#1684](https://github.com/ForumHFR/redface2/issues/1684), [#1699](https://github.com/ForumHFR/redface2/pull/1699)).
+- `docs/specs/models.md` : `AuthorRoleRepository.getRole` lit le profil avec la session ([#1689](https://github.com/ForumHFR/redface2/issues/1689)).
+- `docs/guides/diagnostics.md` : contexte réseau et premier plan d'une actualisation des drapeaux, classes d'erreur de connexion et famille de la liste MP dans le journal ([#984](https://github.com/ForumHFR/redface2/issues/984), [#1668](https://github.com/ForumHFR/redface2/pull/1668)).
+
+---
+
 ## [0.13.5] - 2026-11-14
 
 **Promotion bêta 0.70.0** : les pages publiques passent à la nouvelle bêta, et les évolutions de specs depuis la bêta 0.68.0 sont tracées ci-dessous.

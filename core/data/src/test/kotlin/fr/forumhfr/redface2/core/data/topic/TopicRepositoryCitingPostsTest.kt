@@ -2,6 +2,8 @@ package fr.forumhfr.redface2.core.data.topic
 
 import fr.forumhfr.redface2.core.database.dao.TopicDao
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostContent
@@ -110,6 +112,7 @@ class TopicRepositoryCitingPostsTest {
         clock = Clock.systemUTC(),
         userPreferencesRepository = mockk<UserPreferencesRepository>(relaxed = true),
         ioDispatcher = ioDispatcher,
+        flagRefreshCadence = FlagRefreshCadence(FlagRefreshClock(System::nanoTime)),
     )
 
     private fun fakePost(

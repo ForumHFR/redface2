@@ -1,11 +1,15 @@
 package fr.forumhfr.redface2.core.ui.theme
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
+
+/** Font scale applied by `RedfaceTheme` to its typography on top of the system font scale. */
+val LocalReadingFontScale = staticCompositionLocalOf { FontScalePreference.M.factor }
 
 /**
  * Bundle of the two #287 reading presets passed to `RedfaceTheme` as a single parameter.

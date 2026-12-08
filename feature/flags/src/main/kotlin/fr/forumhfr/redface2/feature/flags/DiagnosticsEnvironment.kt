@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.feature.flags
 
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.diagnostics.SmileyPickerDiagnostics
+import fr.forumhfr.redface2.core.domain.diagnostics.NetworkProbeService
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -16,10 +17,12 @@ internal data class DiagnosticsEnvironment(
     val model: String,
 )
 
-// Entire messages of these tags are exported. New fields must use closed values/numbers only,
-// including refresh network context and the acquired connection's IP family (never its address).
-// Legacy producers remain visible only in the local viewer.
-private val diagnosticsExportTags = setOf("FlagsRefresh", "HfrCall", "AppForeground", SmileyPickerDiagnostics.TAG)
+// Entire messages of these tags are exported. Crash details are structured at capture.
+// Other exported fields use closed values such as errno categories and IP families.
+private val diagnosticsExportTags = setOf(
+    "FlagsRefresh", "HfrCall", "AppForeground", SmileyPickerDiagnostics.TAG, NetworkProbeService.TAG,
+    DiagnosticsLog.CRASH_TAG,
+)
 
 internal fun formatDiagnosticsExport(
     entries: List<DiagnosticsLog.Entry>,

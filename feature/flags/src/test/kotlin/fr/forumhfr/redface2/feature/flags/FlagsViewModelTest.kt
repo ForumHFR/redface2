@@ -13,10 +13,21 @@ import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshTrigger
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
+import fr.forumhfr.redface2.core.domain.flags.FlagLookup
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
+import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
+import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
+import fr.forumhfr.redface2.core.domain.stats.NetworkAction
+import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
+import fr.forumhfr.redface2.core.domain.stats.NetworkTrigger
+import fr.forumhfr.redface2.core.model.FlagFailureKind
+import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
@@ -40,6 +51,7 @@ import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.StartScreenPreference
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteRepository
+import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteSnapshot
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
@@ -65,7 +77,10 @@ import fr.forumhfr.redface2.core.model.mpstorage.MpStorageDocument
 import fr.forumhfr.redface2.core.model.mpstorage.MpStorageFlagEntry
 import fr.forumhfr.redface2.core.model.mpstorage.MpStorageResult
 import fr.forumhfr.redface2.core.model.mpstorage.MpStorageWriteResult
+import io.mockk.every
+import io.mockk.mockk
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -84,9 +99,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -102,9 +121,8 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class FlagsViewModelTest {
 
-    /** Frozen clock for every test that does not exercise the #378 throttle window. */
-    private val fixedClock: Clock =
-        Clock.fixed(Instant.parse("2026-06-11T12:00:00Z"), ZoneOffset.UTC)
+    private val start = Instant.parse("2026-06-11T12:00:00Z")
+    private val fixedClock = SteppingClock(start)
 
     @Before
     fun setUp() {
@@ -114,6 +132,64 @@ class FlagsViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `tab resubscriptions keep stale or partial snapshots behind the auto refresh preference - 984`() = runTest {
+        for (incomplete in listOf(false, true)) {
+            for (enabled in listOf(false, true)) {
+                val snapshot = incompleteSuccess().copy(
+                    issue = if (incomplete) incompleteSuccess().issue else null,
+                    cachedAt = fixedClock.instant().minusSeconds(if (incomplete) 0 else 120),
+                    refreshStatus = if (incomplete) FlagRefreshStatus.PARTIAL else FlagRefreshStatus.COMPLETE,
+                )
+                val flags = FakeFlagRepository().apply {
+                    observationResults = mapOf(FlagType.CYAN to snapshot, FlagType.RED to snapshot)
+                    refreshResults = observationResults
+                }
+                val prefs = FakeUserPreferencesRepository().apply { flagsAutoRefresh.value = enabled }
+                val vm = viewModel(FakeAuthRepository(AuthState.Authenticated("xaat")), flags,
+                    FakeForumRepository(), prefs)
+                advanceUntilIdle()
+                vm.maybeAutoRefresh()
+                advanceUntilIdle()
+                vm.selectTab(FlagTab.Red)
+                advanceUntilIdle()
+                vm.maybeAutoRefresh()
+                advanceUntilIdle()
+                vm.selectTab(FlagTab.Cyan)
+                advanceUntilIdle()
+                val beforeLanding = flags.refreshCalls
+                vm.maybeAutoRefresh()
+                advanceUntilIdle()
+                assertEquals(if (enabled) listOf(FlagType.CYAN, FlagType.RED) else emptyList<FlagType>(), beforeLanding)
+                assertEquals(beforeLanding, flags.refreshCalls)
+            }
+        }
+    }
+
+    @Test
+    fun `coverage and failed status survive unread filtering of every retained row - 984`() = runTest {
+        val flags = FakeFlagRepository()
+        val at = Instant.parse("2026-05-03T12:00:00Z")
+        val issue = FlagRefreshIssue(stickyCategories = listOf(FlagRefreshCategory(13, "Discussions")))
+        val coverage = FlagCoverage(listOf(FlagCategoryCoverage(13, FlagSource.BUCKET, at, at,
+            FlagFailureKind.NETWORK)))
+        flags.observationResults = mapOf(FlagType.CYAN to FlagsResult.Success(
+            listOf(stubFlag(1, FlagType.CYAN).copy(hasUnread = false)), coverage = coverage,
+            refreshStatus = FlagRefreshStatus.FAILED, cachedAt = at,
+            issue = issue,
+        ))
+        val vm = viewModel(FakeAuthRepository(AuthState.Authenticated("xaat")), flags, FakeForumRepository())
+        advanceUntilIdle()
+        val displayed = vm.flagsState.value as FlagsListUiState.Success
+        assertTrue(flatTopics(displayed).isEmpty())
+        assertEquals(coverage, displayed.coverage)
+        assertEquals(FlagRefreshStatus.FAILED, displayed.refreshStatus)
+        assertEquals(at, displayed.cachedAt)
+        assertEquals(issue, displayed.refreshIssue)
+        vm.refreshWarning.value?.let(vm::consumeRefreshWarning)
+        assertEquals(issue, (vm.flagsState.value as FlagsListUiState.Success).refreshIssue)
     }
 
     @Test
@@ -159,6 +235,7 @@ class FlagsViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.refreshWarning.value === warning)
         vm.consumeRefreshWarning(warning)
+        fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.retryRefreshWarning(warning)
         advanceUntilIdle()
         assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
@@ -237,14 +314,17 @@ class FlagsViewModelTest {
         val flags = FakeFlagRepository().apply {
             refreshResults = mapOf(FlagType.CYAN to incompleteSuccess())
         }
-        val auth = FakeAuthRepository(AuthState.Authenticated("old"))
+        val auth = FakeAuthRepository(AuthState.Authenticated("old"), flagRepository = flags)
         val vm = viewModel(auth, flags, FakeForumRepository())
         vm.refresh()
         advanceUntilIdle()
         val oldWarning = requireNotNull(vm.refreshWarning.value)
         flags.refreshGate = CompletableDeferred()
+        fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.refresh()
         advanceUntilIdle()
+        assertTrue(vm.isRefreshing.value)
+        assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
         auth.emit(AuthState.Authenticated("new"))
         advanceUntilIdle()
         flags.refreshGate?.complete(Unit)
@@ -256,7 +336,36 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `incomplete auto refresh keeps the fifteen second throttle for landings and resume - 984`() = runTest {
+    fun `wall clock jumps do not rearm the automatic refresh window`() = runTest {
+        val flags = FakeFlagRepository()
+        val clock = SteppingClock(fixedClock.instant())
+        val elapsed = mockk<FlagRefreshClock> {
+            every { nowNanos() } answers { testScheduler.currentTime * 1_000_000L }
+        }
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"))
+        val vm = viewModelWithClock(auth, flags, clock, cadence = FlagRefreshCadence(elapsed))
+        vm.maybeAutoRefresh()
+        advanceUntilIdle()
+
+        clock.now = clock.now.plusSeconds(86_400)
+        vm.maybeAutoRefresh()
+        advanceUntilIdle()
+        assertEquals(1, flags.refreshCalls.size)
+
+        clock.now = clock.now.minusSeconds(172_800)
+        advanceTimeBy(119_000)
+        vm.maybeAutoRefresh()
+        advanceUntilIdle()
+        assertEquals(1, flags.refreshCalls.size)
+
+        advanceTimeBy(1_000)
+        vm.maybeAutoRefresh()
+        advanceUntilIdle()
+        assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
+    }
+
+    @Test
+    fun `incomplete auto refresh keeps the two minute throttle for landings and resume - 984`() = runTest {
         val flags = FakeFlagRepository().apply { refreshResults = mapOf(FlagType.CYAN to incompleteSuccess()) }
         val clock = SteppingClock(fixedClock.instant())
         val vm = viewModelWithClock(FakeAuthRepository(AuthState.Authenticated("xaat")), flags, clock)
@@ -266,7 +375,7 @@ class FlagsViewModelTest {
         vm.maybeAutoRefresh(FlagRefreshTrigger.RESUME)
         advanceUntilIdle()
         assertEquals(listOf(FlagType.CYAN), flags.refreshCalls)
-        clock.now = clock.now.plusSeconds(14)
+        clock.now = clock.now.plusSeconds(119)
         vm.maybeAutoRefresh()
         advanceUntilIdle()
         assertEquals(listOf(FlagType.CYAN), flags.refreshCalls)
@@ -276,27 +385,6 @@ class FlagsViewModelTest {
         vm.maybeAutoRefresh()
         advanceUntilIdle()
         assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
-    }
-
-    @Test
-    fun `pull retry and return from a topic bypass the throttle after an incomplete attempt - 984`() = runTest {
-        val flags = FakeFlagRepository().apply { refreshResults = mapOf(FlagType.CYAN to incompleteSuccess()) }
-        val vm = viewModel(FakeAuthRepository(AuthState.Authenticated("xaat")), flags, FakeForumRepository())
-        vm.maybeAutoRefresh()
-        advanceUntilIdle()
-        val warning = requireNotNull(vm.refreshWarning.value)
-        vm.consumeRefreshWarning(warning)
-        vm.retryRefreshWarning(warning)
-        advanceUntilIdle()
-        vm.refresh()
-        advanceUntilIdle()
-        vm.onFlagOpened()
-        vm.maybeAutoRefresh()
-        advanceUntilIdle()
-        assertEquals(List(4) { FlagType.CYAN }, flags.refreshCalls)
-        vm.maybeAutoRefresh(FlagRefreshTrigger.RESUME)
-        advanceUntilIdle()
-        assertEquals("automatic attempts are throttled again after the read", 4, flags.refreshCalls.size)
     }
 
     @Test
@@ -349,6 +437,7 @@ class FlagsViewModelTest {
         assertEquals(order, warning.retryTypes)
         flags.refreshResults = order.associateWith { FlagsResult.Success(emptyList()) }
         vm.consumeRefreshWarning(warning)
+        fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.retryRefreshWarning(warning)
         advanceUntilIdle()
         assertEquals(order + order, flags.refreshCalls)
@@ -363,6 +452,7 @@ class FlagsViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.refreshWarning.value != null)
         flags.refreshResults = mapOf(FlagType.CYAN to FlagsResult.Success(emptyList()))
+        fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.refresh()
         advanceUntilIdle()
         assertNull(vm.refreshWarning.value)
@@ -395,6 +485,7 @@ class FlagsViewModelTest {
         assertTrue(requireNotNull(vm.refreshWarning.value).issue.stickyCategories.isNotEmpty())
         vm.selectTab(FlagTab.Cyan)
         flags.refreshResults = mapOf(FlagType.CYAN to FlagsResult.Success(emptyList()))
+        fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.refresh()
         advanceUntilIdle()
         vm.selectTab(FlagTab.Super)
@@ -481,6 +572,7 @@ class FlagsViewModelTest {
         assertTrue(warning.issue.paginationTruncated)
         assertEquals(types, warning.retryTypes)
         flags.refreshResults = types.associateWith { FlagsResult.Success(emptyList()) }
+        fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.retryRefreshWarning(warning)
         advanceUntilIdle()
         assertEquals(types + types, flags.refreshCalls)
@@ -510,6 +602,7 @@ class FlagsViewModelTest {
         assertEquals(types, warning.retryTypes)
         flags.refreshResults = types.associateWith { FlagsResult.Success(emptyList()) }
         vm.consumeRefreshWarning(warning)
+        fixedClock.now = fixedClock.now.plusSeconds(30)
         vm.retryRefreshWarning(warning)
         advanceUntilIdle()
         assertEquals(types + types, flags.refreshCalls)
@@ -785,17 +878,27 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `a super pull during a refresh is replayed`() = runTest {
+    fun `two super pulls during Cyan give one decision per type per gesture`() = runTest {
         val flags = FakeFlagRepository()
         val cyanGate = CompletableDeferred<Unit>()
         val superGate = CompletableDeferred<Unit>()
         flags.refreshGate = cyanGate
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
-        val vm = viewModel(auth, flags, FakeForumRepository())
+        val actions = mutableMapOf<Pair<NetworkAction, NetworkTrigger>, Long>()
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(),
+            networkActions = NetworkActionRecorder { action, trigger, count ->
+                actions.merge(action to trigger, count, Long::plus)
+            },
+        )
 
         vm.refresh()
         vm.selectTab(FlagTab.Super)
         vm.refresh()
+        assertEquals(1L, actions[NetworkAction.FLAG_REFRESH_IGNORED to NetworkTrigger.PULL])
+        vm.refresh()
+        assertEquals(4L, actions[NetworkAction.FLAG_REFRESH_IGNORED to NetworkTrigger.PULL])
+        assertEquals(1L, actions[NetworkAction.FLAG_REFRESH_ADMITTED to NetworkTrigger.PULL])
 
         assertEquals(listOf(FlagType.CYAN), flags.refreshCalls)
         flags.refreshGate = superGate
@@ -809,6 +912,9 @@ class FlagsViewModelTest {
             flags.refreshCalls,
         )
         assertFalse(vm.isRefreshing.value)
+        assertEquals(3L, actions[NetworkAction.FLAG_PULL to NetworkTrigger.NONE])
+        assertEquals(3L, actions[NetworkAction.FLAG_REFRESH_ADMITTED to NetworkTrigger.PULL])
+        assertEquals(4L, actions[NetworkAction.FLAG_REFRESH_IGNORED to NetworkTrigger.PULL])
     }
 
     @Test
@@ -835,24 +941,25 @@ class FlagsViewModelTest {
         flags.refreshGate = CompletableDeferred()
         val forum = FakeForumRepository(catIds = listOf(1))
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
-        val vm = viewModel(auth, flags, forum)
+        val actions = mutableMapOf<Pair<NetworkAction, NetworkTrigger>, Long>()
+        val recorder = NetworkActionRecorder { action, trigger, count ->
+            actions.merge(action to trigger, count, Long::plus)
+        }
+        val vm = viewModel(auth, flags, forum, networkActions = recorder)
         advanceUntilIdle()
-        // The initial (Cyan) tab legitimately subscribes once; Super must not add a subscription.
-        val categoriesSubscriptionsBeforeSuper = forum.observeCategoriesSubscriptions
-
         vm.selectTab(FlagTab.Super)
         advanceUntilIdle()
-        assertEquals(
-            "opening Super must not observe the categories catalogue",
-            categoriesSubscriptionsBeforeSuper,
-            forum.observeCategoriesSubscriptions,
-        )
+        // A passive subscription supplies cached names without requesting the catalogue.
+        assertEquals(2, forum.observeCategoriesSubscriptions)
+        assertEquals(0, forum.observeActiveCategoriesSubscriptions)
         assertEquals("opening Super must not refresh the categories catalogue", 0, forum.refreshCategoriesCalls)
         vm.isRefreshing.test {
             assertFalse(awaitItem())
 
             vm.refresh()
             assertTrue(awaitItem())
+            assertEquals(1L, actions[NetworkAction.FLAG_PULL to NetworkTrigger.NONE])
+            assertEquals(3L, actions[NetworkAction.FLAG_REFRESH_ADMITTED to NetworkTrigger.PULL])
             vm.refresh()
 
             expectNoEvents()
@@ -864,8 +971,12 @@ class FlagsViewModelTest {
             expectNoEvents()
             cancelAndIgnoreRemainingEvents()
         }
-        assertEquals(categoriesSubscriptionsBeforeSuper, forum.observeCategoriesSubscriptions)
+        assertEquals(2, forum.observeCategoriesSubscriptions)
+        assertEquals(0, forum.observeActiveCategoriesSubscriptions)
         assertEquals(0, forum.refreshCategoriesCalls)
+        assertEquals(2L, actions[NetworkAction.FLAG_PULL to NetworkTrigger.NONE])
+        assertEquals(3L, actions[NetworkAction.FLAG_REFRESH_ADMITTED to NetworkTrigger.PULL])
+        assertEquals(3L, actions[NetworkAction.FLAG_REFRESH_IGNORED to NetworkTrigger.PULL])
     }
 
     @Test
@@ -1040,9 +1151,7 @@ class FlagsViewModelTest {
     // Round-2 review (PR #207): the `logout clears the private flags cache before resetting
     // auth state` test moved to `AppAccountViewModelTest`. `FlagsViewModel.logout()` is gone —
     // the global account menu (#198) now drives the logout from `AppAccountViewModel` which
-    // owns the canonical `clearSessionCache → authRepository.logout` ordering. The fakes
-    // below are kept because the rest of the suite still exercises auth-state transitions
-    // through `clearFlagsCacheIfSessionChanged`.
+    // owns the canonical `clearSessionCache → authRepository.logout` ordering.
 
     @Test
     fun `flagsState propagates SessionExpiredException cause to drive the reconnect CTA`() = runTest {
@@ -1387,7 +1496,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `switching authenticated pseudo clears the private flags cache`() = runTest {
+    fun `switching authenticated pseudo drops the previous private list`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(catIds = listOf(1))
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
@@ -1400,7 +1509,8 @@ class FlagsViewModelTest {
 
             auth.emit(AuthState.Authenticated("other"))
 
-            assertEquals(2, flags.clearSessionCacheCallCount)
+            assertNull(awaitItem())
+            assertEquals(1, flags.clearSessionCacheCallCount)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -1417,12 +1527,12 @@ class FlagsViewModelTest {
             assertEquals(RemoveFlagState.Idle, awaitItem())
 
             vm.requestRemoveFlag(flag)
-            assertEquals(RemoveFlagState.Confirming(flag), awaitItem())
+            assertEquals(RemoveFlagState.Confirming(flag, "xaat"), awaitItem())
 
             // Gate the repository so the Removing state is observable before it resolves.
             flags.removeFlagResult = kotlinx.coroutines.CompletableDeferred()
             vm.confirmRemoveFlag()
-            assertEquals(RemoveFlagState.Removing(flag), awaitItem())
+            assertEquals(RemoveFlagState.Removing(flag, "xaat"), awaitItem())
 
             flags.removeFlagResult.complete(Result.success(Unit))
             assertEquals(RemoveFlagState.Idle, awaitItem())
@@ -1430,7 +1540,29 @@ class FlagsViewModelTest {
         }
 
         assertEquals(listOf(flag), flags.removeFlagCalls)
-        assertEquals(RemoveFlagEvent.Success(flag.title), vm.removeFlagEvent.value)
+        assertEquals(RemoveFlagEvent.Success(flag.title, "xaat"), vm.removeFlagEvent.value)
+    }
+
+    @Test
+    fun `changing account closes flag confirmation and discards the old sheet action`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"), flagRepository = flags)
+        val vm = viewModel(auth, flags, FakeForumRepository())
+        val flag = stubFlag(1, FlagType.CYAN)
+        vm.requestRemoveFlag(flag, "alice")
+        val aliceConfirmation = vm.removeFlagState.value as RemoveFlagState.Confirming
+        assertEquals(RemoveFlagState.Confirming(flag, "alice"), aliceConfirmation)
+
+        auth.emit(AuthState.Authenticated("Bob"))
+        advanceUntilIdle()
+        assertEquals(RemoveFlagState.Idle, vm.removeFlagState.value)
+        vm.confirmRemoveFlag(aliceConfirmation)
+        vm.requestRemoveFlag(flag, "alice")
+        vm.confirmRemoveFlag()
+        advanceUntilIdle()
+
+        assertEquals(0, flags.removeFlagCalls.size)
+        assertNull(vm.removeFlagEvent.value)
     }
 
     @Test
@@ -1541,7 +1673,7 @@ class FlagsViewModelTest {
         vm.confirmRemoveFlag()
 
         assertEquals(RemoveFlagState.Idle, vm.removeFlagState.value)
-        assertEquals(RemoveFlagEvent.Failure(flag.title), vm.removeFlagEvent.value)
+        assertEquals(RemoveFlagEvent.Failure(flag.title, "xaat"), vm.removeFlagEvent.value)
     }
 
     @Test
@@ -1558,7 +1690,7 @@ class FlagsViewModelTest {
 
         // A second request while in flight must be a no-op (anti double-tap).
         vm.requestRemoveFlag(stubFlag(2, FlagType.CYAN))
-        assertEquals(RemoveFlagState.Removing(firstFlag), vm.removeFlagState.value)
+        assertEquals(RemoveFlagState.Removing(firstFlag, "xaat"), vm.removeFlagState.value)
 
         flags.removeFlagResult.complete(Result.success(Unit))
     }
@@ -1573,7 +1705,7 @@ class FlagsViewModelTest {
 
         vm.requestRemoveFlag(flag)
         vm.confirmRemoveFlag()
-        assertEquals(RemoveFlagEvent.Success(flag.title), vm.removeFlagEvent.value)
+        assertEquals(RemoveFlagEvent.Success(flag.title, "xaat"), vm.removeFlagEvent.value)
 
         vm.consumeRemoveFlagEvent()
         assertNull(vm.removeFlagEvent.value)
@@ -2107,14 +2239,21 @@ class FlagsViewModelTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
         val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
+        val initial = clock.instant()
+        val cadence = FlagRefreshCadence(FlagRefreshClock { Duration.between(initial, clock.instant()).toNanos() })
+        val vm = viewModelWithClock(auth, flags, clock, cadence = cadence)
 
         vm.maybeAutoRefresh() // landing refresh → raises the signal
         vm.consumeRecallListToTop() // screen scrolled and consumed it
-        vm.onFlagOpened() // user opens a topic…
-        vm.maybeAutoRefresh() // …and returns (throttle bypassed): refreshes but must NOT re-raise
+        clock.now = clock.now.plusSeconds(10)
+        vm.onFlagOpened()
+        vm.onRouteClosed()
+        cadence.recordTopicRead("XaT", cadence.beginTopicRead())
+        vm.onRouteOpened()
+        vm.onRouteLanding()
+        vm.onRouteResume()
 
-        assertEquals(2, flags.refreshCalls.size)
+        assertEquals(listOf(FlagType.CYAN, FlagType.CYAN), flags.refreshCalls)
         assertFalse(vm.recallListToTop.value)
     }
 
@@ -2155,7 +2294,7 @@ class FlagsViewModelTest {
         assertEquals(1, flags.refreshCalls.size)
         assertEquals(1, diagnostics.entries.value.count { it.message.contains("ignored=throttle") })
 
-        clock.now = clock.now.plusSeconds(16) // past the 15 s window
+        clock.now = clock.now.plusSeconds(121) // past the two-minute window
         vm.maybeAutoRefresh()
         assertEquals(2, flags.refreshCalls.size)
     }
@@ -2202,24 +2341,24 @@ class FlagsViewModelTest {
             flags.refreshCalls,
         )
 
-        clock.now = clock.now.plusSeconds(11) // t0+16 — Cyan's window elapsed, Red's (t0+2) has not
+        clock.now = clock.now.plusSeconds(116) // t0+121 — Cyan’s window elapsed, Red’s (t0+2) has not
         vm.maybeAutoRefresh()
         assertEquals(listOf(FlagType.CYAN, FlagType.RED, FlagType.CYAN), flags.refreshCalls)
         vm.selectTab(FlagTab.Red)
         vm.maybeAutoRefresh()
         assertEquals(
-            "Red's window runs until t0+17",
+            "Red's window runs until t0+122",
             listOf(FlagType.CYAN, FlagType.RED, FlagType.CYAN),
             flags.refreshCalls,
         )
 
-        clock.now = clock.now.plusSeconds(2) // t0+18 — Red's window elapsed too
+        clock.now = clock.now.plusSeconds(2) // t0+123 — Red's window elapsed too
         vm.maybeAutoRefresh()
         assertEquals(listOf(FlagType.CYAN, FlagType.RED, FlagType.CYAN, FlagType.RED), flags.refreshCalls)
     }
 
     @Test
-    fun `a manual refresh is never throttled by the per-tab window either (#743)`() = runTest {
+    fun `a manual refresh still runs within the automatic window (#743)`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
         val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
@@ -2229,8 +2368,7 @@ class FlagsViewModelTest {
         clock.now = clock.now.plusSeconds(2)
         vm.selectTab(FlagTab.Red)
         vm.maybeAutoRefresh() // Red @ t0+2, arms Red's window
-        clock.now = clock.now.plusSeconds(1)
-        vm.refresh() // user pull on Red inside its window — goes straight through
+        vm.refresh() // Red is still inside the auto window.
 
         assertEquals(listOf(FlagType.CYAN, FlagType.RED, FlagType.RED), flags.refreshCalls)
     }
@@ -2262,17 +2400,24 @@ class FlagsViewModelTest {
         val flags = FakeFlagRepository()
         flags.refreshGate = CompletableDeferred()
         val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
-        val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
+        val actions = mutableMapOf<Pair<NetworkAction, NetworkTrigger>, Long>()
+        val recorder = NetworkActionRecorder { action, trigger, count ->
+            actions.merge(action to trigger, count, Long::plus)
+        }
+        val vm = viewModel(auth, flags, FakeForumRepository(), networkActions = recorder)
 
         vm.maybeAutoRefresh() // Cyan, gated
         vm.selectTab(FlagTab.Red)
-        vm.maybeAutoRefresh() // deferred: Red…
+        vm.maybeAutoRefresh(FlagRefreshTrigger.RESUME) // deferred: Red…
+        assertNull(actions[NetworkAction.FLAG_REFRESH_IGNORED to NetworkTrigger.RESUME])
         vm.selectTab(FlagTab.Favorite)
         vm.maybeAutoRefresh() // …superseded by Favori, the tab actually on screen when Cyan settles
 
         flags.refreshGate!!.complete(Unit)
         assertEquals(listOf(FlagType.CYAN, FlagType.FAVORITE), flags.refreshCalls)
+        assertEquals(1L, actions[NetworkAction.FLAG_REFRESH_IGNORED to NetworkTrigger.RESUME])
+        assertEquals(1L, actions[NetworkAction.FLAG_REFRESH_ADMITTED to NetworkTrigger.TAB])
+        assertNull(actions[NetworkAction.FLAG_REFRESH_IGNORED to NetworkTrigger.TAB])
     }
 
     @Test
@@ -2328,91 +2473,6 @@ class FlagsViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
-
-    @Test
-    fun `maybeAutoRefresh bypasses the throttle when a topic was opened since the last refresh`() = runTest {
-        // #378 follow-up (retours dev v118, Dintr-un lemn + bitubo) — coming back from a
-        // just-read topic must refresh even inside the 15 s window: the read changed the state.
-        val flags = FakeFlagRepository()
-        val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
-        val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
-
-        vm.maybeAutoRefresh() // landing refresh, arms the throttle
-        vm.onFlagOpened() // user opens a topic from the list…
-        vm.maybeAutoRefresh() // …and comes right back (< 15 s)
-
-        assertEquals(2, flags.refreshCalls.size)
-    }
-
-    @Test
-    fun `the topic-opened bypass is consumed by the refresh it triggers`() = runTest {
-        val flags = FakeFlagRepository()
-        val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
-        val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
-
-        vm.maybeAutoRefresh()
-        vm.onFlagOpened()
-        vm.maybeAutoRefresh() // bypass consumed here
-        vm.maybeAutoRefresh() // plain re-landing without a new read — throttled again
-
-        assertEquals(2, flags.refreshCalls.size)
-    }
-
-    @Test
-    fun `a read armed while the landing refresh is suspended stays pending for the return`() = runTest {
-        // Codex review — maybeAutoRefresh snapshots the opened-generation at CALL time: a topic
-        // opened while the landing refresh is still queued/suspended on its pref/auth gates must
-        // NOT be consumed by that refresh (it cannot have captured the reading yet), so the
-        // actual return from the topic still bypasses the throttle.
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val flags = FakeFlagRepository()
-        val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
-        val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
-        advanceUntilIdle() // settle the init collectors
-
-        vm.maybeAutoRefresh() // landing — generation snapshot taken now, body not yet run
-        vm.onFlagOpened() // user opens a topic before the landing refresh resumed
-        advanceUntilIdle() // landing refresh runs: throttle armed, the read is NOT consumed
-        assertEquals(1, flags.refreshCalls.size)
-
-        vm.maybeAutoRefresh() // back from the topic, inside the 15 s window — still bypasses
-        advanceUntilIdle()
-        assertEquals(2, flags.refreshCalls.size)
-    }
-
-    @Test
-    fun `a manual refresh consumes the pending topic-opened bypass`() = runTest {
-        // The pull captured the post-reading state already; the next landing inside the window
-        // must not duplicate the REST fan-out.
-        val flags = FakeFlagRepository()
-        val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
-        val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
-        val vm = viewModelWithClock(auth, flags, clock)
-
-        vm.maybeAutoRefresh() // arms the throttle
-        vm.onFlagOpened()
-        vm.refresh() // manual pull right after coming back
-        vm.maybeAutoRefresh() // landing inside the window, no new read since the pull
-
-        assertEquals(2, flags.refreshCalls.size)
-    }
-
-    @Test
-    fun `manual refresh is never throttled by a preceding auto-refresh`() = runTest {
-        val flags = FakeFlagRepository()
-        val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
-        val vm = viewModel(auth, flags, FakeForumRepository())
-
-        vm.maybeAutoRefresh()
-        vm.refresh() // user pull-to-refresh right after the auto pass
-
-        assertEquals(2, flags.refreshCalls.size)
-    }
-
-    // #6 — DT tab: MultiMP list + best-effort MPStorage enrichment.
 
     @Test
     fun `onDtTabOpened unions inbox MultiMP rows with orphan MPStorage entries`() = runTest {
@@ -3053,17 +3113,57 @@ class FlagsViewModelTest {
     fun `toggleSuperFavorite adds then removes the topic in the local store`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository()
-        val auth = FakeAuthRepository(AuthState.Anonymous, flagRepository = flags)
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
         val vm = viewModel(auth, flags, forum)
         val flag = stubFlag(42, FlagType.CYAN)
 
         vm.toggleSuperFavorite(flag)
         advanceUntilIdle()
-        assertTrue(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertTrue(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
 
         vm.toggleSuperFavorite(flag)
         advanceUntilIdle()
-        assertFalse(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertFalse(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
+    }
+
+    @Test
+    fun `Super never displays Alice pins while Bob read is suspended`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"), flagRepository = flags)
+        val alice = SuperFavoriteTopic(23, 1, "Alice private title", null)
+        val bob = SuperFavoriteTopic(23, 2, "Bob private title", null)
+        val bobReadStarted = CompletableDeferred<Unit>()
+        val releaseBobRead = CompletableDeferred<Unit>()
+        val favorites = mockk<SuperFavoriteRepository> {
+            every { observeSuperFavorites() } returns flow {
+                emit(SuperFavoriteSnapshot("alice", setOf(alice)))
+                auth.observeAuthState().first { it == AuthState.Authenticated("Bob") }
+                bobReadStarted.complete(Unit)
+                releaseBobRead.await()
+                emit(SuperFavoriteSnapshot("bob", setOf(bob)))
+            }
+        }
+        val vm = viewModel(auth, flags, FakeForumRepository(), superFavorite = favorites)
+        vm.selectTab(FlagTab.Super)
+        advanceUntilIdle()
+        val aliceState = vm.flagsTabState.value.forAccount("alice")?.flagsState as FlagsListUiState.Success
+        assertEquals(listOf(alice.title), flatTopics(aliceState).map { it.title })
+
+        val observed = mutableListOf<FlagsTabListUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.flagsTabState.collect { observed += it }
+        }
+        auth.emit(AuthState.Authenticated("Bob"))
+        runCurrent()
+        assertTrue(bobReadStarted.isCompleted)
+        assertNull(vm.flagsTabState.value.forAccount("bob")?.flagsState)
+
+        releaseBobRead.complete(Unit)
+        runCurrent()
+        val bobRenders = observed.mapNotNull { it.forAccount("bob") }
+        val firstBob = bobRenders.first().flagsState as FlagsListUiState.Success
+        assertEquals(listOf(bob.title), flatTopics(firstBob).map { it.title })
+        assertEquals(FlagTab.Super, vm.flagsTabState.value.tab)
     }
 
     @Test
@@ -3151,7 +3251,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `flag rows re-arm cold subcategory refreshes and reuse the filled cache (#741)`() = runTest {
+    fun `subcategory names reuse the cache and refresh only on an admitted arrival`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(autoEmit = false)
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
@@ -3164,14 +3264,14 @@ class FlagsViewModelTest {
             flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag)))
             val cold = awaitItem() as FlagsListUiState.Success
             assertNull((cold.content as FlagsContent.Flat).rows.single().subcatName)
+            assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
+            flags.refreshResults = mapOf(FlagType.CYAN to FlagsResult.Success(listOf(rowFlag)))
+            vm.onRouteLanding()
             assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
 
             flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag.copy(title = "Topic 1 bis"))))
             awaitItem()
-            // The guard is now released in `finally` (the repository reports failures as
-            // ForumResult.Failure instead of throwing), so a still-cold cache is retried on the
-            // next emission instead of being latched off forever.
-            assertEquals(listOf(23, 23), forum.refreshSubcategoriesCalls)
+            assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
 
             forum.seedCachedSubcategories(23, listOf(SubCategory(id = 550, name = "Android", parentCategoryId = 23)))
             val warmed = awaitItem() as FlagsListUiState.Success
@@ -3218,13 +3318,13 @@ class FlagsViewModelTest {
             val row = (success.content as FlagsContent.Flat).rows.single()
             assertNull(row.subcatName)
             assertEquals(listOf(23), forum.observeCachedSubcategoriesCalls)
-            assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
+            assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
             cancelAndIgnoreRemainingEvents()
         }
     }
 
     @Test
-    fun `a failed subcategory fetch can be retried on the next emission`() = runTest {
+    fun `a failed subcategory fetch can be retried on the next eligible arrival`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(autoEmit = false)
         forum.refreshSubcategoriesResult = ForumResult.Failure(IllegalStateException("network down"))
@@ -3232,15 +3332,21 @@ class FlagsViewModelTest {
         val prefs = FakeUserPreferencesRepository(groupByCategory = false)
         val vm = viewModel(auth, flags, forum, prefs)
         val rowFlag = stubFlag(1, FlagType.CYAN).copy(cat = 23, subcat = 550)
+        flags.refreshResults = mapOf(FlagType.CYAN to FlagsResult.Success(listOf(rowFlag)))
 
         vm.flagsState.test {
             awaitItem()
-            flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag)))
+            vm.onRouteLanding()
             awaitItem()
             assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
 
             flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(rowFlag.copy(title = "Topic changed"))))
             awaitItem()
+            assertEquals(listOf(23), forum.refreshSubcategoriesCalls)
+
+            fixedClock.now = fixedClock.now.plusSeconds(121)
+            vm.onRouteOpened(fromTabSwitch = true)
+            vm.onRouteLanding()
             assertEquals(listOf(23, 23), forum.refreshSubcategoriesCalls)
             cancelAndIgnoreRemainingEvents()
         }
@@ -3250,7 +3356,7 @@ class FlagsViewModelTest {
     fun `toggleSuperFavorite before hydration uses the repository current value`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository()
-        val auth = FakeAuthRepository(AuthState.Anonymous, flagRepository = flags)
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
         val flag = stubFlag(42, FlagType.CYAN)
         val storedFavorite = SuperFavoriteTopic(
             cat = flag.cat,
@@ -3264,12 +3370,12 @@ class FlagsViewModelTest {
         )
         val vm = viewModel(auth, flags, forum, superFavorite = superFavorite)
 
-        assertFalse(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertFalse(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
         vm.toggleSuperFavorite(flag)
         advanceUntilIdle()
 
         assertFalse(superFavorite.currentTopics.any { it.matches(flag) })
-        assertFalse(vm.superFavoriteTopics.value.any { it.matches(flag) })
+        assertFalse(vm.superFavorites.value?.topics.orEmpty().any { it.matches(flag) })
     }
 
     @Suppress("LongParameterList") // test fake-builder: each repo fake is an independent collaborator
@@ -3285,6 +3391,7 @@ class FlagsViewModelTest {
         // the process-lifetime scope it mirrors.
         externalScope: CoroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
+        networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
     ): FlagsViewModel =
         FlagsViewModel(
             authRepository = auth,
@@ -3295,10 +3402,14 @@ class FlagsViewModelTest {
             superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, prefs),
             messagesRepository = messages,
             mpStorageRepository = mpStorage,
-            clock = fixedClock,
+            refreshCadence = FlagRefreshCadence(FlagRefreshClock {
+                Duration.between(start, fixedClock.instant()).toNanos()
+            }),
+            flagTopicReturn = FlagTopicReturn(),
             externalScope = externalScope,
-            refreshDiagnostics = FlagRefreshDiagnostics(diagnostics),
-        )
+            refreshDiagnostics = FlagRefreshDiagnostics(diagnostics, networkActions = networkActions),
+            networkActions = networkActions,
+        ).also { it.onRouteOpened() }
 
     /** Builds a ViewModel with a custom [clock] for the #378 throttle tests; everything else is a
      * fresh default fake. */
@@ -3307,9 +3418,11 @@ class FlagsViewModelTest {
         flags: FakeFlagRepository,
         clock: Clock,
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
+        cadence: FlagRefreshCadence? = null,
     ): FlagsViewModel {
         val forum = FakeForumRepository()
         val prefs = FakeUserPreferencesRepository()
+        val initial = clock.instant()
         return FlagsViewModel(
             authRepository = auth,
             flagRepository = flags,
@@ -3319,10 +3432,13 @@ class FlagsViewModelTest {
             superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, prefs),
             messagesRepository = FakeMessagesRepository(),
             mpStorageRepository = FakeMpStorageRepository(),
-            clock = clock,
+            refreshCadence = cadence ?: FlagRefreshCadence(FlagRefreshClock {
+                Duration.between(initial, clock.instant()).toNanos()
+            }),
+            flagTopicReturn = FlagTopicReturn(),
             externalScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics),
-        )
+        ).also { it.onRouteOpened() }
     }
 
     /** In-memory [SuperFavoriteRepository] (#603 PR5) — the local super-favorite set. */
@@ -3333,8 +3449,10 @@ class FlagsViewModelTest {
         private var storedTopics: Set<SuperFavoriteTopic> = initial
         private val topics = MutableStateFlow(observedInitial)
         val currentTopics: Set<SuperFavoriteTopic> get() = storedTopics
-        override fun observeSuperFavoriteTopics(): Flow<Set<SuperFavoriteTopic>> = topics.asStateFlow()
-        override suspend fun setSuperFavorite(flag: Flag, enabled: Boolean) {
+        override fun observeSuperFavorites(): Flow<SuperFavoriteSnapshot> =
+            topics.map { SuperFavoriteSnapshot("xaat", it) }
+
+        override suspend fun setSuperFavorite(flag: Flag, enabled: Boolean, expectedAccount: String?) {
             val withoutFlag = storedTopics.filterNot { it.matches(flag) }.toSet()
             storedTopics = if (enabled) {
                 withoutFlag + SuperFavoriteTopic(
@@ -3349,7 +3467,7 @@ class FlagsViewModelTest {
             topics.value = storedTopics
         }
 
-        override suspend fun toggleSuperFavorite(flag: Flag) {
+        override suspend fun toggleSuperFavorite(flag: Flag, expectedAccount: String?) {
             val withoutFlag = storedTopics.filterNot { it.matches(flag) }.toSet()
             storedTopics = if (withoutFlag.size == storedTopics.size) {
                 withoutFlag + SuperFavoriteTopic(
@@ -3428,6 +3546,9 @@ class FlagsViewModelTest {
         }
 
         fun emit(next: AuthState) {
+            val previous = (state.value as? AuthState.Authenticated)?.pseudo?.lowercase()
+            val current = (next as? AuthState.Authenticated)?.pseudo?.lowercase()
+            if (previous != null && previous != current) flagRepository?.clearSessionCache()
             state.value = next
         }
     }
@@ -3462,7 +3583,9 @@ class FlagsViewModelTest {
         // Configured server responses survive cache purges; private cached snapshots never do.
         var observationResults: Map<FlagType, FlagsResult> = emptyMap()
 
-        override fun observe(type: FlagType): Flow<FlagsResult> = flow {
+        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type)
+
+        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
             if (perType.getValue(type).replayCache.isEmpty()) {
                 observationResults[type]?.let { this@FakeFlagRepository.emit(type, it) }
             }
@@ -3481,7 +3604,7 @@ class FlagsViewModelTest {
         var refreshResults: Map<FlagType, FlagsResult> = emptyMap()
         private var sessionGeneration = 0
 
-        override suspend fun refresh(type: FlagType): FlagsResult {
+        override suspend fun refresh(type: FlagType, expectedAccount: String?): FlagsResult {
             refreshCalls = refreshCalls + type
             val session = sessionGeneration
             val result = refreshResults[type] ?: FlagsResult.Success(emptyList())
@@ -3521,16 +3644,16 @@ class FlagsViewModelTest {
         var removeFlagCompletions: List<Flag> = emptyList()
             private set
 
-        override suspend fun removeFlag(flag: Flag): Result<Unit> {
+        override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
             removeFlagCalls = removeFlagCalls + flag
             val result = removeFlagResult.await()
             removeFlagCompletions = removeFlagCompletions + flag
             return result
         }
 
-        override suspend fun findFlag(cat: Int, topicId: Int): Flag? {
+        override suspend fun findFlag(cat: Int, topicId: Int): FlagLookup {
             findFlagCalls = findFlagCalls + (cat to topicId)
-            return findFlagResults[cat to topicId]
+            return findFlagResults[cat to topicId]?.let(FlagLookup::Found) ?: FlagLookup.Absent
         }
 
         override suspend fun findCachedFlag(topicId: Int): Flag? {
@@ -3570,6 +3693,8 @@ class FlagsViewModelTest {
 
         var observeCategoriesSubscriptions: Int = 0
             private set
+        var observeActiveCategoriesSubscriptions: Int = 0
+            private set
         var refreshCategoriesCalls: Int = 0
             private set
         var observeCachedSubcategoriesCalls: List<Int> = emptyList()
@@ -3598,6 +3723,9 @@ class FlagsViewModelTest {
         }
 
         override fun observeCategories(): Flow<ForumResult<List<Category>>> =
+            categoriesFlow.asSharedFlow().onSubscription { observeActiveCategoriesSubscriptions += 1 }
+
+        override fun observeCachedCategories(): Flow<ForumResult<List<Category>>?> =
             categoriesFlow.asSharedFlow().onSubscription { observeCategoriesSubscriptions += 1 }
 
         override suspend fun getCategories(forceRefreshIfStale: Boolean): ForumResult<List<Category>> =
@@ -3615,6 +3743,10 @@ class FlagsViewModelTest {
             observeCachedSubcategoriesCalls = observeCachedSubcategoriesCalls + cat
             emit(cachedSubcategoryResults[cat])
             emitAll(subcategoryFlow(cat).asSharedFlow())
+        }
+
+        override suspend fun refreshMissingSubcategories(cats: List<Int>) {
+            cats.filterNot { cachedSubcategoryResults[it] is ForumResult.Success }.forEach { refreshSubcategories(it) }
         }
 
         override suspend fun refreshSubcategories(cat: Int) {

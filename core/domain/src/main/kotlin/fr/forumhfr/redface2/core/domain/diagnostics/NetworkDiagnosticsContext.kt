@@ -3,6 +3,26 @@ package fr.forumhfr.redface2.core.domain.diagnostics
 /** No platform objects or identifying network data cross this boundary. */
 fun interface NetworkDiagnosticsContextProvider {
     fun snapshot(): NetworkDiagnosticsContext
+
+    fun currentNetworkKind(): NetworkKind = snapshot().networkKind
+
+    fun restrictions(): NetworkDiagnosticsRestrictions = NetworkDiagnosticsRestrictions()
+
+    fun observe(listener: (NetworkDiagnosticsEvent) -> Unit): DiagnosticsSubscription = DiagnosticsSubscription { }
+
+    /** Captures the default network and returns a check for a later change, if the initial read succeeds. */
+    fun defaultNetworkChangeCheck(): (() -> Boolean)? = null
+}
+
+enum class NetworkKind { WIFI, CELLULAR, OTHER, UNKNOWN }
+
+internal fun networkKind(transports: Set<NetworkTransport>?): NetworkKind = when {
+    transports.isNullOrEmpty() -> NetworkKind.UNKNOWN
+    NetworkTransport.VPN in transports -> NetworkKind.OTHER
+    NetworkTransport.WIFI in transports && NetworkTransport.CELLULAR in transports -> NetworkKind.OTHER
+    NetworkTransport.WIFI in transports -> NetworkKind.WIFI
+    NetworkTransport.CELLULAR in transports -> NetworkKind.CELLULAR
+    else -> NetworkKind.OTHER
 }
 
 /** Stable ordering keeps VPN visible even when capabilities also expose another transport. */
@@ -20,14 +40,9 @@ class NetworkDiagnosticsContext(
     private val validated: Boolean? = null,
     private val privateDns: Boolean? = null,
 ) {
-    private val transport = when {
-        transports == null -> "unknown"
-        transports.isEmpty() -> "none"
-        else -> NetworkTransport.entries.filter { it in transports }.joinToString("+") { it.label }
-    }
+    private val transport = diagnosticTransportLabel(transports)
+    val networkKind = networkKind(transports)
 
-    fun line(): String = "transport=$transport metered=${metered.bit()} " +
-        "validated=${validated.bit()} privateDns=${privateDns.bit()}"
-
-    private fun Boolean?.bit(): String = when (this) { true -> "1"; false -> "0"; null -> "?" }
+    fun line(): String = "transport=$transport metered=${metered.diagnosticBit()} " +
+        "validated=${validated.diagnosticBit()} privateDns=${privateDns.diagnosticBit()}"
 }

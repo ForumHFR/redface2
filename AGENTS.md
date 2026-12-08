@@ -17,7 +17,7 @@ Voir SKILLS.md à la racine pour l'index humain des skills.
 
 ## Projet
 
-- État : bêta publique **0.70.0** (14 novembre 2026, F-Droid ; soumise à Google Play), canal dev aligné sur la bêta au 14 novembre 2026. Phases 0 à 3 de la [roadmap](docs/specs/roadmap.md) livrées, refonte UI de la phase 4 livrée (#603, #604, #876, #874, #1040). Le travail courant est suivi par **milestones de vue** (Vue · Topic 2, Éditeur 2, Drapeaux 2, Forum 1, MP 1, Réglages 1, Compte HFR 1, Infra & dette) ; les phases restent des épics thématiques. Fond ouvert : architecture d'extensions (#7), sync MPStorage entre appareils (#6).
+- État : bêta publique **0.74.0** (8 décembre 2026, F-Droid ; soumise à Google Play), canal dev aligné sur la bêta au 8 décembre 2026. Phases 0 à 3 de la [roadmap](docs/specs/roadmap.md) livrées, refonte UI de la phase 4 livrée (#603, #604, #876, #874, #1040, #1417). Le travail courant est suivi par **milestones de vue** (Vue · Topic 2, Éditeur 3, Drapeaux 2, Forum 1, MP 1, Réglages 1, Compte HFR 1, Infra & dette) ; les phases restent des épics thématiques. Fond ouvert : architecture d'extensions (#7), sync MPStorage entre appareils (#6).
 - Versions : `versionName` dans `app/build.gradle.kts`, une entrée par release dans `app/CHANGELOG.md`, notes Play dans `app/src/main/play/whatsnew/` ; le `versionCode` est alloué par la CD (tags `app-v<N>`, cf. `docs/guides/release.md`).
 - Licence : GPL-3.0-only
 - Documentation : GitHub Pages via `docs/` (Jekyll + just-the-docs)
@@ -202,7 +202,7 @@ Dans `AGENTS.md`, on ne garde que les conséquences opérationnelles pour les ag
 - **Langue** : docs en francais avec accents. Code, noms de variables, noms de classes en anglais.
 - **`numreponse`** : est unique par **categorie**, pas globalement sur le forum. Le mentionner quand pertinent.
 - **Deep links** : Compose Navigation 3 (comme 2.x) ne gere pas les fragments URI (`#t{id}`) nativement — parser l'URI dans `RedfaceApp` (et non `MainActivity`, qui ne fait que passer l'`Intent`), identifier l'onglet cible, puis **reinitialiser** le back stack de cet onglet via `resetStack(root, route)` pour que le bouton retour ramene a la racine de l'onglet et non a un etat anterieur arbitraire. Voir `docs/specs/navigation.md` § Cas particulier : lien vers un post specifique.
-- **Prefetch** : jamais de requete authentifiee pour du prefetch — HFR marque les drapeaux comme lus sur toute requete authentifiee. La regle canonique et son **unique exception bornee** (MP : pages adjacentes de la conversation ouverte, actee par ADR-013) vivent dans `docs/specs/protocol-hfr.md` § « Regle critique : prefetch non-authentifie ». Ne pas dupliquer la regle ici : un sujet = une source canonique.
+- **Prefetch** : jamais de requete authentifiee pour du prefetch — HFR marque les drapeaux comme lus sur toute requete authentifiee. La regle canonique et ses **exceptions bornees** (MP : pages adjacentes de la conversation ouverte, actee par ADR-013 ; page profil d'un membre, refusee sans session depuis le 27/11/2026, #1689) vivent dans `docs/specs/protocol-hfr.md` § « Regle critique : prefetch non-authentifie ». Ne pas dupliquer la regle ici : un sujet = une source canonique.
 - **OkHttp** : version 5 (5.3+) verrouillee. Stable depuis 07/2025.
 - **Deprecations** : ne jamais utiliser de composants deprecies (Accompanist SwipeRefresh, EncryptedSharedPreferences, etc.) dans les exemples. Utiliser les alternatives 2026 : PullToRefreshBox, DataStore non chiffré + FBE plateforme (Option A credentials, cf. ADR-002), Compose Navigation 3.
 

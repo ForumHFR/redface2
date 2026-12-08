@@ -1,6 +1,7 @@
-Redface 2 v0.70.0 — beta.
-- Redesigned editor: bottom action bar, formats, preview beside the text, Options sheet.
-- Drafts under ↺: "Quote" inserts right away, the draft waits.
-- PM: edit your own messages.
-- Sending: clearer errors, uncertain sends better delimited.
-- Viewer: lighter animated GIFs.
+Redface 2 v0.74.0 — beta.
+- Flags: fewer requests sent to HFR, and the list stays on screen if part of a refresh fails.
+- Pull to refresh always works, except during a pause requested by HFR.
+- Status banners fit on one line; tap one for details.
+- Profiles: your avatar and member profiles show again.
+- Network statistics, kept on the device (Réglages › Maintenance).
+- Editor: no more crash on opening on some screens.

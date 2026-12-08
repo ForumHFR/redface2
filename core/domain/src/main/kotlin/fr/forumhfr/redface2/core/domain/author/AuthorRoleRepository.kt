@@ -3,8 +3,8 @@ package fr.forumhfr.redface2.core.domain.author
 import fr.forumhfr.redface2.core.model.AuthorRole
 
 /**
- * Rôle HFR des auteurs (#1112, #221 — PR A/socle) — interface domaine, **hybride** à deux sources
- * (cf. `docs/specs/protocol-hfr.md`), toutes deux anonymes et best-effort :
+ * HFR author roles (#1112, #221) have two best-effort sources (cf. `docs/specs/protocol-hfr.md`).
+ * The staff directory is anonymous and the profile lookup uses the current session (#1689).
  *
  * - **[getStaff]** — source **primaire** du badge : l'annuaire staff GLOBAL, un seul GET, indexé
  *   par **pseudo** (l'annuaire n'expose aucun `profileId`). C'est ce qui alimente les badges d'une

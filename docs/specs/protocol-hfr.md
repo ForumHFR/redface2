@@ -56,7 +56,7 @@ La documentation HTML est issue de la rétro-ingénierie du code de [Redface v1]
 | Liste des MPs | GET | `/forum1.php?config=hfr.inc&cat=prive&page={page}&subcat=&sondage=0&owntopic=0&trash=0&trash_post=0&moderation=0&new=0&nojs=0&subcatgroup=0` | **oui** |
 | Ajouter aux drapeaux | GET | `/user/addflag.php?config=hfr.inc&cat={cat}&post={post}&numreponse={numreponse}` | **oui** |
 | Retirer un drapeau | GET | `/user/delflag.php?config=hfr.inc&cat={cat}&subcat={subcat}&post={topicId}&page={page}&p=1&sondage=0&owntopic={1,2,3}&new=0` | **oui** |
-| Profil public | GET | `/hfr/profil-{user_id}.htm` | non |
+| Profil public | GET | `/hfr/profil-{user_id}.htm` | **oui** (anonyme : 403 le 27/11/2026, 404 le 02/12/2026) |
 | Configuration matérielle (#1467) | GET | `/configuration.php?config=hfr.inc&pseudo={pseudo_encodé}` | non |
 | Annuaire staff (responsables) | GET | `/message-smi-mp-aj.php?config=hfr.inc&user_id=0&responsable=1` | non |
 | Paramètres utilisateur | GET | `/editprofil.php?config=hfr.inc&page={1..7}` | **oui** |
@@ -262,18 +262,22 @@ Un « annuler la suppression » n'est **pas réalisable** : `addflag.php` ne sai
 
 ### Profil public — `/hfr/profil-{userId}.htm` (#208, Phase 2 finish)
 
-**GET anonyme** (pas de session requise). URL exacte :
+**GET authentifié** (#1689). URL exacte :
 
 ```
 GET /hfr/profil-{userId}.htm
 ```
 
 - `{userId}` = identifiant numérique HFR. La **clé de navigation canonique** est toujours `userId`, pas le pseudo (qui peut changer).
-- Auth **non requise** pour les profils publics. Le contenu est identique en session anonyme et authentifiée — seule la présence des cookies de session change, pas le rendu de la page profil.
-- Utilise l'`@AnonymousClient` dans `HfrClient.getProfile` pour ne pas déclencher de mise à jour des drapeaux.
+- En anonyme, Apache a répondu **403 le 27/11/2026**, puis **404 le 02/12/2026**, indépendamment du `User-Agent`.
+  Avec une session (`md_id`, `md_user`, `md_passs`), HFR a répondu **200** avec une page d'environ 6 Ko contenant le chemin de l'avatar `images/mesdiscussions-<id>.png`.
+- `HfrClient.getProfile` utilise une variante de `@AuthenticatedClient` qui ne suit aucune redirection. Un 302 vers `/login.php` avec le même schéma, hôte et port que la requête, ou une page de login en HTTP 200, lève `SessionExpiredException`. Les autres 3xx conservent leur code d'erreur. L'intercepteur vérifie la session demandée sur les cookies effectivement sélectionnés par OkHttp, avec un `md_user` non vide.
+- Seul l'état d'authentification `Anonymous` affiche « Connecte-toi à HFR pour voir les profils. », sans requête. En état `Authenticated`, un refus lié à la session ou un HTTP 403/404 affiche l'erreur générique avec « Réessayer ». Un changement d'identité invalide le profil affiché et toute lecture en cours. Une fiche ou page ouverte se recharge à la connexion.
+- Ce GET constitue une [exception bornée à la règle de préchargement anonyme](#règle-critique--prefetch-non-authentifié). L'effet du GET direct sur les drapeaux reste à mesurer.
+- L'image d'avatar sur `forum-images.hardware.fr`, `configuration.php` et l'annuaire staff répondent toujours **200** en anonyme.
 
 **Structure HTML** :
-- `body#unique__user_page__view_user_profile` — identifiant de corps de page fiable.
+- `body#unique__user_page__view_user_profile` — identifiant exigé par le parseur, y compris en HTTP 200.
 - `h4.Ext` — titre « Informations sur : {pseudo} ».
 - `table.main tr.profil` — rows de données, chaque row ayant `td.profilCase2` (label) et `td.profilCase3` (valeur).
 - `div.avatar_center img[src]` — image avatar. En session live, `src` est une URL absolue CDN ; dans les fixtures browser-save, un chemin relatif — le parser reconstruit l'URL canonique depuis le pattern `mesdiscussions-{N}.png`.
@@ -306,7 +310,7 @@ absent, vide ou non reconnu → `null`. La **source primaire** du badge est l'an
 **Fixtures** :
 - `core/parser/src/test/resources/fixtures/profile/profile_xatrix_authenticated.html` — userId=54596, session auth, fixture complète avec signature.
 - `core/parser/src/test/resources/fixtures/profile/profile_ezzz_anonymous.html` — userId=15867, session anonyme, pas de localisation (cas `Statut = Membre`).
-- `core/parser/src/test/resources/fixtures/profile/profile_moderator_anonymous.html` — userId=15461 (Ernestor), session anonyme, cas `Statut = Modérateur` (#1112, capture curl assainie).
+- `core/parser/src/test/resources/fixtures/profile/profile_moderator_anonymous.html` — extrait de la ligne `Statut = Modérateur`, userId=15461 (Ernestor), session anonyme (#1112, capture curl assainie). Il couvre le parseur de rôle.
 
 ### Configuration matérielle — `configuration.php` (#1467)
 
@@ -323,8 +327,7 @@ GET https://forum.hardware.fr/configuration.php?config=hfr.inc&pseudo={pseudo_en
   Le texte du lien reste dans `UserProfile.rawFields` et ne doit pas être affiché comme du matériel.
 - La requête se construit depuis le pseudo, encodé comme valeur de query par `HttpUrl` :
   `Colonel MythO` devient `pseudo=Colonel%20MythO`. La navigation profil reste indexée par `userId`.
-- `HfrClient.getUserConfiguration(pseudo)` utilise exclusivement **`@AnonymousClient`**, sans cookies,
-  comme `getProfile` (voir la règle canonique de lecture annexe / prefetch ci-dessous).
+- `HfrClient.getUserConfiguration(pseudo)` utilise exclusivement **`@AnonymousClient`**, sans cookies.
   Ne jamais journaliser le corps de la réponse.
 - Réponse observée : **HTTP 200**, `text/html; charset=utf-8`, environ 2 Ko.
 
@@ -387,7 +390,7 @@ ferme ni ne déplace les feuilles.
 
 | Fixture | Cas capturé |
 |---|---|
-| `profile_xatrix_anonymous.html` | Profil anonyme, ligne-lien relative présente (31/10) |
+| `profile_xatrix_anonymous.html` | Extrait anonyme du 31/10 avec ligne-lien relative, rejeté par le parseur de profil faute du marqueur `body#unique__user_page__view_user_profile` |
 | `configuration_xatrix_anonymous.html` | XaTriX, 12 lignes, NBSP final |
 | `configuration_colonel_anonymous.html` | Colonel MythO, pseudo avec espace, 12 lignes dans la capture |
 | `configuration_ezzz_anonymous.html` | Membre existant, cellule vide |
@@ -1164,12 +1167,16 @@ classement des favoris dans la recherche wiki. Ces comportements ne sont pas des
 
 | Cookie | Rôle | Durée |
 |---|---|---|
-| `md_user` | Pseudo utilisateur — **indicateur de session active** | 1 an |
-| `md_pass` | Token de session | 1 an |
+| `md_user` | Pseudo utilisateur — **indicateur de session active** si non vide | 30 jours après la connexion |
+| `md_id` | Identifiant numérique de l'utilisateur | — |
+| `md_passs` | Token de session | 30 jours après la connexion |
 | `md_forum` | Identifiant de forum | session |
 | Cookies divers (tracking interne HFR) | — | variable |
 
-**Indicateur de session active** : présence du cookie `md_user`. Si une réponse HTTP redirige vers la page de login ou si le DOM contient le formulaire login à la place du payload demandé, la session a expiré.
+Les durées de `md_user` et `md_passs` ont été observées sur les deux plateformes le 03/12/2026.
+La nouvelle plateforme ajoute `Max-Age=2592000`.
+
+**Indicateur de session active** : présence du cookie `md_user` non vide. Si une réponse HTTP redirige vers la page de login ou si le DOM contient le formulaire login à la place du payload demandé, la session a expiré.
 
 ### Détection et recovery de session expirée
 
@@ -1196,7 +1203,9 @@ HFR n'expose pas officiellement de header `Retry-After`. En pratique :
 
 Les requêtes de prefetch (pages suivantes d'un topic, drapeaux préchargés) **ne doivent jamais** inclure les cookies de session HFR.
 
-**Raison** : HFR met à jour les drapeaux (topics marqués comme lus) sur **toute** requête authentifiée. Un prefetch avec session marquerait silencieusement les topics comme lus, ce qui est exactement le bug que Redface v1 présentait.
+**Raison** : une requête authentifiée peut modifier l'état de lecture côté HFR. En particulier, précharger une page de sujet avec la session marque silencieusement le sujet comme lu, comme dans Redface v1.
+
+La fiche et la page complète demandées par l'utilisateur, ainsi que le chargement de l'avatar du compte courant, constituent une **exception bornée au profil** (#1689). En anonyme, `GET /hfr/profil-{userId}.htm` a répondu 403 le 27/11/2026 puis 404 le 02/12/2026. La lecture se limite à cette URL, sans suivre les redirections. Son effet direct sur les drapeaux n'a pas été mesuré.
 
 **Implémentation** :
 
@@ -1514,6 +1523,36 @@ GET https://forum.hardware.fr/webservices/rest_api.php?uri=<URI>[&page=N&results
 | Drapeaux par catégorie | `forums/hardwarefr/categories/{cat}/topics/{participated,read,favorites}/` | **oui** | Format plat (resources = topics). **Voie consommée en Phase 1D-1 (#110)** : `DefaultFlagRepository` itère sur les catégories publiques pour reconstituer la liste complète des drapeaux. |
 | Drapeaux globaux | `forums/hardwarefr/topics/{participated,read,favorites}/` | **oui** | Format groupé par catégorie (resources = list of category groups). **Non consommé en Phase 1D-1** : forme groupée non capturée, à valider via fixture live + DTO dédié dans une PR de suivi (perf : remplacerait N requêtes par-cat par 1 requête globale). |
 
+### Enveloppes d’erreur et compatibilité des plateformes (#1696)
+
+Les deux plateformes peuvent signaler une erreur REST en **HTTP 200**. Le corps observé est un objet JSON de la forme
+`{"resource":null,"error":true,"error_code":N,"error_description":"…"}`.
+
+| Cas observé | Code et description | Plateforme |
+|---|---|---|
+| Erreur sur une liste de sujets | `500 Internal error` | Nouvelle |
+| Drapeaux globaux, par catégorie ou par sous-catégorie demandés sans cookie | `403 Forbidden` | Nouvelle |
+| Catégorie inconnue | `403 Bad Request` | Ancienne et nouvelle |
+
+Après un statut HTTP 2xx, `HfrApiClient` traite les petits objets JSON comme des enveloppes d’erreur si `error` vaut `true` au
+premier niveau et si `resource` n’est pas un objet JSON. Seule l’enveloppe `403 Forbidden` reçue lors d’une lecture authentifiée
+de drapeaux (`participated`, `read`, `favorites`) lève une `SessionExpiredException`. Le formulaire ou la redirection de connexion
+sur une lecture authentifiée signale aussi une session expirée.
+
+Les autres enveloppes d’erreur lèvent une `HfrServerException` avec le code de l’enveloppe. Le code vaut 500 si le champ est absent,
+non entier ou hors de `100..599`. Le message reprend la description si elle vaut `Forbidden`, `Bad Request`, `Internal error`
+ou `Not found`, et indique `other` dans les autres cas. Un 500 sur une page d’épinglés est ainsi classé `FlagFailureKind.SERVER`.
+
+Le client doit rester compatible avec les deux plateformes pendant la transition. Les captures des catégories, sous-catégories,
+listes et métadonnées de sujets et drapeaux diffèrent par l’ordre des clés JSON. Sans cookie, la liste vide de drapeaux de
+l’ancienne plateforme reste une réponse valide.
+
+- Les cookies de session de la nouvelle plateforme ajoutent `Secure` et `SameSite=Lax`, ainsi que `HttpOnly` pour `md_passs`.
+- L’en-tête de réponse `x-served-by` alimente le champ `servedBy` des lignes `HfrCall`. Les valeurs sont `new` pour
+  `new-forum-web`, `old` pour `old-forum-web`, `-` si l’en-tête est absent et `other` pour toute autre valeur.
+- La limitation nginx de la nouvelle plateforme peut répondre **HTTP 429** sans `Retry-After`. Ce cas relève du lot 1
+  de la réduction de charge HFR. [#1684](https://github.com/ForumHFR/redface2/issues/1684)
+
 ### Endpoints HTML-only (pas de REST disponible côté HFR)
 
 - `…/posts/` (lecture posts d'un topic) → HTTP 500 inconditionnel côté serveur, vérifié exhaustivement le 2026-05-02 (18+ variantes CSRF testées). Reste HTML : `forum2.php?cat=N&post=M&page=P`.
@@ -1537,9 +1576,15 @@ Implémenté de façon validante (host + scheme + préfixe `/api/` enforcés) da
 
 - Verbes : GET / POST / PUT supportés. PATCH renvoie 501 ; DELETE renvoie 501 sur les ressources existantes.
 - `hash_check` (CSRF) requis pour les POST / PUT, à extraire d'une page HTML auth.
-- Pagination : `?page=N&results_per_page=M`. Défaut HATEOAS = 25 ; cible Redface 2 = 50 (limite les requêtes sur les sous-cats actives).
-- Limite parallélisme : ≤ 10 connexions TCP simultanées vers HFR (saturation Apache mesurée à 20). OkHttp `maxRequestsPerHost = 5` par défaut reste sous le seuil.
+- Pagination avec `?page=N&results_per_page=M`. Le défaut HATEOAS est de 25 et Redface 2 demande 50 pour les listes paginées. Le balayage des épinglés demande `results_per_page=1` sur la première page de `topics/last/`. Le relevé authentifié du 27 novembre 2026 à 03:50 sur Discussions (catégorie 13) a renvoyé les cinq mêmes épinglés en tête et dans le même ordre qu’avec 50, suivis d’un sujet ordinaire. Les champs `is_read`, `flag_owntopic`, `last_position` et `last_post_read_id` étaient identiques pour chaque épinglé. L’un d’eux était dépourvu de ces champs dans les deux réponses. La réponse compressée est passée de 6 103 à 1 061 octets.
+- Le relevé initial recommandait au plus 10 connexions TCP simultanées vers HFR, avec une saturation Apache mesurée à 20. Pour le parallélisme des appels de collecte des drapeaux, voir l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride).
 - `name` / `title` peuvent contenir des entités HTML non décodées (`&amp;`) — décoder côté mapper.
+
+Le premier refus qualifiant de `rest_api.php` (HTTP 429 ou HTTP 403 `text/html` contenant la signature Apache « You don't have permission to access ») arrête les nouveaux échanges de la collecte de drapeaux en cours et fixe en mémoire une échéance de trêve égale au maximum de 30 s et de `Retry-After`, plafonné à 5 min. Jusqu’à l’expiration mesurée à l’horloge monotone, les inventaires automatiques et manuels de tous types ainsi que la sonde Diagnostics sont retenus, tandis que les autres appels REST restent disponibles et peuvent déclencher une trêve.
+
+Les drapeaux en cache restent visibles. Le bandeau indique le temps restant après un 429 ou le refus de cette version de l’app après un 403 Apache. Un geste d’actualisation pendant la trêve indique l’échéance existante. Voir la décision 8 de l’[ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride) pour la cadence d’inventaire.
+
+Pour un corps qui commence par un objet JSON, la lecture de l’enveloppe s’arrête dès que la valeur du premier membre `resource` s’ouvre par `{` ou `[`. Si ce préfixe est absent, elle tente de décoder l’objet entier. La longueur du JSON ne limite pas la détection d’une erreur. Le décodage des ressources en modèles reste dans `:core:data`.
 
 ### Champs présents en JSON / absents en HTML
 

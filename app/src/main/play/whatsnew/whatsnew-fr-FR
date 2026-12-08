@@ -1,6 +1,7 @@
-Redface 2 v0.70.0 — bêta.
-- Éditeur refait : barre d'action en bas, formats, aperçu à côté du texte, feuille Options.
-- Brouillons sous ↺ : « Citer » insère tout de suite, le brouillon attend.
-- MP : modifier ses propres messages.
-- Envoi : erreurs plus claires, envoi incertain mieux délimité.
-- Visionneuse : GIF animés plus légers.
+Redface 2 v0.74.0 — bêta.
+- Drapeaux : moins de requêtes envoyées à HFR, et la liste reste affichée si une partie de l'actualisation échoue.
+- Tirer pour actualiser marche toujours, sauf pendant une pause demandée par HFR.
+- Bandeaux d'état sur une ligne : un appui ouvre le détail.
+- Profils : l'avatar et les fiches des membres s'affichent de nouveau.
+- Statistiques réseau, gardées sur l'appareil (Réglages › Maintenance).
+- Éditeur : plus de plantage à l'ouverture sur certains écrans.

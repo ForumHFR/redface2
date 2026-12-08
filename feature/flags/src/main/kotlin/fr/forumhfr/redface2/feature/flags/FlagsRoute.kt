@@ -58,9 +58,11 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -102,6 +104,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
+import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
@@ -145,7 +148,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * the same CompositionLocal style as [fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder] — avoids
  * threading a `contentTopPadding` param through AuthenticatedBody → 3 lists + empty states.
  */
-private val LocalFlagsContentTopPadding = compositionLocalOf { 0.dp }
+internal val LocalFlagsContentTopPadding = compositionLocalOf { 0.dp }
 
 /**
  * Home tab entry point.
@@ -201,21 +204,32 @@ fun FlagsRoute(
     submitOperation: PostSubmitOperation = PostSubmitOperation.Publish,
     // #1301 — clear only the id whose snackbar was presented, preserving a newer pending handoff.
     onSubmitAcknowledged: (Long) -> Unit = { _ -> },
+    isCurrentRoute: Boolean = true,
+    fromTabSwitch: Boolean = false,
+    onTabSwitchConsumed: () -> Unit = {},
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
     val viewModel: FlagsViewModel = hiltViewModel()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val flagsTabState by viewModel.flagsTabState.collectAsStateWithLifecycle()
-    val flagsState = flagsTabState.flagsState
+    val account = (authState as? AuthState.Authenticated)?.pseudo?.lowercase()
+    val renderedTab = flagsTabState.forAccount(account)
+    val flagsState = renderedTab?.flagsState
+    val selectedFlagsSnapshot = renderedTab?.takeIf { it.tab == selectedTab }
+    val flagsAutoRefresh by viewModel.flagsAutoRefresh.collectAsStateWithLifecycle(initialValue = true)
+    val userProxyEnabled by viewModel.userProxyEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val restBlock by viewModel.restBlock.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val removeFlagState by viewModel.removeFlagState.collectAsStateWithLifecycle()
-    val removeFlagEvent by viewModel.removeFlagEvent.collectAsStateWithLifecycle()
+    val removalOutcome by viewModel.removeFlagEvent.collectAsStateWithLifecycle()
+    val removeFlagEvent = removalOutcome?.takeIf { it.account == account }
     val flagsViewSettings by viewModel.flagsViewSettings.collectAsStateWithLifecycle()
     // #718 — GLOBAL avatar appearance, surfaced in the « Réglages d'affichage » sheet (editing point).
     val avatarAppearance by viewModel.avatarAppearance.collectAsStateWithLifecycle()
     val flagsPerTabOverride by viewModel.flagsPerTabOverride.collectAsStateWithLifecycle()
-    val superFavoriteTopics by viewModel.superFavoriteTopics.collectAsStateWithLifecycle()
+    val superFavorites by viewModel.superFavorites.collectAsStateWithLifecycle()
+    val superFavoriteTopics = superFavorites?.takeIf { it.account == account }?.topics.orEmpty()
 
     // « +lus » suffix on the Cyan tab: shown when the Cyan tab is selected and CYAN's « non-lus
     // uniquement » filter is off (read participated topics are visible). The ViewModel derives this
@@ -268,6 +282,7 @@ fun FlagsRoute(
         host = snackbarHostState,
         onConsumed = viewModel::consumeRefreshWarning,
         onRetry = viewModel::retryRefreshWarning,
+        suppressSnackbar = flagsState.suppressesRefreshWarning(restBlock),
     )
 
     // #385 — hoisted list state + scroll-to-top when the unread filter flips (cf.
@@ -311,7 +326,7 @@ fun FlagsRoute(
     // appearance controls.
     var showViewSettingsSheet by remember { mutableStateOf(false) }
     // #603 PR5 — the flag whose long-press actions sheet is open (null = closed).
-    var sheetFlag by remember { mutableStateOf<Flag?>(null) }
+    var sheetFlag by remember(account) { mutableStateOf<Flag?>(null) }
     val canConfigureView = authState is AuthState.Authenticated && selectedTab != FlagTab.Dt
     // #603 harmonisation (demande XaTriX : « top bar similaire pour tous les onglets, donc la
     // loupe/recherche ») — the search loupe is offered on every tab that holds a searchable list: the
@@ -344,27 +359,7 @@ fun FlagsRoute(
         onFallback = { viewModel.selectTab(FlagTab.Cyan) },
     )
 
-    // #378 — auto-refresh on landing. Keyed on [selectedTab] (not Unit) so it re-fires both when
-    // this screen (re)enters the composition — app open, back from a topic, return from another
-    // bottom tab — AND when the user switches flag tab WITHOUT leaving the screen (#501: a tab
-    // change kept FlagsRoute composed, so a Unit key never re-fired and the new tab showed stale
-    // data). The ViewModel snapshots the tab at call time and gates the call (preference opt-out,
-    // auth, real tab, in-flight refresh, 15 s throttle PER TAB — #743: a landing on another tab is
-    // never swallowed by this one's window, and one that meets an in-flight refresh is replayed once
-    // it settles), so a rapid tab burst costs at most one fan-out per tab and reuses the
-    // pull-to-refresh indicator as the visual cue.
-    LaunchedEffect(selectedTab) {
-        viewModel.maybeAutoRefresh()
-    }
-
-    // #501 — also refresh when the app returns to the foreground. A warm resume (home → reopen
-    // without process death) does NOT leave/re-enter the composition, so the LaunchedEffect above
-    // never re-fired on relaunch. ON_RESUME covers exactly that case; the ViewModel's throttle and
-    // in-flight guard make a resume that lands right after another trigger a no-op (no double
-    // fan-out — the post-suspension recheck in maybeAutoRefresh is concurrency-safe).
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.maybeAutoRefresh(fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshTrigger.RESUME)
-    }
+    FlagsLandingEffects(viewModel, selectedTab, isCurrentRoute, fromTabSwitch, onTabSwitchConsumed)
 
     // One-shot snackbar for the delflag outcome (#99). Keyed on the event instance so a
     // config change does not replay it ; consumed once shown so it never re-fires.
@@ -486,6 +481,9 @@ fun FlagsRoute(
                         plusLusIndicatorStyle = flagsViewSettings.plusLusIndicatorStyle,
                         // #603/#665 — GLOBAL left-container glyph shape (flag icon vs. pastille dot).
                         flagGlyphStyle = flagsViewSettings.flagGlyphStyle,
+                        showGlobalLimits = selectedFlagsSnapshot?.flagsState.showsGlobalLimits,
+                        flagsAutoRefresh = flagsAutoRefresh,
+                        lastSuccessfulRefreshAt = selectedFlagsSnapshot?.lastSuccessfulRefreshAt,
                     ),
                     onSelectTab = viewModel::selectTab,
                     onQueryChange = { searchQuery = it },
@@ -536,7 +534,7 @@ fun FlagsRoute(
                 CompositionLocalProvider(
                     LocalFlagsContentTopPadding provides with(density) { barHeightPx.toDp() },
                 ) {
-                    authState?.let { state ->
+                    authState.forFlagsBody(renderedTab)?.let { state ->
                         when (state) {
                             AuthState.Anonymous -> AnonymousBody(onLoginRequested)
                             is AuthState.Authenticated -> CompositionLocalProvider(
@@ -550,8 +548,9 @@ fun FlagsRoute(
                             ) {
                                 AuthenticatedBody(
                                     state = FlagsBodyState(
+                                        account = state.pseudo.lowercase(),
                                         selectedTab = flagsTabState.tab,
-                                        flagsState = flagsTabState.flagsState,
+                                        flagsState = flagsState,
                                         cyanShowsRead = cyanShowsRead,
                                         isRefreshing = isRefreshing,
                                         removeFlagState = removeFlagState,
@@ -563,21 +562,21 @@ fun FlagsRoute(
                                         categoryBandStyle = flagsViewSettings.categoryBandStyle,
                                         funnyEmptyState = funnyEmptyState,
                                         hideReadActive = flagsViewSettings.hideReadCategories,
+                                        restBlock = restBlock,
+                                        userProxyEnabled = userProxyEnabled,
                                     ),
                                     actions = AuthenticatedActions(
                                         onSelectTab = viewModel::selectTab,
-                                        // #378 follow-up — record the read BEFORE navigating: returning
-                                        // from this topic must bypass the auto-refresh throttle (the flag
-                                        // state just changed), cf. FlagsViewModel.onFlagOpened.
                                         onOpenFlag = { flag ->
-                                            viewModel.onFlagOpened()
                                             // #638 — the row tap opens the page the READER needs: the
                                             // last-read one, or the next one when the last-read post was
                                             // the last of its page (thony94 / MisterDams). The sheet still
                                             // offers the explicit « resume » / « last page » choices.
+                                            viewModel.onFlagOpened()
                                             onOpenFlag(flag, flag.pageToOpen())
                                         },
                                         onRefresh = viewModel::refresh,
+                                        onPullRefresh = viewModel::pullRefresh,
                                         onLoginRequested = onLoginRequested,
                                         onLongPressFlag = { sheetFlag = it },
                                         onOpenCategory = onOpenCategory,
@@ -637,10 +636,10 @@ fun FlagsRoute(
             sheetFlag = null
             onReplyFlag(flag)
         },
-        onToggleSuperFavorite = viewModel::toggleSuperFavorite,
+        onToggleSuperFavorite = { viewModel.toggleSuperFavorite(it, account) },
         onRemove = {
             sheetFlag = null
-            viewModel.requestRemoveFlag(it)
+            viewModel.requestRemoveFlag(it, account)
         },
         onDismiss = { sheetFlag = null },
     )
@@ -648,14 +647,17 @@ fun FlagsRoute(
     // Confirmation gate before any network call (#99). The dialog renders only while the
     // ViewModel is in the Confirming state ; confirming moves to Removing (action disabled)
     // and fires the delflag call.
-    (removeFlagState as? RemoveFlagState.Confirming)?.let { confirming ->
+    (removeFlagState as? RemoveFlagState.Confirming)?.takeIf { it.account == account }?.let { confirming ->
         RemoveFlagConfirmationDialog(
             flag = confirming.flag,
-            onConfirm = viewModel::confirmRemoveFlag,
+            onConfirm = { viewModel.confirmRemoveFlag(confirming) },
             onDismiss = viewModel::cancelRemoveFlag,
         )
     }
 }
+
+private fun AuthState?.forFlagsBody(renderedTab: FlagsTabListUiState?): AuthState? =
+    takeUnless { it is AuthState.Authenticated && renderedTab == null }
 
 @Composable
 private fun flagsSubmitAcknowledgementMessage(operation: PostSubmitOperation): String = stringResource(
@@ -1119,6 +1121,32 @@ private fun flagTabEntries(
     }
 }
 
+/** A topic pop uses the same landing policy for composition and its first resume. */
+@Composable
+private fun FlagsLandingEffects(
+    viewModel: FlagsViewModel,
+    selectedTab: FlagTab,
+    isCurrentRoute: Boolean,
+    fromTabSwitch: Boolean,
+    onTabSwitchConsumed: () -> Unit,
+) {
+    DisposableEffect(viewModel, isCurrentRoute) {
+        if (isCurrentRoute) {
+            viewModel.onRouteOpened(fromTabSwitch)
+            if (fromTabSwitch) onTabSwitchConsumed()
+        }
+        onDispose { if (isCurrentRoute) viewModel.onRouteClosed() }
+    }
+
+    LaunchedEffect(viewModel, isCurrentRoute, selectedTab) {
+        if (isCurrentRoute) viewModel.onRouteLanding()
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (isCurrentRoute) viewModel.onRouteResume()
+    }
+}
+
 // #603 PR4 — thin flat M3 linear progress bar shown only while [loading] (manual or auto refresh of
 // the current tab). Flat (non-wavy) indeterminate indicator; only rendered when loading — the brief
 // appearance under the app bar is the intended cue (ADR-017 decision 7).
@@ -1150,9 +1178,7 @@ private fun QuickConfigRequestEffect(
 // current tab, so the central CircularProgressIndicator could be retired: the bar is the single loading
 // cue (manual + auto refresh + cold load). Plain function (no composition) — keeps FlagsRoute's
 // cyclomatic complexity in budget.
-// NB: the anonymous gate (`authState is Authenticated`) lives at the CALL SITE — when anonymous,
-// flagsState stays null and this would otherwise keep the bar up forever over the « Se connecter »
-// prompt (Codex review #648). Kept at 5 params here (detekt LongParameterList threshold = 6).
+// The auth gate lives at the call site. A null flag state awaits the first cache emission.
 private fun flagsLoadingBarVisible(
     selectedTab: FlagTab,
     flagsState: FlagsListUiState?,
@@ -1161,13 +1187,12 @@ private fun flagsLoadingBarVisible(
     dtIsRefreshing: Boolean,
 ): Boolean = when (selectedTab) {
     FlagTab.Dt -> dtIsRefreshing || dtListState is DtListUiState.Loading
-    else -> isRefreshing || flagsState == null || flagsState == FlagsListUiState.Loading
+    else -> isRefreshing || flagsState == FlagsListUiState.Loading
 }
 
 // #648/#728 — the GLOBAL opt-out + anonymous + manual-refresh gate, kept off FlagsRoute so the `&&`
 // short-circuit no longer counts against its cyclomatic budget (#665 pushed it over). [showLoadingBar] is
-// the user opt-out (#728): when off, the thin bar never shows. When anonymous, flagsState stays null and
-// the bar would otherwise stay up forever over the « Se connecter » prompt. When a MANUAL pull refresh is
+// the user opt-out (#728): when off, the thin bar never shows. When a MANUAL pull refresh is
 // in flight ([manualRefresh]) the rich contained indicator is the cue, so the thin bar is suppressed (no
 // double indicator). [barVisible] is a lambda so it is only evaluated when relevant — a genuine
 // short-circuit (no useless state reads when the bar is off, anonymous, or during a manual pull).
@@ -1196,7 +1221,7 @@ private fun flagTitleMaxLines(singleLineTitle: Boolean): Int = if (singleLineTit
 
 // #603 — arm the display-settings sheet only on a configurable tab. Extracted (like barLoadingGated) so
 // its `if` stays off FlagsRoute's cyclomatic budget (already at the detekt threshold of 15). Defensive
-// twin of the TabPickerDropdown gating: even if a setter is reached on DT, the
+// twin of the TabPickerMenuItems gating: even if a setter is reached on DT, the
 // `showViewSettingsSheet=true` is never armed, so it can't persist under the render gate and pop on the
 // next configurable tab.
 private inline fun armViewSettingsSheet(canConfigureView: Boolean, open: () -> Unit) {
@@ -1297,7 +1322,7 @@ private fun AnonymousBody(onLoginRequested: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedBody(
+internal fun AuthenticatedBody(
     state: FlagsBodyState,
     actions: AuthenticatedActions,
     // #660 — hoisted holder: the Shared Axis X AnimatedContent below composes two panes during a
@@ -1307,7 +1332,8 @@ private fun AuthenticatedBody(
     // while the rich contained indicator shows; the bodies arm it from their pull gesture.
     manualRefresh: Boolean,
     onManualRefresh: () -> Unit,
-) {
+) = key(state.account) {
+    // The outgoing pane retains its rows until the slide ends. Dispose it on account changes.
     val selectedTab = state.selectedTab
     // #603 PR2 — the text PrimaryTabRow is gone: the app-bar flag picker (FlagsTopBar) now
     // both indicates the current tab and switches it, and the « +lus » re-tap survives there
@@ -1592,7 +1618,6 @@ internal fun FlagListBody(
     rowActionsEnabled: (FlagRowUiModel) -> Boolean = { true },
     rowClickEnabled: (FlagRowUiModel) -> Boolean = { true },
 ) {
-    val selectedTab = state.selectedTab
     // Pull-to-refresh (swipe down) replaces the legacy header « Actualiser » button, matching
     // feature/forum. It wraps the whole flag body so the indicator stays anchored over the
     // existing content during the refresh round-trip (Material 3 stable, cf. Context7).
@@ -1606,10 +1631,7 @@ internal fun FlagListBody(
         isRefreshing = state.isRefreshing,
         // #728 — flag this refresh as MANUAL (gesture-driven): the rich contained indicator shows here
         // and the thin top bar is suppressed. Auto / cold refreshes never go through this lambda.
-        onRefresh = {
-            onManualRefresh()
-            actions.onRefresh()
-        },
+        onRefresh = { actions.onPullRefresh(onManualRefresh) },
         state = pullState,
         indicator = {
             val puckTop = pullPuckTopOffset()
@@ -1623,7 +1645,7 @@ internal fun FlagListBody(
         },
         modifier = Modifier.fillMaxSize(),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 // #728 — content slides down with the LIVE pull distance during the GESTURE, then is
@@ -1637,14 +1659,33 @@ internal fun FlagListBody(
                         MAX_PULL_PUSH.toPx()
                 },
         ) {
-            FlagListContent(
-                state = state,
-                actions = actions,
-                listState = listState,
-                rowActionsEnabled = rowActionsEnabled,
-                rowClickEnabled = rowClickEnabled,
-            )
+            // The banner shares the pull translation and takes space from the bottom of the list.
+            // The list keeps its padding for the overlaid top bar.
+            Box(modifier = Modifier.weight(1f)) {
+                FlagListContent(
+                    state = state,
+                    actions = actions,
+                    listState = listState,
+                    rowActionsEnabled = rowActionsEnabled,
+                    rowClickEnabled = rowClickEnabled,
+                )
+            }
+            FlagsListStatusBanner(state, actions)
         }
+    }
+}
+
+@Composable
+private fun FlagsListStatusBanner(state: FlagsBodyState, actions: AuthenticatedActions) {
+    val displayed = state.flagsState
+    val block = state.restBlock
+    when {
+        block != null || displayed.isRestBlocked ->
+            FlagsRestBlockedBanner(
+                block, actions.onRefresh, displayed as? FlagsListUiState.Success, state.userProxyEnabled,
+            )
+        displayed is FlagsListUiState.Success ->
+            FlagsRefreshBanner(displayed, actions.onRefresh, actions.onLoginRequested, state.userProxyEnabled)
     }
 }
 
@@ -1657,7 +1698,8 @@ private fun FlagListContent(
     rowClickEnabled: (FlagRowUiModel) -> Boolean = { true },
 ) {
     val selectedTab = state.selectedTab
-    when (val current = state.flagsState) {
+    val current = state.flagsState.takeUnless { it is FlagsListUiState.Failure && it.isRestBlocked }
+    when (current) {
         null, FlagsListUiState.Loading -> Box(
             // #603 — central spinner retired: the top FlagsLoadingBar is now the single loading cue
             // (it covers the initial load too). An empty but scrollable box keeps the surrounding
@@ -1759,7 +1801,7 @@ private fun FlagListContent(
  * — recreating a [LazyListState] inside the transition would lose it and reintroduce the cross-tab bleed.
  */
 @Stable
-private class FlagTabListStates(
+internal class FlagTabListStates(
     val cyan: LazyListState,
     val red: LazyListState,
     val favorite: LazyListState,
@@ -1793,7 +1835,7 @@ private class FlagTabListStates(
 }
 
 @Composable
-private fun rememberFlagTabListStates(): FlagTabListStates {
+internal fun rememberFlagTabListStates(): FlagTabListStates {
     val cyan = rememberLazyListState()
     val red = rememberLazyListState()
     val favorite = rememberLazyListState()
@@ -2869,6 +2911,8 @@ private fun DtUnreadDot(unread: Boolean) {
  * detekt parameter-count threshold and mirrors the [AuthenticatedActions] callback bundle.
  */
 internal data class FlagsBodyState(
+    /** Current account (lowercase); keys the animated body so no pane outlives an account switch. */
+    val account: String = "",
     val selectedTab: FlagTab,
     val flagsState: FlagsListUiState?,
     /** Whether the Cyan tab currently shows read topics (« +lus » suffix), #317. */
@@ -2896,6 +2940,8 @@ internal data class FlagsBodyState(
      * empty state uses a distinct factual wording instead of the per-tab « aucun … ».
      */
     val hideReadActive: Boolean = false,
+    val restBlock: HfrRestBlock? = null,
+    val userProxyEnabled: Boolean = false,
 )
 
 internal data class AuthenticatedActions(
@@ -2911,6 +2957,10 @@ internal data class AuthenticatedActions(
     val onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit = { _, _, _ -> },
     /** #6 — explicit user reload of the DT list (retry). */
     val onRefreshDt: () -> Unit = {},
+    val onPullRefresh: (() -> Unit) -> Unit = { onAdmitted ->
+        onAdmitted()
+        onRefresh()
+    },
 )
 
 /**

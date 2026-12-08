@@ -108,7 +108,7 @@ class AuthChainIntegrationTest {
             MockResponse()
                 .setResponseCode(200)
                 .addHeader("Set-Cookie", "md_user=xaat; Path=/")
-                .addHeader("Set-Cookie", "md_pass=deadbeef; Path=/; HttpOnly")
+                .addHeader("Set-Cookie", "md_passs=deadbeef; Path=/; HttpOnly")
                 .setBody("<html><body>Bienvenue xaat</body></html>"),
         )
 

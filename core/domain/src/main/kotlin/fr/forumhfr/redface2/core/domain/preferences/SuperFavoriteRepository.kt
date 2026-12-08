@@ -2,6 +2,8 @@ package fr.forumhfr.redface2.core.domain.preferences
 
 import fr.forumhfr.redface2.core.model.Flag
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Local « super favori » store (#603, ADR-017 decision 5). A super favorite is a purely CLIENT-SIDE
@@ -21,14 +23,20 @@ interface SuperFavoriteRepository {
      * former topic-id-only store keep `cat == null`; they are displayed as orphans unless a warm flag
      * cache can resolve their missing category/title.
      */
-    fun observeSuperFavoriteTopics(): Flow<Set<SuperFavoriteTopic>>
+    fun observeSuperFavoriteTopics(): Flow<Set<SuperFavoriteTopic>> =
+        observeSuperFavorites().map { it.topics }.distinctUntilChanged()
+
+    /** The owner is captured by the same read as the topics. Null denotes the anonymous store. */
+    fun observeSuperFavorites(): Flow<SuperFavoriteSnapshot>
 
     /** Adds ([enabled] = true) or removes [flag] from the super-favorite set. Idempotent. */
-    suspend fun setSuperFavorite(flag: Flag, enabled: Boolean)
+    suspend fun setSuperFavorite(flag: Flag, enabled: Boolean, expectedAccount: String? = null)
 
     /** Atomically flips [flag]'s local super-favorite mark against the persisted current value. */
-    suspend fun toggleSuperFavorite(flag: Flag)
+    suspend fun toggleSuperFavorite(flag: Flag, expectedAccount: String? = null)
 }
+
+data class SuperFavoriteSnapshot(val account: String?, val topics: Set<SuperFavoriteTopic>)
 
 data class SuperFavoriteTopic(
     val cat: Int?,

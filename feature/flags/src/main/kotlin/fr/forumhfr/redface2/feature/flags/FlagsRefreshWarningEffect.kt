@@ -28,13 +28,19 @@ internal fun FlagsRefreshWarningEffect(
     host: SnackbarHostState,
     onConsumed: (FlagsRefreshWarning) -> Unit,
     onRetry: (FlagsRefreshWarning) -> Unit,
+    suppressSnackbar: Boolean = false,
 ) {
     val resources = LocalContext.current.resources
     val currentWarning by rememberUpdatedState(warning)
     val currentOnConsumed by rememberUpdatedState(onConsumed)
     val currentOnRetry by rememberUpdatedState(onRetry)
-    LaunchedEffect(warning?.presentation, authSessionKey, selectedTab, host) {
+    LaunchedEffect(warning?.presentation, authSessionKey, selectedTab, host, suppressSnackbar) {
         if (warning != null && warning.pseudo == authSessionKey && warning.tab == selectedTab) {
+            // Regular tabs use the banner for incidents and keep global-only coverage silent.
+            if (suppressSnackbar) {
+                currentOnConsumed(warning)
+                return@LaunchedEffect
+            }
             // A previous composition already presented this event. Its suspended display was
             // cancelled, so finish the handoff without showing it again after recreation.
             if (warning.presentation.wasPresented) {

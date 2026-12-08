@@ -1,0 +1,1 @@
+Capture réelle du 03/12/2026 (~18:35 CET), rest_api.php (#1696). Nouvelle plateforme : categories/999/ (catégorie inconnue), HTTP 200 ; l'ancienne renvoie la même enveloppe.

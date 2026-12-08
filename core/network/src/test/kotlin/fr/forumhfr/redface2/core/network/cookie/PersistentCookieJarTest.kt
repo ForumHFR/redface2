@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.Cookie
+import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
@@ -40,6 +41,43 @@ class PersistentCookieJarTest {
 
         assertEquals(1, loaded.size)
         assertEquals("md_user", loaded[0].name)
+    }
+
+    @Test
+    fun `new platform Set-Cookie headers survive a jar restart and match HTTPS forum requests`() = runTest {
+        val attributes = "expires=Sat, 02 Jan 2027 17:35:39 GMT; Max-Age=2592000; " +
+            "path=/; domain=.hardware.fr; Secure; SameSite=Lax"
+        val headers = Headers.Builder()
+            .add("Set-Cookie", "md_id=123; $attributes")
+            .add("Set-Cookie", "md_user=example; $attributes")
+            .add("Set-Cookie", "md_passs=fake-token; $attributes; HttpOnly")
+            .build()
+        // Parsing on the parent domain avoids OkHttp Android's public suffix asset lookup.
+        // The restarted jar still has to match the domain cookies against the forum subdomain.
+        val cookieOrigin = "https://hardware.fr/".toHttpUrl()
+        val before = System.currentTimeMillis()
+        val cookies = Cookie.parseAll(cookieOrigin, headers)
+        val after = System.currentTimeMillis()
+        val maxAgeMs = TimeUnit.DAYS.toMillis(30)
+        assertEquals(mapOf("md_id" to "123", "md_user" to "example", "md_passs" to "fake-token"),
+            cookies.associate { it.name to it.value })
+        assertTrue(cookies.all { it.secure && !it.hostOnly && it.domain == "hardware.fr" && it.path == "/" })
+        assertTrue(cookies.all { it.persistent && it.expiresAt in (before + maxAgeMs)..(after + maxAgeMs) })
+        assertEquals(listOf("md_passs"), cookies.filter { it.httpOnly }.map { it.name })
+
+        val store = FakeCookieStore(initial = emptyList())
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        PersistentCookieJar(store, dispatcher).use { jar ->
+            jar.saveFromResponse(cookieOrigin, cookies)
+            assertEquals(cookies, jar.loadForRequest(baseUrl))
+        }
+        assertEquals(cookies, store.lastSaved)
+
+        val restUrl = "https://forum.hardware.fr/webservices/rest_api.php".toHttpUrl()
+        PersistentCookieJar(store, dispatcher).use { restarted ->
+            assertEquals(cookies, restarted.loadForRequest(restUrl))
+            assertTrue(restarted.loadForRequest("http://forum.hardware.fr/forum2.php".toHttpUrl()).isEmpty())
+        }
     }
 
     @Test

@@ -39,7 +39,7 @@ import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
  * Account / alpha-tools menu shown in the top-right of every main screen (#198).
  *
  * Pure UI component — does not own any state. The host (typically `RedfaceNavHost`) collects
- * `authState` from an `AppAccountViewModel` and routes the callbacks to the active back stack,
+ * the auth state and avatar from `AppAccountViewModel.accountSession` and routes callbacks to the active back stack,
  * keeping the account-menu logic out of every feature ViewModel.
  *
  * Badge shape is a **circle** (#603/#665, XaTriX top-bar redesign): the account « PP » reads as a

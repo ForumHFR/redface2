@@ -1,6 +1,6 @@
 <resources>
-    <string name="diagnostics_copy_scope">Copier exporte les mesures réseau et les événements du sélecteur de smileys.</string>
-    <string name="diagnostics_network_copied">Diagnostics réseau et smileys copiés</string>
+    <string name="diagnostics_copy_scope">L’export inclut les mesures réseau, les événements du sélecteur de smileys et la pile du dernier plantage si elle est disponible.</string>
+    <string name="diagnostics_network_copied">Diagnostics copiés</string>
     <string name="flags_title">Drapeaux</string>
     <string name="flags_login_intro">Connecte-toi à HFR pour voir tes drapeaux, ton activité et tes MPs.</string>
     <string name="flags_login_cta">Se connecter à HFR</string>
@@ -119,7 +119,7 @@
     <string name="flags_dt_row_state_unknown">État inconnu : %1$s</string>
     <!-- Échec du chargement de la liste DT (boîte de réception). La lecture MPStorage, best-effort,
          n'atteint jamais cet état (elle se dégrade en « pas de badge »). -->
-    <string name="flags_dt_error">Impossible de charger les conversations. Vérifie ta connexion ou réessaie.</string>
+    <string name="flags_dt_error">Impossible de charger les conversations. Vérifiez votre connexion ou réessayez.</string>
 
     <!-- #179 — Vue drapeaux groupée par catégorie (parité vue web par défaut). -->
     <!-- Cyan (« Mes sujets ») : section de catégorie sans nouveau message non lu. Wording parité web. -->
@@ -143,10 +143,53 @@
     <!-- #753 (Dintr-un lemn) — l'ancien texte prescrivait « Masquer les catégories sans non-lu »,
          qui ne réaffiche que les bandeaux de catégories vides : l'action qui réaffiche les SUJETS lus
          est la bascule « +lus » (pilule d'onglet). Les deux actions sont nommées avec leur effet réel. -->
-    <string name="flags_no_unread_category_subtitle">Tape sur la pilule de l\'onglet pour afficher aussi les sujets lus (« +lus »), ou désactive « Masquer les catégories sans non-lu » pour voir les catégories vides.</string>
-    <string name="flags_error">Impossible de récupérer les drapeaux. Vérifie ta connexion ou réessaie.</string>
-    <string name="flags_session_expired">Session HFR expirée. Reconnecte-toi pour recharger tes drapeaux.</string>
+    <string name="flags_no_unread_category_subtitle">Appuyez sur la pilule de l\'onglet pour afficher aussi les sujets lus (« +lus »), ou désactivez « Masquer les catégories sans non-lu » pour voir les catégories vides.</string>
+    <string name="flags_error">Impossible de récupérer les drapeaux. Vérifiez votre connexion ou réessayez.</string>
+    <string name="flags_session_expired">Session HFR expirée. Reconnectez-vous pour actualiser vos drapeaux.</string>
+    <plurals name="flags_partially_updated">
+        <item quantity="one">Liste partiellement actualisée : %1$d catégorie non actualisée.</item>
+        <item quantity="other">Liste partiellement actualisée : %1$d catégories non actualisées.</item>
+    </plurals>
+    <plurals name="flags_partially_updated_short">
+        <item quantity="one">%1$d catégorie non actualisée</item>
+        <item quantity="other">%1$d catégories non actualisées</item>
+    </plurals>
+    <plurals name="flags_missing_stickies">
+        <item quantity="one">Épinglés non chargés pour la catégorie %1$s.</item>
+        <item quantity="other">Épinglés non chargés pour les catégories %1$s.</item>
+    </plurals>
+    <plurals name="flags_missing_stickies_unnamed">
+        <item quantity="one">Épinglés non chargés pour %1$d catégorie.</item>
+        <item quantity="other">Épinglés non chargés pour %1$d catégories.</item>
+    </plurals>
+    <string name="flags_cached_update_failed">Liste du %1$s. Actualisation impossible.</string>
+    <string name="flags_hfr_blocked">HFR refuse temporairement les requêtes de l’app.</string>
+    <string name="flags_hfr_rate_limited">HFR limite les requêtes. Nouvel essai possible à %1$s.</string>
+    <string name="flags_hfr_version_refused">HFR refuse les requêtes de cette version de l’app.</string>
+    <string name="flags_update_failed">Actualisation impossible. Les données disponibles sont affichées.</string>
+    <string name="flags_invalid_response">Réponse HFR non reconnue. Les données disponibles sont affichées.</string>
     <string name="flags_retry">Réessayer</string>
+    <string name="flags_banner_rate_limited">HFR limite les requêtes · %1$s</string>
+    <string name="flags_banner_seconds">%1$d s</string>
+    <string name="flags_banner_minutes">%1$d min %2$02d</string>
+    <string name="flags_banner_version_refused">Version de l’app refusée par HFR</string>
+    <string name="flags_banner_blocked">Requêtes refusées par HFR</string>
+    <string name="flags_banner_session_expired">Session HFR expirée</string>
+    <string name="flags_banner_login">Se connecter</string>
+    <string name="flags_banner_invalid_response">Réponse HFR non reconnue</string>
+    <string name="flags_banner_cached_failure">Échec · liste du %1$s</string>
+    <string name="flags_banner_failed">Actualisation impossible</string>
+    <string name="flags_banner_cache_date">Liste du %1$s.</string>
+    <string name="flags_banner_details">Détails</string>
+    <string name="flags_banner_details_title">Détails de l’actualisation</string>
+    <string name="flags_banner_proxy">Requêtes via votre proxy</string>
+    <string name="flags_dialog_close">Fermer</string>
+    <string name="flags_global_limits_menu">Limites de la requête unique</string>
+    <string name="flags_global_limits_title">Requête unique : ce qui n’est pas actualisé</string>
+    <string name="flags_global_limits_body">L’actualisation par requête unique (réglage expérimental) allège la charge sur HFR, mais HFR ne renvoie pas tout par cette voie : les sujets épinglés gardent leur dernier état connu, et un drapeau retiré ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR et à propos › Ouvrir le diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».</string>
+    <string name="flags_manual_refresh">Actualisation manuelle</string>
+    <string name="flags_manual_refresh_at">Actualisation manuelle · dernière à %1$s</string>
+    <string name="flags_manual_refresh_on">Actualisation manuelle · dernière le %1$s</string>
     <!-- #984 — best-effort list warning; %1$s contains the missing parts of this refresh. -->
     <string name="flags_incomplete">Liste incomplète : %1$s</string>
     <!-- At most two catalogue names, then +N. -->
@@ -240,4 +283,56 @@
          rafraîchir, c'est le seul retour que le lecteur obtient. -->
     <string name="flags_post_submit_confirmed">Message publié</string>
     <string name="flags_post_edit_confirmed">Message modifié</string>
+    <string name="diagnostics_title">Diagnostics (%1$d/%2$d)</string>
+    <string name="diagnostics_copy">Copier</string>
+    <string name="diagnostics_clear">Vider</string>
+    <string name="diagnostics_close">Fermer</string>
+    <string name="diagnostics_clear_pending">Suppression du dernier plantage en cours…</string>
+    <string name="diagnostics_clear_done">Aucun rapport de plantage n’est conservé sur l’appareil.</string>
+    <string name="diagnostics_clear_failed">Le rapport du dernier plantage n’a pas pu être supprimé de l’appareil. Veuillez réessayer.</string>
+    <string name="diagnostics_clear_retry">Réessayer</string>
+    <string name="diagnostics_empty">Aucun journal pour le moment. Connectez-vous pour voir les premières entrées.</string>
+    <string name="diagnostics_probe_start">Tester la connexion</string>
+    <string name="diagnostics_probe_cancel">Annuler</string>
+    <string name="diagnostics_probe_explanation">Envoie 16 requêtes anonymes au forum, par vagues de 1, 5 et 10, pour mesurer votre connexion. Aucune donnée de compte n’est envoyée.</string>
+    <plurals name="diagnostics_probe_running">
+        <item quantity="one">Test en cours — vague de %1$d requête…</item>
+        <item quantity="other">Test en cours — vague de %1$d requêtes…</item>
+    </plurals>
+    <string name="diagnostics_probe_cooldown">Test disponible dans %1$d s</string>
+    <string name="diagnostics_probe_wave">Vague de %1$d\u00a0:\u00a0%2$s / %3$s · connexion médiane\u00a0:\u00a0%4$s</string>
+    <plurals name="diagnostics_probe_successes">
+        <item quantity="one">%1$d réussite</item>
+        <item quantity="other">%1$d réussites</item>
+    </plurals>
+    <plurals name="diagnostics_probe_failures">
+        <item quantity="one">%1$d échec</item>
+        <item quantity="other">%1$d échecs</item>
+    </plurals>
+    <string name="diagnostics_probe_milliseconds">%1$d\u00a0ms</string>
+    <string name="diagnostics_probe_no_measurement">indisponible</string>
+    <string name="diagnostics_probe_disturbed">Mesure perturbée. Une autre activité HFR, l’application en arrière-plan ou un changement de réseau ont pu affecter le test.</string>
+    <string name="diagnostics_probe_complete">Test terminé.</string>
+    <string name="diagnostics_probe_cancelled">Test annulé.</string>
+    <string name="diagnostics_probe_refresh_active">Veuillez attendre la fin du rafraîchissement des drapeaux.</string>
+    <string name="diagnostics_probe_hfr_blocked">Test indisponible pendant la pause des requêtes HFR.</string>
+    <string name="diagnostics_probe_storage_error">Impossible d’enregistrer le départ du test. Réessayez plus tard.</string>
+    <string name="diagnostics_probe_failed">Le test n’a pas pu se terminer. Réessayez plus tard.</string>
+    <string name="diagnostics_flags_experimental">Actualisation expérimentale des drapeaux</string>
+    <string name="diagnostics_flags_experimental_title">Actualisation expérimentale</string>
+    <string name="diagnostics_flags_experimental_help">Pour vos essais, choisissez une stratégie. Le réglage par défaut est de %1$d requêtes simultanées, avec un maximum de %2$d. Les données non actualisées sont conservées.</string>
+    <string name="diagnostics_flags_baseline">Socle (par défaut)</string>
+    <string name="diagnostics_flags_global_only">Requête unique seule</string>
+    <string name="diagnostics_flags_global_first">Requête unique d’abord, puis catégories</string>
+    <string name="diagnostics_flags_baseline_help">Catégories et épinglés, avec une limite de requêtes simultanées.</string>
+    <string name="diagnostics_flags_global_only_help">Une requête par type, charge minimale pour HFR. Non actualisés : les épinglés et les drapeaux retirés ailleurs. Un cyan ou rouge non lu qui n’est plus renvoyé passe en lu.</string>
+    <string name="diagnostics_flags_global_first_help">Premiers résultats par requête unique, puis les catégories complètent (épinglés, drapeaux lus) dans le temps restant. Les catégories non relues sont signalées.</string>
+    <string name="diagnostics_flags_n">N choisi : %1$d</string>
+    <string name="diagnostics_flags_effective_n">N effectif : %1$d</string>
+    <string name="diagnostics_flags_decrease">Diminuer N</string>
+    <string name="diagnostics_flags_increase">Augmenter N</string>
+    <string name="diagnostics_flags_retry">Reprise applicative (hors reprises internes du réseau)</string>
+    <string name="diagnostics_flags_apply">Appliquer</string>
+    <string name="diagnostics_flags_cancel">Annuler</string>
+    <string name="diagnostics_flags_save_failed">Enregistrement impossible. Veuillez réessayer.</string>
 </resources>

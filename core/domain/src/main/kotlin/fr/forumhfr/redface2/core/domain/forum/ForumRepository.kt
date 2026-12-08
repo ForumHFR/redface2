@@ -5,6 +5,7 @@ import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /**
  * Read access to the HFR forum browsing layer (categories, subcategories, topic lists).
@@ -22,10 +23,15 @@ interface ForumRepository {
 
     fun observeCategories(): Flow<ForumResult<List<Category>>>
 
+    /** Like [observeCategories], with the origin attached to each refresh result. */
+    fun observeCategoryUpdates(): Flow<ForumCategoriesUpdate> =
+        observeCategories().map { ForumCategoriesUpdate(it) }
+
     /**
      * Cache-only category stream for adornments that need ordering/labels but must not trigger the
-     * categories TTL fetch on screen start. Emits `null` when the cache is cold, then any explicit
-     * [refreshCategories] emissions. Default stays cold for tests/fakes that do not model the cache.
+     * categories TTL fetch on screen start. Emits `null` when the cache is cold, then the
+     * latest available catalogue as other callers populate it. Default stays cold for tests and fakes
+     * that do not model the cache.
      */
     fun observeCachedCategories(): Flow<ForumResult<List<Category>>?> = flowOf(null)
 
@@ -66,6 +72,9 @@ interface ForumRepository {
     fun observeCachedSubcategories(cat: Int): Flow<ForumResult<List<SubCategory>>?>
 
     suspend fun refreshSubcategories(cat: Int)
+
+    /** Fetch absent entries as one batch, stopping the queue after a qualifying REST refusal. */
+    suspend fun refreshMissingSubcategories(cats: List<Int>)
 
     fun observeTopicList(
         cat: Int,
@@ -127,6 +136,11 @@ interface ForumRepository {
  * (« lus uniquement »), FAVORITES = `owntopic=3` (« mes favoris »).
  */
 enum class FlagFilterBucket { PARTICIPATED, READ, FAVORITES }
+
+data class ForumCategoriesUpdate(
+    val result: ForumResult<List<Category>>,
+    val isRefresh: Boolean = false,
+)
 
 /**
  * Tri-state outcome of a forum browsing fetch. The domain layer stays Compose-free so

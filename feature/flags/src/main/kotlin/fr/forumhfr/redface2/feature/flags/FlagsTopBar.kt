@@ -14,11 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -28,6 +31,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +58,9 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 
 /** One selectable tab of the Drapeaux top-bar picker. [label] already carries the « +lus » suffix. */
@@ -88,6 +95,9 @@ data class FlagsAppBarState(
      * (a minimal coloured pastille). The colour comes from [currentTabColor] either way.
      */
     val flagGlyphStyle: FlagGlyphStyle = FlagGlyphStyle.Flag,
+    val showGlobalLimits: Boolean = false,
+    val flagsAutoRefresh: Boolean = true,
+    val lastSuccessfulRefreshAt: Instant? = null,
 )
 
 /**
@@ -211,9 +221,16 @@ private fun LeftContainer(
     onOpenViewSettings: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var showLimits by remember(state.currentTab) { mutableStateOf(false) }
+    var restoreMenuFocus by remember { mutableStateOf(false) }
+    val menuFocus = remember { FocusRequester() }
     val hasPicker = state.tabs.isNotEmpty()
-    // Close the picker if the tab list vanishes (e.g. sign-out) while it is open (Codex nit).
-    LaunchedEffect(hasPicker) { if (!hasPicker) expanded = false }
+    LaunchedEffect(hasPicker) {
+        if (!hasPicker) {
+            expanded = false
+            showLimits = false
+        }
+    }
     Box {
         Surface(
             shape = ContainerShape,
@@ -232,6 +249,7 @@ private fun LeftContainer(
                     indicatorStyle = state.plusLusIndicatorStyle,
                     fullTabName = flagFullTabName(state.currentTab),
                     onOpenMenu = { expanded = true },
+                    modifier = Modifier.focusRequester(menuFocus),
                 )
                 TypePlusLusZone(
                     tab = state.currentTab,
@@ -243,13 +261,34 @@ private fun LeftContainer(
                 )
             }
         }
-        TabPickerDropdown(
-            expanded = expanded,
-            onDismiss = { expanded = false },
-            state = state,
-            onSelectTab = onSelectTab,
-            onOpenViewSettings = onOpenViewSettings,
-        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            TabPickerMenuItems(
+                state = state,
+                onSelectTab = {
+                    expanded = false
+                    onSelectTab(it)
+                },
+                onOpenViewSettings = {
+                    expanded = false
+                    onOpenViewSettings()
+                },
+                onOpenLimits = {
+                    expanded = false
+                    showLimits = true
+                },
+            )
+        }
+    }
+    if (showLimits && hasPicker) {
+        GlobalLimitsDialog {
+            showLimits = false
+            restoreMenuFocus = true
+        }
+    } else if (restoreMenuFocus) {
+        LaunchedEffect(menuFocus) {
+            if (hasPicker) menuFocus.requestFocus()
+            restoreMenuFocus = false
+        }
     }
 }
 
@@ -274,12 +313,13 @@ private fun FlagGlyphZone(
     indicatorStyle: PlusLusIndicatorStyle,
     fullTabName: String,
     onOpenMenu: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val openMenuLabel = stringResource(R.string.flags_appbar_open_menu)
     val description = stringResource(R.string.flags_appbar_current_tab, fullTabName)
     val ringed = plusLusActive && indicatorStyle == PlusLusIndicatorStyle.Ring
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxHeight()
             .widthIn(min = 48.dp)
             .clip(LeftZoneShape)
@@ -405,50 +445,79 @@ private fun EyeChip(color: Color) {
 }
 
 @Composable
-private fun TabPickerDropdown(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
+private fun TabPickerMenuItems(
     state: FlagsAppBarState,
     onSelectTab: (FlagTab) -> Unit,
     onOpenViewSettings: () -> Unit,
+    onOpenLimits: () -> Unit,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        // #603 (XaTriX) restyle — label on the LEFT, the type's coloured flag glyph TRAILING on the
-        // right (cleaner « modern menu » look). The « Afficher les lus » entry was removed: the toggle
-        // now lives directly on the left container's type zone, so a menu entry would just duplicate it.
-        state.tabs.forEach { entry ->
-            DropdownMenuItem(
-                text = { Text(entry.label) },
-                trailingIcon = {
-                    RedfaceVectorIcon(
-                        resId = CoreUiR.drawable.ic_ms_flag,
-                        contentDescription = null,
-                        tint = entry.color,
-                        size = 18.dp,
-                    )
-                },
-                onClick = {
-                    onDismiss()
-                    onSelectTab(entry.tab)
-                },
-            )
-        }
-        // #737 — « Réglages d'affichage » sur les onglets à liste de sujets (Cyan / Lu / Favori /
-        // Super), PAS sur DT qui a son propre contrat de conversation. Le sheet est rendu seulement si
-        // `canConfigureView` côté écran ; l'offrir sur DT était une action morte qui armait un
-        // `showViewSettingsSheet=true` fantôme, lequel s'ouvrait au prochain onglet configurable (bug
-        // XaTriX : « tap réglages d'affichage sur DT = rien, puis ça s'ouvre au changement d'onglet »).
-        if (state.currentTab != FlagTab.Dt) {
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.flags_appbar_menu_display_settings)) },
-                onClick = {
-                    onDismiss()
-                    onOpenViewSettings()
-                },
-            )
-        }
+    // The label is on the left and the tab's coloured flag on the right (#603).
+    state.tabs.forEach { entry ->
+        DropdownMenuItem(
+            text = { Text(entry.label) },
+            trailingIcon = {
+                RedfaceVectorIcon(
+                    resId = CoreUiR.drawable.ic_ms_flag,
+                    contentDescription = null,
+                    tint = entry.color,
+                    size = 18.dp,
+                )
+            },
+            onClick = { onSelectTab(entry.tab) },
+        )
     }
+    // DT has its own conversation list (#737). These entries apply to flags only.
+    if (state.currentTab != FlagTab.Dt) {
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.flags_appbar_menu_display_settings)) },
+            onClick = onOpenViewSettings,
+        )
+        if (state.showGlobalLimits) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.flags_global_limits_menu)) },
+                onClick = onOpenLimits,
+            )
+        }
+        if (!state.flagsAutoRefresh) ManualRefreshMenuLabel(state.lastSuccessfulRefreshAt)
+    }
+}
+
+@Composable
+private fun ManualRefreshMenuLabel(lastSuccessfulRefreshAt: Instant?) {
+    val zone = ZoneId.systemDefault()
+    val label = when {
+        lastSuccessfulRefreshAt == null -> stringResource(R.string.flags_manual_refresh)
+        lastSuccessfulRefreshAt.atZone(zone).toLocalDate() == LocalDate.now(zone) ->
+            stringResource(R.string.flags_manual_refresh_at, lastSuccessfulRefreshAt.formatInLocalTime("HH:mm", zone))
+        else -> stringResource(
+            R.string.flags_manual_refresh_on,
+            lastSuccessfulRefreshAt.formatInLocalTime("dd/MM à HH:mm", zone),
+        )
+    }
+    Text(
+        text = label,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun GlobalLimitsDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.flags_global_limits_title)) },
+        text = {
+            Text(
+                text = stringResource(R.string.flags_global_limits_body),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.flags_dialog_close)) }
+        },
+    )
 }
 
 @Composable

@@ -3,21 +3,21 @@ package fr.forumhfr.redface2.core.domain.flags
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Read access to the user's drapeaux. Phase 1D-1 (#110) ships a REST per-category
  * implementation that walks `forums/hardwarefr/categories/{cat}/topics/{bucket}/`
- * and concatenates the results — no Room persistence yet (deferred to #26). A
- * `lastReadPage` ack mutation endpoint will be added once the user-facing
- * remove/swipe interactions are designed; for now, drapeau mutations stay HTML
+ * and merges the available category sources with the account-scoped Room cache.
+ * Drapeau mutations stay HTML
  * (`addflag.php` / `delflag.php`) per ADR-003.
  *
  * Flow semantics:
- * - [observe] fetches on the first subscription for a tab, then reuses the last success
- *   from the current auth session so tab switches do not implicitly mutate HFR read state.
- * - [refresh] always fetches the network, updates the in-memory success cache, and
+ * - [observe] serves available snapshots first; only complete, fresh coverage avoids revalidation.
+ * - An admitted [refresh] fetches the network, updates the in-memory success cache, and
  *   broadcasts the result to active observers.
  * - [observeCacheUpdates] is invalidation-only: it never fetches and never emits an initial
  *   snapshot by itself.
@@ -36,13 +36,19 @@ interface FlagRepository {
      */
     fun observe(type: FlagType): Flow<FlagsResult>
 
+    /** Observe memory, Room and refresh publications without revalidating missing or stale data. */
+    fun observeCached(type: FlagType): Flow<FlagsResult> = flowOf(FlagsResult.NotLoaded)
+
     /**
      * Force a fresh network fetch, update the session cache, and broadcast it to current
      * observers. Active observers receive [FlagsResult.Loading] before the fresh result.
+     * A cooldown rejection before admission returns a failure without replacing the snapshot.
+     * When supplied, [expectedAccount] is the canonical owner of the refresh and must match
+     * the sending session. A change of owner cancels the request before admission.
      * Returns the published outcome for cache-only consumers (Super). A success may carry a
-     * transient [FlagRefreshIssue]; its fresh rows are still published and persisted.
+     * [FlagRefreshIssue]; coverage and refresh status also survive persistence, including empty lists.
      */
-    suspend fun refresh(type: FlagType): FlagsResult
+    suspend fun refresh(type: FlagType, expectedAccount: String? = null): FlagsResult
 
     /**
      * Passive cache invalidation signal for cache-only consumers. Unlike [observe], subscribing here
@@ -50,6 +56,9 @@ interface FlagRepository {
      * or was invalidated.
      */
     fun observeCacheUpdates(types: Set<FlagType>): Flow<FlagType> = emptyFlow()
+
+    /** Cache-only coverage for Super enrichment; never starts a read. */
+    suspend fun cachedCoverage(): FlagCoverage = FlagCoverage()
 
     /** Drop all per-tab in-memory results tied to the current auth session. */
     fun clearSessionCache()
@@ -68,9 +77,10 @@ interface FlagRepository {
      * as a failed [Result] wrapping the underlying exception, like the read path.
      *
      * Returns [Result.success] with [Unit] on a confirmed deletion, [Result.failure]
-     * otherwise — including transport / session-expiry errors.
+     * otherwise — including transport / session-expiry errors. When supplied, [expectedAccount]
+     * is the canonical owner of the displayed row and must match the sending session.
      */
-    suspend fun removeFlag(flag: Flag): Result<Unit>
+    suspend fun removeFlag(flag: Flag, expectedAccount: String? = null): Result<Unit>
 
     /**
      * Add a favourite on one exact topic position (#986). Per ADR-003 the mutation stays
@@ -110,17 +120,11 @@ interface FlagRepository {
      * `lastReadPage` form the `delflag.php` key), so a partial [Flag] must never be fabricated : this
      * lookup returns the real cached/fetched row or nothing.
      *
-     * Resolution order (per-bucket) :
-     * - Scans the in-memory per-type success caches first ; a hit returns without any network.
-     * - A warm bucket is authoritative **for its own type only** and is never implicitly refreshed
-     *   (the Drapeaux view owns refresh policy). On a miss, the **cold** buckets — and only those —
-     *   are fetched so the lookup can still resolve a type whose tab was never opened ; then a
-     *   re-scan decides. All three warm + miss → null with zero network.
-     * - An anonymous session (no HFR user) can hold no drapeaux : null with no round-trip.
-     *
-     * Returns the matching [Flag], or null when the topic is not flagged / unresolvable / anonymous.
+     * Present cached rows are usable. Missing rows require both bucket and sticky coverage for
+     * every type; uncovered types resolve only this category, even under a global-only policy.
+     * Anonymous sessions are absent. Failed/incomplete resolution is unavailable, never absent.
      */
-    suspend fun findFlag(cat: Int, topicId: Int): Flag?
+    suspend fun findFlag(cat: Int, topicId: Int): FlagLookup
 
     /**
      * Cache-only best-effort lookup for legacy callers that only know `topicId` (not `cat`). Never
@@ -136,17 +140,25 @@ interface FlagRepository {
 }
 
 /**
- * Tri-state outcome of a flags fetch. Consumers (FlagsViewModel) map this into the
+ * Cache and fetch states for flags. Consumers (FlagsViewModel) map this into the
  * Compose UiState; keeping the domain layer free of Compose types makes it testable
  * without a Looper.
  */
 sealed class FlagsResult {
+    /** No cached snapshot or completed attempt and no active request. */
+    data object NotLoaded : FlagsResult()
     data object Loading : FlagsResult()
-    data class Success(val flags: List<Flag>, val issue: FlagRefreshIssue? = null) : FlagsResult()
+    data class Success(
+        val flags: List<Flag>,
+        val issue: FlagRefreshIssue? = null,
+        val coverage: FlagCoverage = FlagCoverage(),
+        val refreshStatus: FlagRefreshStatus = FlagRefreshStatus.COMPLETE,
+        val cachedAt: Instant? = coverage.oldestSuccessAt,
+    ) : FlagsResult()
     data class Failure(val cause: Throwable) : FlagsResult()
 }
 
-/** Missing parts of a best-effort list, kept only for the lifetime of this fetched snapshot. */
+/** Presentation details for missing sources; [FlagCoverage] persists their status across reloads. */
 data class FlagRefreshIssue(
     val stickyCategories: List<FlagRefreshCategory> = emptyList(),
     val paginationTruncated: Boolean = false,
@@ -154,3 +166,10 @@ data class FlagRefreshIssue(
 
 /** The catalogue already supplies the name; no extra request is made for warning labels. */
 data class FlagRefreshCategory(val id: Int, val name: String?)
+
+/** Absence is certified separately from an incomplete or failed lookup. */
+sealed interface FlagLookup {
+    data class Found(val flag: Flag) : FlagLookup
+    data object Absent : FlagLookup
+    data object Unavailable : FlagLookup
+}

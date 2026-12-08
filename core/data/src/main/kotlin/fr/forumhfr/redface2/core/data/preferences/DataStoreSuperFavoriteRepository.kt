@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.coroutines.ApplicationScope
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteRepository
+import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteSnapshot
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.model.AuthState
@@ -51,40 +52,34 @@ class DataStoreSuperFavoriteRepository @Inject constructor(
 
     private val writeMutex = Mutex()
 
-    override fun observeSuperFavoriteTopics(): Flow<Set<SuperFavoriteTopic>> =
+    override fun observeSuperFavorites(): Flow<SuperFavoriteSnapshot> =
         authRepository.observeAuthState()
-            .map(::accountId)
+            .map(::accountOwner)
             .distinctUntilChanged()
-            .flatMapLatest { accountId ->
-                flow {
-                    adoptPendingEntriesIfNeeded(accountId)
-                    emitAll(
-                        dataStore.data.map { prefs ->
-                            prefs.superFavoriteEntries(accountId).mapNotNull(::decodeEntry).toSet()
-                        },
-                    )
-                }
-            }
+            .flatMapLatest(::readSuperFavorites)
             .distinctUntilChanged()
-            // Audit #1 — rethrow CancellationException before degrading: a bare `catch { emit(...) }`
-            // swallows ALL throwables, including the cooperative cancellation that structured
-            // concurrency relies on (mirrors DefaultFlagRepository.fetchStickyFlagSupplement). Only a
-            // genuine DataStore read error degrades to an empty set (e.g. corrupt prefs file).
-            .catch { e ->
-                if (e is CancellationException) throw e
-                Log.w(TAG, "Could not read super-favorite topics; degrading to empty set", e)
-                emit(emptySet())
-            }
 
-    override suspend fun setSuperFavorite(flag: Flag, enabled: Boolean) {
-        updateSuperFavorites { current ->
+    private fun readSuperFavorites(owner: String?): Flow<SuperFavoriteSnapshot> = flow {
+        val accountId = owner ?: ANONYMOUS_ACCOUNT_ID
+        adoptPendingEntriesIfNeeded(accountId)
+        emitAll(dataStore.data.map { prefs ->
+            SuperFavoriteSnapshot(owner, prefs.superFavoriteEntries(accountId).mapNotNull(::decodeEntry).toSet())
+        })
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        Log.w(TAG, "Could not read super-favorite topics; degrading to empty set", e)
+        emit(SuperFavoriteSnapshot(owner, emptySet()))
+    }
+
+    override suspend fun setSuperFavorite(flag: Flag, enabled: Boolean, expectedAccount: String?) {
+        updateSuperFavorites(expectedAccount) { current ->
             val withoutFlag = current.filterNot { it.matches(flag) }.toSet()
             if (enabled) withoutFlag + flag.toSuperFavoriteTopic() else withoutFlag
         }
     }
 
-    override suspend fun toggleSuperFavorite(flag: Flag) {
-        updateSuperFavorites { current ->
+    override suspend fun toggleSuperFavorite(flag: Flag, expectedAccount: String?) {
+        updateSuperFavorites(expectedAccount) { current ->
             val withoutFlag = current.filterNot { it.matches(flag) }.toSet()
             if (withoutFlag.size == current.size) {
                 withoutFlag + flag.toSuperFavoriteTopic()
@@ -95,14 +90,20 @@ class DataStoreSuperFavoriteRepository @Inject constructor(
     }
 
     private suspend fun updateSuperFavorites(
+        expectedAccount: String?,
         transform: (Set<SuperFavoriteTopic>) -> Set<SuperFavoriteTopic>,
     ) {
-        val accountId = accountId(authRepository.observeAuthState().first())
+        val owner = accountOwner(authRepository.observeAuthState().first())
+        if (expectedAccount != null && owner != expectedAccount) return
+        val accountId = owner ?: ANONYMOUS_ACCOUNT_ID
         // Parented to the process-lifetime scope (cf. DataStoreUserPreferencesRepository.persist) so a
         // long-press sheet dismissed mid-write still commits the toggle. The mutex makes toggle a
         // read-current-then-write operation even when two callers hit DataStore before its flow emits.
         externalScope.async {
             writeMutex.withLock {
+                if (expectedAccount != null && accountOwner(authRepository.observeAuthState().first()) != owner) {
+                    return@withLock
+                }
                 dataStore.edit { prefs ->
                     prefs.adoptPendingEntriesIfNeeded(accountId)
                     val current = prefs.superFavoriteEntries(accountId)
@@ -136,8 +137,8 @@ private val ANONYMOUS_SUPER_FAVORITE_KEY =
 private val TITLE_ENCODER: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
 private val TITLE_DECODER: Base64.Decoder = Base64.getUrlDecoder()
 
-private fun accountId(state: AuthState): String =
-    (state as? AuthState.Authenticated)?.pseudo?.let(::normalizeLocalAccountOwner) ?: ANONYMOUS_ACCOUNT_ID
+private fun accountOwner(state: AuthState): String? =
+    (state as? AuthState.Authenticated)?.pseudo?.let(::normalizeLocalAccountOwner)
 
 private fun superFavoriteKey(accountId: String): Preferences.Key<Set<String>> =
     stringSetPreferencesKey("$SUPER_FAVORITE_KEY_PREFIX$accountId")

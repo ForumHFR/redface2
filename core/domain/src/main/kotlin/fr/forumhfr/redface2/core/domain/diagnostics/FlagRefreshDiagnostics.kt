@@ -1,7 +1,12 @@
 package fr.forumhfr.redface2.core.domain.diagnostics
 
+import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshPolicy
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCategory
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
+import fr.forumhfr.redface2.core.domain.stats.NetworkAction
+import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
+import fr.forumhfr.redface2.core.domain.stats.NetworkTrigger
+import fr.forumhfr.redface2.core.domain.stats.recordSafely
 import fr.forumhfr.redface2.core.model.Category
 import fr.forumhfr.redface2.core.model.FlagType
 import java.util.concurrent.atomic.AtomicBoolean
@@ -14,11 +19,13 @@ import kotlin.coroutines.CoroutineContext
 enum class FlagRefreshTrigger(val label: String) {
     LAUNCH("launch"), RETURN_FROM_TOPIC("return-from-topic"), RESUME("resume"),
     TAB("tab"), PULL("pull"), INITIAL_OBSERVE("initial-observe"),
+    // Historical trigger retained for persisted network statistics.
+    TOPIC_RECONCILE("topic-reconcile"),
 }
 
 enum class FlagRefreshGap {
     CATALOGUE_FALLBACK, EMPTY_BUCKET_PAGE, PAGE_CAP, STICKY_GENERATION, STICKY_CANCELLED, STICKY_REQUEST,
-    STICKY_DECODE, ROOM_WRITE, CACHE_GENERATION,
+    STICKY_DECODE, ROOM_WRITE, CACHE_GENERATION, COLLECTION_DEADLINE,
 }
 
 /** Injected process-local identity owner; no UUID, account or global mutable singleton. */
@@ -28,24 +35,40 @@ class FlagRefreshDiagnostics @Inject constructor(
     private val networkContext: NetworkDiagnosticsContextProvider =
         NetworkDiagnosticsContextProvider { NetworkDiagnosticsContext() },
     private val foreground: AppForegroundDiagnostics = AppForegroundDiagnostics(log),
+    private val clock: DiagnosticsClock = DiagnosticsClock(System::nanoTime),
+    private val activity: HfrRefreshActivity = HfrRefreshActivity(),
+    private val networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
 ) {
     private val sequence = AtomicLong()
+    @Volatile var policy = FlagsRefreshPolicy()
+
+    /** Holds admission through the actual detached transport, independently of UI trace lifetime. */
+    suspend fun <T> withRefresh(block: suspend () -> T): T = activity.withRefresh(block)
 
     /** An unowned fetch gets a source identity from the same sequence, without beginning a refresh. */
-    fun fetch(type: FlagType, refreshId: Long?): FlagFetchTrace =
-        FlagFetchTrace(refreshId ?: sequence.incrementAndGet(), type)
+    fun fetch(type: FlagType, refreshId: Long?, trigger: FlagRefreshTrigger? = null): FlagFetchTrace =
+        FlagFetchTrace(refreshId ?: sequence.incrementAndGet(), type, trigger)
 
     fun begin(
         trigger: FlagRefreshTrigger,
         types: List<FlagType>,
         startedNanos: Long = System.nanoTime(),
     ): FlagRefreshTrace {
+        networkActions.recordSafely(
+            NetworkAction.FLAG_REFRESH_ADMITTED, NetworkTrigger.fromFlags(trigger), types.size.toLong(),
+        )
+        val environment = FlagRefreshEnvironment(foreground, networkContext, clock, activity.begin())
         val timing = foreground.snapshot()
         val network = runCatching { networkContext.snapshot() }.getOrElse { NetworkDiagnosticsContext() }
-        val contextLine = "${network.line()} ${timing.line()}"
-        val trace = FlagRefreshTrace(sequence.incrementAndGet(), types, log, startedNanos, contextLine)
+        val restrictions = runCatching { networkContext.restrictions() }
+            .getOrElse { NetworkDiagnosticsRestrictions() }
+        val contextLine = "${policy.diagnosticLine()} ${restrictions.line()} ${network.line()} ${timing.line()}"
+        val trace = FlagRefreshTrace(
+            sequence.incrementAndGet(), trigger, types, log, startedNanos, contextLine, environment,
+        )
         log.record(DiagnosticsLog.Level.INFO, TAG,
-            "refresh=${trace.id} trigger=${trigger.label} types=${types.joinToString { it.name }} begin $contextLine")
+            "refresh=${trace.id} trigger=${trigger.label} types=${types.joinToString { it.name }} " +
+                "begin ${environment.beginLine()} $contextLine")
         return trace
     }
 
@@ -54,10 +77,20 @@ class FlagRefreshDiagnostics @Inject constructor(
         types: List<FlagType>,
         throttled: Boolean,
         deferredTypes: List<FlagType> = emptyList(),
+        paused: Boolean = false,
     ) {
+        networkActions.recordSafely(
+            NetworkAction.FLAG_REFRESH_IGNORED, NetworkTrigger.fromFlags(trigger),
+            (types.size - deferredTypes.size).toLong(),
+        )
+        val reason = when {
+            paused -> "cooldown"
+            throttled -> "throttle"
+            else -> "reentrance"
+        }
         log.record(DiagnosticsLog.Level.INFO, TAG,
             "trigger=${trigger.label} types=${types.joinToString { it.name }} " +
-                "ignored=${if (throttled) "throttle" else "reentrance"} " +
+                "${policy.diagnosticLine()} ignored=$reason " +
                 "deferredTypes=${deferredTypes.joinToString { it.name }}")
     }
 
@@ -65,12 +98,16 @@ class FlagRefreshDiagnostics @Inject constructor(
 }
 
 /** A refresh owns its lifetime; detached fetches retain their own measurements for late joiners. */
-class FlagRefreshTrace internal constructor(
+class FlagRefreshTrace
+@Suppress("LongParameterList") // The trace carries its refresh origin through detached fetches.
+internal constructor(
     val id: Long,
+    val trigger: FlagRefreshTrigger,
     private val types: List<FlagType>,
     private val log: DiagnosticsLog,
     private val started: Long,
     private val contextLine: String,
+    private val environment: FlagRefreshEnvironment,
 ) : AbstractCoroutineContextElement(Key) {
     private val triggerToBeginMs = elapsedDiagnosticMs(started)
     private val fetches = linkedSetOf<FlagFetchTrace>()
@@ -113,14 +150,16 @@ class FlagRefreshTrace internal constructor(
         // Closing and taking the accepted calls is atomic with network completion. A late call
         // either belongs to this snapshot or uses the immediate quota, never a stale owner.
         val calls = publication.finish() ?: return
+        val environmentLine = environment.finish()
         val gaps = resultFetches.values.filterNotNull().flatMap { it.gapSnapshot() }.distinct()
         val omitted = publishDetails(calls)
         // Write the summary last; details of this refresh cannot evict its trigger or summary.
         log.record(DiagnosticsLog.Level.INFO, FlagRefreshDiagnostics.TAG,
             "refresh=$id types=${types.joinToString { it.name }} ${resultLine(gaps)} " +
-                "${fetchLine()} ${callLine(calls, omitted)} ${transportLine(calls)} ${phaseLine(calls)} " +
+                "${fetchLine()} ${readLine()} ${callLine(calls, omitted)} " +
+                "${transportLine(calls)} ${phaseLine(calls)} " +
                 "triggerToBeginMs=$triggerToBeginMs firstFreshPublicationMs=${publicationMs ?: "-"} " +
-                "totalMs=${elapsedDiagnosticMs(started)} slowest=[${slowestLine(calls)}] $contextLine")
+                "totalMs=${elapsedDiagnosticMs(started)} slowest=[${slowestLine(calls)}] $environmentLine $contextLine")
     }
 
     private fun publishDetails(calls: List<HfrCallSummary>): Int {
@@ -148,7 +187,8 @@ class FlagRefreshTrace internal constructor(
     }
 
     private fun fetchLine(): String =
-        "fetches=${fetches.size} newFetches=${fetches.size - joined} joined=$joined " +
+        "fetchPolicies=[${fetches.joinToString { it.policy.diagnosticLine() }}] " +
+            "fetches=${fetches.size} newFetches=${fetches.size - joined} joined=$joined " +
             "pendingFetches=${fetches.count { !it.isFinished() }} " +
             "fetchRefreshIds=${fetches.map { it.refreshId }.distinct()} " +
             "fetchFailureClasses=${fetches.mapNotNull { it.failureClass }.distinct()} " +
@@ -158,16 +198,30 @@ class FlagRefreshTrace internal constructor(
             "stickyGenerationRefused=${fetches.sumOf { it.stickyGenerationRefused }} " +
             "stickySweepsJoined=${fetches.sumOf { it.stickySweepsJoined }}"
 
+    private fun readLine(): String {
+        val counters = fetches.distinctBy { it.readCounterOwner ?: it }.map { it.readCounters() }
+        val totals = counters.flatMap { it.keys }.distinct().joinToString(" ") { key ->
+            "$key=${counters.sumOf { it[key] ?: 0L }}"
+        }
+        return "readLimit=${fetches.maxOfOrNull { it.readLimit } ?: 0} $totals"
+    }
+
     private fun callLine(calls: List<HfrCallSummary>, omitted: Int): String {
         val durations = calls.map { it.totalMs }.sorted()
         return "calls=${calls.size} callRefreshIds=${calls.mapNotNull { it.refreshId }.distinct()} " +
             "details-omitted=$omitted connectAttempts=${calls.sumOf { it.connectAttempts }} " +
+            "callsWithConnectAttempts=${calls.count { it.connectAttempts > 0 }} " +
             "connectFailures=${calls.sumOf { it.connectFailures }} " +
+            "connectErrnos=[${connectionErrnos(calls)}] " +
             "connectAbandoned=${calls.sumOf { it.connectAbandoned }} " +
             "callFailures=${calls.count { it.outcome != HfrCallOutcome.OK }} " +
             "reused=${calls.count { it.reusedConnection }} maxMs=${durations.lastOrNull() ?: 0} " +
             "medianMs=${durations.getOrNull(durations.size / 2) ?: 0}"
     }
+
+    private fun connectionErrnos(calls: List<HfrCallSummary>): String = HfrConnectErrno.entries.associateWith { errno ->
+        calls.sumOf { it.connectErrnos[errno] ?: 0 }
+    }.diagnosticLine()
 
     private fun phaseLine(calls: List<HfrCallSummary>): String =
         FlagRefreshPhase.entries.joinToString { phase ->
@@ -199,7 +253,11 @@ class FlagRefreshTrace internal constructor(
 }
 
 /** Only safe transport summaries and numeric counters are retained, for the fetch's lifetime. */
-class FlagFetchTrace(val refreshId: Long, val type: FlagType) : AbstractCoroutineContextElement(Key) {
+class FlagFetchTrace(
+    val refreshId: Long,
+    val type: FlagType,
+    val trigger: FlagRefreshTrigger? = null,
+) : AbstractCoroutineContextElement(Key) {
     private val calls = mutableListOf<HfrCallSummary>()
     private val catalogues = linkedSetOf<HfrCatalogueTrace>()
     private val stickySweeps = linkedSetOf<FlagFetchTrace>()
@@ -210,6 +268,10 @@ class FlagFetchTrace(val refreshId: Long, val type: FlagType) : AbstractCoroutin
     private val phases = mutableMapOf<FlagRefreshPhase, Long>()
     private val phaseFailures = mutableMapOf<FlagRefreshPhase, Int>()
     private var finished = false
+    @Volatile var policy = FlagsRefreshPolicy()
+    @Volatile var readLimit: Int = 0
+    @Volatile var readCounterOwner: Any? = null
+    @Volatile var readCounters: () -> Map<String, Long> = { emptyMap() }
     var categoryCount: Int = 0
     var bucketPages: Int = 0
         private set

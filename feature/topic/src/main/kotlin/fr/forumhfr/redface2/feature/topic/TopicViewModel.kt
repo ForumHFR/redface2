@@ -20,6 +20,7 @@ import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftSession
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
@@ -30,6 +31,9 @@ import fr.forumhfr.redface2.core.domain.write.DeletePostRepository
 import fr.forumhfr.redface2.core.domain.write.DeletePostResult
 import fr.forumhfr.redface2.core.domain.write.ModerationRepository
 import fr.forumhfr.redface2.core.domain.write.PollVoteRepository
+import fr.forumhfr.redface2.core.domain.stats.NetworkAction
+import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
+import fr.forumhfr.redface2.core.domain.stats.recordSafely
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
@@ -54,6 +58,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,6 +128,7 @@ class TopicViewModel @AssistedInject constructor(
     // re-parents them here. READS stay on `viewModelScope` — leaving the screen must still cancel
     // them. Plain Hilt dependency, the assisted Factory is unchanged.
     @param:ApplicationScope private val externalScope: CoroutineScope,
+    private val networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TopicUiState.initial(request))
@@ -1256,6 +1262,7 @@ class TopicViewModel @AssistedInject constructor(
         loadJob = viewModelScope.launch {
             try {
                 val topic = topicRepository.refreshTopicPage(request.cat, request.post, request.page)
+                ensureActive()
                 if (generation != ownerGeneration) return@launch
                 _state.update {
                     it.copy(
@@ -1264,6 +1271,7 @@ class TopicViewModel @AssistedInject constructor(
                         search = it.search.capturingAnchor(topic),
                     )
                 }
+                recordPageVisit()
                 dispatchPendingLanding(topic, terminal = true)
                 recordSnapshot(topic)
                 // Re-arm the page+1 warmup, like `loadCurrentPage` (l. ~219). Unlike the post-submit
@@ -1371,13 +1379,23 @@ class TopicViewModel @AssistedInject constructor(
     private fun loadCurrentPage(
         entryLanding: PendingLanding? = null,
         entryLandingIsScrollTo: Boolean = false,
+        countVisit: Boolean = true,
     ) {
         becomePageOwner()
         if (entryLanding != null) {
             armLanding(entryLanding, initialScrollTo = entryLandingIsScrollTo)
         }
-        startPageLoad(showLoading = true)
+        startPageLoad(showLoading = true) { if (countVisit) recordPageVisit() }
     }
+
+    private fun completeFirstContent(first: Boolean, topic: Topic, onFirstContent: (Topic) -> Unit) {
+        if (first) {
+            onFirstContent(topic)
+            endFirstContentSectionIfNeeded()
+        }
+    }
+
+    private fun recordPageVisit() = networkActions.recordSafely(NetworkAction.TOPIC_PAGE)
 
     /**
      * #895 étape 4 — the takeover prologue every path that (re)claims the page runs first : cancel
@@ -1473,6 +1491,7 @@ class TopicViewModel @AssistedInject constructor(
         graceLoading: Boolean = false,
         refreshMissingPost: Boolean = false,
         settleRetainedPageOnCompletion: Boolean = refreshMissingPost,
+        onFirstContent: (Topic) -> Unit = {},
     ) {
         beginFirstContentSection()
         if (showLoading) {
@@ -1522,6 +1541,8 @@ class TopicViewModel @AssistedInject constructor(
                     // F4 — drop an emission raced from a previous owner (page switch / takeover).
                     if (generation != ownerGeneration) return@collect
                     // #910 — the target arrived within the grace : the skeleton never shows.
+                    ensureActive()
+                    val firstContent = !received
                     received = true
                     grace?.cancel()
                     val topic = emission.topic
@@ -1538,10 +1559,7 @@ class TopicViewModel @AssistedInject constructor(
                             search = it.search.capturingAnchor(topic),
                         )
                     }
-                    // First content visible — close the async section. Subsequent emissions
-                    // (stale-cache then refresh) already see `firstContentInFlight = false`
-                    // and the helper short-circuits.
-                    endFirstContentSectionIfNeeded()
+                    completeFirstContent(firstContent, topic, onFirstContent)
                     if (!emission.provisional) {
                         // F2 — only TERMINAL emissions become memory snapshots ; a provisional
                         // page may be displayed but must never replace a terminal snapshot.
@@ -2221,6 +2239,7 @@ class TopicViewModel @AssistedInject constructor(
                         search = it.search.capturingAnchor(snapshot),
                     )
                 }
+                recordPageVisit()
                 dispatchLandingAgainstScreen()
                 startPageLoad(showLoading = false)
             }
@@ -2231,9 +2250,9 @@ class TopicViewModel @AssistedInject constructor(
                 // with zero flash ; the grace timer inside startPageLoad posts the skeleton
                 // only if nothing arrived in time.
                 _state.update { it.copy(mode = displayed.copy(provisional = true)) }
-                startPageLoad(showLoading = false, graceLoading = true)
+                startPageLoad(showLoading = false, graceLoading = true) { recordPageVisit() }
             }
-            else -> startPageLoad(showLoading = true)
+            else -> startPageLoad(showLoading = true) { recordPageVisit() }
         }
     }
 
@@ -2265,6 +2284,7 @@ class TopicViewModel @AssistedInject constructor(
         submitRefreshKind: TopicRefreshKind,
         acknowledgementId: Long? = null,
     ) {
+        val recordLandingVisit = submitLandingVisit(submitRefreshKind)
         becomePageOwner()
         // #1301 — expose the durable cause synchronously, before any adoption or network wait.
         _state.update { it.copy(refreshKind = submitRefreshKind) }
@@ -2280,6 +2300,7 @@ class TopicViewModel @AssistedInject constructor(
             while (true) {
                 try {
                     val topic = topicRepository.refreshTopicPage(request.cat, request.post, target)
+                    ensureActive()
                     if (generation != ownerGeneration) return@launch
                     val shouldRedirect = redirectAvailable && plan.needsTailRedirect(target, topic.totalPages)
                     _state.update {
@@ -2295,6 +2316,7 @@ class TopicViewModel @AssistedInject constructor(
                             },
                         )
                     }
+                    recordLandingVisit(topic)
                     // Plain-reply overflow and the explicit last-page action each get one
                     // redirect per refresh. Quote submissions still stay on the cited page.
                     // Consume before switching: a moving tail can never make this loop chase it.
@@ -2322,9 +2344,20 @@ class TopicViewModel @AssistedInject constructor(
                     // back to the cache-aside path with a Retry affordance.
                     android.util.Log.w(LOG_TAG, "Submit-result refresh failed", refreshError)
                     if (generation != ownerGeneration) return@launch
-                    handleSubmitRefreshFailure(acknowledgementId, generation)
+                    handleSubmitRefreshFailure(acknowledgementId, generation, recordLandingVisit)
                 }
                 return@launch
+            }
+        }
+    }
+
+    private fun submitLandingVisit(kind: TopicRefreshKind): (Topic) -> Unit {
+        val departingPage = request.page
+        var recorded = false
+        return { topic ->
+            if (!recorded && (kind == TopicRefreshKind.PostSubmitJump || departingPage != topic.page)) {
+                recorded = true
+                recordPageVisit()
             }
         }
     }
@@ -2337,7 +2370,11 @@ class TopicViewModel @AssistedInject constructor(
         }
     }
 
-    private fun handleSubmitRefreshFailure(acknowledgementId: Long?, generation: Int) {
+    private fun handleSubmitRefreshFailure(
+        acknowledgementId: Long?,
+        generation: Int,
+        onFirstContent: (Topic) -> Unit,
+    ) {
         _state.update { it.copy(refreshKind = TopicRefreshKind.None) }
         if (acknowledgementId != null) {
             submitAcknowledgements.refreshFailed(acknowledgementId)
@@ -2351,6 +2388,7 @@ class TopicViewModel @AssistedInject constructor(
         startPageLoad(
             showLoading = _state.value.mode !is TopicUiState.Mode.Loaded,
             settleRetainedPageOnCompletion = true,
+            onFirstContent = onFirstContent,
         )
     }
 
@@ -2526,7 +2564,7 @@ class TopicViewModel @AssistedInject constructor(
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") refreshError: Exception) {
                 android.util.Log.w(LOG_TAG, "Post-delete refresh failed", refreshError)
-                if (generation == ownerGeneration) loadCurrentPage()
+                if (generation == ownerGeneration) loadCurrentPage(countVisit = false)
             }
         }
     }
@@ -2544,13 +2582,14 @@ class TopicViewModel @AssistedInject constructor(
 
     /**
      * #809 — user long-pressed the title : resolve THIS topic's drapeau, then either raise the
-     * confirmation dialog ([RemoveTopicFlagState.Confirming]) or emit [TopicEffect.TopicFlagNotFound]
-     * (topic not flagged, anonymous, or an unresolvable lookup — see below). The outcome rides the
+     * confirmation dialog ([RemoveTopicFlagState.Confirming]) or distinguish a certified absence
+     * ([TopicEffect.TopicFlagNotFound]) from an unavailable lookup ([TopicEffect.TopicFlagUnavailable]).
+     * The outcome rides the
      * screen's single [effects] channel like every other one-shot Toast (review finding : no parallel
      * consumable StateFlow). No-op while a lookup or a removal is already running, so a second
      * long-press during the (possibly network-bound) resolve cannot launch a duplicate.
      */
-    @Suppress("TooGenericExceptionCaught") // gate #809 — any resolve failure folds to NotFound below;
+    @Suppress("TooGenericExceptionCaught") // Any resolve failure is unavailable, never certified absent;
     // cancellation is rethrown after releasing the state.
     fun requestRemoveTopicFlag() {
         val current = _removeTopicFlagState.value
@@ -2558,7 +2597,7 @@ class TopicViewModel @AssistedInject constructor(
         _removeTopicFlagState.value = RemoveTopicFlagState.Resolving
         viewModelScope.launch {
             // Gate Codex #809 — findFlag can die mid-resolve (an in-flight fetch cancelled by an
-            // account switch, an unexpected runtime failure) : fold it to « unresolvable » instead of
+            // account switch, an unexpected runtime failure): report an unavailable lookup instead of
             // leaving the state wedged in Resolving with no event — the long-press would otherwise be
             // dead until the VM is recreated. CancellationException is rethrown (the scope is going
             // away) AFTER releasing the state.
@@ -2568,13 +2607,15 @@ class TopicViewModel @AssistedInject constructor(
                 _removeTopicFlagState.value = RemoveTopicFlagState.Idle
                 throw cancelled
             } catch (_: Exception) {
-                null
+                FlagLookup.Unavailable
             }
-            if (flag != null) {
-                _removeTopicFlagState.value = RemoveTopicFlagState.Confirming(flag)
-            } else {
-                _effects.trySend(TopicEffect.TopicFlagNotFound)
-                _removeTopicFlagState.value = RemoveTopicFlagState.Idle
+            when (flag) {
+                is FlagLookup.Found -> _removeTopicFlagState.value = RemoveTopicFlagState.Confirming(flag.flag)
+                FlagLookup.Absent, FlagLookup.Unavailable -> {
+                    _effects.trySend(if (flag == FlagLookup.Absent) TopicEffect.TopicFlagNotFound
+                        else TopicEffect.TopicFlagUnavailable)
+                    _removeTopicFlagState.value = RemoveTopicFlagState.Idle
+                }
             }
         }
     }

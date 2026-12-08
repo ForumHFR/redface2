@@ -16,6 +16,127 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.74.0` — `open` (bêta) — 2026-12-08
+
+Promotion bêta du lot développé en dev de `0.71.0` à `0.73.5`, depuis la précédente bêta `0.70.0`. Le détail par version dev figure dans les entrées ci-dessous. Contenu :
+
+- **Drapeaux : moins de charge sur HFR** ([#984](https://github.com/ForumHFR/redface2/issues/984), [#1684](https://github.com/ForumHFR/redface2/issues/1684)) :
+  - Une actualisation ne tombe plus en erreur entière quand une partie des catégories échoue : les drapeaux en cache de ces catégories restent affichés et un bandeau signale l'actualisation partielle.
+  - 5 lectures en parallèle par défaut, 10 au maximum. Tirer pour actualiser sur Super partage le balayage des épinglés entre ses trois types, et chaque page de ce balayage ne demande qu'un sujet ordinaire en plus des épinglés. Les sous-catégories sont lues 2 à la fois au plus pour toute l'app, Forum compris ; seules celles absentes du cache sont relues, et la série s'arrête au premier refus de HFR.
+  - Actualisation automatique au plus toutes les 2 minutes par onglet, au lieu de 15 secondes. Après la lecture d'une page de sujet, quel que soit le chemin (ligne de drapeau, Forum, recherche, lien), l'arrivée suivante sur Drapeaux actualise l'onglet affiché sans attendre, une fois par type de drapeau. La liste en cache s'affiche tout de suite, reste affichée pendant l'actualisation et garde sa position.
+  - Tirer pour actualiser et « Réessayer » ne sont jamais refusés, sauf pendant une pause demandée par HFR. Un geste pendant une actualisation en cours la rejoint.
+  - Au premier refus de HFR (HTTP 429, ou page 403 du serveur), les actualisations de drapeaux et le test de connexion de Diagnostics attendent 30 s, ou la durée demandée par HFR jusqu'à 5 min. Le reste de l'app continue de lire HFR. Pendant cette pause, le geste d'actualisation reste sans effet et le bandeau l'indique, avec un compte à rebours après un 429.
+  - Chaque bandeau d'état tient sur une ligne, sous la liste : message court à gauche (« HFR limite les requêtes · 42 s », « Session HFR expirée », « 3 catégories non actualisées »…), action à droite (« Réessayer », « Se connecter »). Un appui sur le message ouvre le détail : texte complet, date de la liste, catégories dont les épinglés manquent. En très grande police, l'action devient une icône. Sans aucune liste (premier chargement hors ligne, session expirée), l'écran d'erreur plein écran reste en place.
+  - Actualisation automatique désactivée (Réglages › Drapeaux) : le menu des onglets de drapeaux indique « Actualisation manuelle · dernière à 19:30 », l'heure de la dernière actualisation réussie.
+- **Diagnostics** ([#984](https://github.com/ForumHFR/redface2/issues/984), [#1673](https://github.com/ForumHFR/redface2/issues/1673)) :
+  - « Tester la connexion » envoie 16 requêtes anonymes au forum, par vagues de 1, 5 et 10, et signale une vague perturbée par une autre activité HFR, un passage en arrière-plan ou un changement de réseau.
+  - « Actualisation expérimentale des drapeaux » propose trois stratégies : « Socle » (par défaut), « Requête unique d'abord, puis catégories » et « Requête unique seule ». Elle règle le nombre de lectures simultanées, de 1 à 10, et coupe ou non la reprise. En « Requête unique seule », un drapeau cyan ou rouge non lu que la requête ne renvoie plus passe en lu et reste dans la liste, et les épinglés gardent leur état précédent. L'entrée « Limites de la requête unique » du menu de l'onglet explique ce qui n'est pas actualisé.
+  - L'export indique le premier plan, le type de réseau et les classes d'erreur de connexion. Il contient aussi la pile du dernier plantage, réduite aux classes et méthodes de paquets connus, sans message d'erreur ; « Vider » l'efface de l'appareil.
+- **Statistiques réseau** ([#1685](https://github.com/ForumHFR/redface2/issues/1685)) : un nouvel écran, Réglages › Maintenance › Statistiques réseau, compte sur l'appareil chaque requête envoyée par l'app (API REST et pages du forum, images, hébergeurs tiers, sonde de Diagnostics), ainsi que les pages et listes affichées, les actualisations et les écritures.
+  - Il affiche les totaux sur 24 h, 7 jours et 30 jours, les erreurs, les pics, les requêtes par page lue et les 30 derniers jours. « Copier le résumé » montre un aperçu avant la copie ; la remise à zéro efface tout.
+  - Les données restent sur l'appareil, dans une base séparée, 90 jours, hors sauvegardes : ni URL, ni sujet, ni catégorie, ni pseudo.
+- **Profils** ([#1689](https://github.com/ForumHFR/redface2/issues/1689)) : HFR refuse depuis fin novembre la page profil sans session. L'app la lit désormais avec la session : l'avatar du compte se charge de nouveau et la fiche d'un membre s'ouvre. Déconnecté, la fiche affiche « Connecte-toi à HFR pour voir les profils. » sans envoyer de requête. L'avatar du compte est gardé 24 h ; après un échec, pas de nouvel essai avant 1 h, sauf relance de l'app ou changement de session.
+- **Éditeur** ([#1674](https://github.com/ForumHFR/redface2/issues/1674)) : il ne plante plus à l'ouverture sur certaines densités d'écran (471 ou 544 dpi, par exemple).
+- **Technique** :
+  - Messages d'erreur du serveur HFR mieux lus ([#1696](https://github.com/ForumHFR/redface2/issues/1696)).
+  - Le User-Agent indique la version et la variante de l'app ([#1683](https://github.com/ForumHFR/redface2/issues/1683)).
+  - La CI met en cache et précharge les bibliothèques Robolectric, dont le téléchargement échouait par intermittence ([#1681](https://github.com/ForumHFR/redface2/issues/1681)).
+- Limites connues :
+  - En « Requête unique seule » (réglage expérimental) : si HFR refuse une session pourtant envoyée et répond par une liste vide, les drapeaux cyan et rouges non lus passent en lu jusqu'à la prochaine actualisation avec une session valide ; un sujet épinglé après sa mise en cache peut passer en lu à tort ; une actualisation réussie qui ne change rien à la liste ne fait pas avancer l'heure affichée dans le menu.
+  - Si HFR limite les requêtes après l'actualisation d'une seule catégorie, retirer le drapeau d'un sujet épinglé peut demander une seconde lecture de cette catégorie, et échouer si HFR la refuse.
+  - Un changement de compte au moment où part une actualisation lancée sans attendre les 2 minutes peut lui faire utiliser la session du nouveau compte : une actualisation de plus pour celui-ci, sans qu'aucune donnée d'un compte n'apparaisse sous l'autre.
+
+---
+
+## `0.73.5` — `internal` (dev) — 2026-12-05
+
+Drapeaux, bandeaux et actualisation manuelle, à la demande de XaTriX :
+- Tirer pour actualiser et « Réessayer » ne sont plus refusés après une actualisation (5 secondes en 0.73.3 et 0.73.4). Les messages éphémères « Actualisé il y a N s » et « Nouvel essai possible à … » disparaissent ; le second affichait, après un échec, l'heure courante à la minute près. Pendant une pause demandée par HFR (refus 429 ou 403), le geste reste sans effet, sans message : le bandeau indique la pause, avec un compte à rebours après un 429. Un geste pendant une actualisation en cours la rejoint, comme avant.
+- Chaque bandeau d'état tient sur une ligne, sous la liste : message court à gauche (« HFR limite les requêtes · 42 s », « Session HFR expirée », « 3 catégories non actualisées », « Échec · liste du 05/12 19:30 »…) et action à droite (« Réessayer », « Se connecter »). Un appui sur le message ouvre le détail : texte complet, date de la liste, catégories dont les épinglés manquent, passage par le proxy utilisateur s'il est activé. En très grande police, l'action devient une icône.
+- Stratégie expérimentale « Requête unique seule » : le bandeau permanent « Couverture limitée » disparaît. Une entrée « Limites de la requête unique » du menu de l'onglet ouvre une notice (épinglés non actualisés, drapeau retiré ailleurs encore affiché, chemin pour revenir au « Socle »). Les textes d'aide des stratégies sont corrigés. En « Requête unique d'abord, puis catégories », des catégories non relues à temps restent signalées par le bandeau.
+- Actualisation automatique désactivée (Réglages › Drapeaux) : le menu des onglets de drapeaux (pas DT) indique « Actualisation manuelle · dernière à 19:30 », l'heure de la dernière actualisation réussie (avec la date si ce n'est pas aujourd'hui).
+- Sans aucune liste (premier chargement hors ligne, session expirée), l'écran d'erreur plein écran reste inchangé.
+
+Défaut connu :
+- En « Requête unique seule », une actualisation réussie qui ne renvoie aucun sujet et ne change rien à la liste ne fait pas avancer l'heure affichée dans le menu.
+
+## `0.73.4` — `internal` (dev) — 2026-12-05
+
+Drapeaux, stratégie expérimentale « Requête unique seule » (Diagnostics › Actualisation expérimentale des drapeaux) :
+- Un sujet lu passe maintenant en lu. Depuis l'arrivée de cette stratégie en 0.71.0, l'actualisation partait mais un sujet lu restait affiché non lu, à son ancienne position : pour les drapeaux cyan et rouges, la requête unique ne renvoie que les sujets non lus, et l'app ne tenait jamais compte de leur disparition.
+- Un drapeau cyan ou rouge non lu que la requête unique ne renvoie plus passe en lu et reste dans la liste (« Non-lus uniquement » le masque) ; il s'ouvre à sa dernière page connue. Un sujet encore renvoyé reprend l'état de HFR : lu ou non, favori, position de lecture.
+- Ces deux mises à jour n'ont lieu que si la requête est partie avec la session du compte affiché : une requête partie sans cookie (session expirée sur l'appareil), à laquelle HFR répond par une liste vide, ne modifie aucun drapeau.
+- Les épinglés, absents de cette requête, et les favoris qu'elle ne renvoie plus gardent leur état précédent. Les stratégies « Socle » (par défaut) et « Requête unique d'abord, puis catégories » sont inchangées.
+
+Défauts connus :
+- Si HFR refuse une session pourtant envoyée et répond par une liste vide, les drapeaux cyan et rouges non lus passent en lu jusqu'à la prochaine actualisation avec une session valide.
+- Un sujet épinglé après sa mise en cache, qui n'apparaît plus dans la requête unique, peut passer en lu à tort.
+
+## `0.73.3` — `internal` (dev) — 2026-12-05
+
+Drapeaux, actualisation assouplie après usage de la 0.73.x :
+- Tirer pour actualiser et « Réessayer » sont refusés pendant 5 secondes après la fin d'une actualisation, automatique comprise, au lieu de 30 secondes (0.73.0 à 0.73.2). Ils restent refusés pendant une pause après un refus de HFR (HTTP 429 ou 403), jusqu'à son échéance, et sans effet pendant une actualisation en cours.
+- Après la lecture d'une page de sujet, quel que soit le chemin (ligne de drapeau, Forum, recherche, lien), l'arrivée suivante sur Drapeaux (retour, onglet du bas, retour dans l'app) actualise l'onglet affiché sans attendre la fin des 2 minutes, en gardant la position dans la liste. Une lecture donne au plus une actualisation par type de drapeau. Avant, seul le retour d'un sujet ouvert depuis une ligne de drapeau avait cet effet.
+- Sans lecture de sujet, changer d'onglet ou revenir dans l'app reste limité à une actualisation automatique toutes les 2 minutes par onglet.
+- Pendant une pause après un refus de HFR, aucune actualisation ne part : elle attend l'arrivée suivante sur Drapeaux après la pause.
+
+Défaut connu :
+- Si l'on change de compte juste au moment où part une actualisation lancée sans attendre la fin des 2 minutes, elle peut partir avec les cookies du nouveau compte : une actualisation de plus pour celui-ci, sans qu'aucune donnée d'un compte n'apparaisse sous l'autre.
+
+## `0.73.2` — `internal` (dev) — 2026-12-05
+
+Drapeaux :
+- Le bandeau d'état (pause après un refus de HFR ; mise à jour partielle ou échouée, avec Réessayer ou Se connecter à HFR) s'affiche maintenant sous la liste, au-dessus de la barre de navigation de l'app. Avant, il apparaissait en haut et décalait toute la liste quand il apparaissait ou disparaissait. Contenu, textes et boutons inchangés.
+
+Défaut connu :
+- Une snackbar (par exemple un geste d'actualisation refusé pendant une pause) s'affiche au même endroit que le bandeau et le masque jusqu'à sa disparition.
+
+## `0.73.1` — `internal` (dev) — 2026-12-05
+
+Drapeaux, suite du lot 1 de [#1684](https://github.com/ForumHFR/redface2/issues/1684) (défauts trouvés sur appareil et en relecture) :
+- Revenir sur l'onglet Drapeaux par la barre du bas ne relance plus à chaque fois une actualisation complète : la liste en cache s'affiche tout de suite, et l'attente de 2 minutes comme le délai de 30 secondes du geste d'actualisation sont conservés, par compte et par type. En 0.73.0, chaque retour recréait l'écran, vidait le cache des drapeaux et remettait ces deux délais à zéro.
+- Sous-catégories : 2 lectures simultanées au plus pour toute l'app, Forum compris (jusqu'à 15 au démarrage avant). La série s'arrête au premier refus de HFR (HTTP 429 ou 403), et seules les catégories absentes du cache sont relues.
+- Pendant une pause après un refus de HFR, seule la recherche du drapeau à retirer (appui long sur un titre de sujet) passe encore ; les actualisations restent en pause.
+- La pause après un refus, l'attente de 2 minutes et le délai de 30 secondes s'écoulent aussi pendant la veille profonde (l'horloge utilisée s'arrêtait en veille).
+- Ouvrir un sujet depuis l'onglet Super ne déclenche plus une actualisation superflue par la suite.
+- Si le compte change pendant la confirmation du retrait d'un drapeau, aucun retrait n'est envoyé. En 0.73.0, il pouvait partir avec la session du nouveau compte.
+- API REST : une réponse d'erreur dont le champ `resource` est un tableau est de nouveau classée comme erreur.
+
+Défauts connus (relecture statique) :
+- Si un lien ouvre un sujet dans une seconde fenêtre de Redface, revenir d'un sujet dans la première peut laisser les drapeaux en cache sans actualisation jusqu'à la fin de l'attente de 2 minutes.
+- Si HFR limite les requêtes après une actualisation d'une seule catégorie, retirer le drapeau d'un sujet épinglé peut demander une seconde lecture de cette catégorie, et échouer si HFR la refuse.
+
+## `0.73.0` — `internal` (dev) — 2026-12-03
+
+Drapeaux, moins de charge sur HFR ([#1684](https://github.com/ForumHFR/redface2/issues/1684), lot 1) :
+- 5 requêtes en parallèle par défaut, 10 au maximum (15 et 20 avant). Le pull sur Super partage le balayage des épinglés entre ses trois types, et chaque page de ce balayage ne demande qu'un sujet ordinaire en plus des épinglés.
+- Actualisation automatique au plus toutes les 2 minutes par onglet (15 s avant), sauf au retour d'un sujet ouvert depuis une ligne de drapeau, y compris après un lien vers un autre sujet. La liste en cache reste affichée pendant l'actualisation et garde son défilement.
+- Le geste d'actualisation et « Réessayer » attendent 30 secondes après la dernière tentative et indiquent quand réessayer après un échec.
+- Au premier refus de l'API REST (HTTP 429, ou page 403 du serveur), les actualisations de drapeaux et le test de connexion attendent 30 s, ou la durée `Retry-After` de HFR jusqu'à 5 min. Le reste de l'app continue de lire HFR. Un bandeau l'indique.
+- En stratégie `global-only`, une actualisation réussie efface les anciennes erreurs de catégorie (la bannière « Réponse HFR non reconnue » ne reste plus affichée).
+
+Aussi : le test de connexion Diagnostics passe à 16 requêtes (36 avant) et la stratégie « Ancien » disparaît de Diagnostics (un réglage enregistré dessus retombe sur le socle) ; les statistiques réseau comptent la fermeture d'un sondage et l'ajout ou le retrait d'un drapeau parmi les écritures ([#1685](https://github.com/ForumHFR/redface2/issues/1685)) ; le User-Agent indique la version et la variante de l'app ([#1683](https://github.com/ForumHFR/redface2/issues/1683)).
+
+## `0.72.2` — `internal` (dev) — 2026-12-03
+
+API REST de HFR ([#1696](https://github.com/ForumHFR/redface2/issues/1696)) : une plateforme HFR en test signale ses erreurs dans le corps JSON d'une réponse HTTP 200. L'app les reconnaît désormais. Une erreur serveur sur une catégorie de drapeaux marque seulement cette catégorie comme non actualisée, au lieu d'une « réponse non reconnue ». Un refus des drapeaux faute de session signale une session expirée. Les réponses de la plateforme actuelle sont lues comme avant, sauf une catégorie inconnue, qui donne une erreur HFR au lieu d'une erreur de format. Diagnostics : chaque appel indique quelle plateforme a répondu.
+
+## `0.72.1` — `internal` (dev) — 2026-12-03
+
+Profils ([#1689](https://github.com/ForumHFR/redface2/issues/1689)) : HFR refuse depuis fin novembre la page profil sans session (403 puis 404). L'app la lit désormais avec la session : l'avatar du compte se charge de nouveau et la fiche d'un membre s'ouvre. Déconnecté, la fiche affiche « Connecte-toi à HFR pour voir les profils. » sans envoyer de requête. Avant l'envoi, l'app vérifie que les cookies appartiennent bien au compte connecté. L'avatar du compte est gardé 24 h après un succès ; après un échec, pas de nouvel essai avant 1 h, sauf relance de l'app ou changement de session (PR [#1694](https://github.com/ForumHFR/redface2/pull/1694)).
+
+## `0.72.0` — `internal` (dev) — 2026-11-27
+
+Statistiques réseau ([#1685](https://github.com/ForumHFR/redface2/issues/1685), lot A) : l'app compte, sur l'appareil, chaque requête qu'elle envoie (API REST et pages de forum.hardware.fr, images, hébergeurs tiers, sonde de Diagnostics), redirections et rejeux compris, avec la classe de statut, le type de réseau, le premier plan ou le fond, le déclencheur de l'actualisation des drapeaux et les pics par seconde, par minute et en vol. Elle compte aussi les pages et listes affichées, les actualisations admises ou ignorées, les écritures et le temps au premier plan. Les données restent sur l'appareil, dans une base séparée et jetable, 90 jours, exclue des sauvegardes ; ni URL, ni sujet, ni catégorie, ni pseudo. Écran Réglages › Maintenance › Statistiques réseau : totaux 24 h / 7 j / 30 j, erreurs, appels sans requête, pics, requêtes par page lue, 30 derniers jours ; « Copier le résumé » (totaux par jour, aperçu avant copie) et remise à zéro (PR [#1686](https://github.com/ForumHFR/redface2/pull/1686)). Aucun changement des requêtes envoyées : cette version mesure l'« avant » de la réduction de charge ([#1684](https://github.com/ForumHFR/redface2/issues/1684)).
+
+## `0.71.1` — `internal` (dev) — 2026-11-24
+
+Éditeur ([#1674](https://github.com/ForumHFR/redface2/issues/1674)) : il ne plante plus à l'ouverture sur certaines densités d'écran (471 ou 544 dpi, par exemple), où un arrondi faisait échouer le calcul de largeur de la barre d'action et de l'aperçu (PR [#1675](https://github.com/ForumHFR/redface2/pull/1675)). Drapeaux ([#984](https://github.com/ForumHFR/redface2/issues/984)) : les lectures sont bornées à 15 en parallèle au lieu de 5 ; un N déjà enregistré dans « Actualisation expérimentale des drapeaux » en 0.71.0 est gardé, y compris 5, et se règle dans ce même dialogue (PR [#1676](https://github.com/ForumHFR/redface2/pull/1676)). Diagnostics : « Tester la connexion » signale les vagues perturbées par le trafic HFR, un passage en arrière-plan ou un changement de réseau (PR [#1677](https://github.com/ForumHFR/redface2/pull/1677)) ; l'export contient la pile du dernier plantage, réduite aux classes et méthodes de paquets connus, sans message d'erreur, et « Vider » l'efface de l'appareil ([#1673](https://github.com/ForumHFR/redface2/issues/1673), PR [#1678](https://github.com/ForumHFR/redface2/pull/1678)).
+
+## `0.71.0` — `internal` (dev) — 2026-11-16
+
+Drapeaux en données mobiles ([#984](https://github.com/ForumHFR/redface2/issues/984)) : un rafraîchissement ne tombe plus en erreur entière quand une partie des catégories échoue ; les drapeaux en cache de ces catégories restent affichés et un bandeau signale le rafraîchissement partiel (PR [#1667](https://github.com/ForumHFR/redface2/pull/1667)). Les lectures sont bornées à 5 en parallèle, avec une connexion de 5 s, une reprise et une échéance globale de 12 s. Diagnostics : l'export indique le premier plan, le type de réseau et les classes d'erreur de connexion (PR [#1668](https://github.com/ForumHFR/redface2/pull/1668)) ; « Tester la connexion » mesure la connexion par vagues anonymes de 1, 5, 10 et 20 requêtes (PR [#1669](https://github.com/ForumHFR/redface2/pull/1669)) ; « Actualisation expérimentale des drapeaux » compare quatre stratégies, règle N de 1 à 20 et coupe ou non la reprise (PR [#1670](https://github.com/ForumHFR/redface2/pull/1670)).
+
 ## `0.70.0` — `open` (bêta) — 2026-11-14
 
 Promotion bêta du lot développé en dev de `0.69.0` à `0.69.24`, depuis la précédente bêta `0.68.0`. Le détail par version dev figure dans les entrées ci-dessous. Contenu :
