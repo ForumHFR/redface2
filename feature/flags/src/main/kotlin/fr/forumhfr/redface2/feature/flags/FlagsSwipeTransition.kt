@@ -3,10 +3,16 @@ package fr.forumhfr.redface2.feature.flags
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -22,25 +28,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
+import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
 import fr.forumhfr.redface2.core.ui.pager.animatePaneOffset
 import fr.forumhfr.redface2.core.ui.pager.paneOffset
+import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 
 internal data class FlagSwipeFrame(
@@ -52,6 +69,8 @@ internal data class FlagSwipeFrame(
 }
 
 internal data class FlagFlight(val preview: FlagTabPreview, val forward: Boolean, val arrived: Boolean = false)
+
+internal data class FlagSwipeHint(val tab: FlagTab, val forward: Boolean, val armed: Boolean)
 
 /** Lives above both the pointer detector and the replaceable list. A new owner cancels its own scope. */
 @Composable
@@ -84,6 +103,8 @@ internal class FlagsSwipeTransition(
         private set
     var alpha by mutableFloatStateOf(1f)
         private set
+    var hint by mutableStateOf<FlagSwipeHint?>(null)
+        private set
     private var width = 0
     private var spring: Job? = null
 
@@ -106,32 +127,46 @@ internal class FlagsSwipeTransition(
     }
 
     fun follow(dx: Float, widthPx: Float) {
-        if (animated) offset = paneOffset(dx, widthPx, density, hasTarget = true)
+        if (animated) {
+            offset = paneOffset(dx, widthPx, density, hasTarget = true)
+        } else {
+            val forward = dx < 0f
+            val threshold = swipeCommitDistancePx(widthPx, MIN_COMMIT_DISTANCE.value * density)
+            hint = frozen?.side(forward)?.takeIf { dx != 0f }?.let {
+                FlagSwipeHint(it.tab, forward, abs(dx) >= threshold)
+            }
+        }
     }
 
     fun cancelDrag() {
         if (flight != null) return
+        if (!animated) return reset()
         spring = scope.launch {
-            if (animated) animatePaneOffset(offset, 0f, density, 0f) { offset = it }
+            animatePaneOffset(offset, 0f, density, 0f) { offset = it }
             frozen = null
         }
     }
 
     fun tap(source: FlagTab, target: FlagTab, select: (FlagTab) -> Unit) {
-        if (flight != null || target !in tabs) return
-        if (source == target || !canStart(source)) {
-            select(target)
-        } else if (frozen == null) {
+        if (target !in tabs) return
+        // The picker already reflects the selected tab during travel. A re-tap belongs to its
+        // filter. A different choice supersedes either spring and starts from the selected body.
+        if (source == target) return select(target)
+        reset()
+        if (canStart(source)) {
             commit(target, swipeForward = null, velocity = 0f, select = select)
+        } else {
+            select(target)
         }
     }
 
     fun commit(target: FlagTab, swipeForward: Boolean?, velocity: Float, select: (FlagTab) -> Unit) {
-        val frame = checkNotNull(presented)
+        val frame = checkNotNull(frozen ?: presented)
         val forward = flagsTabSlideForward(tabs.indexOf(frame.body.selectedTab), tabs.indexOf(target), swipeForward)
         val preview = frame.side(forward).takeIf { it.tab == target } ?: FlagTabPreview(target)
         val exit = if (forward) -width.toFloat() else width.toFloat()
         val journey = FlagFlight(preview, forward, arrived = !animated || offset == exit)
+        hint = null
         frozen = frame
         flight = journey
         select(target)
@@ -142,17 +177,20 @@ internal class FlagsSwipeTransition(
         }
     }
 
-    suspend fun reveal(fade: Boolean) {
+    suspend fun reveal(landing: FlagFlight, fade: Boolean) {
         if (fade && animated) {
-            Animatable(1f).animateTo(0f, tween(90, easing = LinearEasing)) { alpha = value }
+            Animatable(1f).animateTo(0f, tween(90, easing = LinearEasing)) {
+                if (flight === landing) alpha = value
+            }
         }
-        reset()
+        if (flight === landing) reset()
     }
 
     fun reset() {
         spring?.cancel()
         offset = 0f
         alpha = 1f
+        hint = null
         flight = null
         frozen = null
     }
@@ -179,7 +217,11 @@ private fun preparedPreview(
             idle.first { it }
             // Keep the subscription across cancelled swipes. Reopening it could reread Room on
             // every return. Conflate ordinary updates while the previously drawn pair is frozen.
-            latest.observePreview(motion.account, target).collectLatest { result ->
+            flow { emitAll(latest.observePreview(motion.account, target)) }.catch { cause ->
+                // A failed neighbour read must not cancel the active screen or its other preview.
+                if (cause is CancellationException || cause !is Exception) throw cause
+                emit(FlagTabPreview(target))
+            }.collectLatest { result ->
                 idle.first { it }
                 preview = result
             }
@@ -208,7 +250,8 @@ internal fun FlagsSwipeHost(
     val frame = remember(motion) {
         derivedStateOf(structuralEqualityPolicy()) { motion.frozen ?: live.value }
     }.value
-    SideEffect { motion.presented = frame }
+    // Keep the latest selected body available to the picker even while a swipe draws its frozen pair.
+    SideEffect { motion.presented = live.value }
     val flight = motion.flight
     val covered = flight?.arrived == true && state.selectedTab == flight.preview.tab
     val active = if (covered) state else frame.body
@@ -230,7 +273,7 @@ internal fun FlagsSwipeHost(
         preview = { forward ->
             if (motion.animated) {
                 val preview = flight?.takeIf { it.forward == forward }?.preview ?: frame.side(forward)
-                FlagPreviewPane(preview, frame.body.categoryBandStyle)
+                FlagPreviewPane(preview, frame.body.categoryBandStyle, frame.body.funnyEmptyState)
             }
         },
     ) {
@@ -255,9 +298,14 @@ private fun FlagLanding(
     Box(Modifier.fillMaxSize().onGloballyPositioned { placed = true }) {
         content()
         DelayedFlagPreview(motion, active, landing)
+        motion.hint?.let { ReducedSwipeLabel(it) }
     }
-    if (landing == null) return
     val list = lists.forTab(active.selectedTab)
+    // This scope lives for the selected tab, including any late cache-to-network handoff.
+    // Opening the route again (notably a return from a topic) does not arm it.
+    val switched = remember(motion) { landing != null }
+    if (switched && list != null && active.searchQuery.isBlank()) KeepFlagLandingAtTop(active, list)
+    if (landing == null) return
     val hasList = if (active.selectedTab == FlagTab.Dt) {
         active.dtListState is DtListUiState.Content
     } else {
@@ -272,7 +320,22 @@ private fun FlagLanding(
             val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
             if (first?.index != 0 || first.offset != 0) list.scrollToItem(0)
         }
-        motion.reveal(!arrivedCold && landing.preview.skeleton && hasList)
+        motion.reveal(landing, !arrivedCold && landing.preview.skeleton && hasList)
+    }
+}
+
+/** Fixed feedback for zero animation scale. Only the direction and threshold change the label. */
+@Composable
+private fun BoxScope.ReducedSwipeLabel(hint: FlagSwipeHint) {
+    val tab = stringResource(if (hint.tab == FlagTab.Red) R.string.flags_tab_read_only else flagTabLabel(hint.tab))
+    val border = if (hint.armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        modifier = Modifier.align(BiasAlignment(0f, -0.24f)).semantics { hideFromAccessibility() },
+        shape = CircleShape,
+        border = BorderStroke(2.dp, border),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Text(if (hint.forward) "$tab ›" else "‹ $tab", Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
     }
 }
 
@@ -312,6 +375,6 @@ private fun DelayedFlagPreview(motion: FlagsSwipeTransition, body: FlagsBodyStat
             .focusProperties { canFocus = false }
             .clearAndSetSemantics { hideFromAccessibility() },
     ) {
-        FlagPreviewPane(preview, body.categoryBandStyle)
+        FlagPreviewPane(preview, body.categoryBandStyle, body.funnyEmptyState)
     }
 }

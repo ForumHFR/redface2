@@ -1775,21 +1775,12 @@ private fun CategorySectionedFlagList(
         // factual wording instead of the per-tab « aucun … » that would be misleading (#662 Codex).
         if (sections.isEmpty()) {
             item(key = "grouped-empty", contentType = CONTENT_TYPE_EMPTY) {
-                if (hideReadActive) {
-                    FlagsEmptyState(
-                        iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_flag,
-                        title = stringResource(R.string.flags_no_unread_category),
-                        subtitle = stringResource(R.string.flags_no_unread_category_subtitle),
-                        funny = funnyEmptyState,
-                        modifier = Modifier.fillParentMaxSize(),
-                    )
-                } else {
-                    FlagsTabEmptyState(
-                        tab = selectedTab,
-                        funny = funnyEmptyState,
-                        modifier = Modifier.fillParentMaxSize(),
-                    )
-                }
+                FlagsTabEmptyState(
+                    tab = selectedTab,
+                    funny = funnyEmptyState,
+                    modifier = Modifier.fillParentMaxSize(),
+                    hiddenCategories = hideReadActive,
+                )
             }
         }
 
@@ -2121,22 +2112,24 @@ private fun FlatFlagList(
 
 /**
  * #662 — per-tab visual empty state for a fully-empty Drapeaux tab. Resolves the tab's icon, title
- * and subtitle, then delegates to [FlagsEmptyState]. Used for the genuinely-empty case (the tab has
- * no flag at all). The grouped « masquer les catégories sans non-lu » case uses [FlagsEmptyState]
- * directly with a distinct, factual wording (cf. #662 Codex review).
+ * and subtitle, including the distinct wording for fully filtered categories.
  */
 @Composable
-private fun FlagsTabEmptyState(
+internal fun FlagsTabEmptyState(
     tab: FlagTab,
     funny: Boolean,
     modifier: Modifier = Modifier,
+    hiddenCategories: Boolean = false,
+    preview: Boolean = false,
 ) {
+    val subtitle = if (hiddenCategories) R.string.flags_no_unread_category_subtitle else emptyStateSubtitle(tab)
     FlagsEmptyState(
-        iconRes = emptyStateIcon(tab),
-        title = stringResource(emptyStateTitle(tab)),
-        subtitle = emptyStateSubtitle(tab)?.let { stringResource(it) },
+        iconRes = if (hiddenCategories) fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_flag else emptyStateIcon(tab),
+        title = stringResource(if (hiddenCategories) R.string.flags_no_unread_category else emptyStateTitle(tab)),
+        subtitle = subtitle?.let { stringResource(it) },
         funny = funny,
         modifier = modifier,
+        preview = preview,
     )
 }
 
@@ -2149,11 +2142,13 @@ private fun FlagsTabEmptyState(
  * surrounding `PullToRefreshBox` keeps a swipe target (#229).
  */
 @Composable
+@Suppress("LongParameterList") // Icon, title, subtitle, smiley preference, passive rendering and layout.
 private fun FlagsEmptyState(
     iconRes: Int,
     title: String,
     subtitle: String?,
     funny: Boolean,
+    preview: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -2161,7 +2156,10 @@ private fun FlagsEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (funny) {
+        if (funny && preview) {
+            // Reserve exactly the smiley's slot without starting an image request in a passive pane.
+            Spacer(Modifier.size(48.dp))
+        } else if (funny) {
             AsyncImage(
                 // #740 — local raw resource, no network (see [FUNNY_EMPTY_SMILEY_RES]).
                 model = FUNNY_EMPTY_SMILEY_RES,
@@ -2211,7 +2209,7 @@ private fun emptyStateIcon(tab: FlagTab): Int = when (tab) {
 }
 
 /** #662 — per-tab empty-state title. */
-internal fun emptyStateTitle(tab: FlagTab): Int = when (tab) {
+private fun emptyStateTitle(tab: FlagTab): Int = when (tab) {
     FlagTab.Cyan -> R.string.flags_empty_title_cyan
     FlagTab.Red -> R.string.flags_empty_title_red
     FlagTab.Favorite -> R.string.flags_empty_title_favorite
@@ -2247,28 +2245,27 @@ private fun emptyStateSubtitle(tab: FlagTab): Int? = when (tab) {
 internal val FUNNY_EMPTY_SMILEY_RES: Int = R.raw.smiley_eric_le_looser
 
 /**
- * #662 — [FlagsEmptyState] wrapped in a scrollable, centred container for the non-lazy bodies (the DT
- * tab states). Unlike the flag tabs (a lazy `item` using `fillParentMaxSize`), these sit directly
- * under a `PullToRefreshBox`, so the body itself must stay vertically scrollable to anchor the pull
- * gesture (#229) — even when the empty content is shorter than the viewport.
+ * #662 — only the active DT body scrolls to anchor pull-to-refresh (#229). Its passive twin
+ * shares the same inset and centred content.
  */
 @Composable
-private fun ScrollableFlagsEmptyState(
-    iconRes: Int,
-    title: String,
-    subtitle: String?,
-    funny: Boolean,
-) {
+internal fun DtEmptyState(noUnread: Boolean, funny: Boolean, preview: Boolean = false) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
             // #665 — centre the empty state in the area below the overlaid bar.
             .padding(top = LocalFlagsContentTopPadding.current)
-            .verticalScroll(rememberScrollState()),
+            .then(if (preview) Modifier else Modifier.verticalScroll(rememberScrollState())),
         contentAlignment = Alignment.Center,
     ) {
-        FlagsEmptyState(iconRes = iconRes, title = title, subtitle = subtitle, funny = funny)
+        FlagsEmptyState(
+            iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_mail,
+            title = stringResource(if (noUnread) R.string.flags_dt_no_unread else R.string.flags_dt_empty_title),
+            subtitle = if (noUnread) null else stringResource(R.string.flags_dt_empty_subtitle),
+            funny = funny,
+            preview = preview,
+        )
     }
 }
 
@@ -2506,23 +2503,11 @@ private fun DtListContent(
         )
 
         // #662 — visual empty state (icon/smiley + message) for the DT tab, like the flag tabs.
-        DtListUiState.Empty -> ScrollableFlagsEmptyState(
-            iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_mail,
-            title = stringResource(R.string.flags_dt_empty_title),
-            subtitle = stringResource(R.string.flags_dt_empty_subtitle),
-            funny = funny,
-        )
+        DtListUiState.Empty -> DtEmptyState(noUnread = false, funny = funny)
 
         // #546 — the union is non-empty but « non-lus uniquement » hid every row: a dedicated message
         // (not the « aucune conversation » empty copy). Re-tapping the DT tab reveals « +lus ».
-        DtListUiState.NoUnread -> ScrollableFlagsEmptyState(
-            iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_mail,
-            title = stringResource(R.string.flags_dt_no_unread),
-            // #662 (demande XaTriX) — pas de sous-texte : le caveat de balayage vit dans la description du
-            // réglage « Section DT » (settings), plus dans la vue. La découvrabilité « +lus » reste #661.
-            subtitle = null,
-            funny = funny,
-        )
+        DtListUiState.NoUnread -> DtEmptyState(noUnread = true, funny = funny)
 
         is DtListUiState.Error -> DtErrorBody(cause = state.cause, actions = actions)
 

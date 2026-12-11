@@ -811,7 +811,7 @@ class FlagsViewModelTest {
         assertFalse(vm.recallListToTop.value)
         assertNull(vm.refreshWarning.value)
         assertTrue(flags.refreshCalls.isEmpty())
-        assertTrue(flags.activeObservations.isEmpty())
+        assertEquals(listOf(FlagType.CYAN), flags.activeObservations)
         assertEquals(0, forum.observeActiveCategoriesSubscriptions)
         assertEquals(0, forum.refreshCategoriesCalls)
         assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
@@ -821,6 +821,7 @@ class FlagsViewModelTest {
         flags.emit(FlagType.RED, FlagsResult.Loading)
         vm.selectTab(FlagTab.Red)
         advanceUntilIdle()
+        assertEquals(listOf(FlagType.CYAN, FlagType.RED), flags.activeObservations)
         assertNull(vm.refreshWarning.value)
         flags.emit(FlagType.RED, result)
         advanceUntilIdle()
@@ -839,7 +840,7 @@ class FlagsViewModelTest {
         assertEquals("Pinned", (preview.flags as FlagsContent.Flat).rows.single().title)
         assertTrue(flags.findFlagCalls.isEmpty())
         assertTrue(flags.refreshCalls.isEmpty())
-        assertTrue(flags.activeObservations.isEmpty())
+        assertEquals(listOf(FlagType.CYAN), flags.activeObservations)
         assertEquals(FlagTab.Cyan, vm.selectedTab.value)
     }
 
@@ -3693,12 +3694,10 @@ class FlagsViewModelTest {
         var emptyObservationType: FlagType? = null
         val activeObservations = mutableListOf<FlagType>()
 
-        override fun observe(type: FlagType): Flow<FlagsResult> {
-            activeObservations += type
-            return observeCached(type)
-        }
+        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type, active = true)
 
-        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
+        override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> = flow {
+            if (active) activeObservations += type
             if (type == emptyObservationType) return@flow
             if (perType.getValue(type).replayCache.isEmpty()) {
                 observationResults[type]?.let { this@FakeFlagRepository.emit(type, it) }

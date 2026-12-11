@@ -113,14 +113,21 @@ private suspend fun AwaitPointerEventScope.trackSwipe(live: State<SwipeInput>, i
     var tracking = true
     try {
         while (tracking) {
-            val event = awaitPointerEvent()
+            // A real UP can carry the first decisive displacement. Claim it before a row treats
+            // the sequence as a tap. MOVE still gives descendants priority on Main and Final.
+            val initial = awaitPointerEvent(PointerEventPass.Initial)
+            val event = if (initial.primary(drag.down.id)?.changedToUpIgnoreConsumed() == true) {
+                initial
+            } else {
+                awaitPointerEvent()
+            }
             val change = event.primary(drag.down.id)
             val latest = live.value
             when {
                 change == null || !canTrack(latest, input, drag) -> tracking = false
                 change.changedToUpIgnoreConsumed() -> {
                     tracking = false
-                    committed = drag.captured && event.realRelease(change) && release(latest, drag, change)
+                    committed = event.realRelease(change) && release(latest, drag, change)
                 }
                 else -> tracking = trackMovement(motion, drag, change)
             }
@@ -168,8 +175,15 @@ private fun follow(motion: FlagsSwipeTransition, drag: FlagDrag, change: Pointer
 }
 
 private fun AwaitPointerEventScope.release(input: SwipeInput, drag: FlagDrag, up: PointerInputChange): Boolean {
+    if (!drag.captured) {
+        val delta = up.position - drag.down.position
+        if (up.isConsumed || abs(delta.x) <= drag.slop || abs(delta.y) > abs(delta.x)) return false
+        drag.signedSlop = delta.x.sign * drag.slop
+        input.motion.capture()
+    }
     // Movement delivered with UP must contribute to both distance and velocity.
     follow(input.motion, drag, up)
+    up.consume()
     val speed = drag.velocity.releaseVelocityX(up.uptimeMillis)
     val forward = swipeCommitDirection(
         drag.dx,
@@ -177,10 +191,12 @@ private fun AwaitPointerEventScope.release(input: SwipeInput, drag: FlagDrag, up
         swipeCommitDistancePx(drag.width.toFloat(), MIN_COMMIT_DISTANCE.toPx()),
         FLING_VELOCITY_THRESHOLD.toPx(),
     )
-    val target = forward?.let { input.motion.tabs.neighbour(input.source, it) } ?: return false
-    input.motion.commit(target, forward, speed, input.actions.onSelectTab)
-    input.haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-    return true
+    val target = forward?.let { input.motion.tabs.neighbour(input.source, it) }
+    if (target != null) {
+        input.motion.commit(target, forward, speed, input.actions.onSelectTab)
+        input.haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+    }
+    return target != null
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

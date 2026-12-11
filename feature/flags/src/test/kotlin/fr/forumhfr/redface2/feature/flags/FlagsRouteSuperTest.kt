@@ -1,12 +1,19 @@
 package fr.forumhfr.redface2.feature.flags
 
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,8 +26,11 @@ import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -106,21 +116,68 @@ class FlagsRouteSuperTest {
 
     @Test
     fun `Switching account drops the outgoing Super pane on the first frame`() {
-        val host = mountSwipe()
-        composeTestRule.onNodeWithText("Alice private title").assertExists()
-        composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.runOnIdle { host.tap(FlagTab.Cyan) }
-        repeat(2) { composeTestRule.mainClock.advanceTimeByFrame() }
-        // During travel the source stays drawn but is no longer an accessibility target.
-        assertEquals(FlagTab.Super, host.motion.frozen?.body?.selectedTab)
-        assertTrue(host.motion.offset > 0f)
-
-        composeTestRule.runOnIdle {
-            host.current.value = host.current.value.copy(account = "bob", flagsState = loaded("Bob title"))
+        val host = mountSwipe { account, tab ->
+            flowOf(resolveFlagPreview(tab, loaded("$account private preview")))
         }
+        val alice = host.current.value
+        val bob = alice.copy(account = "bob", selectedTab = FlagTab.Cyan, flagsState = loaded("Bob title"))
+        composeTestRule.runOnIdle { host.current.value = bob }
+        settle()
+        val bobAlone = pixels()
+        composeTestRule.runOnIdle { host.current.value = alice }
+        settle()
+        composeTestRule.onNodeWithText("Alice private title").assertExists()
+        val aliceAlone = pixels()
+        composeTestRule.mainClock.autoAdvance = false
+        // Expose Alice's cached Cyan preview alongside Super with an already captured drag.
+        // Both panes are hidden from semantics during travel, so compare the first Bob frame.
+        beginSwipe()
+        composeTestRule.onRoot().performTouchInput { up(0) }
+        repeat(2) { composeTestRule.mainClock.advanceTimeByFrame() }
+        val travelling = pixels()
+        assertFalse(aliceAlone.sameAs(travelling))
+        assertFalse(bobAlone.sameAs(travelling))
+        assertTrue(host.motion.offset < 0f)
+
+        composeTestRule.runOnIdle { host.current.value = bob }
         composeTestRule.mainClock.advanceTimeByFrame()
+        assertTrue("No outgoing pixels may survive the account switch", bobAlone.sameAs(pixels()))
         composeTestRule.onNodeWithText("Bob title").assertExists()
         composeTestRule.onNodeWithText("Alice private title").assertDoesNotExist()
+        assertNull(host.motion.frozen)
+        assertEquals(0f, host.motion.offset, 0f)
+    }
+
+    @Test
+    fun `a real UP can cross slop and distance after the last MOVE stayed below slop`() {
+        val host = mountSwipe()
+        composeTestRule.runOnIdle { host.releaseAfterSmallMove(distanceDp = 120f) }
+        settle()
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+        assertEquals(listOf(HapticFeedbackType.Confirm), host.haptics)
+    }
+
+    @Test
+    fun `a short fling needs both the history and final position of the same UP`() {
+        val host = mountSwipe()
+        // DOWN and MOVE have aged out. Only the UP batch moves 30 dp in 20 ms (1500 dp/s).
+        // Dropping either sample leaves zero velocity and only 32 dp of post-slop travel.
+        composeTestRule.runOnIdle { host.releaseAfterSmallMove(distanceDp = 40f, historyDp = 10f) }
+        settle()
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+        assertEquals(listOf(HapticFeedbackType.Confirm), host.haptics)
+    }
+
+    @Test
+    fun `the same short release without history springs back instead of committing`() {
+        val host = mountSwipe()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { host.releaseAfterSmallMove(distanceDp = 40f) }
+        // This UP still crossed slop. Ignoring it entirely would also leave the selection empty.
+        assertTrue(host.motion.offset < 0f)
+        settle()
+        assertTrue(host.selected.isEmpty())
+        assertTrue(host.haptics.isEmpty())
         assertNull(host.motion.frozen)
         assertEquals(0f, host.motion.offset, 0f)
     }
@@ -193,6 +250,84 @@ class FlagsRouteSuperTest {
     }
 
     @Test
+    fun `a late prepend on Lu keeps the new first row visible until the reader scrolls`() {
+        fun rowsFrom(start: Int) = FlagsListUiState.Success(
+            FlagsContent.Flat((start..45).map { row(it, title = "Flag $it") }),
+        )
+        val host = mountSwipe()
+        host.next = rowsFrom(3)
+        composeTestRule.runOnIdle { host.tap(FlagTab.Red) }
+        settle()
+        assertNull(host.motion.flight)
+        val list = host.lists.red
+        assertEquals("23-3", list.layoutInfo.visibleItemsInfo.first().key)
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(flagsState = rowsFrom(2)) }
+        composeTestRule.waitForIdle()
+        assertEquals(0, list.firstVisibleItemIndex)
+        assertEquals("23-2", list.layoutInfo.visibleItemsInfo.first().key)
+
+        composeTestRule.runOnIdle { list.requestScrollToItem(8, 11) }
+        composeTestRule.waitForIdle()
+        val anchor = list.layoutInfo.visibleItemsInfo.first().key
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(flagsState = rowsFrom(1)) }
+        composeTestRule.waitForIdle()
+        assertEquals(anchor, list.layoutInfo.visibleItemsInfo.first().key)
+        assertEquals(11, list.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun `a failed neighbour cache read leaves the current list usable and a labelled skeleton`() {
+        val host = mountSwipe { _, tab ->
+            if (tab == FlagTab.Red) flow { throw IllegalStateException("Room read failed") }
+            else flowOf(resolveFlagPreview(tab, loaded("Preview")))
+        }
+        composeTestRule.runOnIdle { host.tap(FlagTab.Cyan) }
+        settle()
+        assertTrue(FlagTab.Red in host.observed)
+        composeTestRule.onNodeWithText("Destination").assertExists()
+        beginSwipe()
+        assertEquals(FlagTabPreview(FlagTab.Red), host.motion.frozen?.right)
+        assertTrue(host.motion.frozen?.left?.flags != null)
+        composeTestRule.onRoot().performTouchInput { cancel() }
+        settle()
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+        assertEquals(0, host.refreshes)
+        composeTestRule.onNodeWithText("Destination").assertExists()
+    }
+
+    @Test
+    fun `empty Super and DT without unread keep the same pixels across handoff`() {
+        val empty = FlagsListUiState.Success(FlagsContent.Flat(emptyList()))
+        val host = mountSwipe(withDt = true) { _, tab ->
+            flowOf(resolveFlagPreview(tab, empty, DtListUiState.NoUnread))
+        }
+        host.next = empty
+        composeTestRule.runOnIdle {
+            host.current.value = host.current.value.copy(
+                selectedTab = FlagTab.Cyan,
+                dtListState = DtListUiState.NoUnread,
+            )
+        }
+        settle()
+        val moved = mutableListOf<FlagTab>()
+        for (target in listOf(FlagTab.Super, FlagTab.Dt)) {
+            composeTestRule.runOnIdle {
+                val width = host.view.width.toFloat()
+                host.motion.capture()
+                host.motion.follow(width, width)
+            }
+            assertEquals(target, host.motion.frozen?.left?.tab)
+            val before = pixels()
+            composeTestRule.runOnIdle { host.motion.commit(target, false, 0f, host::select) }
+            settle()
+            assertNull(host.motion.flight)
+            assertEquals(target, host.current.value.selectedTab)
+            if (!before.sameAs(pixels())) moved += target
+        }
+        assertTrue("Empty states moved during handoff on $moved", moved.isEmpty())
+    }
+
+    @Test
     fun `only the first UP commits through a fast cache response and another pointer sequence`() {
         val host = mountSwipe()
         composeTestRule.mainClock.autoAdvance = false
@@ -245,16 +380,78 @@ class FlagsRouteSuperTest {
     }
 
     @Test
-    fun `zero scale skips preparation and translation but keeps the commit threshold`() {
-        val host = mountSwipe(animated = false)
+    fun `the picker forwards a filter re-tap then replaces an unfinished flight`() {
+        val host = mountSwipe()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { host.tap(FlagTab.Red) }
+        repeat(2) { composeTestRule.mainClock.advanceTimeByFrame() }
+        val flight = host.motion.flight
+        assertTrue(flight?.arrived == false)
+        composeTestRule.runOnIdle {
+            host.tap(FlagTab.Red)
+            assertEquals(listOf(FlagTab.Red, FlagTab.Red), host.selected)
+            assertTrue(flight === host.motion.flight)
+            host.next = loaded("New choice")
+            host.tap(FlagTab.Favorite)
+            assertEquals(FlagTab.Favorite, host.motion.flight?.preview?.tab)
+            assertEquals(0f, host.motion.offset, 0f)
+        }
+        settle()
+        assertEquals(listOf(FlagTab.Red, FlagTab.Red, FlagTab.Favorite), host.selected)
+        assertNull(host.motion.flight)
+        composeTestRule.onNodeWithText("New choice").assertExists()
+    }
+
+    @Test
+    fun `a picker tap interrupts the return spring after cancellation`() {
+        val host = mountSwipe()
+        composeTestRule.mainClock.autoAdvance = false
         beginSwipe()
+        composeTestRule.onRoot().performTouchInput { cancel() }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        assertTrue(host.motion.offset < 0f)
+        composeTestRule.runOnIdle { host.tap(FlagTab.Red) }
+        assertEquals(listOf(FlagTab.Red), host.selected)
+        settle()
+        assertNull(host.motion.flight)
+        assertNull(host.motion.frozen)
+        composeTestRule.onNodeWithText("Destination").assertExists()
+    }
+
+    @Test
+    fun `zero scale shows a fixed target and changes its border at the threshold without translation`() {
+        val host = mountSwipe(animated = false)
+        composeTestRule.onRoot().performTouchInput {
+            down(0, center)
+            moveBy(0, Offset(-120f, 0f))
+        }
+        composeTestRule.onNodeWithText("Mes sujets ›").assertExists()
+        val unarmed = pixels()
+        composeTestRule.onRoot().performTouchInput { moveBy(0, Offset(-240f, 0f)) }
+        composeTestRule.onNodeWithText("Mes sujets ›").assertExists()
+        assertFalse("The fixed indicator must signal the threshold", unarmed.sameAs(pixels()))
         assertEquals(0f, host.motion.offset, 0f)
         composeTestRule.onRoot().performTouchInput { up(0) }
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Mes sujets ›").assertDoesNotExist()
         assertTrue(host.observed.isEmpty())
         assertEquals(listOf(FlagTab.Cyan), host.selected)
         assertEquals(0f, host.motion.offset, 0f)
         composeTestRule.onNodeWithText("Destination").assertExists()
+    }
+
+    @Test
+    fun `zero scale tracks reversal and clears its label on cancellation`() {
+        val host = mountSwipe(animated = false)
+        beginSwipe()
+        composeTestRule.onNodeWithText("Mes sujets ›").assertExists()
+        composeTestRule.onRoot().performTouchInput { moveBy(0, Offset(720f, 0f)) }
+        composeTestRule.onNodeWithText("‹ Favoris").assertExists()
+        composeTestRule.onRoot().performTouchInput { cancel() }
+        composeTestRule.onNodeWithText("‹ Favoris").assertDoesNotExist()
+        assertTrue(host.selected.isEmpty())
+        assertTrue(host.haptics.isEmpty())
+        assertEquals(0f, host.motion.offset, 0f)
     }
 
     @Test
@@ -292,6 +489,8 @@ class FlagsRouteSuperTest {
         composeTestRule.onNodeWithText("Aucun sujet lu").assertExists()
     }
 
+    private fun pixels() = composeTestRule.onRoot().captureToImage().asAndroidBitmap()
+
     private fun beginSwipe() {
         composeTestRule.onRoot().performTouchInput {
             down(0, center)
@@ -314,6 +513,7 @@ class FlagsRouteSuperTest {
         )
         lateinit var motion: FlagsSwipeTransition
         lateinit var lists: FlagTabListStates
+        lateinit var view: View
         val selected = mutableListOf<FlagTab>()
         val observed = mutableListOf<FlagTab>()
         val haptics = mutableListOf<HapticFeedbackType>()
@@ -326,6 +526,36 @@ class FlagsRouteSuperTest {
 
         fun tap(tab: FlagTab) = motion.tap(current.value.selectedTab, tab, ::select)
 
+        // TouchInjectionScope.up uses the last MOVE position. Dispatch a real Android UP so
+        // Compose itself builds PointerInputChange.historical and the detector sees one batch.
+        fun releaseAfterSmallMove(distanceDp: Float, historyDp: Float? = null) {
+            val down = SystemClock.uptimeMillis()
+            val x = view.width / 2f
+            val y = view.height / 2f
+            val density = view.resources.displayMetrics.density
+            fun send(time: Long, action: Int, distance: Float, batchUp: Boolean = false) {
+                val event = MotionEvent.obtain(down, down + time, action, x - distance * density, y, 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    if (batchUp) {
+                        event.addBatch(down + 150L, x - distanceDp * density, y, 1f, 1f, 0)
+                        event.action = MotionEvent.ACTION_UP
+                        assertEquals(1, event.historySize)
+                    }
+                    view.dispatchTouchEvent(event)
+                } finally {
+                    event.recycle()
+                }
+            }
+            send(0L, MotionEvent.ACTION_DOWN, 0f)
+            send(20L, MotionEvent.ACTION_MOVE, 2f)
+            if (historyDp == null) {
+                send(150L, MotionEvent.ACTION_UP, distanceDp)
+            } else {
+                send(130L, MotionEvent.ACTION_MOVE, historyDp, batchUp = true)
+            }
+        }
+
         fun select(tab: FlagTab) {
             selected += tab
             if (current.value.selectedTab != tab) {
@@ -334,18 +564,25 @@ class FlagsRouteSuperTest {
         }
     }
 
-    private fun mountSwipe(withDt: Boolean = false, animated: Boolean = true): SwipeHost {
+    private fun mountSwipe(
+        withDt: Boolean = false,
+        animated: Boolean = true,
+        preview: (String, FlagTab) -> Flow<FlagTabPreview> = { _, tab ->
+            flowOf(resolveFlagPreview(tab, loaded("Preview")))
+        },
+    ): SwipeHost {
         val host = SwipeHost(withDt)
         val callbacks = actions { host.refreshes++ }.copy(
             onSelectTab = host::select,
-            observePreview = { _, tab ->
+            observePreview = { account, tab ->
                 host.observed += tab
-                flowOf(resolveFlagPreview(tab, loaded("Preview")))
+                preview(account, tab)
             },
         )
         composeTestRule.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 val state = host.current.value
+                host.view = LocalView.current
                 host.motion = rememberFlagsSwipeTransition(state.account, state.showDtTab, animated)
                 host.lists = rememberFlagTabListStates()
                 CompositionLocalProvider(LocalHapticFeedback provides host) {

@@ -9315,6 +9315,9 @@ private class FakeFlagRepository(
     override fun observe(type: FlagType): Flow<FlagsResult> =
         error("TopicViewModel must not observe flags")
 
+    override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> =
+        error("TopicViewModel must not observe cached flags")
+
     override suspend fun refresh(type: FlagType, expectedAccount: String?) =
         error("TopicViewModel must not refresh flags")
 

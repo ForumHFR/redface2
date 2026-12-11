@@ -1167,10 +1167,10 @@ class FlagsRefreshTriggerBudgetTest {
                 emit(FlagsResult.Loading)
                 publish(owner, pinnedFlag(type, INITIAL_ANCHOR))
             }
-            emitAll(observeCached(type))
+            emitAll(observeCached(type, active = true))
         }
 
-        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
+        override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> = flow {
             val owner = currentAccount()
             cachedReadGate?.await()
             emitAll(snapshots.getValue(type).map { it?.takeIf { it.owner == owner }?.result ?: FlagsResult.NotLoaded })

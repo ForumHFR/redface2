@@ -1,6 +1,8 @@
 package fr.forumhfr.redface2.core.ui.pager
 
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import org.junit.Assert.assertEquals
@@ -37,23 +39,23 @@ class SwipePaneMotionTest {
     }
 
     @Test
+    @OptIn(ExperimentalComposeUiApi::class)
     fun `release includes batched history and final up position and ignores old samples`() {
         val tracker = SwipeReleaseVelocity()
         tracker.add(0, 1000f)
         tracker.add(100, 0f)
         // Deliberately off-centre: dropping this history sample would yield 2,000 px/s.
-        tracker.add(110, 25f)
         tracker.add(
             PointerInputChange(
                 id = PointerId(0),
                 uptimeMillis = 150L,
                 position = Offset(100f, 0f),
                 pressed = false,
-                previousUptimeMillis = 110L,
-                previousPosition = Offset(25f, 0f),
+                previousUptimeMillis = 100L,
+                previousPosition = Offset.Zero,
                 previousPressed = true,
                 isInitiallyConsumed = false,
-            ),
+            ).copy(historical = listOf(HistoricalChange(110L, Offset(25f, 0f)))),
         )
         assertEquals(1964.2857f, tracker.releaseVelocityX(150), 0.01f)
         tracker.add(190, 100f)

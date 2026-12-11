@@ -1,7 +1,6 @@
 package fr.forumhfr.redface2.feature.flags
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -51,9 +49,13 @@ internal fun resolveFlagPreview(
 }
 
 @Composable
-internal fun FlagPreviewPane(preview: FlagTabPreview, band: CategoryBandStyle) {
+internal fun FlagPreviewPane(preview: FlagTabPreview, band: CategoryBandStyle, funny: Boolean) {
     if (preview.skeleton) {
         FlagTabSkeleton(preview.tab)
+        return
+    }
+    if (preview.dt == DtListUiState.Empty || preview.dt == DtListUiState.NoUnread) {
+        DtEmptyState(noUnread = preview.dt == DtListUiState.NoUnread, funny = funny, preview = true)
         return
     }
     // Bound composition to the viewport, with no active list state, nested pull or row controls.
@@ -64,25 +66,21 @@ internal fun FlagPreviewPane(preview: FlagTabPreview, band: CategoryBandStyle) {
     ) {
         when (val flags = preview.flags) {
             is FlagsContent.Flat -> if (flags.rows.isEmpty()) {
-                emptyPreview(emptyStateTitle(preview.tab))
+                emptyPreview(preview.tab, funny)
             } else {
                 items(flags.rows) { PreviewFlagRow(it) }
             }
-            is FlagsContent.Grouped -> groupedPreview(flags, preview, band)
-            null -> when (val dt = preview.dt) {
-                is DtListUiState.Content -> items(dt.items) { PreviewDtRow(it) }
-                DtListUiState.NoUnread -> emptyPreview(R.string.flags_dt_no_unread)
-                else -> emptyPreview(R.string.flags_dt_empty_title)
+            is FlagsContent.Grouped -> groupedPreview(flags, preview, band, funny)
+            null -> if (preview.dt is DtListUiState.Content) {
+                items(preview.dt.items) { PreviewDtRow(it) }
             }
         }
     }
 }
 
-private fun LazyListScope.emptyPreview(label: Int) {
+private fun LazyListScope.emptyPreview(tab: FlagTab, funny: Boolean, hiddenCategories: Boolean = false) {
     item {
-        Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
-        }
+        FlagsTabEmptyState(tab, funny, Modifier.fillParentMaxSize(), hiddenCategories, preview = true)
     }
 }
 
@@ -90,10 +88,11 @@ private fun LazyListScope.groupedPreview(
     flags: FlagsContent.Grouped,
     preview: FlagTabPreview,
     band: CategoryBandStyle,
+    funny: Boolean,
 ) {
     val tab = preview.tab
     if (flags.sections.isEmpty()) {
-        emptyPreview(if (preview.hideReadActive) R.string.flags_no_unread_category else emptyStateTitle(tab))
+        emptyPreview(tab, funny, preview.hideReadActive)
     }
     flags.sections.forEach { section ->
         item {

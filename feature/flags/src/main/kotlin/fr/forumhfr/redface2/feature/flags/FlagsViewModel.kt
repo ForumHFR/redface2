@@ -151,8 +151,8 @@ class FlagsViewModel @Inject constructor(
     private var routeLanding: FlagRefreshTrigger? = null
     private var routeGeneration = 0L
     private var firstRouteResume = true
-    // Route arrivals and resumes recall after a refresh (#546). An explicit tab switch already
-    // owns a recall (#106), even if its automatic refresh completes much later.
+    // Route arrivals and resumes recall after a refresh (#546). After a switch (#106) the UI
+    // handles late prepends in KeepFlagLandingAtTop, where it knows whether the reader has scrolled.
     private var recallAfterRefresh = true
     private val routeLandingAccounts = mutableSetOf<String>()
 
@@ -548,7 +548,7 @@ class FlagsViewModel @Inject constructor(
     private fun authenticatedFlagsListState(type: FlagType): Flow<FlagsListUiState?> {
         val session = flagsSessionGeneration
         val pseudo = observedPseudo
-        val snapshots = flagRepository.observeCached(type).onEach { result ->
+        val snapshots = flagRepository.observeCached(type, active = true).onEach { result ->
             // Explicit refreshes are reported by their returned outcome, once per requesting
             // view after the serialized queue (Super included). Initial and stale-disk
             // observations have no such owner.
