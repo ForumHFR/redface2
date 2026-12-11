@@ -3185,6 +3185,61 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
+    fun `a favorite refresh completed during session lookup satisfies the pending add`() = runTest {
+        val (repo, forum, lookup) = favoriteAddFixture()
+        repo.observeCached(FlagType.FAVORITE, active = true).test {
+            lookup.started.await()
+            assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+            assertTrue(repo.refresh(FlagType.FAVORITE) is FlagsResult.Success)
+            lookup.resume.complete(Unit)
+            runCurrent()
+            coVerify(exactly = 1) { forum.getCategories(any()) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a favorite add pending for Alice cannot trigger a read when the observer resumes as Bob`() = runTest {
+        val (repo, forum, lookup) = favoriteAddFixture()
+        repo.observeCached(FlagType.FAVORITE, active = true).test {
+            lookup.started.await()
+            // No registered observer yet, so the add leaves an unclaimed generation for Alice.
+            assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+            lookup.account.value = AuthState.Authenticated("Bob")
+            lookup.resume.complete(Unit)
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+            runCurrent()
+            coVerify(exactly = 0) { forum.getCategories(any()) }
+            expectNoEvents()
+        }
+    }
+
+    private class PendingSessionLookup {
+        val account = MutableStateFlow<AuthState>(AuthState.Authenticated("Alice"))
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+    }
+
+    private suspend fun favoriteAddFixture(): Triple<DefaultFlagRepository, ForumRepository, PendingSessionLookup> {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val lookup = PendingSessionLookup()
+        val auth = mockk<AuthRepository> { every { observeAuthState() } returns lookup.account }
+        val repo = buildRepository(api, forum, authRepository = auth, hfrClient = hfr)
+        repo.cachedCoverage() // Bind Alice before pausing only the observer's session lookup.
+        every { auth.observeAuthState() } returns flow {
+            lookup.started.complete(Unit)
+            lookup.resume.await()
+            emit(lookup.account.value)
+        } andThen lookup.account
+        return Triple(repo, forum, lookup)
+    }
+
+    @Test
     fun `a selected favorite observer from another account cannot refresh the new account`() = runTest {
         val authState = MutableStateFlow<AuthState>(AuthState.Authenticated("Alice"))
         val auth = mockk<AuthRepository> { every { observeAuthState() } returns authState }

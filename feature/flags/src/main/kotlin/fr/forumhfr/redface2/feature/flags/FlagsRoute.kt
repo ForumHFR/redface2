@@ -293,7 +293,8 @@ fun FlagsRoute(
     val flagTabListStates = key(account) { rememberFlagTabListStates() }
     // #742/#1400 — wait for both the matching VM payload and the end of physical travel.
     val renderedListTab = swipe.renderedTab(flagsTabState.tab)
-    val flagsListState = flagTabListStates.forTab(renderedListTab)
+    // Reversing an unfinished switch keeps the original list. Consume #106 without scrolling it.
+    val flagsListState = flagTabListStates.forTab(renderedListTab).takeUnless { swipe.flight?.returnsToOrigin == true }
     // #665 — the overlay bar gains an opaque→transparent scrim only when content is actually scrolled
     // under it. The rendered tab's list drives it; empty/loading states report canScrollBackward =
     // false, so the bar stays non-elevated without a special case (isTabScrolled).

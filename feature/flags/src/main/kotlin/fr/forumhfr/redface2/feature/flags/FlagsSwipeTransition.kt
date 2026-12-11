@@ -82,7 +82,12 @@ internal data class FlagSwipeFrame(
         if (forward) copy(right = preview) else copy(left = preview)
 }
 
-internal data class FlagFlight(val preview: FlagTabPreview, val source: FlagTab, val arrived: Boolean = false)
+internal data class FlagFlight(
+    val preview: FlagTabPreview,
+    val source: FlagTab,
+    val returnsToOrigin: Boolean,
+    val arrived: Boolean = false,
+)
 
 internal data class FlagSwipeHint(val tab: FlagTab, val forward: Boolean, val armed: Boolean)
 
@@ -194,7 +199,14 @@ internal class FlagsSwipeTransition(
             through -> 2f * exit
             else -> exit
         }
-        val journey = FlagFlight(preview, source, arrived = !animated || offset == destination)
+        val journey = FlagFlight(
+            preview = preview,
+            source = source,
+            // The centre may already be a preview on a two-width trip. Only the original body
+            // owns the scroll position that was visible when the first flight started.
+            returnsToOrigin = target == frame.body.selectedTab,
+            arrived = !animated || offset == destination,
+        )
         hint = null
         frozen = if (through || returning) frame else frame.withSide(forward, preview)
         flight = journey
@@ -359,7 +371,8 @@ private fun FlagLanding(
     val arrivedCold = remember(motion) { active.awaitingContent() }
     LaunchedEffect(motion, landing, hasList) {
         snapshotFlow { placed }.first { it }
-        if (hasList && list != null && active.searchQuery.isBlank()) {
+        val recall = !landing.returnsToOrigin && active.searchQuery.isBlank()
+        if (recall && hasList && list != null) {
             // #106 normally already requested the top. Check the actual layout, since a pending
             // request can report index zero before the saved scroll position has been remeasured.
             val first = list.layoutInfo.visibleItemsInfo.firstOrNull()

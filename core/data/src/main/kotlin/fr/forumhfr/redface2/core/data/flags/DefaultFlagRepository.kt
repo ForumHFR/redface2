@@ -294,8 +294,8 @@ class DefaultFlagRepository @Inject constructor(
             try {
                 val cached = readCache(session) { cachedSuccesses[type] }
                 when {
-                    missedAdd -> reloadFavorites(session)
                     cached != null -> send(PublishedFlags(session, cached))
+                    missedAdd -> reloadFavorites(session)
                     session.userId == null -> send(PublishedFlags(session, notAuthenticatedFailure()))
                     else -> sendInitialSnapshot(type, session, revalidate)
                 }
@@ -1024,8 +1024,7 @@ class DefaultFlagRepository @Inject constructor(
 
     private fun reloadFavorites(session: CacheSession) {
         fetchScope.launch {
-            publishRefresh(FlagType.FAVORITE, session, FlagsResult.Loading)
-            fetchDeduplicated(type = FlagType.FAVORITE, session = session) {
+            fetchDeduplicated(type = FlagType.FAVORITE, session = session, onlyIfMissing = true) {
                 publishRefresh(FlagType.FAVORITE, session, it)
             }
         }
@@ -1095,6 +1094,7 @@ class DefaultFlagRepository @Inject constructor(
         type: FlagType,
         session: CacheSession,
         resolutionCat: Int? = null,
+        onlyIfMissing: Boolean = false,
         publish: (suspend (FlagsResult) -> Unit)? = null,
     ): FlagsResult {
         policyOwner.synchronize()
@@ -1109,28 +1109,40 @@ class DefaultFlagRepository @Inject constructor(
                     val key = readCache(session) {
                         fetchKey(type).copy(resolutionCat = resolutionCat)
                     } ?: throw SupersededFetchException()
+                    // A pull can start or finish while the add's replacement waits for admission.
+                    // Check under the same barrier as joinOrStartFetch, before publishing Loading.
+                    if (onlyIfMissing) {
+                        val covered = readCache(session) {
+                            type in cachedSuccesses || activeRefreshes[type]?.key == key
+                        }
+                        if (covered != false) return@withLock null
+                        publish?.invoke(FlagsResult.Loading)
+                    }
                     val observed = joinOrStartFetch(key, caller, admission)
                     key to observed
                 }
-            }
+            } ?: return cachedOrLoading(type, session)
             if (observed.session.remainingNanos() <= admission.remainingNanos()) admission = observed.session
-            try {
+            val ownedResult = try {
                 val result = awaitFetchResult(observed, session, admission)
-                val ownedResult = cacheWriteMutexes.getValue(type).withLock {
+                cacheWriteMutexes.getValue(type).withLock {
                     acceptFetchedResult(key, result, observed.trace, caller, publish)
                 }
-                if (ownedResult != null) return ownedResult
             } catch (_: FetchWaitDeadlineException) {
                 // Another caller still owns the replacement: keep existing content without
                 // publishing over its in-flight result, or leave a cold observer waiting for it.
                 if (!isCurrentSession(session)) break
-                return readCache(session) { cachedSuccesses[type] } ?: FlagsResult.Loading
+                cachedOrLoading(type, session)
             } finally {
                 releaseFetch(key, observed)
             }
+            if (ownedResult != null) return ownedResult
         }
         throw SupersededFetchException()
     }
+
+    private fun cachedOrLoading(type: FlagType, session: CacheSession): FlagsResult =
+        readCache(session) { cachedSuccesses[type] } ?: FlagsResult.Loading
 
     private suspend fun awaitFetchResult(
         observed: ObservedFetch,
