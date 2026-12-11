@@ -71,7 +71,9 @@ import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.model.write.ReplyFailureReason
 import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.Poll
 import fr.forumhfr.redface2.core.model.PollOption
 import fr.forumhfr.redface2.core.model.Topic
@@ -5412,6 +5414,170 @@ class TopicViewModelTest {
             "a manual navigation invalidates the quote-jump returns (browser-like, #782)",
             viewModel.returnFromJump(),
         )
+    }
+
+    @Test
+    fun `passive reads neither load nor promote and eviction preserves the exact anchor`() = runTest {
+        val repository = FakeTopicRepository((1..6).map { flowOf(fakeTopic(it, 6)) } + flowOf(fakeTopic(1, 6)))
+        val model = topicViewModel(topicRequest(1), repository, FakeAuthRepository(AuthState.Anonymous))
+        val anchor = TopicScrollAnchor(2, 1345)
+        model.effects.test {
+            for (page in 2..5) {
+                model.switchToPage(page, departureAnchor = anchor)
+                awaitItem()
+            }
+            val requests = repository.calls.toList()
+            val prefetches = repository.prefetches.toList()
+            repeat(3) {
+                assertEquals(1, model.previewForPage(1)?.page)
+                assertNull(model.previewForPage(6))
+            }
+            assertEquals(requests, repository.calls)
+            assertEquals(prefetches, repository.prefetches)
+            expectNoEvents()
+            model.switchToPage(6)
+            awaitItem()
+            assertNull(model.peekPageSnapshot(1))
+            assertEquals(2, model.peekPageSnapshot(2)?.page)
+            model.switchToPage(1)
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 1), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `snapshots are re-filtered before projection and discarded on account change`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Authenticated("Reader"))
+        val blocks = FakeBlacklistRepository()
+        val secret = PostContent(listOf(PostBlock.Fixed("secret")))
+        val content = PostContent(
+            listOf(
+                PostBlock.Quote("Alice", 5, 1, secret),
+                PostBlock.Spoiler(null, secret),
+                PostBlock.Paragraph(listOf(PostInline.Text("visible"))),
+                PostBlock.Image("https://example.invalid/a.png", null),
+            ),
+        )
+        val posts = listOf(fakePost(5, author = "Alice").copy(content = secret), fakePost(6).copy(content = content))
+        val repository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 2, posts = posts)), flowOf(fakeTopic(2, 2))))
+        val model = topicViewModel(topicRequest(1), repository, auth, blacklistRepository = blocks)
+        model.switchToPage(2)
+        assertEquals("secret", model.previewForPage(1)?.rows?.first()?.excerpt)
+        blocks.block("ALICE")
+        val preview = requireNotNull(model.previewForPage(1))
+        assertNull(preview.rows.first().excerpt)
+        assertEquals("visible", preview.rows.last().excerpt)
+        assertEquals(1, preview.rows.last().imageCount)
+        assertEquals(TopicScrollAnchor(posts.size, 0), preview.position)
+        auth.emit(AuthState.Authenticated("SomeoneElse"))
+        auth.emit(AuthState.Authenticated("Reader"))
+        assertNull(model.previewForPage(1))
+    }
+
+    @Test
+    fun `a clamped cold switch recomputes the landing on the effective page`() = runTest {
+        val repository = FakeTopicRepository(listOf(flowOf(fakeTopic(3, 5)), flowOf(fakeTopic(2, 2))))
+        val model = topicViewModel(topicRequest(3), repository, FakeAuthRepository(AuthState.Anonymous))
+        model.effects.test {
+            model.switchToPage(4)
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToEndOfPage(2), effect)
+            assertEquals(2, model.state.value.request.page)
+            model.onLandingApplied(effect)
+            assertEquals(2, (model.state.value.landing as TopicUiState.Landing.Applied).page)
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a correction after the cache invalidates its outstanding landing even on the source page`() = runTest {
+        val terminal = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { page, _ ->
+                flow {
+                    emit(TopicPageEmission(fakeTopic(page, 4), provisional = page == 4))
+                    if (page == 4) {
+                        terminal.await()
+                        emit(TopicPageEmission(fakeTopic(3, 3), provisional = false))
+                    }
+                }
+            }
+        }
+        val model = topicViewModel(topicRequest(3), repository, FakeAuthRepository(AuthState.Anonymous))
+        val anchor = TopicScrollAnchor(2, 97)
+        model.effects.test {
+            model.switchToPage(4, anchor)
+            val stale = awaitItem()
+            assertEquals(TopicEffect.ScrollToTop(4), stale)
+            assertNull(model.peekPageSnapshot(4))
+            terminal.complete(Unit)
+            val current = awaitItem()
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 3), current)
+            model.onLandingApplied(stale)
+            assertTrue(model.ownsLanding(current))
+            assertEquals(3, model.state.value.request.page)
+            model.onLandingApplied(current)
+            assertTrue(model.state.value.landing is TopicUiState.Landing.Applied)
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `an entry deep link still targets its explicit post after HFR corrects the page`() = runTest {
+        val repository = FakeTopicRepository(listOf(flowOf(fakeTopic(2, 2, posts = listOf(fakePost(83))))))
+        val model = topicViewModel(topicRequest(5, scrollTo = 83), repository, FakeAuthRepository(AuthState.Anonymous))
+        model.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(83), effect)
+            assertEquals(2, model.state.value.request.page)
+            model.onLandingApplied(effect)
+            assertTrue(model.state.value.landing is TopicUiState.Landing.Applied)
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a corrected citation keeps its explicit target and returns to the departure anchor`() = runTest {
+        val repository = FakeTopicRepository(
+            listOf(
+                flowOf(fakeTopic(3, 5)),
+                flowOf(fakeTopic(2, 3, posts = listOf(fakePost(77)))),
+                flowOf(fakeTopic(3, 3)),
+            ),
+        )
+        val model = topicViewModel(topicRequest(3), repository, FakeAuthRepository(AuthState.Anonymous))
+        val anchor = TopicScrollAnchor(1, 723)
+        model.effects.test {
+            model.goToPost(4, 77, anchor)
+            assertEquals(TopicEffect.ScrollToPost(77), awaitItem())
+            assertEquals(2, model.state.value.request.page)
+            assertTrue(model.returnFromJump())
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 3), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `failure before content retains the source and retry does not overwrite its anchor`() = runTest {
+        val repository = FakeTopicRepository(
+            listOf(flowOf(fakeTopic(2, 5)), flow { throw IOException() }, flow { }, flowOf(fakeTopic(2, 5))),
+        )
+        val model = topicViewModel(topicRequest(2), repository, FakeAuthRepository(AuthState.Anonymous))
+        val anchor = TopicScrollAnchor(4, 1982)
+        model.effects.test {
+            model.switchToPage(3, anchor)
+            assertMode<TopicUiState.Mode.Error>(model.state.value)
+            assertEquals(2, model.state.value.returnPage)
+            model.send(TopicIntent.Retry)
+            assertMode<TopicUiState.Mode.Error>(model.state.value)
+            model.switchToPage(requireNotNull(model.state.value.returnPage))
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 2), awaitItem())
+            assertNull(model.state.value.returnPage)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test

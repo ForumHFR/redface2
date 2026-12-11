@@ -1,5 +1,24 @@
 package fr.forumhfr.redface2.feature.topic
 
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+
+internal data class TopicPlacement(val page: Int, val landingId: Long?, val loaded: Boolean, val error: Boolean)
+
+internal fun TopicUiState.placement(): TopicPlacement {
+    val id = when (val phase = landing) {
+        is TopicUiState.Landing.Pending -> phase.id
+        is TopicUiState.Landing.Applied -> phase.id
+        TopicUiState.Landing.None -> null
+    }
+    return TopicPlacement(request.page, id, mode is TopicUiState.Mode.Loaded, mode is TopicUiState.Mode.Error)
+}
+
 /**
  * #895 étape 4 (PR 2, gate r1) — tracks the page the shared `LazyListState` is actually ALIGNED
  * with : content AND scroll position both belong to [alignedPage].
@@ -20,9 +39,64 @@ package fr.forumhfr.redface2.feature.topic
  *    canonical page. A skipped persist just falls back to the engine's previous anchor for that
  *    page — never a corrupted one.
  *
- * Plain class (not Compose state) : consulted from effect lambdas only, never drives composition.
+ * Only placement drives composition. Persistence is still checked synchronously at departure.
  */
 internal class TopicListAlignment {
+
+    var placed by mutableStateOf<TopicPlacement?>(null)
+
+    // The frame actually drawn can be older than the VM during a drag or a return spring.
+    var displayed: TopicUiState? = null
+
+    /** Capture only the active list, synchronously before switchToPage takes ownership. */
+    fun selectPage(model: TopicViewModel, list: LazyListState, target: Int) {
+        val current = model.state.value
+        val frame = displayed
+        val loaded = frame?.mode as? TopicUiState.Mode.Loaded
+        val aligned = loaded?.topic?.page == current.request.page && shouldPersist(current)
+        val anchor = if (aligned) {
+            TopicScrollAnchor(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        } else {
+            null
+        }
+        if (anchor != null && loaded != null) {
+            val layout = list.layoutInfo
+            model.recordPageGeometry(
+                loaded,
+                TopicPageGeometry(
+                    anchor, layout.viewportSize.width, frame.fullWidthPosts,
+                    layout.visibleItemsInfo.associate { it.index to it.size },
+                ),
+            )
+        }
+        model.switchToPage(target, anchor)
+    }
+
+    /** The VM can emit a RAM hit at UP while the only real list still draws the departure page. */
+    suspend fun awaitPage(model: TopicViewModel, page: Int): TopicUiState.Mode.Loaded? {
+        model.state.combine(snapshotFlow { placed }) { state, placement ->
+            state.request.page != page || state.mode is TopicUiState.Mode.Error ||
+                (state.mode is TopicUiState.Mode.Loaded && state.placement() == placement)
+        }.first { it }
+        return model.state.value.takeIf { it.request.page == page }?.mode as? TopicUiState.Mode.Loaded
+    }
+
+    suspend fun applyPosition(model: TopicViewModel, list: LazyListState, effect: TopicEffect.PagePosition) {
+        val loaded = awaitPage(model, effect.page) ?: return
+        if (!model.ownsLanding(effect)) return
+        effect.position(loaded.topic.posts.size)?.let { list.scrollToItem(it.index, it.offset) }
+        if (model.ownsLanding(effect)) {
+            onLandingApplied(effect.page)
+            model.onLandingApplied(effect)
+        }
+    }
+
+    /** Check the live owner too, before SideEffect catches up with a rapid A → B → A. */
+    fun shouldPersist(state: TopicUiState): Boolean {
+        val loaded = state.mode as? TopicUiState.Mode.Loaded ?: return false
+        val canonical = !loaded.fromSearch && state.request.page == loaded.topic.page
+        return state.landing !is TopicUiState.Landing.Pending && shouldPersist(state.request.page, canonical)
+    }
 
     /** Page the list content + position currently describe, or `null` before the first landing. */
     var alignedPage: Int? = null
