@@ -51,6 +51,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +64,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onEmpty
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -149,6 +151,9 @@ class FlagsViewModel @Inject constructor(
     private var routeLanding: FlagRefreshTrigger? = null
     private var routeGeneration = 0L
     private var firstRouteResume = true
+    // Route arrivals and resumes recall after a refresh (#546). An explicit tab switch already
+    // owns a recall (#106), even if its automatic refresh completes much later.
+    private var recallAfterRefresh = true
     private val routeLandingAccounts = mutableSetOf<String>()
 
     private val _selectedTab = MutableStateFlow<FlagTab>(FlagTab.Cyan)
@@ -220,8 +225,9 @@ class FlagsViewModel @Inject constructor(
      * auto-refresh — because [MpStorageRepository.fetchStorage] is expensive (it scans the inbox to
      * discover the storage MP). Idle until first opened.
      */
-    private val _dtListState = MutableStateFlow<DtListUiState>(DtListUiState.Loading)
-    val dtListState: StateFlow<DtListUiState> = _dtListState.asStateFlow()
+    private val _dtListState = MutableStateFlow(DtSnapshot(null, DtListUiState.Loading))
+    val dtListState: StateFlow<DtListUiState> = _dtListState.map { it.state }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DtListUiState.Loading)
 
     /**
      * #546 directive XaTriX — « non-lus uniquement » filter for the DT tab, mirroring CYAN's
@@ -265,15 +271,12 @@ class FlagsViewModel @Inject constructor(
      * inbox-backed conversations with an unread message survive — orphan storage-only rows (unknown
      * read state) and read inbox rows are excluded (cf. [filterDt]).
      */
-    val dtDisplayState: StateFlow<DtListUiState> = combine(
-        _dtListState,
-        _dtUnreadOnly,
-    ) { state, unreadOnly -> filterDt(state, unreadOnly) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = DtListUiState.Loading,
-        )
+    internal val dtDisplaySnapshot = combine(_dtListState, _dtUnreadOnly) { snapshot, unreadOnly ->
+        snapshot.copy(state = filterDt(snapshot.state, unreadOnly))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _dtListState.value)
+
+    val dtDisplayState: StateFlow<DtListUiState> = dtDisplaySnapshot.map { it.state }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DtListUiState.Loading)
 
     /** One-shot guard so re-entering the composition (recomposition, ON_RESUME) does not re-scan. */
     private var dtFetchStarted = false
@@ -541,6 +544,53 @@ class FlagsViewModel @Inject constructor(
         else -> authenticatedFlagsListState(requireNotNull(tab.flagType))
     }
 
+    /** Only the selected tab owns incident reporting. All row mapping below is cache-only. */
+    private fun authenticatedFlagsListState(type: FlagType): Flow<FlagsListUiState?> {
+        val session = flagsSessionGeneration
+        val pseudo = observedPseudo
+        val snapshots = flagRepository.observeCached(type).onEach { result ->
+            // Explicit refreshes are reported by their returned outcome, once per requesting
+            // view after the serialized queue (Super included). Initial and stale-disk
+            // observations have no such owner.
+            if (isCurrentFlagsSession(session, pseudo) &&
+                !(refreshingSessionGeneration == session && type in refreshingCoveredTypes)
+            ) {
+                takeRefreshIssue(type, result)?.let { issue ->
+                    publishRefreshWarning(
+                        flagTabForType(type), mapOf(type to issue), listOf(type), session, requireNotNull(pseudo),
+                    )
+                }
+            }
+        }
+        return projectFlagsList(
+            type,
+            snapshots.onEmpty { emit(FlagsResult.Failure(IllegalStateException("No flag snapshot for $type"))) },
+        )
+    }
+
+    /** Guard the interval between a session/selection change and the next composition. */
+    internal fun isCurrentTab(account: String, tab: FlagTab, withDt: Boolean): Boolean =
+        currentPseudo() == account && selectedTab.value == tab && showDtTab.value == withDt
+
+    /** Cold, scoped to a prepared physical slot. Never lands, refreshes, scans DT or reports issues. */
+    internal fun observeFlagPreview(account: String, tab: FlagTab): Flow<FlagTabPreview> {
+        val session = flagsSessionGeneration
+        val previews = when (tab) {
+            FlagTab.Dt -> dtDisplaySnapshot.map { resolveFlagPreview(tab, dt = it.forAccount(account)) }
+            FlagTab.Super -> combine(
+                authenticatedFlagsListState(tab, account),
+                userPreferencesRepository.observeFlagsHideReadCategories(),
+            ) { state, hideRead -> resolveFlagPreview(tab, state).copy(hideReadActive = hideRead) }
+            else -> {
+                val type = requireNotNull(tab.flagType)
+                projectFlagsList(type, flagRepository.observeCached(type)).map { resolveFlagPreview(tab, it) }
+            }
+        }
+        return previews.map { preview ->
+            if (isCurrentFlagsSession(session, account)) preview else FlagTabPreview(tab)
+        }.distinctUntilChanged()
+    }
+
     /**
      * Builds the UI state for an authenticated tab with a real [type]. Kept as a dedicated method so
      * the `flatMapLatest` chain stays readable. The landing owns network admission, while this
@@ -554,30 +604,11 @@ class FlagsViewModel @Inject constructor(
      * ([keepFullyReadSections]). It is sourced via a `distinctUntilChanged` projection of the
      * resolved view settings so an unrelated layout change doesn't re-run the topic filter.
      */
-    private fun authenticatedFlagsListState(type: FlagType): Flow<FlagsListUiState?> {
-        val session = flagsSessionGeneration
-        val pseudo = observedPseudo
+    private fun projectFlagsList(type: FlagType, flags: Flow<FlagsResult>): Flow<FlagsListUiState?> {
         val unreadOnlyFlow = userPreferencesRepository.observeFlagsViewSettings(type)
             .map { it.unreadOnly }
             .distinctUntilChanged()
-        val flags = flagRepository.observeCached(type)
-        val filteredFlags = combine(
-            flags.onEach { result ->
-                // Explicit refreshes are reported by their returned outcome, once per requesting
-                // view after the serialized queue (Super included). Initial and stale-disk
-                // observations have no such owner.
-                if (isCurrentFlagsSession(session, pseudo) &&
-                    !(refreshingSessionGeneration == session && type in refreshingCoveredTypes)
-                ) {
-                    takeRefreshIssue(type, result)?.let { issue ->
-                        publishRefreshWarning(
-                            flagTabForType(type), mapOf(type to issue), listOf(type), session, requireNotNull(pseudo),
-                        )
-                    }
-                }
-            },
-            unreadOnlyFlow,
-        ) { result, unreadOnly ->
+        val filteredFlags = combine(flags, unreadOnlyFlow) { result, unreadOnly ->
             FilteredFlags(
                 result = filterUnreadOnly(result, unreadOnly),
                 // The « +lus » override: under « masquer les catégories sans non-lu », keep the
@@ -717,16 +748,8 @@ class FlagsViewModel @Inject constructor(
     private val _recallListToTop = MutableStateFlow(false)
     val recallListToTop: StateFlow<Boolean> = _recallListToTop.asStateFlow()
 
-    /**
-     * Tab selection. Re-tapping [FlagTab.Cyan] while it is **already** selected toggles its
-     * « non-lus uniquement » filter (show / hide the already-read participated topics) — the « +lus »
-     * shortcut, inline replacement for the former « Cyans lus » FilterChip. Selecting Cyan from
-     * another tab only switches to it (no toggle). Other tabs just switch.
-     */
+    /** A real switch recalls the target once. Re-taps toggle the read filter except on Super. */
     fun selectTab(tab: FlagTab) {
-        // A re-tap on the already-selected tab is handled in [handleReTap] (Cyan/DT « +lus » toggle,
-        // or a no-op for the other tabs) — it returns true when it consumed the tap, so a real
-        // transition is everything below.
         if (tab == _selectedTab.value) {
             handleReTap(tab)
             return
@@ -736,6 +759,7 @@ class FlagsViewModel @Inject constructor(
             flagTopicReturn.take()
             routeLanding = FlagRefreshTrigger.TAB
         }
+        recallAfterRefresh = false
         _selectedTab.value = tab
         // #106 — a real tab transition (tap OR swipe commit, both route through selectTab) recalls the
         // shared list to the top, reusing the one-shot #546 signal (consumed by the screen via
@@ -1081,6 +1105,7 @@ class FlagsViewModel @Inject constructor(
             else -> FlagRefreshTrigger.LAUNCH
         }
         firstRouteResume = true
+        recallAfterRefresh = true
         routeLandingAccounts.clear()
     }
 
@@ -1097,6 +1122,7 @@ class FlagsViewModel @Inject constructor(
     internal fun onRouteResume() {
         val landing = routeLanding ?: return
         val trigger = if (firstRouteResume) landing else FlagRefreshTrigger.RESUME
+        if (!firstRouteResume) recallAfterRefresh = true
         firstRouteResume = false
         refreshOnRoute(trigger)
     }
@@ -1179,9 +1205,7 @@ class FlagsViewModel @Inject constructor(
 
     private suspend fun needsInitialFlags(type: FlagType, pseudo: String, landedAt: Long): Boolean =
         !refreshCadence.isAutomaticThrottled(pseudo, type, landedAt) &&
-            flagRepository.observeCached(type).first().let {
-                it == FlagsResult.NotLoaded || it == FlagsResult.Loading || it is FlagsResult.Failure
-            }
+            flagRepository.observeCached(type).firstOrNull() !is FlagsResult.Success
 
     private suspend fun handleFlagsLanding(
         landing: AutomaticLanding,
@@ -1204,14 +1228,15 @@ class FlagsViewModel @Inject constructor(
         if (deferLandingIfRefreshing(landing)) return
 
         val (type, pseudo) = landing
+        val recall = recallAfterRefresh && !landing.fromTopic
         refreshCadence.recordAutomaticAttempt(pseudo, type)
         val generation = beginRefresh(type)
         runRefreshQueue(
             initialTypes = listOf(type), initialGeneration = generation,
             trigger = landing.trigger, startedNanos = startedNanos, pseudo = pseudo,
         ) {
-            // A return from a topic keeps the reader's place in the list (#546).
-            if (!landing.fromTopic) _recallListToTop.value = true
+            // A switch during this request also supersedes its pending recall.
+            if (recall && recallAfterRefresh && selectedTab.value.flagType == type) _recallListToTop.value = true
         }
     }
 
@@ -1450,6 +1475,7 @@ class FlagsViewModel @Inject constructor(
      * [refreshDt] for an explicit user re-pull.
      */
     fun onDtTabOpened() {
+        updateFlagsSession(authState.value)
         if (dtFetchStarted) return
         loadDt(isRefresh = false)
     }
@@ -1494,17 +1520,18 @@ class FlagsViewModel @Inject constructor(
         // late completion is ignored (two rapid refreshDt, or a refresh racing a still-running open).
         dtFetchJob?.cancel()
         val generation = ++dtGeneration
+        val account = observedPseudo
         // #546 — a user refresh keeps the current content visible (the PullToRefreshBox indicator
         // anchors over it); a cold open shows the centered spinner. So only the cold path writes
         // Loading, and the refresh path raises [_dtIsRefreshing] instead.
         if (isRefresh) {
             _dtIsRefreshing.value = true
         } else {
-            _dtListState.value = DtListUiState.Loading
+            _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
         }
         dtFetchJob = viewModelScope.launch {
             try {
-                loadDtBody(generation)
+                loadDtBody(generation, account)
             } finally {
                 // Clear the refresh indicator only for the LIVE generation: a load cancelled by a
                 // newer refreshDt or an account switch (resetDtState bumped the generation and already
@@ -1521,7 +1548,7 @@ class FlagsViewModel @Inject constructor(
      * refresh never overwrites the current session's state.
      */
     @Suppress("ReturnCount") // The stale-write generation guards are the natural shape of this fetch.
-    private suspend fun loadDtBody(generation: Int) {
+    private suspend fun loadDtBody(generation: Int, account: String?) {
         val inboxMulti = try {
             messagesRepository.getPrivateMessageList(page = DT_INBOX_PAGE)
                 .items
@@ -1534,7 +1561,7 @@ class FlagsViewModel @Inject constructor(
             // (resetDtState bumped the generation) must not overwrite the new session's Loading.
             if (generation == dtGeneration) {
                 dtFetchStarted = false
-                _dtListState.value = DtListUiState.Error(error)
+                _dtListState.value = DtSnapshot(account, DtListUiState.Error(error))
             }
             return
         }
@@ -1550,10 +1577,10 @@ class FlagsViewModel @Inject constructor(
 
         val items = buildDtItems(inboxMulti, entries)
         if (items.isEmpty()) {
-            if (generation == dtGeneration) _dtListState.value = DtListUiState.Empty
+            if (generation == dtGeneration) _dtListState.value = DtSnapshot(account, DtListUiState.Empty)
             return
         }
-        if (generation == dtGeneration) _dtListState.value = DtListUiState.Content(items)
+        if (generation == dtGeneration) _dtListState.value = DtSnapshot(account, DtListUiState.Content(items))
     }
 
     /**
@@ -1701,6 +1728,7 @@ class FlagsViewModel @Inject constructor(
     private fun resetRefreshWarnings() {
         flagsSessionGeneration++
         diagnosticLandingTab = null
+        recallAfterRefresh = true
         discardDeferredLanding()
         activeRefreshJob?.cancel()
         activeRefreshGeneration?.let(::endRefresh)
@@ -1720,7 +1748,7 @@ class FlagsViewModel @Inject constructor(
         dtFetchJob = null
         dtGeneration++
         dtFetchStarted = false
-        _dtListState.value = DtListUiState.Loading
+        _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
         // Clear any in-flight refresh indicator (the cancelled fetch's finally is out-generationed
         // and won't). KEEP [_dtUnreadOnly] — it is a display preference, not session data, so an
         // account switch must not silently reset the user's « +lus » choice (#546 directive XaTriX).
@@ -1914,6 +1942,12 @@ sealed interface RemoveFlagEvent {
  * MPStorage scan) — see the rapport / follow-up note.
  */
 private const val DT_INBOX_PAGE = 1
+
+/** Stamp the scan at launch so a delayed display emission cannot cross an account change. */
+internal data class DtSnapshot(val account: String?, val state: DtListUiState) {
+    fun forAccount(owner: String?): DtListUiState =
+        if (owner != null && account == owner) state else DtListUiState.Loading
+}
 
 /**
  * #6 — UI state for the « DT » tab (the user's MultiMP conversations). A dedicated channel, NOT a

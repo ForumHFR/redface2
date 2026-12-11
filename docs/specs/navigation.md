@@ -93,12 +93,12 @@ L'écran le plus important de l'app. Affiche les topics suivis par l'utilisateur
 - **Mes sujets** (cyan) : topics où l'utilisateur a participé. Re-tap de l'onglet déjà sélectionné → toggle « +lus » (afficher/masquer les cyans déjà lus, #154).
 - **Lu** (rouge) : topics lus uniquement (drapeau de lecture sans participation).
 - **Favoris** : topics marqués d'une étoile jaune.
-- **Super** : super-favoris **locaux** — sélection épinglée par l'utilisateur via le sheet d'appui long, persistée côté app (`SuperFavoriteRepository`, cf. [ADR-017]({{ site.baseurl }}/adr/017-refonte-vue-drapeaux)) ; aucun backend HFR.
-- **DT** (conditionnel) : 5e onglet listant les conversations MultiMP / DT. **Visible uniquement** quand le réglage « section DT » est actif (`state.showDtTab`, persisté via `UserPreferencesRepository`, **défaut OFF**). Source code : `FlagsViewModel` (sealed `FlagTab` incl. `Dt`), `FlagsRoute.kt` (rendu conditionnel). Comportement :
+- **DT** (conditionnel) : avant Super, il liste les conversations MultiMP / DT. **Visible uniquement** quand le réglage « section DT » est actif (`state.showDtTab`, persisté via `UserPreferencesRepository`, **défaut OFF**). Source code : `FlagsViewModel` (sealed `FlagTab` incl. `Dt`), `FlagsRoute.kt` (rendu conditionnel). Comportement :
   - **Liste** = union des MultiMP connus de **MPStorage** (`mpFlags.list[]`) et de la **1re page de l'inbox** MP. **Limite connue** : seule la première page de l'inbox est scannée — une conversation MultiMP poussée au-delà de la 1re page (et absente de MPStorage) n'apparaît pas dans l'onglet DT.
   - **Non-lus par défaut** : l'onglet affiche d'abord les conversations non lues ; un **clic sur l'onglet** déjà sélectionné révèle aussi les conversations lues.
   - **Pull-to-refresh** (#588) pour resynchroniser.
   - **Reprise de lecture** = **position** (page/ancre), pas un lu/non-lu serveur (MPStorage ne stocke qu'une position de reprise par conversation, cf. [ADR-018]({{ site.baseurl }}/adr/018-mp-cache-disque-opt-in) décision 2 / #361 et [ADR-014]({{ site.baseurl }}/adr/014-mpstorage-v01-de-facto) §5).
+- **Super** : super-favoris **locaux** — sélection épinglée par l'utilisateur via le sheet d'appui long, persistée côté app (`SuperFavoriteRepository`, cf. [ADR-017]({{ site.baseurl }}/adr/017-refonte-vue-drapeaux)) ; aucun backend HFR.
 
 **Recherche locale (#603 PR2, #739)** : la loupe de la top bar filtre **côté client** les titres de l'onglet courant (le sujet des conversations pour l'onglet DT) — HFR n'offre aucune recherche serveur des drapeaux (cf. [ADR-003]({{ site.baseurl }}/adr/003-api-rest-hfr-hybride)) et la liste est déjà chargée, donc aucun fetch supplémentaire. Le filtre est insensible à la casse **et aux accents** (#739 : « cafe » trouve « café » et inversement ; ligatures `œ`/`æ` tolérées) via le repli partagé `foldForSearch()` de `:core:domain` (`search/SearchFolding.kt`), le même que la recherche du Forum et celle des Réglages. Requête vide = liste inchangée (sections vides de parité web conservées) ; en vue groupée, une catégorie sans résultat est masquée.
 
@@ -125,7 +125,10 @@ Depuis [#1025](https://github.com/ForumHFR/redface2/issues/1025), `+N` compte le
 **Actions sur un topic :**
 - Tap → ouvrir le topic à la dernière position non lue
 - **Appui long** → sheet d'actions du drapeau (`FlagActionsSheet`, #603/ADR-017) : retrait avec confirmation (#99), super-favori, métadonnées du sujet. Le retrait n'est **pas** annulable dans l'app (pas d'undo).
-- **Swipe horizontal** → change d'onglet (#660) ; il ne retire jamais un drapeau (l'ancien swipe-to-remove a été remplacé par l'appui long lors de la refonte #603).
+- **Swipe horizontal** → change d'onglet (#660, Astra C #1400). Vers la gauche, la boucle suit **Mes sujets → Lu → Favoris → [DT] → Super → Mes sujets**. Vers la droite, elle suit l’ordre inverse. Les bandes système restent réservées au retour. Le défilement vertical et le rafraîchissement par tirage gardent la priorité. Un premier geste peut arrêter une liste encore en mouvement.
+- **Aperçu** — au repos, les deux voisins sont préparés depuis le cache RAM ou Room, les favoris locaux ou la liste DT déjà disponible pour le compte. L’exploration ne lance ni requête, ni scan DT, ni chargement de média. Un squelette statique identifie une destination encore indisponible. Les aperçus sont inertes et masqués aux services d’accessibilité.
+- **Sélection** — après 8 dp de mouvement horizontal, les deux volets suivent le doigt bord à bord. Au relâchement, la distance prime dès le plus grand de 72 dp et 20 % de la largeur. En deçà, un lancer d’au moins 900 dp/s décide du sens. Seul un geste validé donne une confirmation haptique. Un second doigt annule le geste. Le sélecteur emprunte la même trajectoire depuis le repos, même pour un onglet éloigné.
+- **Arrivée** — un changement effectif ramène en haut (#106). La liste cible, son état vide ou son erreur avec réessai prennent le relais à destination. Le swipe reste disponible pendant le chargement et après un échec. Seul le squelette peut s’estomper au repos (90 ms). À l’échelle système zéro, la sélection est immédiate et sans animation. Un nouveau tap sur l’onglet actif bascule « +lus » sur Mes sujets, Lu, Favoris et DT, et reste sans effet sur Super.
 
 ### Profil utilisateur (Phase 2 finish #208)
 

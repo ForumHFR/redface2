@@ -74,6 +74,12 @@ rafraîchissement et le swipe. La parité de lecture n'était que le premier cas
 frontière — cf. #1040 et
 [ADR-018]({{ site.baseurl }}/adr/018-mp-cache-disque-opt-in) décision 1 (qui reprend l'ADR-013 supersédée, amendée 2026-08-12).
 
+**Périmètre du swipe Astra C (#1400, lot 1)** — seuls les [onglets des Drapeaux]({{ site.baseurl }}/specs/navigation#drapeaux-accueil)
+utilisent les volets jointifs de `SwipePanes`, le ressort de `animatePaneOffset` et la vitesse de
+`SwipeReleaseVelocity` dans `:core:ui`. La boucle, la capture, la sélection et le passage de relais
+restent dans `:feature:flags`. Les lecteurs de sujets et de MP conservent leurs gestes et leurs
+règles d’arrivée décrits à la ligne « Swipe de page horizontal » ci-dessous.
+
 Trois contrats de test décrivaient l'écart comme un design et **gelaient** autant de lignes « oui
 mais absent ». Leur **réarbitrage a été rendu le 2026-08-12** (#1041) — propositions rédigées par
 Fable, décision prise par Sol contre le code, le producteur ne pouvant pas être son propre juge :

@@ -778,6 +778,72 @@ class FlagsViewModelTest {
     }
 
     @Test
+    fun `an empty cache flow reports failure on the selected tab instead of keeping the source`() = runTest {
+        val flags = FakeFlagRepository().apply { emptyObservationType = FlagType.RED }
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flags)
+        val vm = viewModel(auth, flags, FakeForumRepository())
+        flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(stubFlag(1, FlagType.CYAN))))
+        vm.selectTab(FlagTab.Red)
+        advanceUntilIdle()
+        assertEquals(FlagTab.Red, vm.flagsTabState.value.tab)
+        assertTrue(vm.flagsTabState.value.flagsState is FlagsListUiState.Failure)
+    }
+
+    @Test
+    fun `passive flags use the target filters and leave warnings and network to selection`() = runTest {
+        val flags = FakeFlagRepository()
+        val forum = FakeForumRepository(catIds = listOf(1, 2))
+        val prefs = FakeUserPreferencesRepository(groupByCategory = false, perTabOverride = true)
+        prefs.setFlagsGroupByCategoryForType(FlagType.RED, true)
+        prefs.setFlagsHideReadCategoriesForType(FlagType.RED, true)
+        prefs.setFlagsUnreadOnlyForType(FlagType.RED, true)
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flags)
+        val vm = viewModel(auth, flags, forum, prefs)
+        val unread = stubFlag(2, FlagType.RED).copy(subcat = 5)
+        val read = stubFlag(3, FlagType.RED).copy(cat = 2, hasUnread = false)
+        val result = incompleteSuccess().copy(flags = listOf(unread, read))
+        flags.emit(FlagType.RED, result)
+
+        val preview = vm.observeFlagPreview("xaat", FlagTab.Red).first()
+        val sections = (preview.flags as FlagsContent.Grouped).sections
+        assertEquals(listOf(unread), sections.single().topics.map { it.flag })
+        assertEquals(FlagTab.Cyan, vm.selectedTab.value)
+        assertFalse(vm.recallListToTop.value)
+        assertNull(vm.refreshWarning.value)
+        assertTrue(flags.refreshCalls.isEmpty())
+        assertTrue(flags.activeObservations.isEmpty())
+        assertEquals(0, forum.observeActiveCategoriesSubscriptions)
+        assertEquals(0, forum.refreshCategoriesCalls)
+        assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
+
+        // Replace the issue before the first active subscription. A passive publication would
+        // otherwise survive in the hidden tab and surface when selecting it.
+        flags.emit(FlagType.RED, FlagsResult.Loading)
+        vm.selectTab(FlagTab.Red)
+        advanceUntilIdle()
+        assertNull(vm.refreshWarning.value)
+        flags.emit(FlagType.RED, result)
+        advanceUntilIdle()
+        assertEquals(FlagTab.Red, vm.refreshWarning.value?.tab)
+    }
+
+    @Test
+    fun `Super preview resolves local snapshots without an active observation or a refresh`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flags)
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), FakeUserPreferencesRepository(groupByCategory = false),
+            superFavorite = FakeSuperFavoriteRepository(setOf(SuperFavoriteTopic(23, 5, "Pinned", null))),
+        )
+        val preview = vm.observeFlagPreview("xaat", FlagTab.Super).first()
+        assertEquals("Pinned", (preview.flags as FlagsContent.Flat).rows.single().title)
+        assertTrue(flags.findFlagCalls.isEmpty())
+        assertTrue(flags.refreshCalls.isEmpty())
+        assertTrue(flags.activeObservations.isEmpty())
+        assertEquals(FlagTab.Cyan, vm.selectedTab.value)
+    }
+
+    @Test
     fun `selectTab to a different tab recalls the list to the top (#106)`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(catIds = listOf(1))
@@ -797,6 +863,22 @@ class FlagsViewModelTest {
         // the scroll on a flip).
         vm.selectTab(FlagTab.Red)
         assertFalse("re-tapping the already-selected tab must not recall", vm.recallListToTop.value)
+    }
+
+    @Test
+    fun `a switch recalls once even if revalidation completes after the reader starts scrolling`() = runTest {
+        val flags = FakeFlagRepository().apply { refreshGate = CompletableDeferred() }
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flags)
+        val vm = viewModel(auth, flags, FakeForumRepository())
+        vm.selectTab(FlagTab.Red)
+        vm.onRouteLanding()
+        assertTrue(vm.recallListToTop.value)
+        assertEquals(listOf(FlagType.RED), flags.refreshCalls)
+        vm.consumeRecallListToTop()
+        flags.refreshGate?.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.isRefreshing.value)
+        assertFalse(vm.recallListToTop.value)
     }
 
     @Test
@@ -2688,6 +2770,31 @@ class FlagsViewModelTest {
     }
 
     @Test
+    fun `DT preview never scans and discards a previous account even before the next scan`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"), flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(
+                inboxPage(stubSummary(10, true, hasUnread = true), stubSummary(11, true)),
+            ),
+        )
+        val storage = FakeMpStorageRepository(result = MpStorageResult.NotFound)
+        val vm = viewModel(auth, flags, FakeForumRepository(), messages = messages, mpStorage = storage)
+        assertTrue(vm.observeFlagPreview("alice", FlagTab.Dt).first().skeleton)
+        assertEquals(0, messages.getListCalls)
+        assertEquals(0, storage.fetchCalls)
+        vm.onDtTabOpened()
+        val previous = vm.dtDisplaySnapshot.value
+        val preview = vm.observeFlagPreview("alice", FlagTab.Dt).first()
+        assertEquals(listOf(10), (preview.dt as DtListUiState.Content).items.map { it.threadId })
+        assertEquals(DtListUiState.Loading, previous.forAccount("bob"))
+        auth.emit(AuthState.Authenticated("Bob"))
+        assertTrue(vm.observeFlagPreview("bob", FlagTab.Dt).first().skeleton)
+        assertEquals(1, messages.getListCalls)
+        assertEquals(1, storage.fetchCalls)
+    }
+
+    @Test
     fun `onDtTabOpened fetches once per session then reuses the loaded list`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
@@ -3583,9 +3690,16 @@ class FlagsViewModelTest {
         // Configured server responses survive cache purges; private cached snapshots never do.
         var observationResults: Map<FlagType, FlagsResult> = emptyMap()
 
-        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type)
+        var emptyObservationType: FlagType? = null
+        val activeObservations = mutableListOf<FlagType>()
+
+        override fun observe(type: FlagType): Flow<FlagsResult> {
+            activeObservations += type
+            return observeCached(type)
+        }
 
         override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
+            if (type == emptyObservationType) return@flow
             if (perType.getValue(type).replayCache.isEmpty()) {
                 observationResults[type]?.let { this@FakeFlagRepository.emit(type, it) }
             }
