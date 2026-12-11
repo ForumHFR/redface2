@@ -12,7 +12,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * #740 — the « états vides humoristiques » smiley is a LOCAL asset, never a network fetch. The
- * `AsyncImage` model is [FUNNY_EMPTY_SMILEY_RES], a packaged `res/raw` resource ; these tests pin
+ * shared bitmap comes from [FUNNY_EMPTY_SMILEY_RES], a packaged `res/raw` resource. These tests pin
  * that contract (resource type, intact GIF payload, decodable bounds) so a regression back to a
  * remote URL — or a corrupted / replaced binary — fails in CI instead of on a device offline.
  *

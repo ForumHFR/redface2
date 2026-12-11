@@ -1,9 +1,11 @@
 package fr.forumhfr.redface2.feature.flags
 
 import android.annotation.SuppressLint
+import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,10 +76,12 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -90,11 +94,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
@@ -201,9 +204,9 @@ fun FlagsRoute(
     isCurrentRoute: Boolean = true,
     fromTabSwitch: Boolean = false,
     onTabSwitchConsumed: () -> Unit = {},
+    viewModel: FlagsViewModel = hiltViewModel(),
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
-    val viewModel: FlagsViewModel = hiltViewModel()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val flagsTabState by viewModel.flagsTabState.collectAsStateWithLifecycle()
@@ -2120,7 +2123,6 @@ internal fun FlagsTabEmptyState(
     funny: Boolean,
     modifier: Modifier = Modifier,
     hiddenCategories: Boolean = false,
-    preview: Boolean = false,
 ) {
     val subtitle = if (hiddenCategories) R.string.flags_no_unread_category_subtitle else emptyStateSubtitle(tab)
     FlagsEmptyState(
@@ -2129,7 +2131,6 @@ internal fun FlagsTabEmptyState(
         subtitle = subtitle?.let { stringResource(it) },
         funny = funny,
         modifier = modifier,
-        preview = preview,
     )
 }
 
@@ -2142,13 +2143,11 @@ internal fun FlagsTabEmptyState(
  * surrounding `PullToRefreshBox` keeps a swipe target (#229).
  */
 @Composable
-@Suppress("LongParameterList") // Icon, title, subtitle, smiley preference, passive rendering and layout.
 private fun FlagsEmptyState(
     iconRes: Int,
     title: String,
     subtitle: String?,
     funny: Boolean,
-    preview: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -2156,18 +2155,17 @@ private fun FlagsEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (funny && preview) {
-            // Reserve exactly the smiley's slot without starting an image request in a passive pane.
-            Spacer(Modifier.size(48.dp))
-        } else if (funny) {
-            AsyncImage(
-                // #740 — local raw resource, no network (see [FUNNY_EMPTY_SMILEY_RES]).
-                model = FUNNY_EMPTY_SMILEY_RES,
-                // Decorative: the title/subtitle below carry the meaning (a11y). The perso smiley is a
-                // ~47×50 px PHOTO (not pixel-art), so the previous FilterQuality.None upscaled it into
-                // visible blocks (#662 feedback, rejected). Use smooth (default) filtering and a modest
-                // size so it stays clean. The app-wide ImageLoader registers AnimatedImageDecoder, so a
-                // multi-frame .gif would animate; this asset happens to be a single frame.
+        if (funny) {
+            // One 47 × 50 frame bundled with the APK. Draw it on the first frame of both panes
+            // without a request, a placeholder or an asynchronous handoff.
+            val resources = LocalResources.current
+            val smiley = remember(resources) {
+                resources.openRawResource(FUNNY_EMPTY_SMILEY_RES).use {
+                    checkNotNull(BitmapFactory.decodeStream(it)).asImageBitmap()
+                }
+            }
+            Image(
+                bitmap = smiley,
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
                 contentScale = ContentScale.Fit,
@@ -2228,9 +2226,7 @@ private fun emptyStateSubtitle(tab: FlagTab): Int? = when (tab) {
 
 /**
  * #662 / #740 — perso smiley for the « états vides humoristiques » opt-in (style C), embedded as a
- * raw resource so a purely decorative element never depends on the network (no offline fallback
- * needed, no request on every empty render). Coil 3 maps a resource id to
- * `android.resource://<package>/<id>` and streams it through the registered decoders.
+ * raw resource so a purely decorative element never depends on the network.
  *
  * Provenance : HFR perso smiley `https://forum-images.hardware.fr/images/perso/eric le looser.gif`
  * (GIF89a, 47 × 50 px, single frame, 2 288 bytes, sha256
@@ -2239,8 +2235,8 @@ private fun emptyStateSubtitle(tab: FlagTab): Int? = when (tab) {
  * HFR client exactly as the forum itself renders it — no third-party licence involved.
  *
  * Lives in `res/raw/` rather than `res/drawable/` : raw keeps the bytes untouched by AAPT, stays
- * out of the icon/`GifUsage` lint sweeps of the drawable folders, and matches how Coil reads it
- * (`Resources.openRawResource`). `internal` so `FunnyEmptySmileyAssetTest` can pin the contract.
+ * out of the icon/`GifUsage` lint sweeps of the drawable folders and can be decoded directly.
+ * `internal` so `FunnyEmptySmileyAssetTest` can pin the contract.
  */
 internal val FUNNY_EMPTY_SMILEY_RES: Int = R.raw.smiley_eric_le_looser
 
@@ -2264,7 +2260,6 @@ internal fun DtEmptyState(noUnread: Boolean, funny: Boolean, preview: Boolean = 
             title = stringResource(if (noUnread) R.string.flags_dt_no_unread else R.string.flags_dt_empty_title),
             subtitle = if (noUnread) null else stringResource(R.string.flags_dt_empty_subtitle),
             funny = funny,
-            preview = preview,
         )
     }
 }

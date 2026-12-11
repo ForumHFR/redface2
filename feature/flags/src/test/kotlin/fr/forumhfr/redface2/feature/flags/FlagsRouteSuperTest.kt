@@ -169,17 +169,17 @@ class FlagsRouteSuperTest {
     }
 
     @Test
-    fun `the same short release without history springs back instead of committing`() {
+    fun `an UP past slop without enough distance or speed leaves the row click intact`() {
         val host = mountSwipe()
+        val rowY = composeTestRule.onNodeWithText("Alice private title").fetchSemanticsNode().boundsInRoot.center.y
         composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.runOnIdle { host.releaseAfterSmallMove(distanceDp = 40f) }
-        // This UP still crossed slop. Ignoring it entirely would also leave the selection empty.
-        assertTrue(host.motion.offset < 0f)
+        composeTestRule.runOnIdle { host.releaseAfterSmallMove(distanceDp = 40f, y = rowY) }
+        assertEquals(0f, host.motion.offset, 0f)
+        assertNull(host.motion.frozen)
         settle()
+        assertEquals(listOf("Alice private title"), host.opened)
         assertTrue(host.selected.isEmpty())
         assertTrue(host.haptics.isEmpty())
-        assertNull(host.motion.frozen)
-        assertEquals(0f, host.motion.offset, 0f)
     }
 
     @Test
@@ -211,6 +211,36 @@ class FlagsRouteSuperTest {
         assertEquals(0, host.refreshes)
         assertEquals(2, host.observed.size)
         composeTestRule.onNodeWithText("Updated while dragging").assertExists()
+    }
+
+    @Test
+    fun `recapturing a returning pane keeps its frame and displacement until rest`() {
+        val host = mountSwipe()
+        composeTestRule.mainClock.autoAdvance = false
+        beginSwipe()
+        val first = host.motion.frozen
+        composeTestRule.onRoot().performTouchInput { cancel() }
+        composeTestRule.runOnIdle {
+            host.current.value = host.current.value.copy(flagsState = loaded("Deferred"))
+        }
+        repeat(2) { composeTestRule.mainClock.advanceTimeByFrame() }
+        val returning = host.motion.offset
+        assertTrue(returning < 0f)
+        composeTestRule.onRoot().performTouchInput {
+            down(0, center)
+            moveBy(0, Offset(-30f, 0f))
+        }
+        assertTrue(first === host.motion.frozen)
+        // The injection itself can advance the spring one frame before crossing slop.
+        val resumed = host.motion.offset
+        assertTrue(resumed < -30f)
+        composeTestRule.onRoot().performTouchInput { moveBy(0, Offset(-30f, 0f)) }
+        assertEquals(resumed - 30f, host.motion.offset, 0.1f)
+        composeTestRule.onNodeWithText("Deferred").assertDoesNotExist()
+        composeTestRule.onRoot().performTouchInput { cancel() }
+        settle()
+        assertNull(host.motion.frozen)
+        composeTestRule.onNodeWithText("Deferred").assertExists()
     }
 
     @Test
@@ -250,10 +280,52 @@ class FlagsRouteSuperTest {
     }
 
     @Test
-    fun `a late prepend on Lu keeps the new first row visible until the reader scrolls`() {
-        fun rowsFrom(start: Int) = FlagsListUiState.Success(
-            FlagsContent.Flat((start..45).map { row(it, title = "Flag $it") }),
+    fun `a direct picker switch before measurement keeps a late prepend at the top`() {
+        val host = mountSwipe()
+        host.next = rowsFrom(2)
+        composeTestRule.runOnIdle {
+            host.motion.resize(0)
+            host.tap(FlagTab.Red)
+            assertNull(host.motion.flight)
+            host.motion.resize(host.view.width)
+        }
+        settle()
+        val list = host.lists.red
+        assertEquals("23-2", list.layoutInfo.visibleItemsInfo.first().key)
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(flagsState = rowsFrom(1)) }
+        composeTestRule.waitForIdle()
+        assertEquals("23-1", list.layoutInfo.visibleItemsInfo.first().key)
+        assertFalse(list.canScrollBackward)
+    }
+
+    @Test
+    fun `a late DT scan prepends above cached conversations only while the reader is at the top`() {
+        fun conversationsFrom(start: Int) = DtListUiState.Content(
+            (start..45).map { DtListItem.StorageOnly(it, 1, null) },
         )
+        val host = mountSwipe(withDt = true)
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(dtListState = conversationsFrom(3)) }
+        composeTestRule.runOnIdle { host.tap(FlagTab.Dt) }
+        settle()
+        val list = host.lists.dt
+        assertNull(host.current.value.flagsState)
+        assertEquals(3, list.layoutInfo.visibleItemsInfo.first().key)
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(dtListState = conversationsFrom(2)) }
+        composeTestRule.waitForIdle()
+        assertEquals(2, list.layoutInfo.visibleItemsInfo.first().key)
+        assertFalse(list.canScrollBackward)
+
+        composeTestRule.runOnIdle { list.requestScrollToItem(8, 11) }
+        composeTestRule.waitForIdle()
+        val anchor = list.layoutInfo.visibleItemsInfo.first().key
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(dtListState = conversationsFrom(1)) }
+        composeTestRule.waitForIdle()
+        assertEquals(anchor, list.layoutInfo.visibleItemsInfo.first().key)
+        assertEquals(11, list.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun `a late prepend on Lu keeps the new first row visible until the reader scrolls`() {
         val host = mountSwipe()
         host.next = rowsFrom(3)
         composeTestRule.runOnIdle { host.tap(FlagTab.Red) }
@@ -296,7 +368,14 @@ class FlagsRouteSuperTest {
     }
 
     @Test
-    fun `empty Super and DT without unread keep the same pixels across handoff`() {
+    fun `empty Super and DT without unread keep the same pixels across handoff`() =
+        checkEmptyHandoff(funny = false)
+
+    @Test
+    fun `funny empty Super and DT keep the smiley pixels across handoff`() =
+        checkEmptyHandoff(funny = true)
+
+    private fun checkEmptyHandoff(funny: Boolean) {
         val empty = FlagsListUiState.Success(FlagsContent.Flat(emptyList()))
         val host = mountSwipe(withDt = true) { _, tab ->
             flowOf(resolveFlagPreview(tab, empty, DtListUiState.NoUnread))
@@ -306,6 +385,7 @@ class FlagsRouteSuperTest {
             host.current.value = host.current.value.copy(
                 selectedTab = FlagTab.Cyan,
                 dtListState = DtListUiState.NoUnread,
+                funnyEmptyState = funny,
             )
         }
         settle()
@@ -322,6 +402,14 @@ class FlagsRouteSuperTest {
             settle()
             assertNull(host.motion.flight)
             assertEquals(target, host.current.value.selectedTab)
+            if (funny) {
+                val title = if (target == FlagTab.Super) "Aucun super favori" else "Aucune conversation non lue"
+                val top = composeTestRule.onNodeWithText(title).fetchSemanticsNode().boundsInRoot.top
+                val y = (top - 40 * host.view.resources.displayMetrics.density).toInt()
+                val background = before.getPixel(0, y)
+                val hasInk = (0 until before.width).any { before.getPixel(it, y) != background }
+                assertTrue("Missing smiley on $target", hasInk)
+            }
             if (!before.sameAs(pixels())) moved += target
         }
         assertTrue("Empty states moved during handoff on $moved", moved.isEmpty())
@@ -391,15 +479,54 @@ class FlagsRouteSuperTest {
             host.tap(FlagTab.Red)
             assertEquals(listOf(FlagTab.Red, FlagTab.Red), host.selected)
             assertTrue(flight === host.motion.flight)
+            val position = host.motion.offset
+            assertTrue(position > 0f)
             host.next = loaded("New choice")
             host.tap(FlagTab.Favorite)
             assertEquals(FlagTab.Favorite, host.motion.flight?.preview?.tab)
-            assertEquals(0f, host.motion.offset, 0f)
+            assertEquals(position, host.motion.offset, 0f)
         }
         settle()
         assertEquals(listOf(FlagTab.Red, FlagTab.Red, FlagTab.Favorite), host.selected)
         assertNull(host.motion.flight)
         composeTestRule.onNodeWithText("New choice").assertExists()
+    }
+
+    @Test
+    fun `choosing Favorites during Cyan to Lu keeps both panes moving from their current positions`() {
+        val host = mountSwipe { _, tab -> flowOf(resolveFlagPreview(tab, rowsFrom(1))) }
+        // Lu has an old saved scroll. Its top-aligned preview must cross the viewport intact.
+        composeTestRule.runOnIdle {
+            host.current.value = host.current.value.copy(selectedTab = FlagTab.Red, flagsState = rowsFrom(1))
+        }
+        composeTestRule.runOnIdle { host.lists.red.requestScrollToItem(8, 11) }
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(selectedTab = FlagTab.Cyan) }
+        settle()
+        composeTestRule.runOnIdle { host.lists.cyan.requestScrollToItem(4, 17) }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { host.tap(FlagTab.Red) }
+        repeat(4) { composeTestRule.mainClock.advanceTimeByFrame() }
+        val position = host.motion.offset
+        val lu = host.motion.flight?.preview
+        assertTrue(position < 0f)
+        assertEquals(FlagTab.Red, lu?.tab)
+        composeTestRule.runOnIdle { host.tap(FlagTab.Favorite) }
+        assertEquals(position, host.motion.offset, 0f)
+        composeTestRule.mainClock.advanceTimeByFrame()
+        assertTrue(host.motion.offset < position)
+        assertEquals(FlagTab.Cyan, host.motion.frozen?.body?.selectedTab)
+        assertEquals(lu, host.motion.frozen?.right)
+        assertEquals(4, host.lists.cyan.firstVisibleItemIndex)
+        assertEquals(17, host.lists.cyan.firstVisibleItemScrollOffset)
+        repeat(8) { composeTestRule.mainClock.advanceTimeByFrame() }
+        assertEquals(FlagTab.Favorite, host.motion.frozen?.right?.tab)
+        assertEquals(8, host.lists.red.firstVisibleItemIndex)
+        assertEquals(11, host.lists.red.firstVisibleItemScrollOffset)
+        settle()
+        assertEquals(listOf(FlagTab.Red, FlagTab.Favorite), host.selected)
+        assertNull(host.motion.flight)
+        composeTestRule.onNodeWithText("Destination").assertExists()
     }
 
     @Test
@@ -504,6 +631,10 @@ class FlagsRouteSuperTest {
         composeTestRule.waitForIdle()
     }
 
+    private fun rowsFrom(start: Int) = FlagsListUiState.Success(
+        FlagsContent.Flat((start..45).map { row(it, title = "Flag $it") }),
+    )
+
     private fun loaded(title: String) = FlagsListUiState.Success(FlagsContent.Flat(listOf(row(title = title))))
 
     private inner class SwipeHost(withDt: Boolean) : HapticFeedback {
@@ -516,6 +647,7 @@ class FlagsRouteSuperTest {
         lateinit var view: View
         val selected = mutableListOf<FlagTab>()
         val observed = mutableListOf<FlagTab>()
+        val opened = mutableListOf<String>()
         val haptics = mutableListOf<HapticFeedbackType>()
         var refreshes = 0
         var next: FlagsListUiState = loaded("Destination")
@@ -528,10 +660,9 @@ class FlagsRouteSuperTest {
 
         // TouchInjectionScope.up uses the last MOVE position. Dispatch a real Android UP so
         // Compose itself builds PointerInputChange.historical and the detector sees one batch.
-        fun releaseAfterSmallMove(distanceDp: Float, historyDp: Float? = null) {
+        fun releaseAfterSmallMove(distanceDp: Float, historyDp: Float? = null, y: Float = view.height / 2f) {
             val down = SystemClock.uptimeMillis()
             val x = view.width / 2f
-            val y = view.height / 2f
             val density = view.resources.displayMetrics.density
             fun send(time: Long, action: Int, distance: Float, batchUp: Boolean = false) {
                 val event = MotionEvent.obtain(down, down + time, action, x - distance * density, y, 0)
@@ -559,7 +690,10 @@ class FlagsRouteSuperTest {
         fun select(tab: FlagTab) {
             selected += tab
             if (current.value.selectedTab != tab) {
-                current.value = current.value.copy(selectedTab = tab, flagsState = next)
+                current.value = current.value.copy(
+                    selectedTab = tab,
+                    flagsState = next.takeUnless { tab == FlagTab.Dt },
+                )
             }
         }
     }
@@ -574,6 +708,7 @@ class FlagsRouteSuperTest {
         val host = SwipeHost(withDt)
         val callbacks = actions { host.refreshes++ }.copy(
             onSelectTab = host::select,
+            onOpenFlag = { host.opened += it.title },
             observePreview = { account, tab ->
                 host.observed += tab
                 preview(account, tab)

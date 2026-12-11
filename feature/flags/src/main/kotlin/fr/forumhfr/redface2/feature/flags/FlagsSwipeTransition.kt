@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -64,11 +65,24 @@ internal data class FlagSwipeFrame(
     val body: FlagsBodyState,
     val left: FlagTabPreview,
     val right: FlagTabPreview,
+    // A replacement may carry the incoming preview past the centre without ever mounting its list.
+    val middle: FlagTabPreview? = null,
 ) {
+    val centerTab: FlagTab get() = middle?.tab ?: body.selectedTab
+
     fun side(forward: Boolean): FlagTabPreview = if (forward) right else left
+
+    fun previewFor(target: FlagTab, forward: Boolean): FlagTabPreview = when {
+        middle?.tab == target -> middle
+        body.selectedTab == target -> resolveFlagPreview(target, body.flagsState, body.dtListState)
+        else -> side(forward).takeIf { it.tab == target } ?: FlagTabPreview(target)
+    }
+
+    fun withSide(forward: Boolean, preview: FlagTabPreview): FlagSwipeFrame =
+        if (forward) copy(right = preview) else copy(left = preview)
 }
 
-internal data class FlagFlight(val preview: FlagTabPreview, val forward: Boolean, val arrived: Boolean = false)
+internal data class FlagFlight(val preview: FlagTabPreview, val source: FlagTab, val arrived: Boolean = false)
 
 internal data class FlagSwipeHint(val tab: FlagTab, val forward: Boolean, val armed: Boolean)
 
@@ -105,6 +119,7 @@ internal class FlagsSwipeTransition(
         private set
     var hint by mutableStateOf<FlagSwipeHint?>(null)
         private set
+    private var dragOrigin = 0f
     private var width = 0
     private var spring: Job? = null
 
@@ -123,12 +138,14 @@ internal class FlagsSwipeTransition(
 
     fun capture() {
         spring?.cancel()
-        frozen = presented
+        // A second drag can interrupt the return spring before deferred data is safe to show.
+        dragOrigin = offset
+        if (frozen == null) frozen = presented
     }
 
     fun follow(dx: Float, widthPx: Float) {
         if (animated) {
-            offset = paneOffset(dx, widthPx, density, hasTarget = true)
+            offset = paneOffset(dragOrigin + dx, widthPx, density, hasTarget = true)
         } else {
             val forward = dx < 0f
             val threshold = swipeCommitDistancePx(widthPx, MIN_COMMIT_DISTANCE.value * density)
@@ -149,31 +166,58 @@ internal class FlagsSwipeTransition(
 
     fun tap(source: FlagTab, target: FlagTab, select: (FlagTab) -> Unit) {
         if (target !in tabs) return
-        // The picker already reflects the selected tab during travel. A re-tap belongs to its
-        // filter. A different choice supersedes either spring and starts from the selected body.
+        // A re-tap belongs to the selected tab's filter, even during travel.
         if (source == target) return select(target)
-        reset()
-        if (canStart(source)) {
+        if (flight?.arrived == true) reset()
+        if (flight != null || canStart(source)) {
             commit(target, swipeForward = null, velocity = 0f, select = select)
         } else {
+            reset()
             select(target)
         }
     }
 
     fun commit(target: FlagTab, swipeForward: Boolean?, velocity: Float, select: (FlagTab) -> Unit) {
+        spring?.cancel()
         val frame = checkNotNull(frozen ?: presented)
-        val forward = flagsTabSlideForward(tabs.indexOf(frame.body.selectedTab), tabs.indexOf(target), swipeForward)
-        val preview = frame.side(forward).takeIf { it.tab == target } ?: FlagTabPreview(target)
+        val source = flight?.preview?.tab ?: frame.body.selectedTab
+        val forward = flagsTabSlideForward(tabs.indexOf(source), tabs.indexOf(target), swipeForward)
+        val side = frame.side(forward)
+        val preview = frame.previewFor(target, forward)
         val exit = if (forward) -width.toFloat() else width.toFloat()
-        val journey = FlagFlight(preview, forward, arrived = !animated || offset == exit)
+        val returning = target == frame.centerTab
+        // Never replace a visible pane with the new choice. Keep both positions until the old
+        // source is entirely outside the viewport, then reuse its slot in the same spring.
+        val through = !returning && offset * exit > 0f && side.tab != target
+        val destination = when {
+            returning -> 0f
+            through -> 2f * exit
+            else -> exit
+        }
+        val journey = FlagFlight(preview, source, arrived = !animated || offset == destination)
         hint = null
-        frozen = frame
+        frozen = if (through || returning) frame else frame.withSide(forward, preview)
         flight = journey
         select(target)
         if (journey.arrived) return
+        val onward = if (through) frame.copy(middle = side).withSide(forward, preview) else null
         spring = scope.launch {
-            animatePaneOffset(offset, exit, density, velocity) { offset = it }
+            travel(destination, velocity, onward)
             flight = journey.copy(arrived = true)
+        }
+    }
+
+    private suspend fun travel(destination: Float, velocity: Float, onward: FlagSwipeFrame?) {
+        // On a two-width trip the incoming pane becomes the centre slot at the halfway point.
+        // Shift its origin by exactly one width so its screen position and velocity are continuous.
+        val boundary = destination / 2f
+        animatePaneOffset(offset, destination, density, velocity) { x ->
+            if (onward != null && abs(x) >= abs(boundary)) {
+                frozen = onward
+                offset = x - boundary
+            } else {
+                offset = x
+            }
         }
     }
 
@@ -250,15 +294,16 @@ internal fun FlagsSwipeHost(
     val frame = remember(motion) {
         derivedStateOf(structuralEqualityPolicy()) { motion.frozen ?: live.value }
     }.value
-    // Keep the latest selected body available to the picker even while a swipe draws its frozen pair.
-    SideEffect { motion.presented = live.value }
     val flight = motion.flight
     val covered = flight?.arrived == true && state.selectedTab == flight.preview.tab
     val active = if (covered) state else frame.body
+    val list = listStates.forTab(active.selectedTab)
+    key(motion) { KeepFlagLandingAtTop(active, list) }
+    SideEffect { motion.presented = live.value }
     LaunchedEffect(motion, state.selectedTab, flight) {
         // A competing selection, or a rejected selection once travel ends, must not strand a latch.
         val journey = flight ?: return@LaunchedEffect
-        val superseded = state.selectedTab != frame.body.selectedTab
+        val superseded = state.selectedTab != journey.source
         if (state.selectedTab != journey.preview.tab && (journey.arrived || superseded)) {
             motion.reset()
         }
@@ -272,14 +317,19 @@ internal fun FlagsSwipeHost(
         previewAlpha = { motion.alpha },
         preview = { forward ->
             if (motion.animated) {
-                val preview = flight?.takeIf { it.forward == forward }?.preview ?: frame.side(forward)
-                FlagPreviewPane(preview, frame.body.categoryBandStyle, frame.body.funnyEmptyState)
+                FlagPreviewPane(frame.side(forward), frame.body.categoryBandStyle, frame.body.funnyEmptyState)
             }
         },
     ) {
-        key(active.selectedTab) {
-            FlagLanding(motion, active, listStates, flight?.takeIf { covered }) {
-                content(active)
+        if (frame.middle != null && !covered) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                FlagPreviewPane(frame.middle, frame.body.categoryBandStyle, frame.body.funnyEmptyState)
+            }
+        } else {
+            key(active.selectedTab) {
+                FlagLanding(motion, active, list, flight?.takeIf { covered }) {
+                    content(active)
+                }
             }
         }
     }
@@ -290,7 +340,7 @@ internal fun FlagsSwipeHost(
 private fun FlagLanding(
     motion: FlagsSwipeTransition,
     active: FlagsBodyState,
-    lists: FlagTabListStates,
+    list: LazyListState?,
     landing: FlagFlight?,
     content: @Composable () -> Unit,
 ) {
@@ -300,11 +350,6 @@ private fun FlagLanding(
         DelayedFlagPreview(motion, active, landing)
         motion.hint?.let { ReducedSwipeLabel(it) }
     }
-    val list = lists.forTab(active.selectedTab)
-    // This scope lives for the selected tab, including any late cache-to-network handoff.
-    // Opening the route again (notably a return from a topic) does not arm it.
-    val switched = remember(motion) { landing != null }
-    if (switched && list != null && active.searchQuery.isBlank()) KeepFlagLandingAtTop(active, list)
     if (landing == null) return
     val hasList = if (active.selectedTab == FlagTab.Dt) {
         active.dtListState is DtListUiState.Content

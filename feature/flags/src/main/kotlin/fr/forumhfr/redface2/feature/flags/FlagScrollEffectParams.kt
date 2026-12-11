@@ -23,18 +23,32 @@ internal data class FlagScrollEffectParams(
  * rest at the top. A late refresh must not cancel a drag or move a reader who has scrolled away.
  */
 @Composable
-internal fun KeepFlagLandingAtTop(body: FlagsBodyState, list: LazyListState) {
-    val content = (body.flagsState as? FlagsListUiState.Success)?.content ?: return
-    val first = when (content) {
-        is FlagsContent.Flat -> content.rows.firstOrNull()?.let { it.cat to it.topicId }
-        is FlagsContent.Grouped -> content.sections.firstOrNull()?.let { it.catId to null }
-    }
+internal fun KeepFlagLandingAtTop(body: FlagsBodyState, list: LazyListState?) {
+    // Track the actual body switch, including a picker selection before measurement. Mounting
+    // the route (in particular on return from a topic) does not count as a switch.
+    var previousTab by remember { mutableStateOf(body.selectedTab) }
+    val switched = remember(body.selectedTab) { previousTab != body.selectedTab }
+    SideEffect { previousTab = body.selectedTab }
+    if (!switched || list == null || body.searchQuery.isNotBlank()) return
+
+    val first = body.firstRowKey() ?: return
     var previous by remember(list) { mutableStateOf(first) }
     SideEffect {
         if (previous != first && !list.isScrollInProgress && !list.canScrollBackward) {
             list.requestScrollToItem(0)
         }
         previous = first
+    }
+}
+
+private fun FlagsBodyState.firstRowKey(): Any? {
+    if (selectedTab == FlagTab.Dt) {
+        return (dtListState as? DtListUiState.Content)?.items?.firstOrNull()?.threadId
+    }
+    return when (val content = (flagsState as? FlagsListUiState.Success)?.content) {
+        is FlagsContent.Flat -> content.rows.firstOrNull()?.let { it.cat to it.topicId }
+        is FlagsContent.Grouped -> content.sections.firstOrNull()?.catId
+        null -> null
     }
 }
 

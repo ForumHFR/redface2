@@ -80,7 +80,7 @@ internal fun FlagPreviewPane(preview: FlagTabPreview, band: CategoryBandStyle, f
 
 private fun LazyListScope.emptyPreview(tab: FlagTab, funny: Boolean, hiddenCategories: Boolean = false) {
     item {
-        FlagsTabEmptyState(tab, funny, Modifier.fillParentMaxSize(), hiddenCategories, preview = true)
+        FlagsTabEmptyState(tab, funny, Modifier.fillParentMaxSize(), hiddenCategories)
     }
 }
 

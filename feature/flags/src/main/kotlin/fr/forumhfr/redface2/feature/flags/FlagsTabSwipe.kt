@@ -103,8 +103,14 @@ private class FlagDrag(
 ) {
     val velocity = SwipeReleaseVelocity().apply { add(down) }
     var signedSlop = 0f
-    var dx = 0f
     val captured get() = signedSlop != 0f
+
+    fun releaseDistance(up: PointerInputChange): Float? {
+        val delta = up.position - down.position
+        if (captured) return delta.x - signedSlop
+        val horizontal = abs(delta.x) > slop && abs(delta.x) >= abs(delta.y)
+        return if (!up.isConsumed && horizontal) delta.x - delta.x.sign * slop else null
+    }
 }
 
 private suspend fun AwaitPointerEventScope.trackSwipe(live: State<SwipeInput>, input: SwipeInput, drag: FlagDrag) {
@@ -156,11 +162,11 @@ private suspend fun AwaitPointerEventScope.trackMovement(
         }
     }
     if (drag.captured) {
-        follow(motion, drag, change)
+        val dx = change.position.x - drag.down.position.x - drag.signedSlop
+        motion.follow(dx, drag.width.toFloat())
         if (change.position.x != change.previousPosition.x) change.consume()
-    } else {
-        drag.velocity.add(change)
     }
+    drag.velocity.add(change)
     return true
 }
 
@@ -168,31 +174,23 @@ private fun AwaitPointerEventScope.canTrack(latest: SwipeInput, start: SwipeInpu
     latest.motion === start.motion && latest.source == start.source && latest.valid() &&
         size.width == drag.width && density == drag.density
 
-private fun follow(motion: FlagsSwipeTransition, drag: FlagDrag, change: PointerInputChange) {
-    drag.velocity.add(change)
-    drag.dx = change.position.x - drag.down.position.x - drag.signedSlop
-    motion.follow(drag.dx, drag.width.toFloat())
-}
-
 private fun AwaitPointerEventScope.release(input: SwipeInput, drag: FlagDrag, up: PointerInputChange): Boolean {
-    if (!drag.captured) {
-        val delta = up.position - drag.down.position
-        if (up.isConsumed || abs(delta.x) <= drag.slop || abs(delta.y) > abs(delta.x)) return false
-        drag.signedSlop = delta.x.sign * drag.slop
-        input.motion.capture()
-    }
-    // Movement delivered with UP must contribute to both distance and velocity.
-    follow(input.motion, drag, up)
-    up.consume()
+    // UP can carry the first decisive movement. Evaluate the whole batch before capturing or
+    // consuming it on Initial: a short, slow release still belongs to the row on Main.
+    val dx = drag.releaseDistance(up) ?: return false
+    drag.velocity.add(up)
     val speed = drag.velocity.releaseVelocityX(up.uptimeMillis)
     val forward = swipeCommitDirection(
-        drag.dx,
+        dx,
         speed,
         swipeCommitDistancePx(drag.width.toFloat(), MIN_COMMIT_DISTANCE.toPx()),
         FLING_VELOCITY_THRESHOLD.toPx(),
     )
     val target = forward?.let { input.motion.tabs.neighbour(input.source, it) }
     if (target != null) {
+        if (!drag.captured) input.motion.capture()
+        input.motion.follow(dx, drag.width.toFloat())
+        up.consume()
         input.motion.commit(target, forward, speed, input.actions.onSelectTab)
         input.haptics.performHapticFeedback(HapticFeedbackType.Confirm)
     }

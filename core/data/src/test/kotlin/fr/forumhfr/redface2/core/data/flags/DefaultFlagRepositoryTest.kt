@@ -3148,6 +3148,68 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
+    fun `a favorite add completed during active session lookup still reloads exactly once`() = runTest {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val response = CompletableDeferred<String>()
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } coAnswers { response.await() }
+        val auth = stubAuthRepository()
+        val repo = buildRepository(api, forum, authRepository = auth, hfrClient = hfr)
+        val adding = async(start = CoroutineStart.UNDISPATCHED) { repo.addFlag(sampleFlagAddContext()) }
+        val resolving = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val user = AuthState.Authenticated("XaT")
+        every { auth.observeAuthState() } returns flow {
+            resolving.complete(Unit)
+            resume.await()
+            emit(user)
+        } andThen flowOf(user)
+
+        val selected = async {
+            repo.observeCached(FlagType.FAVORITE, active = true).first { it is FlagsResult.Success }
+        }
+        resolving.await()
+        response.complete(ADD_SUCCESS_HTML)
+        assertTrue(adding.await().isSuccess)
+        resume.complete(Unit)
+        runCurrent()
+        coVerify(exactly = 1) { forum.getCategories(any()) }
+        assertTrue(selected.await() is FlagsResult.Success)
+        // The completed collector no longer owns a reload.
+        assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+        runCurrent()
+        coVerify(exactly = 1) { forum.getCategories(any()) }
+    }
+
+    @Test
+    fun `a selected favorite observer from another account cannot refresh the new account`() = runTest {
+        val authState = MutableStateFlow<AuthState>(AuthState.Authenticated("Alice"))
+        val auth = mockk<AuthRepository> { every { observeAuthState() } returns authState }
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, authRepository = auth, hfrClient = hfr)
+        repo.observeCached(FlagType.FAVORITE, active = true).test {
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+            authState.value = AuthState.Authenticated("Bob")
+            repo.observeCached(FlagType.FAVORITE).test {
+                assertEquals(FlagsResult.NotLoaded, awaitItem())
+                assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+                runCurrent()
+                coVerify(exactly = 0) { forum.getCategories(any()) }
+                expectNoEvents()
+            }
+            expectNoEvents()
+        }
+    }
+
+    @Test
     fun `a favorite observer opened while anonymous cannot own a refresh after sign in`() = runTest {
         val authState = MutableStateFlow<AuthState>(AuthState.Anonymous)
         val auth = mockk<AuthRepository> { every { observeAuthState() } returns authState }
