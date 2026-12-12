@@ -112,7 +112,8 @@ d’accessibilité. Les avatars, smileys, images et GIF suivent le même traitem
 la liste active. Pour les médias des messages et signatures, le cache disque est activé dans
 les sujets et désactivé dans les MP (#1096). Le passage à la liste placée se fait sans fondu.
 Si la revalidation termine pendant le mouvement, la première image conserve les cartes du volet
-avant de présenter les mises à jour en place.
+avant de présenter les mises à jour en place. Si une autre commande remplace l’arrivée en cours,
+le lecteur aligne directement le contenu de cette nouvelle destination, même sur la même page.
 
 Seule la **RAM de session** alimente l'aperçu MP. Sa consultation ne promeut aucune entrée du LRU.
 L'éviction, la purge, la déconnexion et le changement de compte révoquent aussi une projection

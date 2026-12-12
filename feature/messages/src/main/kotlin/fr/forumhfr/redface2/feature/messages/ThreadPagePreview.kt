@@ -97,7 +97,8 @@ internal fun prepareThreadPreview(
     val preview = prepared ?: return null
     // Independent of the idle gate: eviction may be immediately followed by a refill of the same key.
     val valid by key(preview.isCurrent) { preview.isCurrent.collectAsState() }
-    return preview.takeIf { valid && it.isCurrent.value }
+    // The pane re-checks the flow itself at draw time (graphicsLayer), outside composition.
+    return preview.takeIf { valid }
 }
 
 @Composable

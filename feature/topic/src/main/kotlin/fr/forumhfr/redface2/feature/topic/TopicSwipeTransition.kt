@@ -295,10 +295,13 @@ private fun topicArrival(
     state: TopicUiState,
 ): TopicUiState {
     val journey = motion.flight
-    val covered = journey?.arrived == true
-    val destination = if (covered && journey.acceptedBy(state)) state else frame.state
+    val covered = journey?.arrived == true && journey.acceptedBy(state)
+    val destination = if (covered) state else frame.state
+    // A post jump or submit can supersede the step before the first covered composition.
+    // Such a landing needs the live rows even when it targets the very same page.
+    val step = (destination.landing as? TopicUiState.Landing.Pending)?.pageStep == true
     val incoming = journey?.let { frame.side(it.forward) }?.takeIf {
-        it.page == journey.target && it.page == destination.request.page
+        step && it.page == journey.target && it.page == destination.request.page
     }
     val first = rememberSwipeArrival(
         motion, destination.request.page to destination.placement().landingId, covered, incoming,

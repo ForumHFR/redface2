@@ -1203,7 +1203,9 @@ HFR n'expose pas officiellement de header `Retry-After`. En pratique :
 
 Les requêtes de prefetch (pages adjacentes d’un sujet, drapeaux préchargés) **ne doivent jamais** inclure les cookies de session HFR.
 
-Hors recherche, le lecteur de sujet précharge une fois les pages N−1 et N+1 qui existent. Il annule le travail au changement de page. Une entrée Room déjà présente, même périmée ou authentifiée, évite le GET anonyme. Observer cette entrée pour le swipe ne marque aucune lecture. La sélection d’une page anonyme conserve le GET authentifié normal, même si le cache est récent.
+Hors recherche, le lecteur de sujet précharge une fois les pages N−1 et N+1 qui existent. Il annule le travail au changement de page. Un rafraîchissement manuel relance ce préchargement. La mise à jour du sujet après un envoi ou une suppression ne le relance pas.
+
+Une entrée Room déjà présente, même périmée ou authentifiée, évite le GET anonyme. Observer cette entrée pour le swipe ne marque aucune lecture. La sélection d’une page anonyme conserve le GET authentifié normal, même si le cache est récent.
 
 **Raison** : une requête authentifiée peut modifier l'état de lecture côté HFR. En particulier, précharger une page de sujet avec la session marque silencieusement le sujet comme lu, comme dans Redface v1.
 

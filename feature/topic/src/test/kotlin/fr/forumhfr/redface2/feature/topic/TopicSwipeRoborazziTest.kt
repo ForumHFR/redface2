@@ -13,7 +13,10 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
@@ -85,6 +88,7 @@ class TopicSwipeRoborazziTest {
     fun tearDown() {
         model.viewModelScope.cancel()
         Dispatchers.resetMain()
+        SingletonImageLoader.reset()
     }
 
     @Test
@@ -127,6 +131,12 @@ class TopicSwipeRoborazziTest {
         compose.runOnIdle { alignment.onLandingApplied(2) }
         if (visited) {
             compose.runOnIdle { model.switchToPage(target) }
+            // Expand the post at the return anchor before leaving this page. Its saved state
+            // must not change the first uncovered frame relative to the fresh preview.
+            if (target == 3) {
+                compose.onAllNodesWithText("(afficher)")[1].performClick()
+                compose.onNodeWithText("(masquer)").assertExists()
+            }
             compose.runOnIdle { model.switchToPage(2, TopicScrollAnchor(2, 36)) }
         }
         compose.runOnIdle {

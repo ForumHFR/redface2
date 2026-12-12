@@ -237,14 +237,17 @@ private fun threadArrival(
     incoming: ThreadPagePreview?,
 ): PrivateMessageThreadUiState {
     val journey = motion.flight
-    val covered = journey?.arrived == true
+    // A full-width release may still show the departure page until the first cache emission.
+    val covered = journey?.arrived == true && destination.page == journey.target
     val first = rememberSwipeArrival(
         motion, destination.placement(), covered,
-        incoming?.takeIf { journey?.target == destination.page && it.content.thread.page == destination.page },
+        incoming?.takeIf { it.content.thread.page == destination.page },
     )
     // Keep checking the slot during the first uncovered frame as well, even after the host
     // starts observing the next pair of neighbours.
-    return if (first != null && first.isCurrent.collectAsState().value && first.isCurrent.value) {
+    // An account or session change also recreates `motion`, which drops `first`; any other
+    // revocation (eviction, revalidation) is collected on the next frame.
+    return if (first != null && first.isCurrent.collectAsState().value) {
         destination.copy(mode = first.content)
     } else {
         destination

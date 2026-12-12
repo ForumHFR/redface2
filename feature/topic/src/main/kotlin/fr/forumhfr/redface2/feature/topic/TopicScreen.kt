@@ -2554,6 +2554,7 @@ internal fun TopicPostList(
     val islandModifier = Modifier.islandPadding(state.fullWidthPosts)
     PostListScaffold(
         listState = listState,
+        page = topic.page,
         showScrollbar = false, // The stationary host owns the only scrollbar.
         userScrollEnabled = userScrollEnabled,
         contentPadding = topicListContentPadding(state.fullWidthPosts),

@@ -7,6 +7,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.Modifier
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +35,41 @@ import org.robolectric.annotation.GraphicsMode
 class SwipePanesTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun `one cover can lend its rows only to the initial owner and landing`() {
+        val owner = mutableStateOf("reader")
+        val landing = mutableIntStateOf(1)
+        val incoming = mutableStateOf("cached")
+        val covered = mutableStateOf(true)
+        var visible: String? = null
+        compose.setContent {
+            val rows = rememberSwipeArrival(owner.value, landing.intValue, covered.value, incoming.value)
+            SideEffect { visible = rows }
+        }
+        compose.runOnIdle {
+            assertEquals("cached", visible)
+            incoming.value = "refreshed"
+        }
+        compose.runOnIdle {
+            assertEquals("cached", visible)
+            landing.intValue = 2
+        }
+        compose.runOnIdle {
+            assertNull(visible)
+            landing.intValue = 1
+        }
+        compose.runOnIdle {
+            assertNull(visible)
+            covered.value = false
+        }
+        compose.runOnIdle { covered.value = true }
+        compose.runOnIdle {
+            assertEquals("refreshed", visible)
+            owner.value = "another reader"
+        }
+        compose.runOnIdle { assertNull(visible) }
+    }
 
     @Test
     fun `reading panes are lazy inert and own a fresh registry on each appearance`() {

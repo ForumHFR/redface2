@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -15,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -121,18 +121,26 @@ fun SwipeReadingPreview(forward: Boolean, offsetPx: () -> Float, content: @Compo
 }
 
 /**
- * A fast revalidation can overtake the spring. For a new [landing], place the very same rows
- * the user pulled in and keep them through the first uncovered frame. The live reader owns every
- * subsequent frame. A different landing or owner immediately discards the old presentation.
+ * A fast revalidation can overtake the spring. Capture [incoming] once when the destination is
+ * first [covered] and keep it through the first uncovered frame. A different [landing] or [owner]
+ * must use its own rows immediately, even while the same pane is still covering the reader.
  */
 @Composable
 fun <T : Any> rememberSwipeArrival(owner: Any, landing: Any, covered: Boolean, incoming: T?): T? {
-    var first by remember(owner, landing) { mutableStateOf(incoming.takeIf { covered }) }
-    if (first != null && !covered) {
-        LaunchedEffect(owner, landing) {
+    val arrival = remember(owner, landing) { mutableStateOf<T?>(null) }
+    if (covered) {
+        // This capture lives for the whole cover. The slot belongs to just one landing, so
+        // even A -> B -> A cannot adopt the first presentation again.
+        val (initial, rows) = remember { arrival to incoming }
+        val active = rows.takeIf { arrival === initial }
+        SideEffect { arrival.value = active }
+        return active
+    }
+    if (arrival.value != null) {
+        LaunchedEffect(arrival) {
             withFrameNanos { }
-            first = null
+            arrival.value = null
         }
     }
-    return first
+    return arrival.value
 }

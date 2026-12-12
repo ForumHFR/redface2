@@ -1674,6 +1674,7 @@ internal fun ThreadMessages(
     }
     PostListScaffold(
         listState = listState,
+        page = page,
         userScrollEnabled = zoomState != null && !zoomSuspendsScroll,
         contentPadding = threadListContentPadding(fullWidthPosts),
         verticalArrangement = threadListArrangement(fullWidthPosts),

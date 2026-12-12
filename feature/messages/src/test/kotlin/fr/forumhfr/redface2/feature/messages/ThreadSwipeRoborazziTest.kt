@@ -3,7 +3,9 @@ package fr.forumhfr.redface2.feature.messages
 import android.content.Context
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -13,14 +15,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.intercept.Interceptor
+import coil3.request.CachePolicy
+import coil3.request.ImageResult
 import coil3.test.FakeImageLoaderEngine
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
@@ -30,11 +38,15 @@ import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
+import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import fr.forumhfr.redface2.testing.captureRoboImage
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,17 +65,89 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "fr-rFR-w360dp-h780dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ThreadSwipeRoborazziTest {
+    private val imagePolicies = CopyOnWriteArrayList<CachePolicy>()
+
     @get:Rule
     val compose = createComposeRule()
 
     @Before
     fun installImages() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val recorder = object : Interceptor {
+            override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                if (chain.request.data == IMAGE) imagePolicies += chain.request.diskCachePolicy
+                return chain.proceed()
+            }
+        }
         val engine = FakeImageLoaderEngine.Builder()
             .intercept(IMAGE, ColorImage(BLUE, width = 300, height = 100))
             .intercept(AVATAR, ColorImage(0xFF9CCC65.toInt(), width = 48, height = 48))
             .build()
-        SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).components { add(engine) }.build())
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(context).components {
+                add(recorder)
+                add(engine)
+            }.build(),
+        )
+    }
+
+    @After
+    fun resetImages() {
+        SingletonImageLoader.reset()
+    }
+
+    @Test
+    fun `the incoming MP pane disables disk caching for message images before release`() {
+        val source = initialState()
+        val preview = ThreadPreviewSource(
+            PrivateMessageThreadPreview(thread(3), MutableStateFlow(true)),
+            resolveThreadLanding(3, "Orion", 3, null),
+        ).project(source, 3)
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                SwipeReadingPreview(forward = true, offsetPx = { -500f }) {
+                    ThreadPreviewPane(3, source, preview, emptyList(), showQuote = false, linkQuotes = false)
+                }
+            }
+        }
+        compose.waitUntil(5_000) { imagePolicies.isNotEmpty() }
+        assertEquals(setOf(CachePolicy.DISABLED), imagePolicies.toSet())
+    }
+
+    @Test
+    fun `MP folds survive refresh and recreation but reset on a page round trip`() {
+        val source = initialState()
+        val original = thread(2)
+        val message = original.messages.first()
+        val spoiler = message.content.blocks.filterIsInstance<PostBlock.Spoiler>().single()
+        val quote = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text("Long quote. ".repeat(40))))))
+        val body = PostContent(listOf(spoiler, PostBlock.Quote("Lune", 8, 1, quote)))
+        val page = original.copy(messages = listOf(message.copy(content = body)))
+        var current by mutableStateOf(page)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            val mode = PrivateMessageThreadUiState.Mode.Content(current, PrivateMessageThreadPage.Source.NETWORK)
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(LocalFoldLongQuotes provides true) {
+                    ThreadMessages(
+                        source.copy(mode = mode, page = current.page), mode, rememberLazyListState(),
+                        emptyList(), MessageQuoteCallbacks(null, {}), onGoToCitedPost = null,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("(afficher)").performClick()
+        compose.onNodeWithText("Déplier", substring = true).performClick()
+        compose.runOnIdle { current = page.copy(subject = "Updated") }
+        compose.onNodeWithText("(masquer)").assertExists()
+        compose.onNodeWithText("Replier", substring = true).assertExists()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("(masquer)").assertExists()
+        compose.onNodeWithText("Replier", substring = true).assertExists()
+        compose.runOnIdle { current = thread(3) }
+        compose.runOnIdle { current = page }
+        compose.onNodeWithText("(afficher)").assertExists()
+        compose.onNodeWithText("Déplier", substring = true).assertExists()
     }
 
     @Test
@@ -81,15 +165,7 @@ class ThreadSwipeRoborazziTest {
         val neighbour = thread(target)
         val slot = PrivateMessageThreadPreview(neighbour, MutableStateFlow(true))
         val next = ThreadPreviewSource(slot, landing)
-        var state by mutableStateOf(
-            PrivateMessageThreadUiState.initial(PrivateMessageThreadRequest(42, 2)).copy(
-                mode = PrivateMessageThreadUiState.Mode.Content(thread(2), PrivateMessageThreadPage.Source.NETWORK),
-                totalPages = 3,
-                connectedPseudo = "Orion",
-                showSignatures = true,
-                fullWidthPosts = true,
-            ),
-        )
+        var state by mutableStateOf(initialState())
         val callbacks = PrivateMessageThreadCallbacks(
             onBack = {}, onReply = {}, onRetry = {}, onRefresh = {},
             onOpenRoster = {}, onDismissRoster = {}, onRetryRoster = {}, onManageRecipients = {},
@@ -180,6 +256,14 @@ class ThreadSwipeRoborazziTest {
             arrival.captureRoboImage("${name}_arrival.png")
         }
     }
+
+    private fun initialState() = PrivateMessageThreadUiState.initial(PrivateMessageThreadRequest(42, 2)).copy(
+        mode = PrivateMessageThreadUiState.Mode.Content(thread(2), PrivateMessageThreadPage.Source.NETWORK),
+        totalPages = 3,
+        connectedPseudo = "Orion",
+        showSignatures = true,
+        fullWidthPosts = true,
+    )
 
     private fun thread(page: Int): PrivateMessageThread {
         val note = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text("Rendez-vous au phare.")))))

@@ -210,6 +210,38 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
+    fun `a post jump while covered places the new rows and releases the pane`() =
+        checkSupersedingPostJump(covered = true)
+
+    @Test
+    fun `a post jump during travel owns the first covered layout`() =
+        checkSupersedingPostJump(covered = false)
+
+    private fun checkSupersedingPostJump(covered: Boolean) {
+        val repo = SwipeTopicRepository(appendPost = true)
+        // A neighbour captured before the GET, missing the cited post.
+        val preview = TopicPagePreview(TopicUiState.Mode.Loaded(fakeTopic(3, 4)), TopicScrollAnchor(0, 0))
+        val reader = mountReader(repo, peek = { page -> preview.takeIf { it.page == page } })
+        compose.mainClock.autoAdvance = false
+        turn()
+        compose.mainClock.advanceTimeBy(if (covered) 900 else 64)
+        compose.runOnIdle {
+            assertEquals(covered, reader.motion.flight?.arrived)
+            assertSame(preview, reader.motion.frozen?.right)
+            reader.model.goToPost(3, 39)
+            repo.first.complete(Unit)
+            repo.terminal.complete(Unit)
+        }
+        compose.mainClock.advanceTimeBy(900)
+        compose.runOnIdle {
+            assertEquals(5, reader.itemCountAtPostLanding)
+            assertEquals(4, reader.list.firstVisibleItemIndex)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            assertNull(reader.motion.flight)
+        }
+    }
+
+    @Test
     fun `a cited post appended by the GET waits for the network list to be measured`() {
         val repo = SwipeTopicRepository(appendPost = true).apply { first.complete(Unit) }
         val reader = mountReader(repo)
@@ -400,7 +432,8 @@ class TopicLandingAlignmentComposeTest {
                         item { TopicPostCard(post, citedCount = 0, onQuote = null, onEdit = null) }
                         item { PageBoundaryCard(2, {}) }
                     }
-                    preview.value?.let { TopicPreviewPane(it, model.state.value, pollManualExpanded = revealed) }
+                    val state by model.state.collectAsState()
+                    preview.value?.let { TopicPreviewPane(it, state, pollManualExpanded = revealed) }
                 }
             }
         }

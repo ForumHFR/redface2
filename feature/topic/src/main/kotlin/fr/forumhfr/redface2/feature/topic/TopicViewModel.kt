@@ -343,7 +343,9 @@ class TopicViewModel @AssistedInject constructor(
         val generation: Int,
         val page: Int,
         val initialScrollTo: Boolean = false,
-    )
+    ) {
+        val pending = TopicUiState.Landing.Pending(id, page, pageStep = landing is PendingLanding.PageStep)
+    }
 
     private data class DeliveredLanding(
         val effect: TopicEffect,
@@ -1273,6 +1275,8 @@ class TopicViewModel @AssistedInject constructor(
                 recordPageVisit()
                 dispatchPendingLanding(topic, terminal = true)
                 recordSnapshot(topic)
+                // A manual refresh resumes reading. Mutation refreshes only update the snapshot.
+                maybeSchedulePrefetch(topic.totalPages)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") refreshError: Exception) {
@@ -1458,9 +1462,7 @@ class TopicViewModel @AssistedInject constructor(
         _state.update { current ->
             val applied = current.landing as? TopicUiState.Landing.Applied
             when {
-                armed != null -> current.copy(
-                    landing = TopicUiState.Landing.Pending(armed.id, armed.page),
-                )
+                armed != null -> current.copy(landing = armed.pending)
                 hadOutstandingLanding -> current.copy(landing = TopicUiState.Landing.None)
                 applied != null && applied.page != request.page ->
                     current.copy(landing = TopicUiState.Landing.None)
@@ -1546,9 +1548,8 @@ class TopicViewModel @AssistedInject constructor(
                         if (effectiveForceRefresh) {
                             savedStateHandle[KEY_FORCE_REFRESH_DONE] = true
                         }
-                    } else {
-                        maybeSchedulePrefetch(topic.totalPages)
                     }
+                    maybeSchedulePrefetch(topic.totalPages)
                     dispatchPendingLanding(topic, terminal = !emission.provisional)
                 }
             grace?.cancel()
@@ -1885,9 +1886,7 @@ class TopicViewModel @AssistedInject constructor(
         val current = _state.value
         return deliveredLanding
             ?.takeIf { it.armed.id == id }
-            ?.takeIf {
-                current.landing == TopicUiState.Landing.Pending(it.armed.id, it.armed.page)
-            }
+            ?.takeIf { current.landing == it.armed.pending }
             ?.takeIf { request.page == it.armed.page }
     }
 
@@ -1913,9 +1912,6 @@ class TopicViewModel @AssistedInject constructor(
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
         pageSnapshots[topic.page] = topic.copy(pollVoteForm = null)
-        // Re-arm after an explicit refresh, submit or deletion too. A preceding provisional
-        // emission may already own both jobs for this page.
-        maybeSchedulePrefetch(topic.totalPages)
     }
 
     /** Iteration is intentional. LinkedHashMap.get promotes a page in the access-order LRU. */
@@ -1980,7 +1976,7 @@ class TopicViewModel @AssistedInject constructor(
         redeliverableLandingId = null
         _state.update { current ->
             if (
-                current.landing == TopicUiState.Landing.Pending(armed.id, armed.page) &&
+                current.landing == armed.pending &&
                 current.request.page == armed.page &&
                 current.mode is TopicUiState.Mode.Loaded
             ) {
@@ -1997,9 +1993,7 @@ class TopicViewModel @AssistedInject constructor(
         return deliveredLanding
             ?.takeIf { it.effect === effect }
             ?.armed
-            ?.takeIf {
-                current.landing == TopicUiState.Landing.Pending(it.id, it.page)
-            }
+            ?.takeIf { current.landing == it.pending }
             ?.takeIf { request.page == it.page }
             ?.takeIf { current.mode is TopicUiState.Mode.Loaded }
     }

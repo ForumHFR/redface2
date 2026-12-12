@@ -1833,6 +1833,7 @@ class TopicViewModelTest {
             listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 2)),
             repository.refreshCalls,
         )
+        assertEquals("only the initial load warms neighbours", listOf(1, 3), repository.prefetches.map { it.third })
     }
 
     @Test
@@ -4915,6 +4916,7 @@ class TopicViewModelTest {
 
         assertEquals(TopicRefreshKind.None, viewModel.state.value.refreshKind)
         assertEquals("fresh", assertMode<TopicUiState.Mode.Loaded>(viewModel.state.value).topic.title)
+        assertEquals("submit must not restart prefetch", listOf(1), repository.prefetches.map { it.third })
     }
 
     @Test
