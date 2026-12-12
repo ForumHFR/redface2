@@ -117,7 +117,10 @@ class TopicRepositoryImpl @Inject constructor(
             // #877 — the cache page is provisional ONLY when a refresh follows on this very
             // flow. On the TTL-skip path it IS the settled page: flagging it provisional
             // would strand the pill on « Chargement… » with nothing left to confirm it.
-            emit(TopicPageEmission(cached.topic, provisional = !canSkipRefresh))
+            val cachedPage = TopicPageEmission(
+                cached.topic, provisional = !canSkipRefresh, anonymousCache = cached.authMode == FetchMode.ANONYMOUS,
+            )
+            emit(cachedPage)
             if (canSkipRefresh) {
                 return@flow
             }
@@ -135,7 +138,7 @@ class TopicRepositoryImpl @Inject constructor(
                 // #877 — terminal re-emission: the refresh is not coming, so the cache page is
                 // now the settled one. Without this, a provisional-gated pill would show
                 // « Chargement… » forever on an offline back-nav to a stale page.
-                emit(TopicPageEmission(cached.topic, provisional = false))
+                emit(cachedPage.copy(provisional = false))
             }
         } else {
             emit(TopicPageEmission(fetchAndPersist(cat, post, page, FetchMode.AUTHENTICATED), provisional = false))

@@ -6,15 +6,26 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.model.PostBlock
+import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.pager.SwipePanes
+import fr.forumhfr.redface2.core.ui.post.PostRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -61,6 +72,96 @@ class TopicSwipeMultiTouchTest {
                     .clickable { taps++ },
             )
         }
+    }
+
+    @Test
+    fun `a 30 degree arc beats a vertical list on the slop crossing`() = replayArc(0.577f, horizontal = true)
+
+    @Test
+    fun `a 45 degree arc beats a vertical list on the slop crossing`() = replayArc(1f, horizontal = true)
+
+    @Test
+    fun `a slightly steeper thumb arc still captures`() = replayArc(1.15f, horizontal = true)
+
+    @Test
+    fun `70 degrees stays vertical even with enough horizontal travel to change pages`() =
+        replayArc(2.75f, horizontal = false)
+
+    private fun replayArc(slope: Float, horizontal: Boolean) {
+        val pages = mutableListOf<Int>()
+        val list = LazyListState()
+        compose.setContent {
+            motion = rememberTopicSwipeTransition(animated = true)
+            Box(Modifier.size(360.dp, 600.dp).testTag("page").topicPageSwipe(motion, 5, 10, { true }, pages::add)) {
+                LazyColumn(Modifier.fillMaxSize(), state = list) {
+                    items(30) { Box(Modifier.height(100.dp)) }
+                }
+            }
+        }
+        compose.onNodeWithTag("page").performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(-20.dp.toPx(), -20.dp.toPx() * slope), delayMillis = 30) }
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(if (horizontal) listOf(6) else emptyList(), pages)
+        assertEquals(horizontal, !list.canScrollBackward)
+    }
+
+    @Test
+    fun `30 dp at 500 dp per second changes page`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(pages::add)
+        compose.onNodeWithTag("page").performTouchInput {
+            down(center)
+            repeat(3) { moveBy(Offset(-10.dp.toPx(), 0f), delayMillis = 20) }
+            up()
+        }
+        assertEquals(listOf(6), pages)
+    }
+
+    @Test
+    fun `a very fast 18 dp move does not change page`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(pages::add)
+        compose.onNodeWithTag("page").performTouchInput {
+            down(center)
+            moveBy(Offset(-18.dp.toPx(), 0f), delayMillis = 12)
+            up()
+        }
+        assertTrue(pages.isEmpty())
+    }
+
+    @Test
+    fun `horizontal scrolling of wide fixed code stays with the child`() {
+        val pages = mutableListOf<Int>()
+        compose.setContent {
+            motion = rememberTopicSwipeTransition(animated = true)
+            RedfaceTheme {
+                SwipePanes(
+                    modifier = Modifier.size(360.dp, 600.dp).topicPageSwipe(motion, 5, 10, { true }, pages::add),
+                    offsetPx = { 0f },
+                    locked = false,
+                    covered = false,
+                    horizontalChild = motion.horizontalChild,
+                    preview = {},
+                ) {
+                    val code = PostContent(listOf(PostBlock.Fixed("0123456789".repeat(30))))
+                    PostRenderer(code, Modifier.testTag("code"))
+                }
+            }
+        }
+        compose.onNodeWithTag("code").performTouchInput {
+            down(center)
+            repeat(6) { moveBy(Offset(-20.dp.toPx(), -12.dp.toPx())) }
+            up()
+        }
+        compose.waitForIdle()
+        val axis = SemanticsProperties.HorizontalScrollAxisRange
+        val code = compose.onNode(SemanticsMatcher.keyIsDefined(axis), useUnmergedTree = true)
+        assertTrue(code.fetchSemanticsNode().config[axis].value() > 0f)
+        assertTrue(pages.isEmpty())
+        assertEquals(0f, motion.offset, 0f)
     }
 
     @Test

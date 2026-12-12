@@ -50,6 +50,18 @@ class ThreadPageSwipeTest {
     private var taps = 0
 
     @Test
+    fun `a 30 dp flick at 500 dp per second selects the next neighbour`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(onSelectPage = pages::add)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            repeat(3) { moveBy(Offset(-10.dp.toPx(), 0f), delayMillis = 20) }
+            up()
+        }
+        assertEquals(listOf(3), pages)
+    }
+
+    @Test
     fun `UP alone may select but a short jump preserves the child tap`() {
         val pages = mutableListOf<Int>()
         setSwipeContent(onSelectPage = pages::add)

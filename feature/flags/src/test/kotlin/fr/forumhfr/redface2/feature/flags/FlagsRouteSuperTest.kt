@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.model.Flag
@@ -47,6 +48,17 @@ class FlagsRouteSuperTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
+
+    @Test
+    fun `a 30 dp flick at 500 dp per second selects the next neighbour`() {
+        val host = mountSwipe()
+        composeTestRule.onRoot().performTouchInput {
+            down(center)
+            repeat(3) { moveBy(Offset(-10.dp.toPx(), 0f), delayMillis = 20) }
+            up()
+        }
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+    }
 
     @Test
     fun `Super body pull-to-refresh calls refresh action`() {

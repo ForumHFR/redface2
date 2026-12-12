@@ -1349,7 +1349,7 @@ internal fun TopicContent(
         onIntent(TopicIntent.Refresh)
     }
     // #411 — bottom action cluster hides on scroll-down, re-appears on scroll-up (RF1 parity).
-    val bottomActionsVisible = rememberBottomActionsVisible(listState)
+    val bottomActionsVisible = rememberBottomActionsVisible(listState, motion)
     val fallbackTitle = stringResource(R.string.topic_topbar_fallback_title)
     // Honour TopicRequest.titleHint's contract: the cached hint is a LOADING-only stand-in. Once the
     // page is Loaded, the live Topic.title wins (or the generic fallback if it is somehow blank) — we
@@ -1405,6 +1405,7 @@ internal fun TopicContent(
                 state = state,
                 loaded = loaded,
                 bottomActionsVisible = bottomActionsVisible,
+                held = motion.frozen?.state?.mode as? TopicUiState.Mode.Loaded,
                 multiQuoteSelection = multiQuoteNumreponses,
                 onOpenPage = changePage,
                 // #806 — the surface is decided AT TAP TIME from the preset (never re-evaluated
@@ -2503,7 +2504,9 @@ internal fun TopicPostList(
     onLastReadMarkerMeasured: (Int) -> Unit = {},
 ) {
     val loaded = state.mode as TopicUiState.Mode.Loaded
-    val topic = loaded.topic
+    val topic = remember(loaded) { loaded.displayTopic }
+    // A projected card is visually complete, but owns no actionable post, subcat or vote form.
+    val projected = loaded.cachedLayout != null
     val hiddenNumreponses = loaded.hiddenNumreponses
     val staffByPseudo = loaded.staffByPseudo
     // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
@@ -2574,7 +2577,9 @@ internal fun TopicPostList(
             topic.poll?.let { poll ->
                 TopicPollCard(
                     poll = poll,
-                    pollVote = loaded.pollVote?.let { slice ->
+                    pollVote = loaded.cachedLayout?.vote?.let {
+                        TopicPollVoteUi(PollVoteUiState(it), projected = true)
+                    } ?: loaded.pollVote?.takeUnless { projected }?.let { slice ->
                         TopicPollVoteUi(
                             state = slice,
                             onSelectionChanged = onPollSelectionChanged,
@@ -2589,6 +2594,7 @@ internal fun TopicPostList(
                             expandUnansweredPolls = state.expandUnansweredPolls,
                             pollVoteForm = topic.pollVoteForm,
                             pollClosed = poll.closed,
+                            projectedVote = loaded.cachedLayout?.vote != null,
                             justVoted = loaded.pollJustVoted,
                         ),
                     ),
@@ -2596,7 +2602,7 @@ internal fun TopicPostList(
                     // #1206 — HFR's native close link is rendered for the owner of an open poll on
                     // every page. A non-null callback opts the button in; no page-dependent FP
                     // ownership proxy is involved.
-                    onClosePoll = onClosePoll.takeIf { poll.canClose },
+                    onClosePoll = if (poll.canClose) ({ if (!projected) onClosePoll() }) else null,
                     // #884 — island: keeps its inset when the posts go full-width.
                     modifier = islandModifier,
                 )
@@ -2629,9 +2635,9 @@ internal fun TopicPostList(
             val quoteLongPressAction: (() -> Unit)?
             val multiQuoteToggle: (() -> Unit)?
             if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                quoteAction = { onQuoteRequested(post.toQuoteSelection(topic.page)) }
-                quoteLongPressAction = { onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
-                multiQuoteToggle = { onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
+                quoteAction = { if (!projected) onQuoteRequested(post.toQuoteSelection(topic.page)) }
+                quoteLongPressAction = { if (!projected) onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
+                multiQuoteToggle = { if (!projected) onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
             } else {
                 quoteAction = null
                 quoteLongPressAction = null
@@ -2643,7 +2649,7 @@ internal fun TopicPostList(
             val editAction: (() -> Unit)? = if (
                 shouldShowEditAction(topic, post, state.isAuthenticated, state.connectedPseudo)
             ) {
-                { onEdit(topic.subcat, topic.page, post.numreponse) }
+                { if (!projected) onEdit(topic.subcat, topic.page, post.numreponse) }
             } else {
                 null
             }
@@ -2716,7 +2722,7 @@ internal fun TopicPostList(
                         onQuoteLongPress = quoteLongPressAction,
                         onEdit = editAction,
                         onOpenProfile = profileAction,
-                        onOpenMenu = { onOpenMenu(post) },
+                        onOpenMenu = { if (!projected) onOpenMenu(post) },
                         // #436 — same membership source as the menu entry (PostMenuSheet).
                         multiQuoteSelected = post.numreponse in multiQuoteSelection,
                         // #436 — per-post add/remove affordance (RF1 quote+/quote- parity), reachable
@@ -3002,6 +3008,7 @@ internal data class TopicPollVoteUi(
     val onSelectionChanged: (PollVoteChoice, Boolean) -> Unit = { _, _ -> },
     val onVote: () -> Unit = {},
     val onBlankVote: () -> Unit = {},
+    val projected: Boolean = false,
 )
 
 /**
@@ -3018,10 +3025,11 @@ internal data class PollRevealInputs(
     val pollVoteForm: PollVoteForm?,
     val pollClosed: Boolean,
     val justVoted: Boolean,
+    val projectedVote: Boolean = false,
 )
 
 internal fun resolvePollRevealed(inputs: PollRevealInputs): Boolean = with(inputs) {
-    val canVote = pollVoteForm?.hashCheck?.isNotBlank() == true && !pollClosed
+    val canVote = (projectedVote || pollVoteForm?.hashCheck?.isNotBlank() == true) && !pollClosed
     manualExpanded ?: (pollsExpandedDefault || (expandUnansweredPolls && (canVote || justVoted)))
 }
 
@@ -3126,6 +3134,7 @@ internal fun TopicPollCard(
                 if (!poll.closed && !poll.resultsAvailable && pollVote != null) {
                     TopicPollVoteForm(
                         pollVote = pollVote.state,
+                        projected = pollVote.projected,
                         onSelectionChanged = pollVote.onSelectionChanged,
                         onVote = pollVote.onVote,
                         onBlankVote = pollVote.onBlankVote,
@@ -3193,12 +3202,13 @@ private fun TopicPollReadOnlyResults(poll: Poll) {
 @Composable
 private fun TopicPollVoteForm(
     pollVote: PollVoteUiState,
+    projected: Boolean,
     onSelectionChanged: (PollVoteChoice, Boolean) -> Unit,
     onVote: () -> Unit,
     onBlankVote: () -> Unit,
 ) {
     val form = pollVote.form
-    val canInteract = form.hashCheck.isNotBlank() && pollVote.phase == PollVotePhase.Idle
+    val canInteract = projected || (form.hashCheck.isNotBlank() && pollVote.phase == PollVotePhase.Idle)
 
     form.choices.forEach { choice ->
         PollVoteChoiceRow(
@@ -3239,7 +3249,8 @@ private fun TopicPollVoteForm(
 
     PollVotePhaseNotice(phase = pollVote.phase)
 
-    if (form.hashCheck.isBlank() && pollVote.phase == PollVotePhase.Idle && pollVote.error == null) {
+    val unavailable = !projected && form.hashCheck.isBlank()
+    if (unavailable && pollVote.phase == PollVotePhase.Idle && pollVote.error == null) {
         Text(
             text = stringResource(R.string.topic_poll_unavailable),
             style = MaterialTheme.typography.labelMedium,
@@ -3936,9 +3947,9 @@ private fun DeletePostConfirmDialog(
  * must be there without scrolling back up (#411 beta feedback).
  */
 @Composable
-private fun rememberBottomActionsVisible(listState: LazyListState): Boolean {
+internal fun rememberBottomActionsVisible(listState: LazyListState, motion: TopicSwipeTransition): Boolean {
     var visible by remember(listState) { mutableStateOf(true) }
-    LaunchedEffect(listState) {
+    LaunchedEffect(listState, motion) {
         var prevIndex = listState.firstVisibleItemIndex
         var prevOffset = listState.firstVisibleItemScrollOffset
         // snapshotFlow keys on the first-visible item+offset AND canScrollForward, so a recomposition /
@@ -3961,6 +3972,8 @@ private fun rememberBottomActionsVisible(listState: LazyListState): Boolean {
                     // on the last post and most likely wants to reply, so they should not have to scroll
                     // up to reveal the cluster (#411 beta feedback, tinc t2788220).
                     !canScrollForward -> true
+                    // A covered scrollToItem (including a deep return anchor) is not a downward drag.
+                    motion.frozen != null -> visible
                     index != prevIndex -> index < prevIndex
                     offset != prevOffset -> offset < prevOffset
                     // No real movement (incl. snapshotFlow's initial emission): hold the last decision
@@ -4092,10 +4105,13 @@ internal fun TopicBottomActionsHost(
     onMultiQuote: (subcat: Int, page: Int) -> Unit,
     // #436 — empties the whole basket (« Tout vider », long-press on the « Citer N » FAB).
     onClearMultiQuote: () -> Unit,
+    held: TopicUiState.Mode.Loaded? = null,
 ) {
     // During the grace period the VM still holds the old body. Navigation already addresses
     // the selected page, and writing actions must wait for that page’s own capabilities.
-    val readable = loaded?.takeIf { state.returnPage == null }
+    val readable = loaded?.takeIf { state.returnPage == null && it.cachedLayout == null }
+    // Keep the pencil in its slot through a cold skeleton too. Never act on the held page.
+    val display = remember(loaded, held) { (loaded ?: held)?.displayTopic }
     val canNavigate = state.canPickPage(loaded)
     val lastPage = state.pagerLastPage
     // #411 — tuck the cluster away while reading down, reveal it on the first upward scroll.
@@ -4107,12 +4123,12 @@ internal fun TopicBottomActionsHost(
         exit = fadeOut() + slideOutVertically { it },
     ) {
         TopicBottomActions(
-            showReply = readable != null && shouldEnableReply(readable.topic, state.isAuthenticated),
+            showReply = display != null && shouldEnableReply(display, state.isAuthenticated),
             showPageFabs = state.showPageFabs,
             canGoPrevious = canNavigate && state.canGoPrevious,
             canGoNext = canNavigate && state.canGoNext,
-            multiQuoteCount = readable?.let {
-                effectiveMultiQuoteCount(it.topic, state.isAuthenticated, multiQuoteSelection)
+            multiQuoteCount = display?.let {
+                effectiveMultiQuoteCount(it, state.isAuthenticated, multiQuoteSelection)
             } ?: 0,
             onPreviousPage = { onOpenPage((state.pagerPage - 1).coerceAtLeast(1)) },
             onNextPage = { onOpenPage((state.pagerPage + 1).coerceAtMost(lastPage)) },

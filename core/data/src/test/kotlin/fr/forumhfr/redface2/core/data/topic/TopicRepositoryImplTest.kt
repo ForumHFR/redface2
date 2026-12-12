@@ -354,7 +354,10 @@ class TopicRepositoryImplTest {
             val first = awaitItem()
             assertTrue(first.provisional)
             assertEquals(preview, first.topic)
-            assertFalse(awaitItem().provisional)
+            assertTrue(first.anonymousCache)
+            val fresh = awaitItem()
+            assertFalse(fresh.provisional)
+            assertFalse(fresh.anonymousCache)
             awaitComplete()
         }
         assertEquals("anon cache must trigger an auth refresh regardless of TTL", 2, server.requestCount)

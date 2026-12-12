@@ -88,4 +88,6 @@ interface TopicRepository {
 data class TopicPageEmission(
     val topic: Topic,
     val provisional: Boolean,
+    /** Remains true if an offline fallback settles a prefetched guest row without revalidation. */
+    val anonymousCache: Boolean = false,
 )

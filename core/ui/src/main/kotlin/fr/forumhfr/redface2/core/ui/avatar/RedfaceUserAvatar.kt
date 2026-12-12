@@ -20,10 +20,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import fr.forumhfr.redface2.core.ui.R
 import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
+import fr.forumhfr.redface2.core.ui.R
+import fr.forumhfr.redface2.core.ui.post.LocalPostMediaDiskCachePolicy
+import fr.forumhfr.redface2.core.ui.post.coilPolicy
 
 /**
  * Square (rounded-corner) avatar used in post headers and the account menu badge.
@@ -80,6 +82,7 @@ fun RedfaceUserAvatar(
     SubcomposeAsyncImage(
         model = ImageRequest.Builder(LocalPlatformContext.current)
             .data(avatarUrl)
+            .diskCachePolicy(LocalPostMediaDiskCachePolicy.current.coilPolicy)
             .build(),
         contentDescription = avatarContentDescription,
         modifier = modifier

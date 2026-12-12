@@ -34,6 +34,8 @@ data class TopicUiState(
      * pseudo to recognise the user's own posts by author instead.
      */
     val connectedPseudo: String? = null,
+    /** Changes even on a conflated A -> B -> A round trip. */
+    val sessionGeneration: Int = 0,
     /**
      * #874 Q4 — mirrors `UserPreferencesRepository.observeTopicEgoQuoteEnabled()`. When enabled,
      * direct citations of the authenticated reader receive the EgoQuote container. Default `true`
@@ -248,6 +250,8 @@ data class TopicUiState(
              * only falls when a canonical page actually replaces it.
              */
             val fromSearch: Boolean = false,
+            /** Display only. The actual page and its write capabilities remain in [topic]. */
+            val cachedLayout: TopicPageLayout? = null,
         ) : Mode
 
         data class Error(

@@ -1090,6 +1090,116 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `anonymous landing borrows layout only until the session changes`() = runTest {
+        val vote = fakePollVoteForm()
+        val source = fakeTopic(2, 3, poll = fakeClosablePoll(vote), pollVoteForm = vote)
+        val posts = listOf(fakePost(41, isEditable = true), fakePost(42, author = "Reader"))
+        val guest = fakeTopic(1, 3, posts = posts, subcat = Topic.SUBCAT_UNKNOWN).copy(canReply = false)
+        val repo = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { page, _ ->
+                if (page == 2) {
+                    flowOf(TopicPageEmission(source, false))
+                } else {
+                    flow {
+                        emit(TopicPageEmission(guest, true))
+                        kotlinx.coroutines.awaitCancellation()
+                    }
+                }
+            }
+        }
+        val auth = FakeAuthRepository(AuthState.Authenticated("Reader"))
+        val votes = FakePollVoteRepository()
+        val deletes = FakeDeletePostRepository()
+        val model = topicViewModel(
+            topicRequest(2), repo, auth, pollVoteRepository = votes, deletePostRepository = deletes,
+        )
+        repo.cached.getValue(1).value = guest
+        val preview = requireNotNull(model.previewForPage(1)).loaded
+        val display = preview.displayTopic
+        assertTrue(display.canReply)
+        assertFalse(shouldShowEditAction(display, display.posts.first(), true, "Reader"))
+        assertTrue(shouldShowEditAction(display, display.posts.last(), true, "Reader"))
+        assertEquals(source.poll, display.poll)
+        val form = requireNotNull(preview.cachedLayout?.vote)
+        assertTrue(form.hashCheck.isEmpty())
+        assertTrue(form.hiddenFields.isEmpty())
+        model.switchToPage(1)
+        val landing = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
+        assertEquals(preview, landing)
+        assertEquals(guest, landing.topic)
+        assertNull(landing.pollVote)
+        model.send(TopicIntent.SubmitBlankPollVote)
+        model.send(TopicIntent.CloseTopicPoll)
+        model.send(TopicIntent.DeletePost(42))
+        assertTrue(votes.blankCalls.isEmpty())
+        assertTrue(votes.closeCalls.isEmpty())
+        assertTrue(deletes.calls.isEmpty())
+
+        val generation = model.state.value.sessionGeneration
+        auth.emit(AuthState.Authenticated("Other"))
+        auth.emit(AuthState.Authenticated("Reader"))
+        assertTrue(model.state.value.sessionGeneration > generation)
+        val cleared = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
+        assertNull(cleared.cachedLayout)
+        assertFalse(cleared.displayTopic.canReply)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `a late authenticated page cannot rearm controls after an account round trip`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Authenticated("Reader"))
+        val pages = MutableSharedFlow<Topic>(replay = 1)
+        val model = topicViewModel(topicRequest(2), FakeStreamingTopicRepository(pages), auth)
+        auth.emit(AuthState.Authenticated("Other"))
+        auth.emit(AuthState.Authenticated("Reader"))
+        val vote = fakePollVoteForm()
+        pages.emit(
+            fakeTopic(2, 3, posts = listOf(fakePost(5, true)), poll = fakeClosablePoll(vote), pollVoteForm = vote),
+        )
+        val late = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
+        assertFalse(late.displayTopic.canReply)
+        assertFalse(late.topic.posts.single().isEditable)
+        assertFalse(requireNotNull(late.topic.poll).canClose)
+        assertNull(late.pollVote)
+        assertNull(model.peekPageSnapshot(2))
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `offline guest fallback settles the page without replacing the session layout`() = runTest {
+        val source = fakeTopic(2, 3)
+        val guest = fakeTopic(1, 3).copy(canReply = false, subcat = Topic.SUBCAT_UNKNOWN)
+        val cached = TopicPageEmission(guest, provisional = true, anonymousCache = true)
+        val repo = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { page, _ ->
+                if (page == 2) flowOf(TopicPageEmission(source, false))
+                else flowOf(cached, cached.copy(provisional = false))
+            }
+        }
+        val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Authenticated("Reader")))
+        repo.cached.getValue(1).value = guest
+        model.switchToPage(1)
+        val settled = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
+        assertFalse(settled.provisional)
+        assertTrue(settled.displayTopic.canReply)
+        assertFalse(settled.topic.canReply)
+        assertTrue(requireNotNull(model.previewForPage(2)).loaded.displayTopic.canReply)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `a locked topic overrides stale cached reply controls`() = runTest {
+        val locked = fakeTopic(2, 3).copy(canReply = false)
+        val repo = FakeTopicRepository(listOf(flowOf(locked)))
+        val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Authenticated("Reader")))
+        repo.cached.getValue(3).value = fakeTopic(3, 3)
+        val display = requireNotNull(model.previewForPage(3)).loaded.displayTopic
+        assertFalse(shouldEnableReply(display, true))
+        assertFalse(shouldShowQuoteAction(display, true))
+        destroyViewModel(model)
+    }
+
+    @Test
     fun `anonymous neighbours become visible without visits or anchors and selection uses one foreground read`() =
         runTest {
             val previous = fakeTopic(1, 3, posts = listOf(fakePost(11, author = "Alice"), fakePost(12)))

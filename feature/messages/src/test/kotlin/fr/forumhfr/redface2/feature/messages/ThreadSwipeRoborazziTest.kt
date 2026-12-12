@@ -39,6 +39,7 @@ import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
+import fr.forumhfr.redface2.core.ui.post.PostFoldSession
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import fr.forumhfr.redface2.testing.captureRoboImage
@@ -65,6 +66,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "fr-rFR-w360dp-h780dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ThreadSwipeRoborazziTest {
+    private val avatarPolicies = CopyOnWriteArrayList<CachePolicy>()
     private val imagePolicies = CopyOnWriteArrayList<CachePolicy>()
 
     @get:Rule
@@ -75,6 +77,7 @@ class ThreadSwipeRoborazziTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val recorder = object : Interceptor {
             override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                if (chain.request.data == AVATAR) avatarPolicies += chain.request.diskCachePolicy
                 if (chain.request.data == IMAGE) imagePolicies += chain.request.diskCachePolicy
                 return chain.proceed()
             }
@@ -112,10 +115,11 @@ class ThreadSwipeRoborazziTest {
         }
         compose.waitUntil(5_000) { imagePolicies.isNotEmpty() }
         assertEquals(setOf(CachePolicy.DISABLED), imagePolicies.toSet())
+        assertEquals(setOf(CachePolicy.DISABLED), avatarPolicies.toSet())
     }
 
     @Test
-    fun `MP folds survive refresh and recreation but reset on a page round trip`() {
+    fun `MP folds survive refresh recreation and a page round trip`() {
         val source = initialState()
         val original = thread(2)
         val message = original.messages.first()
@@ -124,15 +128,29 @@ class ThreadSwipeRoborazziTest {
         val body = PostContent(listOf(spoiler, PostBlock.Quote("Lune", 8, 1, quote)))
         val page = original.copy(messages = listOf(message.copy(content = body)))
         var current by mutableStateOf(page)
+        var generation by mutableStateOf(1)
+        var preview by mutableStateOf(false)
+        val slot = ThreadPreviewSource(
+            PrivateMessageThreadPreview(page, MutableStateFlow(true)),
+            resolveThreadLanding(2, "Orion", 2, null),
+        ).project(source, 2)
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             val mode = PrivateMessageThreadUiState.Mode.Content(current, PrivateMessageThreadPage.Source.NETWORK)
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(LocalFoldLongQuotes provides true) {
-                    ThreadMessages(
-                        source.copy(mode = mode, page = current.page), mode, rememberLazyListState(),
-                        emptyList(), MessageQuoteCallbacks(null, {}), onGoToCitedPost = null,
-                    )
+                    PostFoldSession(generation) {
+                        if (preview) {
+                            SwipeReadingPreview(forward = true, offsetPx = { -500f }) {
+                                ThreadPreviewPane(2, source, slot, emptyList(), showQuote = false, linkQuotes = false)
+                            }
+                        } else {
+                            ThreadMessages(
+                                source.copy(mode = mode, page = current.page), mode, rememberLazyListState(),
+                                emptyList(), MessageQuoteCallbacks(null, {}), onGoToCitedPost = null,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -144,8 +162,20 @@ class ThreadSwipeRoborazziTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("(masquer)").assertExists()
         compose.onNodeWithText("Replier", substring = true).assertExists()
-        compose.runOnIdle { current = thread(3) }
-        compose.runOnIdle { current = page }
+        val open = compose.onRoot().captureToImage().asAndroidBitmap()
+        // The recap can repeat exactly the same message on the adjacent page.
+        compose.runOnIdle { current = page.copy(page = 3) }
+        compose.onNodeWithText("(afficher)").assertExists()
+        compose.onNodeWithText("Déplier", substring = true).assertExists()
+        compose.runOnIdle { preview = true }
+        assertTrue(open.sameAs(compose.onRoot().captureToImage().asAndroidBitmap()))
+        compose.runOnIdle {
+            current = page
+            preview = false
+        }
+        compose.onNodeWithText("(masquer)").assertExists()
+        compose.onNodeWithText("Replier", substring = true).assertExists()
+        compose.runOnIdle { generation++ }
         compose.onNodeWithText("(afficher)").assertExists()
         compose.onNodeWithText("Déplier", substring = true).assertExists()
     }
@@ -217,6 +247,9 @@ class ThreadSwipeRoborazziTest {
         }
         compose.waitForIdle()
         val root = compose.onRoot()
+        compose.waitUntil(5_000) { avatarPolicies.isNotEmpty() }
+        assertEquals(listOf(CachePolicy.DISABLED), avatarPolicies.toList())
+        assertTrue(imagePolicies.isEmpty())
         val name = "src/test/screenshots/swipe_thread_ram_$target"
         val direction = if (target == 3) -1 else 1
         root.performTouchInput {

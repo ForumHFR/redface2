@@ -67,10 +67,12 @@ class SwipePaneMotionTest {
     fun `commit uses the unbounded release and distance wins a counter flick`() {
         val threshold = swipeCommitDistancePx(500f, MIN_COMMIT_DISTANCE.value)
         val fling = FLING_VELOCITY_THRESHOLD.value
+        assertEquals(24f, MIN_FLING_DISTANCE.value, 0f)
+        assertEquals(null, swipeCommitDirection(15f, -1500f, threshold, fling, flingEligible = false))
         assertEquals(100f, threshold, 0f)
         assertEquals(72f, swipeCommitDistancePx(300f, MIN_COMMIT_DISTANCE.value), 0f)
-        assertEquals(null, swipeCommitDirection(99f, -899f, threshold, fling))
-        assertEquals(true, swipeCommitDirection(99f, -900f, threshold, fling))
+        assertEquals(null, swipeCommitDirection(99f, -399f, threshold, fling))
+        assertEquals(true, swipeCommitDirection(99f, -400f, threshold, fling))
         assertEquals(false, swipeCommitDirection(100f, -5000f, threshold, fling))
     }
 }

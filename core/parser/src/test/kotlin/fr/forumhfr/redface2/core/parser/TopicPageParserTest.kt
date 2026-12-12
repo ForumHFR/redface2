@@ -11,6 +11,26 @@ class TopicPageParserTest {
     private val parser = TopicPageParser()
 
     @Test
+    fun `same page as guest and member differs in session controls poll and avatars`() {
+        val guest = parser.parse(fixture("transsearch_response_nonfilter_anon.html"))
+        val member = parser.parse(fixture("transsearch_response_nonfilter_auth.html"))
+
+        assertEquals(41, guest.posts.size)
+        assertEquals(guest.posts, member.posts.map { it.copy(avatarUrl = null, isOwnPost = false, isEditable = false) })
+        assertEquals(37, member.posts.count { it.avatarUrl != null })
+        assertEquals(13, member.posts.count { it.isEditable })
+        assertFalse(guest.canReply)
+        assertEquals(-1, guest.subcat)
+        assertTrue(member.canReply)
+        assertEquals(550, member.subcat)
+        assertFalse(requireNotNull(guest.poll).resultsAvailable)
+        assertTrue(requireNotNull(guest.pollVoteForm).hashCheck.isBlank())
+        assertTrue(requireNotNull(member.poll).resultsAvailable)
+        assertTrue(requireNotNull(member.poll).canClose)
+        assertNull(member.pollVoteForm)
+    }
+
+    @Test
     fun `parse multipage topic details`() {
         val topic = parser.parse(fixture("topic_page_multipage.html"))
 

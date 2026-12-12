@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -24,17 +26,27 @@ import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.intercept.Interceptor
+import coil3.request.CachePolicy
+import coil3.request.ImageResult
 import coil3.test.FakeImageLoaderEngine
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
+import fr.forumhfr.redface2.core.model.Poll
+import fr.forumhfr.redface2.core.model.PollOption
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.Topic
+import fr.forumhfr.redface2.core.model.write.PollVoteChoice
+import fr.forumhfr.redface2.core.model.write.PollVoteForm
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.theme.LocalShowScrollbar
 import fr.forumhfr.redface2.testing.captureRoboImage
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -66,6 +78,7 @@ import org.robolectric.annotation.GraphicsMode
 class TopicSwipeRoborazziTest {
     private val dispatcher = UnconfinedTestDispatcher(TestCoroutineScheduler())
     private val repository = Pages()
+    private val requests = CopyOnWriteArrayList<Pair<Any, CachePolicy>>()
     private lateinit var model: TopicViewModel
     private lateinit var motion: TopicSwipeTransition
 
@@ -80,7 +93,18 @@ class TopicSwipeRoborazziTest {
             .intercept(IMAGE, ColorImage(TEAL, width = 300, height = 100))
             .intercept(AVATAR, ColorImage(0xFFEB984E.toInt(), width = 48, height = 48))
             .build()
-        SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).components { add(engine) }.build())
+        val recorder = object : Interceptor {
+            override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                requests += chain.request.data to chain.request.diskCachePolicy
+                return chain.proceed()
+            }
+        }
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(context).components {
+                add(recorder)
+                add(engine)
+            }.build(),
+        )
         model = submitFeedbackTestViewModel(repository)
     }
 
@@ -106,7 +130,32 @@ class TopicSwipeRoborazziTest {
     @Test
     fun fastRefreshCannotReplaceTheFirstFrame() = capture(1, visited = false, fastRefresh = true)
 
-    private fun capture(target: Int, visited: Boolean, fastRefresh: Boolean = false) {
+    @Test
+    fun `an open spoiler stays open in the returning pane and the uncovered list`() =
+        capture(3, visited = true, expanded = true)
+
+    @Test
+    fun `anonymous Room to authenticated arrival keeps the own footer and reply FAB`() =
+        anonymousArrival(1)
+
+    @Test
+    fun `anonymous poll to live results keeps the same pixels`() = anonymousArrival(3, results = true)
+
+    @Test
+    fun `anonymous poll to live vote controls keeps the same pixels`() = anonymousArrival(3, results = false)
+
+    private fun anonymousArrival(target: Int, results: Boolean? = null) {
+        model.viewModelScope.cancel()
+        repository.anonymous = true
+        repository.results = results
+        model = submitFeedbackTestViewModel(repository)
+        capture(target, visited = false)
+    }
+
+    private fun capture(target: Int, visited: Boolean, fastRefresh: Boolean = false, expanded: Boolean = false) {
+        val golden = !(fastRefresh || expanded || repository.anonymous)
+        val pollExpanded = true.takeIf { repository.anonymous }
+        var writes = 0
         val list = LazyListState()
         val alignment = TopicListAlignment()
         compose.setContent {
@@ -120,30 +169,34 @@ class TopicSwipeRoborazziTest {
             }
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 Surface(Modifier.fillMaxSize()) {
-                    TopicSwipeHost(motion, state, list, alignment, model::previewForPage, {
-                        alignment.selectPage(model, list, it)
-                    }) { active, _ ->
-                        TopicPostList(active, list, null, emptyList(), userScrollEnabled = true)
+                    // The independent, animated scrollbar appears only after handoff.
+                    CompositionLocalProvider(LocalShowScrollbar provides false) {
+                        TopicSwipeHost(motion, state, list, alignment, model::previewForPage, {
+                            alignment.selectPage(model, list, it)
+                        }, pollManualExpanded = pollExpanded) { active, _ ->
+                            TopicPostList(
+                                active, list, pollExpanded, emptyList(),
+                                userScrollEnabled = true,
+                                onQuoteRequested = { writes++ },
+                                onToggleMultiQuote = { writes++ },
+                                onEdit = { _, _, _ -> writes++ },
+                                onPollBlankVoteSubmit = { writes++ },
+                            )
+                        }
+                    }
+                    if (repository.anonymous) {
+                        TopicBottomActionsHost(
+                            state.copy(showPageFabs = false), state.mode as? TopicUiState.Mode.Loaded,
+                            rememberBottomActionsVisible(list, motion), emptyList(), {},
+                            { _, _ -> writes++ }, { _, _ -> writes++ }, {},
+                            held = motion.frozen?.state?.mode as? TopicUiState.Mode.Loaded,
+                        )
                     }
                 }
             }
         }
         compose.runOnIdle { alignment.onLandingApplied(2) }
-        if (visited) {
-            compose.runOnIdle { model.switchToPage(target) }
-            // Expand the post at the return anchor before leaving this page. Its saved state
-            // must not change the first uncovered frame relative to the fresh preview.
-            if (target == 3) {
-                compose.onAllNodesWithText("(afficher)")[1].performClick()
-                compose.onNodeWithText("(masquer)").assertExists()
-            }
-            compose.runOnIdle { model.switchToPage(2, TopicScrollAnchor(2, 36)) }
-        }
-        compose.runOnIdle {
-            assertEquals(visited, model.peekPageSnapshot(target) != null)
-            repository.refresh = true
-            repository.hold = !fastRefresh
-        }
+        prepareSwipe(target, visited, fastRefresh, expanded)
         val direction = if (target == 3) -1 else 1
         val origin = if (visited) "ram" else "room"
         val name = "src/test/screenshots/swipe_topic_${origin}_$target"
@@ -153,12 +206,12 @@ class TopicSwipeRoborazziTest {
             moveBy(Offset(direction * (width / 2f + 8.dp.toPx()), 0f))
         }
         compose.waitForIdle()
-        if (!fastRefresh) root.captureRoboImage("${name}_half.png")
+        if (golden) root.captureRoboImage("${name}_half.png")
         root.performTouchInput { moveBy(Offset(direction * width / 2f, 0f)) }
         compose.waitForIdle()
         val cover = root.captureToImage().asAndroidBitmap()
         val imageVisible = (0 until cover.height).any { cover.getPixel(cover.width / 2, it) == TEAL }
-        assertTrue("The fake image must be painted", imageVisible)
+        if (!repository.anonymous) assertTrue("The fake image must be painted", imageVisible)
         compose.mainClock.autoAdvance = false
         root.performTouchInput { up() }
         assertTrue(motion.flight?.arrived == true)
@@ -171,7 +224,11 @@ class TopicSwipeRoborazziTest {
         }
         val arrival = root.captureToImage().asAndroidBitmap()
         assertTrue("The first uncovered frame must match the full pane", cover.sameAs(arrival))
-        if (fastRefresh) {
+        if (expanded) {
+            compose.onNodeWithText("(masquer)").assertExists()
+        } else if (repository.anonymous) {
+            verifyRevalidation(target, cover) { writes }
+        } else if (fastRefresh) {
             compose.mainClock.advanceTimeBy(100)
             compose.waitForIdle()
             val refreshed = root.captureToImage().asAndroidBitmap()
@@ -181,22 +238,82 @@ class TopicSwipeRoborazziTest {
         }
     }
 
+    private fun prepareSwipe(target: Int, visited: Boolean, fastRefresh: Boolean, expanded: Boolean) {
+        if (!visited && !repository.anonymous) {
+            compose.waitUntil(5_000) { requests.isNotEmpty() }
+            assertEquals(listOf(AVATAR to CachePolicy.ENABLED), requests.toList())
+        }
+        if (visited) {
+            compose.runOnIdle { model.switchToPage(target) }
+            if (expanded) {
+                compose.onAllNodesWithText("(afficher)")[1].performClick()
+                compose.onNodeWithText("(masquer)").assertExists()
+            }
+            compose.runOnIdle { model.switchToPage(2, TopicScrollAnchor(2, 36)) }
+        }
+        compose.runOnIdle {
+            assertEquals(visited, model.peekPageSnapshot(target) != null)
+            repository.refresh = true
+            repository.hold = !fastRefresh
+        }
+    }
+
+    private fun verifyRevalidation(target: Int, cover: android.graphics.Bitmap, writes: () -> Int) {
+        val root = compose.onRoot()
+        compose.mainClock.advanceTimeBy(100)
+        val provisional = root.captureToImage().asAndroidBitmap()
+        assertTrue("The Room observation must retain the pane", cover.sameAs(provisional))
+        compose.onNodeWithContentDescription("Répondre").performClick()
+        if (target == 1) {
+            compose.onAllNodesWithText("Modifier")[0].performClick()
+            compose.onAllNodesWithText("Citer")[0].performClick()
+        } else if (repository.results == false) {
+            compose.onNodeWithText("Voter blanc").performClick()
+        }
+        assertEquals(0, writes())
+        compose.runOnIdle { repository.release.complete(Unit) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertFalse((model.state.value.mode as TopicUiState.Mode.Loaded).provisional)
+        val live = root.captureToImage().asAndroidBitmap()
+        assertTrue("The authenticated page must retain the pane", cover.sameAs(live))
+        compose.onNodeWithContentDescription("Répondre").performClick()
+        assertEquals(1, writes())
+    }
+
     private class Pages : TopicRepository {
         private val rows = (1..3).associateWith { MutableStateFlow<Topic?>(null) }
         var refresh = false
         var hold = false
+        var anonymous = false
+        var results: Boolean? = null
+        val release = CompletableDeferred<Unit>()
 
         override fun observeCachedTopicPage(cat: Int, post: Int, page: Int) = rows.getValue(page)
 
         override suspend fun prefetch(cat: Int, post: Int, page: Int) {
-            rows.getValue(page).value = topic(page)
+            val live = topic(page)
+            rows.getValue(page).value = if (anonymous) {
+                live.copy(
+                    canReply = false, subcat = Topic.SUBCAT_UNKNOWN,
+                    posts = live.posts.map { it.copy(isOwnPost = false, isEditable = false, avatarUrl = null) },
+                    poll = live.poll?.copy(canClose = false, resultsAvailable = false),
+                    pollVoteForm = null,
+                )
+            } else {
+                live
+            }
         }
 
         override fun observeTopicPage(cat: Int, post: Int, page: Int, forceRefresh: Boolean) = flow {
             val cached = rows.getValue(page).value ?: topic(page)
             emit(TopicPageEmission(cached, provisional = refresh))
-            if (hold) awaitCancellation()
-            if (refresh) {
+            if (hold && anonymous) {
+                release.await()
+                emit(TopicPageEmission(topic(page), provisional = false))
+            } else if (hold) {
+                awaitCancellation()
+            } else if (refresh) {
                 val changed = cached.copy(posts = cached.posts.map { it.copy(author = "Rose") })
                 emit(TopicPageEmission(changed, provisional = false))
             }
@@ -221,7 +338,16 @@ class TopicSwipeRoborazziTest {
                     AVATAR.takeIf { page != 2 }, false, false, emptyList(), null,
                 )
             }
-            return fakeTopic(page, 3, posts = posts)
+            if (!anonymous) return fakeTopic(page, 3, posts = posts)
+            val own = posts.map {
+                it.copy(author = "xaat", profileId = 42, isEditable = true, isOwnPost = true, avatarUrl = AVATAR)
+            }
+            val choices = listOf(PollVoteChoice("sond1", "reponse", "1", "Jardin"))
+            val poll = results?.let {
+                Poll("Garden?", listOf(PollOption("Jardin", 1, 100f)), false, 1, it, it, canClose = true)
+            }
+            val vote = if (results == false) PollVoteForm("token-$page", emptyMap(), choices, false, 1) else null
+            return fakeTopic(page, 3, posts = own, poll = poll, pollVoteForm = vote)
         }
     }
 

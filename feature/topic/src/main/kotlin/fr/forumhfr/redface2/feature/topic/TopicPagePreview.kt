@@ -4,7 +4,40 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import fr.forumhfr.redface2.core.model.Poll
+import fr.forumhfr.redface2.core.model.Topic
+import fr.forumhfr.redface2.core.model.write.PollVoteForm
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
+
+/**
+ * Session-local presentation of a topic, shared across its pages. No POST fields, selection,
+ * ownership bits or page coordinates are transferred to a cached neighbour. An avatar can only
+ * be filled in for a known profile. Unknown authors retain the same fixed-size placeholder.
+ */
+data class TopicPageLayout(
+    val canReply: Boolean,
+    val poll: Poll?,
+    val vote: PollVoteForm?,
+    val avatars: Map<Int, String>,
+)
+
+internal val TopicUiState.Mode.Loaded.displayTopic: Topic
+    get() {
+        val layout = cachedLayout ?: return topic
+        return topic.copy(
+            canReply = layout.canReply,
+            poll = layout.poll ?: topic.poll?.copy(canClose = false),
+            pollVoteForm = null,
+            posts = topic.posts.map { post ->
+                val avatar = layout.avatars[post.profileId] ?: post.avatarUrl
+                if (post.isEditable || post.isOwnPost || post.avatarUrl != avatar) {
+                    post.copy(avatarUrl = avatar, isEditable = false, isOwnPost = false)
+                } else {
+                    post
+                }
+            },
+        )
+    }
 
 internal data class TopicPagePreview(
     val loaded: TopicUiState.Mode.Loaded,

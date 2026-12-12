@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
+import fr.forumhfr.redface2.core.ui.post.LocalReadOnlyFolds
 
 /**
  * Three fixed full-viewport slots. Only the layers read [offsetPx] (positive towards the right).
@@ -45,6 +46,7 @@ fun SwipePanes(
     preview: @Composable (forward: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     previewAlpha: () -> Float = { 1f },
+    horizontalChild: HorizontalScrollClaim? = null,
     current: @Composable () -> Unit,
 ) {
     val surface = MaterialTheme.colorScheme.surface
@@ -57,7 +59,7 @@ fun SwipePanes(
                 }
                 .then(if (locked) Modifier.passivePane() else Modifier),
         ) {
-            current()
+            CompositionLocalProvider(LocalHorizontalScrollClaim provides horizontalChild, content = current)
         }
         for (forward in listOf(false, true)) {
             key(forward) {
@@ -110,7 +112,11 @@ fun SwipeReadingPreview(forward: Boolean, offsetPx: () -> Float, content: @Compo
             override fun openUri(uri: String) = Unit
         }
     }
-    CompositionLocalProvider(LocalSaveableStateRegistry provides registry, LocalUriHandler provides inertLinks) {
+    CompositionLocalProvider(
+        LocalSaveableStateRegistry provides registry,
+        LocalUriHandler provides inertLinks,
+        LocalReadOnlyFolds provides true,
+    ) {
         Box(Modifier.fillMaxSize()) {
             content()
             // Hit-test above every row (including selectable text). Do not consume the stationary

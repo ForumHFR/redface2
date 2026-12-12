@@ -310,6 +310,7 @@ class TopicViewModel @AssistedInject constructor(
      */
     private val pageAnchors = mutableMapOf<Int, TopicScrollAnchor>()
     private var invalidSnapshotOwner: Int? = null
+    private var sessionLayout: TopicPageLayout? = null
 
     /**
      * #782 — quote-jump return stack, now owned by the ViewModel (F1) : each [goToPost] pushes the
@@ -497,6 +498,7 @@ class TopicViewModel @AssistedInject constructor(
                     pollVoteMutationGeneration = null
                     // A late terminal emission from the previous account cannot refill the LRU.
                     invalidSnapshotOwner = ownerGeneration
+                    sessionLayout = null
                     invalidatePageSnapshots()
                     if (_closePollState.value is ClosePollState.Confirming) {
                         _closePollState.value = ClosePollState.Idle
@@ -518,10 +520,8 @@ class TopicViewModel @AssistedInject constructor(
                     val accountSafeMode = if (pollVoteAccountChanged) {
                         (it.mode as? TopicUiState.Mode.Loaded)?.let { loaded ->
                             loaded.copy(
-                                topic = loaded.topic.copy(
-                                    poll = loaded.topic.poll?.copy(canClose = false),
-                                    pollVoteForm = null,
-                                ),
+                                topic = loaded.topic.withoutSessionControls(),
+                                cachedLayout = null,
                                 pollVote = null,
                                 pollJustVoted = false,
                             )
@@ -531,6 +531,7 @@ class TopicViewModel @AssistedInject constructor(
                     }
                     it.copy(
                         mode = accountSafeMode,
+                        sessionGeneration = it.sessionGeneration + if (pollVoteAccountChanged) 1 else 0,
                         isAuthenticated = authState is AuthState.Authenticated,
                         // #545 — carry the session pseudo for the ownership fallback (profiles
                         // with affichoutils=0 get no toolbar : isEditable/isOwnPost are blind).
@@ -969,7 +970,8 @@ class TopicViewModel @AssistedInject constructor(
         submissionType: PollVoteSubmissionType,
     ): PollVoteMutationSnapshot? {
         val current = _state.value
-        val pollVote = (current.mode as? TopicUiState.Mode.Loaded)?.pollVote ?: return null
+        val loaded = current.mode as? TopicUiState.Mode.Loaded
+        val pollVote = loaded?.takeIf { it.cachedLayout == null }?.pollVote ?: return null
         val account = pollVoteAccount
         return if (account != null && isReadyToSubmitPollVote(current, pollVote, submissionType)) {
             PollVoteMutationSnapshot(
@@ -1539,12 +1541,12 @@ class TopicViewModel @AssistedInject constructor(
                     received = true
                     grace?.cancel()
                     val topic = emission.topic
-                    publishPage(topic, emission.provisional, original)
+                    publishPage(topic, emission.provisional, original, emission.anonymousCache)
                     completeFirstContent(firstContent, topic, onFirstContent)
                     if (!emission.provisional) {
                         // F2 — only TERMINAL emissions become memory snapshots ; a provisional
                         // page may be displayed but must never replace a terminal snapshot.
-                        recordSnapshot(topic)
+                        recordSnapshot(topic, rememberLayout = !emission.anonymousCache)
                         if (effectiveForceRefresh) {
                             savedStateHandle[KEY_FORCE_REFRESH_DONE] = true
                         }
@@ -1573,11 +1575,16 @@ class TopicViewModel @AssistedInject constructor(
         pendingLanding ?: deliveredLanding?.armed?.takeIf { it.page == request.page }
 
     /** A refresh can replace a switch GET. Both must reconcile the cursor before dispatch. */
-    private fun publishPage(topic: Topic, provisional: Boolean = false, original: ArmedLanding? = null) {
+    private fun publishPage(
+        topic: Topic,
+        provisional: Boolean = false,
+        original: ArmedLanding? = null,
+        anonymousCache: Boolean = false,
+    ) {
         if (topic.page != request.page) adoptEffectivePage(topic.page, original)
         _state.update {
             it.copy(
-                mode = loadedMode(topic, provisional = provisional),
+                mode = loadedMode(topic, provisional = provisional, cached = provisional || anonymousCache),
                 returnPage = null,
                 availablePages = (1..topic.totalPages).toList(),
                 search = it.search.capturingAnchor(topic),
@@ -1661,6 +1668,15 @@ class TopicViewModel @AssistedInject constructor(
         endFirstContentSectionIfNeeded()
     }
 
+    /** A public page may outlive its account, including an in-flight GET from the old session. */
+    private fun Topic.withoutSessionControls() = copy(
+        canReply = false,
+        isFirstPostOwner = false,
+        posts = posts.map { it.copy(isOwnPost = false, isEditable = false) },
+        poll = poll?.copy(canClose = false, hasVoted = false),
+        pollVoteForm = null,
+    )
+
     /**
      * #785 — SINGLE construction seam for [TopicUiState.Mode.Loaded]. Every path that puts a page on
      * screen (cache-aside load, manual refresh, post-submit force refresh, post-delete refetch,
@@ -1676,9 +1692,15 @@ class TopicViewModel @AssistedInject constructor(
         previousLoaded: TopicUiState.Mode.Loaded? = _state.value.mode as? TopicUiState.Mode.Loaded,
         // #1437 — default false : every canonical producer replaces a search view by a topic page.
         fromSearch: Boolean = false,
-    ): TopicUiState.Mode.Loaded =
-        TopicUiState.Mode.Loaded(
-            topic = topic,
+        cached: Boolean = provisional,
+    ): TopicUiState.Mode.Loaded {
+        val page = if (ownerGeneration == invalidSnapshotOwner) topic.withoutSessionControls() else topic
+        return TopicUiState.Mode.Loaded(
+            topic = page,
+            cachedLayout = sessionLayout.takeIf {
+                cached && !fromSearch && _state.value.isAuthenticated &&
+                    topic.cat == request.cat && topic.post == request.post
+            },
             hiddenNumreponses = computeHiddenNumreponses(topic, blockedCanonicals),
             blockedQuoteAuthors = blockedCanonicals,
             staffByPseudo = staffByPseudo,
@@ -1686,11 +1708,12 @@ class TopicViewModel @AssistedInject constructor(
             // search, live re-filter) renders a settled network page ; only the cache-aside
             // collect above forwards the repository's provenance.
             provisional = provisional,
-            pollVote = resyncPollVote(previousLoaded?.pollVote, topic.pollVoteForm),
+            pollVote = resyncPollVote(previousLoaded?.pollVote, page.pollVoteForm),
             pollJustVoted = previousLoaded?.pollJustVoted == true &&
                 isSamePollPage(previousLoaded.topic, topic),
             fromSearch = fromSearch,
         )
+    }
 
     /**
      * LOCAL rebuild of the page already on screen (blacklist / staff change): the content is the
@@ -1698,6 +1721,7 @@ class TopicViewModel @AssistedInject constructor(
      */
     private fun relocalizedMode(loaded: TopicUiState.Mode.Loaded): TopicUiState.Mode.Loaded =
         loadedMode(loaded.topic, provisional = loaded.provisional, fromSearch = loaded.fromSearch)
+            .copy(cachedLayout = loaded.cachedLayout)
 
     /** #1296 — results change counters, not the identity of the page's single HFR poll. */
     private fun isSamePollPage(previous: Topic, current: Topic): Boolean {
@@ -1907,12 +1931,25 @@ class TopicViewModel @AssistedInject constructor(
      * The page guard drops late replies raced from a previous page ; `transsearch` renders never
      * call this (a search view is not a canonical page).
      */
-    private fun recordSnapshot(topic: Topic) {
+    private fun recordSnapshot(topic: Topic, rememberLayout: Boolean = true) {
         if (topic.page != request.page || ownerGeneration == invalidSnapshotOwner) return
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
         pageSnapshots[topic.page] = topic.copy(pollVoteForm = null)
+        if (rememberLayout && topic.cat == request.cat && topic.post == request.post) {
+            sessionLayout = topic.pageLayout()
+        }
     }
+
+    private fun Topic.pageLayout() = TopicPageLayout(
+        canReply = canReply,
+        poll = poll,
+        vote = pollVoteForm?.takeIf { it.hashCheck.isNotBlank() }?.withoutPollVoteSubmitCapability(),
+        avatars = posts.mapNotNull { post ->
+            val id = post.profileId ?: return@mapNotNull null
+            post.avatarUrl?.let { id to it }
+        }.toMap(),
+    )
 
     /** Iteration is intentional. LinkedHashMap.get promotes a page in the access-order LRU. */
     internal fun peekPageSnapshot(page: Int): Topic? = pageSnapshots.entries.firstOrNull { it.key == page }?.value
@@ -1923,7 +1960,7 @@ class TopicViewModel @AssistedInject constructor(
         val visited = peekPageSnapshot(page)
         return (visited ?: _state.value.cachedNeighbours[page])?.let { topic ->
             val landing = resolveSwipeLanding(request.page, page, pageAnchors[page])
-            resolveTopicPreview(loadedMode(topic, provisional = visited == null), landing)
+            resolveTopicPreview(loadedMode(topic, provisional = visited == null, cached = true), landing)
         }
     }
 
@@ -2277,7 +2314,7 @@ class TopicViewModel @AssistedInject constructor(
             snapshot != null -> {
                 _state.update {
                     it.copy(
-                        mode = loadedMode(snapshot, provisional = visited == null),
+                        mode = loadedMode(snapshot, provisional = visited == null, cached = true),
                         returnPage = null,
                         availablePages = (1..snapshot.totalPages).toList(),
                         search = it.search.capturingAnchor(snapshot),
@@ -2536,7 +2573,8 @@ class TopicViewModel @AssistedInject constructor(
     @Suppress("ComplexCondition") // one conjunction guarding a destructive action; each clause distinct.
     private fun deletePost(numreponse: Int) {
         if (_state.value.deletingNumreponse != null) return
-        val topic = (_state.value.mode as? TopicUiState.Mode.Loaded)?.topic ?: return
+        val loaded = _state.value.mode as? TopicUiState.Mode.Loaded
+        val topic = loaded?.takeIf { it.cachedLayout == null }?.topic ?: return
         // Re-validate server-side, never trust the UI gate alone for a HFR-mutating delete: a stale
         // or buggy intent could carry the first post, a non-editable / foreign post, or arrive after
         // logout. We refuse to POST unless the post is present on the page, editable, the topic is
@@ -2742,8 +2780,10 @@ class TopicViewModel @AssistedInject constructor(
         }
     }
 
-    private fun currentPollCanClose(): Boolean =
-        (_state.value.mode as? TopicUiState.Mode.Loaded)?.topic?.poll?.canClose == true
+    private fun currentPollCanClose(): Boolean {
+        val loaded = _state.value.mode as? TopicUiState.Mode.Loaded ?: return false
+        return loaded.cachedLayout == null && loaded.topic.poll?.canClose == true
+    }
 
     /**
      * #1201/#1204/#1206 — HFR confirmed the irreversible close; keep the displayed card and every
@@ -2754,6 +2794,7 @@ class TopicViewModel @AssistedInject constructor(
         val currentTopic = (_state.value.mode as? TopicUiState.Mode.Loaded)?.topic ?: return
         if (currentTopic.poll == null) return
 
+        sessionLayout = currentTopic.withClosedPoll().pageLayout()
         pageSnapshots.replaceAll { _, snapshot ->
             if (
                 snapshot.cat == currentTopic.cat &&
