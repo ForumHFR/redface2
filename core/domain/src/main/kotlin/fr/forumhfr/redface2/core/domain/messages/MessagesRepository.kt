@@ -1,7 +1,10 @@
 package fr.forumhfr.redface2.core.domain.messages
 
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageListPage
+import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Read-only access to the user's private messages. The unread counter (Phase 1B.1) feeds the
@@ -73,19 +76,18 @@ interface MessagesRepository {
     ): Flow<PrivateMessageThreadPage>
 
     /**
-     * Whether [page] of [threadId] is immediately available in the process-memory cache for
-     * [account]. This is a synchronous hint for choosing the page-swipe release transition, not a
-     * substitute for [getPrivateMessageThread]: selection still performs mandatory network
-     * revalidation.
-     *
-     * Implementations must seal the probe to the same canonical account and invalidation generation
-     * as the cached content. A false negative only selects the conservative keep-content transition;
-     * a default implementation therefore safely reports cold for repositories without a RAM cache.
+     * Observe only the session RAM slot for this account, conversation and page. A miss or
+     * invalidation emits null. Never promotes, reads disk, fetches or marks a message read.
+     * Selection still goes through [getPrivateMessageThread] and its mandatory revalidation.
      */
-    fun isPrivateMessageThreadPageWarm(account: String, threadId: Int, page: Int): Boolean = false
+    fun observePrivateMessageThreadPreview(
+        account: String,
+        threadId: Int,
+        page: Int,
+    ): Flow<PrivateMessageThreadPreview?> = flowOf(null)
 
     /**
-     * Authenticated, bounded prefetch of one private-conversation page (ADR-013 decision 3).
+     * Authenticated, bounded prefetch of one private-conversation page (ADR-018 §7).
      * This is the sole exception to the project's anonymous-prefetch rule: callers may request
      * only an adjacent page of the conversation currently open in the foreground. Inbox/list
      * callers are forbidden because this GET clears the conversation's unread/read-receipt state.
@@ -96,3 +98,13 @@ interface MessagesRepository {
      */
     suspend fun prefetchPrivateMessageThread(threadId: Int, page: Int)
 }
+
+/**
+ * A passive snapshot. [isCurrent] permanently turns false on eviction or generation change,
+ * even if the same key is immediately refilled. A frozen pane must observe this independently
+ * of ordinary content updates. Never persist the snapshot or include it in diagnostics.
+ */
+class PrivateMessageThreadPreview(
+    val thread: PrivateMessageThread,
+    val isCurrent: StateFlow<Boolean>,
+)

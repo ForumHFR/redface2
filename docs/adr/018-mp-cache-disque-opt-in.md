@@ -25,7 +25,7 @@ source de vérité de **l'ensemble** de la lecture MP, et reprend explicitement 
 
 | Décision de l'ADR-013 | Sort dans l'ADR-018 |
 |---|---|
-| **1** — partage topic↔MP à deux niveaux dans `:core:ui` | **reprise sans changement de fond** → décision 1 |
+| **1** — partage topic↔MP à deux niveaux dans `:core:ui` | **partage conservé, sélection au lever du doigt amendée** → décision 1 |
 | **2 étages 1 et 2** — position de lecture locale, cache RAM de session | **repris sans changement de fond** → décision 2 |
 | **2 étage 3** — cache Room du contenu | **remplacée** → décisions 3 à 6 (activation, frontière, désactivation, rémanence) |
 | **3** — prefetch authentifié borné aux pages adjacentes | **reprise sans changement de fond** → décision 7 |
@@ -88,19 +88,29 @@ Ce qui reste est donc étroit et bien identifié — et c'est là que se joue l'
 
 ## Décision
 
-### 1. Partage topic↔MP à deux niveaux dans `:core:ui` — repris de l'ADR-013, inchangé
+### 1. Partage topic↔MP à deux niveaux dans `:core:ui` — amendé le 12 décembre 2026 (#1712)
 
-Les **fonctions pures** du geste (`core/ui/.../pager/PageSwipe.kt`), le scrollbar générique
-(`core/ui/.../list/`), puis la carte de lecture commune `ReadingPostCard`, la machine de zoom
-`PinchZoomState` et le chrome `PageFab`/`PageNavigation` vivent dans `:core:ui`. La **machinerie
-gestuelle** reste feature-owned : `Modifier.topicPageSwipe` et `Modifier.threadPageSwipe` gardent
-chacun leur `pointerInput`, leur latch et leur protocole de sélection, sans fusionner les deux
-pipelines. Le MP pagine in-place par `selectPage()`, avec release conditionnelle (slide-out si la
-cible est chaude dans le cache RAM, retour à offset nul sinon — amendement du 2026-08-24).
+Le sujet et les MP partagent les fonctions de décision de `PageSwipe.kt`, la mesure de vitesse,
+les ressorts, les volets `SwipePanes` et les lignes passives `ReadingPostPreview`. Ces primitives
+rejoignent l'ascenseur, la carte de lecture `ReadingPostCard`, la machine de zoom `PinchZoomState`
+et les commandes `PageFab` et `PageNavigation` dans `:core:ui`. Chaque lecteur garde son
+`pointerInput` (`Modifier.topicPageSwipe` ou `Modifier.threadPageSwipe`), la capture du geste,
+le choix de la cible, la sélection et le relais vers sa liste réelle. La
+[matrice de parité]({{ site.baseurl }}/specs/reading-parity) suit cette frontière.
 
-Le partage se fait au niveau de la **primitive sans politique**, jamais des écrans ni des
-ViewModels : c'est le contrat que la
-[matrice de parité]({{ site.baseurl }}/specs/reading-parity) fait respecter.
+L'amendement remplace la sortie conditionnelle du 24 août 2026. **Au véritable UP validé**,
+le lecteur MP appelle une fois `selectPage()` et lance le déplacement des deux volets, que la
+page soit en cache ou à froid. La source et la voisine se suivent à une largeur d'écart.
+La voisine couvre la liste réelle jusqu'au placement de la première page reçue et à
+l'application de son ancre. Les [règles de navigation]({{ site.baseurl }}/specs/navigation#messages)
+décrivent les arrivées et les échecs.
+
+Seule la **RAM de session** alimente l'aperçu. Sa consultation ne promeut aucune entrée du LRU.
+L'éviction, la purge, la déconnexion et le changement de compte révoquent aussi une projection
+déjà visible, même si le même compte ou la même clé revient aussitôt. En l'absence de projection
+valide, un squelette prend sa place. L'aperçu ne lit jamais Room et ne lance aucune requête.
+Les règles de sélection et de cache de la décision 4 et le préchargement de la décision 7
+restent inchangés.
 
 ### 2. Étages 1 et 2 du cache MP — repris de l'ADR-013, inchangés
 

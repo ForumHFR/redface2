@@ -8,6 +8,7 @@ import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrCallIntent
 import fr.forumhfr.redface2.core.domain.messages.MessagesRepository
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
+import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageListPage
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
@@ -222,9 +223,30 @@ class DefaultMessagesRepository @Inject internal constructor(
         // account that started the load, so a real account switch stays a refusal.
     }.flowOn(ioDispatcher)
 
-    override fun isPrivateMessageThreadPageWarm(account: String, threadId: Int, page: Int): Boolean {
-        val stamp = threadSessionCache.capture(account)
-        return threadSessionCache.contains(stamp, threadId, page)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun observePrivateMessageThreadPreview(
+        account: String,
+        threadId: Int,
+        page: Int,
+    ): Flow<PrivateMessageThreadPreview?> = flow {
+        var observed: PrivateMessageThreadSessionCache.Stamp? = null
+        val previews = authRepository.observeAuthState().distinctUntilChanged().transformLatest { auth ->
+            val owner = (auth as? AuthState.Authenticated)?.pseudo
+            if (owner == null || canonicalizePseudo(owner) != canonicalizePseudo(account)) {
+                observed?.let(threadSessionCache::revokePreviews)
+                observed = null
+                emit(null)
+            } else {
+                emitAll(
+                    threadSessionCache.changes.map {
+                        val stamp = threadSessionCache.capture(owner)
+                        observed = stamp
+                        threadSessionCache.peek(stamp, threadId, page)
+                    }.distinctUntilChanged(),
+                )
+            }
+        }
+        emitAll(previews)
     }
 
     override suspend fun prefetchPrivateMessageThread(threadId: Int, page: Int) =

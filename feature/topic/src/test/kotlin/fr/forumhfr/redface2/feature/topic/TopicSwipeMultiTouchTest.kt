@@ -1,11 +1,15 @@
 package fr.forumhfr.redface2.feature.topic
 
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -41,36 +45,79 @@ class TopicSwipeMultiTouchTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun setSwipeContent(
-        dragOffset: androidx.compose.runtime.MutableFloatState,
-        onOpenPage: (Int) -> Unit,
-    ) {
+    private lateinit var motion: TopicSwipeTransition
+    private lateinit var view: View
+    private var taps = 0
+
+    private fun setSwipeContent(onOpenPage: (Int) -> Unit) {
         compose.setContent {
+            view = LocalView.current
+            motion = rememberTopicSwipeTransition(animated = true)
             Box(
                 Modifier
                     .size(360.dp, 600.dp)
                     .testTag("page")
-                    .topicPageSwipe(
-                        currentPage = 5,
-                        totalPages = { 10 },
-                        dragOffset = dragOffset,
-                        handlers = TopicSwipeHandlers(
-                            haptics = LocalHapticFeedback.current,
-                            onOpenPage = onOpenPage,
-                            enabled = { true },
-                            leftGestureInsetPx = { 0 },
-                            rightGestureInsetPx = { 0 },
-                        ),
-                    ),
+                    .topicPageSwipe(motion, 5, 10, { true }, onOpenPage)
+                    .clickable { taps++ },
             )
         }
     }
 
     @Test
+    fun `a short jump on UP remains a tap`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent { pages += it }
+        compose.runOnIdle { releaseAfterSmallMove(distanceDp = 12f) }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(1, taps)
+        assertEquals(0f, motion.offset, 0f)
+    }
+
+    @Test
+    fun `UP alone crosses distance and selects exactly once before the spring`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent { pages += it }
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle {
+            releaseAfterSmallMove(distanceDp = 120f)
+            assertEquals(listOf(6), pages)
+            assertEquals(0, taps)
+            releaseAfterSmallMove(distanceDp = 120f)
+            assertEquals(listOf(6), pages)
+        }
+    }
+
+    @Test
+    fun `only the UP history distinguishes a short fling from a hold`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent { pages += it }
+        compose.runOnIdle { releaseAfterSmallMove(distanceDp = 40f) }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        compose.runOnIdle { releaseAfterSmallMove(distanceDp = 40f, historyDp = 10f) }
+        compose.waitForIdle()
+        assertEquals(listOf(6), pages)
+    }
+
+    @Test
+    fun `cancel after capture never selects a page`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent { pages += it }
+        compose.onNodeWithTag("page").performTouchInput {
+            down(center)
+            moveBy(Offset(-400f, 0f))
+            cancel()
+        }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(0f, motion.offset, 0.1f)
+    }
+
+    @Test
     fun `a second pointer during an uncommitted drag cancels without navigating`() {
         var opened: Int? = null
-        val dragOffset = mutableFloatStateOf(0f)
-        setSwipeContent(dragOffset) { opened = it }
+        setSwipeContent { opened = it }
 
         compose.onNodeWithTag("page").performTouchInput {
             down(0, center)
@@ -82,7 +129,7 @@ class TopicSwipeMultiTouchTest {
         compose.runOnIdle {
             assertTrue(
                 "the drag must be engaged before the cancellation is tested",
-                dragOffset.floatValue < -100f,
+                motion.offset < -100f,
             )
         }
         compose.onNodeWithTag("page").performTouchInput {
@@ -93,14 +140,13 @@ class TopicSwipeMultiTouchTest {
         compose.waitForIdle()
 
         assertNull("a cancelled swipe must never navigate", opened)
-        assertEquals("spring-back must return the page to rest", 0f, dragOffset.floatValue, 0.5f)
+        assertEquals("spring-back must return the page to rest", 0f, motion.offset, 0.5f)
     }
 
     @Test
     fun `the primary up racing the secondary down still cancels`() {
         var opened: Int? = null
-        val dragOffset = mutableFloatStateOf(0f)
-        setSwipeContent(dragOffset) { opened = it }
+        setSwipeContent { opened = it }
 
         compose.onNodeWithTag("page").performTouchInput {
             down(0, center)
@@ -115,20 +161,19 @@ class TopicSwipeMultiTouchTest {
         compose.waitForIdle()
 
         assertNull("no transfer: the armed swipe must cancel, not commit", opened)
-        assertEquals(0f, dragOffset.floatValue, 0.5f)
+        assertEquals(0f, motion.offset, 0.5f)
     }
 
     @Test
     fun `vertical movement past slop does not feed the swipe`() {
         var opened: Int? = null
-        val dragOffset = mutableFloatStateOf(0f)
-        setSwipeContent(dragOffset) { opened = it }
+        setSwipeContent { opened = it }
 
         compose.onNodeWithTag("page").performTouchInput {
             down(0, center)
             repeat(3) { moveBy(0, Offset(-30f, 0f)) } // past slop, under the commit distance
         }
-        val engaged = dragOffset.floatValue
+        val engaged = motion.offset
         compose.onNodeWithTag("page").performTouchInput {
             // Purely vertical deltas: the former horizontalDrag ignored them; the hand-rolled
             // loop must too (gate Sol: positionChanged() accepted them, stealing the scroll).
@@ -138,7 +183,7 @@ class TopicSwipeMultiTouchTest {
             assertEquals(
                 "vertical deltas must not move the swipe offset",
                 engaged,
-                dragOffset.floatValue,
+                motion.offset,
                 0.5f,
             )
         }
@@ -150,13 +195,12 @@ class TopicSwipeMultiTouchTest {
     @Test
     fun `a committed swipe still navigates when a pointer lands during the slide-out`() {
         var opened: Int? = null
-        val dragOffset = mutableFloatStateOf(0f)
-        setSwipeContent(dragOffset) { opened = it }
+        setSwipeContent { opened = it }
 
         compose.onNodeWithTag("page").performTouchInput {
             down(0, center)
             repeat(10) { moveBy(0, Offset(-60f, 0f)) }
-            up(0) // commit: the slide-out starts, then onOpenPage fires
+            up(0) // commit and selection precede the spring
         }
         compose.onNodeWithTag("page").performTouchInput {
             // Lands inside the slide-out window: the committed latch must ignore it.
@@ -171,8 +215,7 @@ class TopicSwipeMultiTouchTest {
     @Test
     fun `a single-finger commit still navigates`() {
         var opened: Int? = null
-        val dragOffset = mutableFloatStateOf(0f)
-        setSwipeContent(dragOffset) { opened = it }
+        setSwipeContent { opened = it }
 
         compose.onNodeWithTag("page").performTouchInput {
             down(0, center)
@@ -187,8 +230,7 @@ class TopicSwipeMultiTouchTest {
     @Test
     fun `a second pointer before slop leaves everything at rest`() {
         var opened: Int? = null
-        val dragOffset = mutableFloatStateOf(0f)
-        setSwipeContent(dragOffset) { opened = it }
+        setSwipeContent { opened = it }
 
         compose.onNodeWithTag("page").performTouchInput {
             down(0, center)
@@ -200,6 +242,35 @@ class TopicSwipeMultiTouchTest {
         compose.waitForIdle()
 
         assertNull(opened)
-        assertEquals(0f, dragOffset.floatValue, 0.5f)
+        assertEquals(0f, motion.offset, 0.5f)
+    }
+
+    // TouchInjectionScope.up reuses the last MOVE position. Supply a real batched Android UP.
+    private fun releaseAfterSmallMove(distanceDp: Float, historyDp: Float? = null) {
+        val down = SystemClock.uptimeMillis()
+        val x = view.width / 2f
+        val y = view.height / 2f
+        val density = view.resources.displayMetrics.density
+        fun send(time: Long, action: Int, distance: Float, batchUp: Boolean = false) {
+            val event = MotionEvent.obtain(down, down + time, action, x - distance * density, y, 0)
+            try {
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                if (batchUp) {
+                    event.addBatch(down + 150L, x - distanceDp * density, y, 1f, 1f, 0)
+                    event.action = MotionEvent.ACTION_UP
+                    assertEquals(1, event.historySize)
+                }
+                view.dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        send(0L, MotionEvent.ACTION_DOWN, 0f)
+        send(20L, MotionEvent.ACTION_MOVE, 2f)
+        if (historyDp == null) {
+            send(150L, MotionEvent.ACTION_UP, distanceDp)
+        } else {
+            send(130L, MotionEvent.ACTION_MOVE, historyDp, batchUp = true)
+        }
     }
 }

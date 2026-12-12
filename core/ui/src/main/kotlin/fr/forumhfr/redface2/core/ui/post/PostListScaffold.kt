@@ -23,18 +23,9 @@ import fr.forumhfr.redface2.core.ui.list.LazyListScrollbar
  *    feature-owned geometries (both mode-switched: `TopicListLayout.kt`, and the MP's
  *    `ThreadListLayout.kt` since #1046/#1050), so forcing every call-site to pass them keeps c1
  *    from silently changing either screen's spacing.
- *  - the page-swipe machinery stays in the feature (both hosts paginate in place since #895 étape 4,
- *    but the couplings differ: the topic always slides before switching; the MP slides only for a
- *    session-cache-warm target and otherwise returns to readable rest before its keep-content load.
- *    Its gate also composes refresh, zoom mutation, scrollbar drag and landing alignment; see
- *    `PageSwipe.kt` / ADR-013 amendée) and is injected through [listModifier],
- *    applied to the **`LazyColumn`** (so the list follows the finger) and never to the outer [Box] (so
- *    the scrollbar overlay stays fixed). The pull-to-refresh modifier and indicator are NOT absorbed
- *    here — they stay in each feature, since their refresh state belongs to the screen's ViewModel.
- *  - [showScrollbar] gates the scrollbar overlay off entirely. The scrollbar ALSO self-hides on the
- *    « afficher l'ascenseur » preference (`LazyListScrollbar` reads `LocalShowScrollbar`), so this flag
- *    is only for a call-site that wants no scrollbar at all regardless of that preference; both
- *    consumers leave it `true`.
+ *  - Each reader owns its swipe and pull-to-refresh gestures and moves the whole scaffold.
+ *  - [showScrollbar] lets both readers place their single scrollbar outside the moving panes.
+ *    Both hosts use [LazyListScrollbar], which observes the user's visibility preference.
  *  - [onScrollbarDragStateChanged] exposes the fast-scroll producer to feature-owned position
  *    persistence. It stays true through the final programmatic seek's idle frame, so that seek is
  *    never mistaken for a user list-scroll settle.

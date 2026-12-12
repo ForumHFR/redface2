@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -20,11 +21,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -67,7 +66,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,15 +82,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -108,8 +103,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.author.isRf2Creator
 import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
@@ -137,7 +130,6 @@ import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
 import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
-import fr.forumhfr.redface2.core.ui.pager.pageSwipeEdgeHint
 import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
@@ -406,10 +398,7 @@ fun TopicScreen(
     val alignedDepartureAnchor = {
         val current = viewModel.state.value
         currentAnchor().takeIf {
-            alignment.shouldPersist(
-                canonicalPage = current.request.page,
-                isLoaded = current.mode is TopicUiState.Mode.Loaded,
-            )
+            alignment.shouldPersist(current)
         }
     }
     // #782 / #895 étape 4 — unwind ONE quote jump on back while the in-VM chain is non-empty ;
@@ -440,10 +429,7 @@ fun TopicScreen(
                 // Gate r1 — a settle that outlives a page switch (fling ends after an LRU
                 // activation) must not record the old page's coordinates under the new page.
                 val current = viewModel.state.value
-                val aligned = alignment.shouldPersist(
-                    canonicalPage = current.request.page,
-                    isLoaded = current.mode is TopicUiState.Mode.Loaded,
-                )
+                val aligned = alignment.shouldPersist(current)
                 if (aligned) {
                     viewModel.reportPageAnchor(currentAnchor())
                 }
@@ -546,11 +532,8 @@ fun TopicScreen(
                 is TopicEffect.ScrollToPost -> {
                     val page = viewModel.state.value.request.page
                     scrollLandingJob = launch {
-                        val landedState = viewModel.state.first {
-                            it.request.page != page || it.mode is TopicUiState.Mode.Loaded
-                        }
-                        if (landedState.request.page != page) return@launch
-                        val loadedMode = landedState.mode as TopicUiState.Mode.Loaded
+                        val loadedMode = alignment.awaitPage(viewModel, page) ?: return@launch
+                        if (!loadedMode.fromSearch && !viewModel.ownsLanding(effect)) return@launch
                         val index = loadedMode.topic.posts.indexOfFirst { it.numreponse == effect.numreponse }
                         if (index >= 0) {
                             // +1 because the LazyColumn header card occupies item 0.
@@ -598,75 +581,23 @@ fun TopicScreen(
                 TopicEffect.ScrollToTopOfResults -> {
                     // #879 — a filtered result page replaced the list in place : reposition at the
                     // top (item 0 = header slot) so its first results are on screen.
-                    viewModel.state.first { it.mode is TopicUiState.Mode.Loaded }
-                    lazyListState.scrollToItem(0)
-                }
-                is TopicEffect.ScrollToEndOfPage -> {
-                    // Issue #200 — post-reply landing : HFR anchored `#bas`, the parser couldn't
-                    // extract a numreponse, so we land on the last item of the freshly-refreshed
-                    // page. The new post is by definition the last one HFR served on this page.
-                    // Gate #895 r3/r6 — the landing is page-scoped and the wait completes when the
-                    // page either LOADS or is ABANDONED (switch to another page) : a stale effect —
-                    // whether already stale on consumption or superseded mid-wait — can never wedge
-                    // this sequential collector. The scroll only fires if the page still matches
-                    // and actually loaded.
-                    val landed = viewModel.state.first {
-                        it.request.page != effect.page || it.mode is TopicUiState.Mode.Loaded
-                    }
-                    val loadedMode = landed.mode as? TopicUiState.Mode.Loaded
-                    if (landed.request.page == effect.page && loadedMode != null) {
-                        if (loadedMode.topic.posts.isNotEmpty()) {
-                            // +1 for the header card (same offset rationale as ScrollToPost above).
-                            lazyListState.scrollToItem(loadedMode.topic.posts.size)
+                    val page = viewModel.state.value.request.page
+                    scrollLandingJob = launch {
+                        if (alignment.awaitPage(viewModel, page)?.fromSearch == true) {
+                            lazyListState.scrollToItem(0)
                         }
-                        // Gate r1/r2 — aligned only AFTER the scroll applied (or after the
-                        // empty-page decision skipped it) : a suspension or disposal mid-landing
-                        // must keep persists blocked.
-                        alignment.onLandingApplied(effect.page)
-                        viewModel.onLandingApplied(effect)
                     }
                 }
-                is TopicEffect.ScrollToAnchor -> {
-                    // #895 étape 4 — revisit / jump-return landing : restore the saved reading
-                    // position (raw LazyListState primitives ; clamps to bounds if the content
-                    // changed). Unwired until the navigation switch-over — only the in-VM page
-                    // engine emits it. Page-scoped (gate r3/r6) : wait for loaded-or-abandoned,
-                    // scroll only if the page still matches and loaded.
-                    val landed = viewModel.state.first {
-                        it.request.page != effect.page || it.mode is TopicUiState.Mode.Loaded
-                    }
-                    if (landed.request.page == effect.page && landed.mode is TopicUiState.Mode.Loaded) {
-                        lazyListState.scrollToItem(effect.anchor.index, effect.anchor.offset)
-                        // Gate r1/r2 — aligned only AFTER the scroll applied.
-                        alignment.onLandingApplied(effect.page)
-                        viewModel.onLandingApplied(effect)
-                    }
-                }
-                is TopicEffect.ScrollToTop -> {
-                    // #895 étape 4 — default landing of a freshly-switched page : the entry (and
-                    // its LazyListState) now survive the switch, so the reset must be explicit.
-                    // Page-scoped (gate r3/r6) : wait for loaded-or-abandoned, scroll only if the
-                    // page still matches and loaded.
-                    val landed = viewModel.state.first {
-                        it.request.page != effect.page || it.mode is TopicUiState.Mode.Loaded
-                    }
-                    if (landed.request.page == effect.page && landed.mode is TopicUiState.Mode.Loaded) {
-                        lazyListState.scrollToItem(0)
-                        // Gate r1/r2 — aligned only AFTER the scroll applied.
-                        alignment.onLandingApplied(effect.page)
-                        viewModel.onLandingApplied(effect)
-                    }
+                is TopicEffect.PagePosition -> {
+                    scrollLandingJob = launch { alignment.applyPosition(viewModel, lazyListState, effect) }
                 }
                 is TopicEffect.LandingResolvedWithoutScroll -> {
-                    // #1300 — terminal page, absent target: make no movement. Waiting for the
-                    // page (or its abandonment) keeps this decision page-scoped like every other
-                    // landing, then acknowledges it so a remount can restore the local gate.
-                    val landed = viewModel.state.first {
-                        it.request.page != effect.page || it.mode is TopicUiState.Mode.Loaded
-                    }
-                    if (landed.request.page == effect.page && landed.mode is TopicUiState.Mode.Loaded) {
-                        alignment.onLandingApplied(effect.page)
-                        viewModel.onLandingApplied(effect)
+                    scrollLandingJob = launch {
+                        alignment.awaitPage(viewModel, effect.page) ?: return@launch
+                        if (viewModel.ownsLanding(effect)) {
+                            alignment.onLandingApplied(effect.page)
+                            viewModel.onLandingApplied(effect)
+                        }
                     }
                 }
                 TopicEffect.RefreshFailed -> {
@@ -792,6 +723,8 @@ fun TopicScreen(
 
     TopicContent(
         state = state,
+        alignment = alignment,
+        peekPage = viewModel::previewForPage,
         listState = lazyListState,
         snackbarHostState = snackbarHostState,
         // #1137 — the marker's measured height feeds the flag landing's alignment (cf. above).
@@ -820,9 +753,7 @@ fun TopicScreen(
         // #895 étape 4 — MANUAL page change (swipe, header pager, ‹/› FABs, boundary cards) :
         // the in-VM engine switches in place (LRU snapshot, armed landing) — no navigation.
         // The departure anchor is captured tap-time so revisiting this page restores it.
-        onOpenPage = { targetPage ->
-            viewModel.switchToPage(targetPage, alignedDepartureAnchor())
-        },
+        onOpenPage = { targetPage -> alignment.selectPage(viewModel, lazyListState, targetPage) },
         // #699/#782 — jump to a cited post : the engine pushes the departure {page, tap-time
         // anchor} on its jump chain and lands on the target (highlight via ScrollToPost).
         onGoToPost = { page, numreponse ->
@@ -1165,7 +1096,9 @@ private fun TopicScrollRestorationEffects(
         val landed = state.first {
             it.request.page != request.page || it.mode is TopicUiState.Mode.Loaded
         }
-        if (landed.request.page == request.page && landed.mode is TopicUiState.Mode.Loaded) {
+        if (landed.request.page == request.page && landed.mode is TopicUiState.Mode.Loaded &&
+            landed.landing == TopicUiState.Landing.None
+        ) {
             when {
                 // Gate r1/r2 — aligned AFTER the restore scroll ran. The resolver never hands an
                 // anchor when the route carries a scrollTo (FollowScrollTo wins), so this branch
@@ -1190,10 +1123,7 @@ private fun TopicScrollRestorationEffects(
             // racing a fresh switch, before its landing applied, would otherwise save the OLD
             // page's position under the NEW page).
             val departed = state.value
-            val aligned = alignment.shouldPersist(
-                canonicalPage = departed.request.page,
-                isLoaded = departed.mode is TopicUiState.Mode.Loaded,
-            )
+            val aligned = alignment.shouldPersist(departed)
             if (aligned) {
                 onScrollAnchorSaved(
                     departed.request.page,
@@ -1279,9 +1209,7 @@ internal fun reanchorStep(
 private fun TopicEffect.isScrollEffect(): Boolean =
     this is TopicEffect.ScrollToPost ||
         this == TopicEffect.ScrollToTopOfResults ||
-        this is TopicEffect.ScrollToEndOfPage ||
-        this is TopicEffect.ScrollToAnchor ||
-        this is TopicEffect.ScrollToTop ||
+        this is TopicEffect.PagePosition ||
         this is TopicEffect.LandingResolvedWithoutScroll
 
 /**
@@ -1396,7 +1324,15 @@ internal fun TopicContent(
     // #1137 — measured height (px) of the « Dernier message lu » separator, reported from where it is
     // composed so the flag landing can align on it. Threaded down to TopicLoadedContent.
     onLastReadMarkerMeasured: (heightPx: Int) -> Unit = {},
+    alignment: TopicListAlignment = remember { TopicListAlignment() },
+    peekPage: (Int) -> TopicPagePreview? = { null },
 ) {
+    val motion = rememberTopicSwipeTransition(
+        Triple(state.request.cat to state.request.post, state.connectedPseudo, state.previewEpoch),
+    )
+    val changePage: (Int) -> Unit = { target ->
+        motion.commit(state.pagerPage, target, 0f, onOpenPage)
+    }
     // #285 — the topic title and #284 — the page counter live in a persistent top app bar so they
     // stay visible while the user scrolls (the in-card title/caption scrolls away). While loading,
     // the title falls back to the cached hint (or a generic label) and the counter to « Chargement… »
@@ -1461,7 +1397,7 @@ internal fun TopicContent(
                 onBack = onBack,
                 onIntent = onIntent,
                 loaded = loaded,
-                onOpenPage = onOpenPage,
+                onOpenPage = changePage,
             )
         },
         floatingActionButton = {
@@ -1470,7 +1406,7 @@ internal fun TopicContent(
                 loaded = loaded,
                 bottomActionsVisible = bottomActionsVisible,
                 multiQuoteSelection = multiQuoteNumreponses,
-                onOpenPage = onOpenPage,
+                onOpenPage = changePage,
                 // #806 — the surface is decided AT TAP TIME from the preset (never re-evaluated
                 // on recomposition, never migrating an already-open sheet). No quotes here, so
                 // only the FULL_EDITOR preset skips the sheet.
@@ -1529,201 +1465,195 @@ internal fun TopicContent(
                 .padding(innerPadding),
             color = MaterialTheme.colorScheme.surface,
         ) {
-            when (val mode = state.mode) {
-                TopicUiState.Mode.Loading -> {
-                    // #604 — skeleton loading (mockup « Chargement A ») : loader centré + cartes
-                    // fantômes, à la place de l'ancien spinner nu aligné en haut à gauche.
-                    TopicLoadingSkeleton()
-                }
+            TopicSwipeHost(motion, state, listState, alignment, peekPage, onOpenPage) { active, zoomState ->
+                when (val mode = active.mode) {
+                    TopicUiState.Mode.Loading -> {
+                        // #604 — skeleton loading (mockup « Chargement A ») : loader centré + cartes
+                        // fantômes, à la place de l'ancien spinner nu aligné en haut à gauche.
+                        TopicLoadingSkeleton(page = active.returnPage?.let { active.request.page })
+                    }
 
-                is TopicUiState.Mode.Error -> {
-                    // #324 — ServerDown / Network swap the raw exception message for the
-                    // shared :core:ui label; Other keeps the existing diagnostic detail.
-                    // (`if` rather than `?.let {} ?:` keeps TopicContent under detekt's
-                    // cyclomatic-complexity threshold.)
-                    val sharedLabelRes = mode.kind.sharedLabelResOrNull()
-                    val detail = if (sharedLabelRes != null) stringResource(sharedLabelRes) else mode.message
-                    RedfacePlaceholderScreen(
-                        title = stringResource(R.string.topic_error_title),
-                        body = stringResource(R.string.topic_error_body, state.request.page, detail),
-                    ) {
-                        PageNavigation(
-                            currentPage = state.request.page,
-                            availablePages = state.availablePages,
-                            canGoPrevious = state.canGoPrevious,
-                            canGoNext = state.canGoNext,
-                            onOpenPage = onOpenPage,
-                        )
-                        OutlinedButton(onClick = { onIntent(TopicIntent.Retry) }) {
-                            Text(text = stringResource(R.string.topic_retry))
+                    is TopicUiState.Mode.Error -> {
+                        // #324 — ServerDown / Network swap the raw exception message for the
+                        // shared :core:ui label; Other keeps the existing diagnostic detail.
+                        // (`if` rather than `?.let {} ?:` keeps TopicContent under detekt's
+                        // cyclomatic-complexity threshold.)
+                        val sharedLabelRes = mode.kind.sharedLabelResOrNull()
+                        val detail = if (sharedLabelRes != null) stringResource(sharedLabelRes) else mode.message
+                        RedfacePlaceholderScreen(
+                            title = active.returnPage?.let {
+                                stringResource(R.string.topic_page_unavailable, active.request.page)
+                            } ?: stringResource(R.string.topic_error_title),
+                            body = stringResource(R.string.topic_error_body, active.request.page, detail),
+                        ) {
+                            active.returnPage?.let { page ->
+                                OutlinedButton(onClick = { changePage(page) }) {
+                                    Text(stringResource(R.string.topic_page_return, page))
+                                }
+                            }
+                            PageNavigation(
+                                currentPage = active.request.page,
+                                availablePages = active.availablePages,
+                                canGoPrevious = active.canGoPrevious,
+                                canGoNext = active.canGoNext,
+                                onOpenPage = changePage,
+                            )
+                            OutlinedButton(onClick = { onIntent(TopicIntent.Retry) }) {
+                                Text(text = stringResource(R.string.topic_retry))
+                            }
                         }
                     }
-                }
 
-                is TopicUiState.Mode.Loaded -> {
-                    // #182 (#937) — magnifier state hoisted above the pull-to-refresh wrapper:
-                    // the PTR suspension and the reset chip read it here; the gesture and the draw
-                    // layer consume it in TopicLoadedContent.
-                    val zoomAnimationScope = rememberCoroutineScope()
-                    val zoomState = rememberTopicZoomState(
-                        // Full route identity (§2.1) — two topics on the same page number must
-                        // never share a zoom ; a page change of the same topic resets too.
-                        pageKey = Triple(state.request.cat, state.request.post, mode.topic.page),
-                        animationScope = zoomAnimationScope,
-                    )
-                    // derivedStateOf: the composition only recomposes on the 1× ↔ zoomed TRANSITION,
-                    // never per pinch frame (scale/panX are read in the draw phase only).
-                    val isZoomed by remember(zoomState) { derivedStateOf { zoomState.zoomed } }
-                    // #335 — pull-to-refresh only wraps the loaded content; the pull only engages on
-                    // overscroll at the top of the list, so the read position is preserved on refresh.
-                    // POC #182 : PullToRefreshBox (m3 1.4.0) does not expose `enabled`, so the wrapper
-                    // becomes the low-level Modifier.pullToRefresh + the default Indicator — the pull
-                    // gesture is fully suspended while zoomed (a gate in onRefresh would be too late:
-                    // the gesture would still be consumed and the indicator armed).
-                    val pullToRefreshState = rememberPullToRefreshState()
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pullToRefresh(
-                                isRefreshing = state.isRefreshing,
-                                state = pullToRefreshState,
-                                enabled = !isZoomed,
-                                // #813 — user refresh also clears + re-probes failed media
-                                // measurements.
-                                onRefresh = refreshWithMediaRetry,
-                            ),
-                    ) {
-                        // #300/#351 — the intra-page scrollbar now rides inside PostListScaffold
-                        // (overlaying the list's right edge, outside the scrolled element), so the
-                        // manual Box + LazyListScrollbar wrapper is gone. The low-level PTR modifier
-                        // stays feature-owned because its refresh state belongs to the ViewModel.
-                        //
-                        // #785 — the blacklist applies inside quotes too: the canonical blocked set
-                        // is provided to the post renderers so QuoteBlock masks a citation OF a
-                        // blocked author. Scoped to the reading list only — the quick-reply sheet
-                        // and editor previews (outside this provider) keep the empty default.
-                        // #946 — LocalTopicZoomed is deliberately NOT provided here any more :
-                        // its only consumer was the `selectable` flip, whose structural swap
-                        // destroyed the posts' saveable state on every zoom engage.
-                        CompositionLocalProvider(
-                            LocalBlockedQuoteAuthors provides mode.blockedQuoteAuthors,
+                    is TopicUiState.Mode.Loaded -> {
+                        // derivedStateOf: the composition only recomposes on the 1× ↔ zoomed TRANSITION,
+                        // never per pinch frame (scale/panX are read in the draw phase only).
+                        val isZoomed by remember(zoomState) { derivedStateOf { zoomState.zoomed } }
+                        // #335 — pull-to-refresh only wraps the loaded content; the pull only engages on
+                        // overscroll at the top of the list, so the read position is preserved on refresh.
+                        // POC #182 : PullToRefreshBox (m3 1.4.0) does not expose `enabled`, so the wrapper
+                        // becomes the low-level Modifier.pullToRefresh + the default Indicator — the pull
+                        // gesture is fully suspended while zoomed (a gate in onRefresh would be too late:
+                        // the gesture would still be consumed and the indicator armed).
+                        val pullToRefreshState = rememberPullToRefreshState()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pullToRefresh(
+                                    isRefreshing = active.isRefreshing,
+                                    state = pullToRefreshState,
+                                    enabled = !isZoomed,
+                                    // #813 — user refresh also clears + re-probes failed media
+                                    // measurements.
+                                    onRefresh = refreshWithMediaRetry,
+                                ),
                         ) {
-                            TopicLoadedContent(
-                                state = state,
-                                topic = mode.topic,
-                                hiddenNumreponses = mode.hiddenNumreponses,
-                                staffByPseudo = mode.staffByPseudo,
-                                zoomState = zoomState,
-                                // #604 lot 2 / #806 — « Citer » opens the quick-reply sheet with the
-                                // card pre-armed (1-citation session), unless the preset routes any
-                                // citation to the full-screen editor (decision at tap time). #843 —
-                                // that full-editor open is COLD (onReply, resumeSharedDraft = false):
-                                // the cards are handed over, an existing text draft is offered via the
-                                // restore banner, not silently appended.
-                                onQuoteRequested = { preview ->
-                                    when (writingSurfaceFor(state.writingSurfacePreset, quoteCount = 1)) {
-                                        WritingSurface.SHEET -> prepareSheetQuotes(listOf(preview)) { cards ->
-                                            quickReplyFor = QuickReplyLaunch(
-                                                request = QuickReplyRequest(
-                                                    cat = state.request.cat,
-                                                    subcat = mode.topic.subcat,
-                                                    topicId = state.request.post,
-                                                    page = mode.topic.page,
-                                                ),
-                                                initialQuotes = cards,
-                                            )
-                                        }
-                                        WritingSurface.FULL_EDITOR ->
-                                            onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
-                                    }
-                                },
-                                // #823 — LONG press on « Citer » : one-shot override of the #806
-                                // preset — always the full-screen editor, through the same :app path
-                                // as the FULL_EDITOR branch above (cold open, in-memory handoff +
-                                // resumeSharedDraft = false → restore banner, #843). Deliberately
-                                // does NOT consult writingSurfaceFor: the gesture IS the routing
-                                // decision (identical to the tap under the FULL_EDITOR preset).
-                                onQuoteFullEditorRequested = { preview ->
-                                    onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
-                                },
-                                onEdit = onEdit,
-                                onEditFirstPost = onEditFirstPost,
-                                onOpenPage = onOpenPage,
-                                onGoToPost = onGoToPost,
-                                onOpenProfile = onOpenProfile,
-                                onOpenImageViewer = onOpenImageViewer,
-                                onSendPrivateMessage = onSendPrivateMessage,
-                                onDeleteRequest = onDeleteRequest,
-                                favoriteAtPostState = favoriteAtPostState,
-                                onFavoriteMenuOpened = onFavoriteMenuOpened,
-                                onFavoriteAction = onFavoriteAction,
-                                onCitedBadgeClick = { post ->
-                                    onIntent(TopicIntent.OnCitedBadgeClick(post))
-                                },
-                                onDoubleTapRefresh = refreshWithMediaRetry,
-                                onSearchNextResults = { onIntent(TopicIntent.SearchNextResultsPage) },
-                                listState = listState,
-                                multiQuoteSelection = multiQuoteNumreponses,
-                                onToggleMultiQuote = onToggleMultiQuote,
-                                onSetAuthorBlocked = { author, blocked ->
-                                    onIntent(TopicIntent.SetAuthorBlocked(author, blocked))
-                                },
-                                onPollSelectionChanged = { choice, selected ->
-                                    onIntent(TopicIntent.UpdatePollSelection(choice, selected))
-                                },
-                                onPollVoteSubmit = { onIntent(TopicIntent.SubmitPollVote) },
-                                onPollBlankVoteSubmit = {
-                                    onIntent(TopicIntent.SubmitBlankPollVote)
-                                },
-                                pollManualExpanded = pollManualExpanded,
-                                onPollExpansionChanged = onPollExpansionChanged,
-                                onAlert = { onIntent(TopicIntent.RequestModerationAlert(it)) },
-                                onClosePoll = onClosePoll,
-                                onLastReadMarkerMeasured = onLastReadMarkerMeasured,
-                            )
-                        }
-                        PullToRefreshDefaults.Indicator(
-                            state = pullToRefreshState,
-                            isRefreshing = state.isRefreshing,
-                            modifier = Modifier.align(Alignment.TopCenter),
-                        )
-                        if (isZoomed) {
-                            // #182 — discreet, always-visible reset affordance while zoomed
-                            // (contract RESET). Chrome: stays OUTSIDE the zoomed layer.
-                            val zoomResetDescription = stringResource(R.string.topic_zoom_reset)
-                            Surface(
-                                onClick = {
-                                    // Anchored on the viewport centre: the content the reader is
-                                    // looking at stays put while the scale animates back to 1×.
-                                    zoomState.settleAnchoredTo(
-                                        targetScale = 1f,
-                                        anchorX = zoomState.viewportWidthPx / 2f,
-                                        anchorY = zoomState.viewportHeightPx / 2f,
-                                        listState = listState,
-                                    )
-                                },
-                                shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shadowElevation = 3.dp,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(12.dp)
-                                    // #937 — a11y : 48 dp minimum touch target, named action,
-                                    // explicit button role (validation 5.5).
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .semantics {
-                                        contentDescription = zoomResetDescription
-                                        role = Role.Button
-                                    },
+                            // #785 — the blacklist applies inside quotes too: the canonical blocked set
+                            // is provided to the post renderers so QuoteBlock masks a citation OF a
+                            // blocked author. Scoped to the reading list only — the quick-reply sheet
+                            // and editor previews (outside this provider) keep the empty default.
+                            // #946 — LocalTopicZoomed is deliberately NOT provided here any more :
+                            // its only consumer was the `selectable` flip, whose structural swap
+                            // destroyed the posts' saveable state on every zoom engage.
+                            CompositionLocalProvider(
+                                LocalBlockedQuoteAuthors provides mode.blockedQuoteAuthors,
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                                TopicLoadedContent(
+                                    state = active,
+                                    topic = mode.topic,
+                                    hiddenNumreponses = mode.hiddenNumreponses,
+                                    staffByPseudo = mode.staffByPseudo,
+                                    zoomState = zoomState,
+                                    // #604 lot 2 / #806 — « Citer » opens the quick-reply sheet with the
+                                    // card pre-armed (1-citation session), unless the preset routes any
+                                    // citation to the full-screen editor (decision at tap time). #843 —
+                                    // that full-editor open is COLD (onReply, resumeSharedDraft = false):
+                                    // the cards are handed over, an existing text draft is offered via the
+                                    // restore banner, not silently appended.
+                                    onQuoteRequested = { preview ->
+                                        when (writingSurfaceFor(active.writingSurfacePreset, quoteCount = 1)) {
+                                            WritingSurface.SHEET -> prepareSheetQuotes(listOf(preview)) { cards ->
+                                                quickReplyFor = QuickReplyLaunch(
+                                                    request = QuickReplyRequest(
+                                                        cat = active.request.cat,
+                                                        subcat = mode.topic.subcat,
+                                                        topicId = active.request.post,
+                                                        page = mode.topic.page,
+                                                    ),
+                                                    initialQuotes = cards,
+                                                )
+                                            }
+                                            WritingSurface.FULL_EDITOR ->
+                                                onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
+                                        }
+                                    },
+                                    // #823 — LONG press on « Citer » : one-shot override of the #806
+                                    // preset — always the full-screen editor, through the same :app path
+                                    // as the FULL_EDITOR branch above (cold open, in-memory handoff +
+                                    // resumeSharedDraft = false → restore banner, #843). Deliberately
+                                    // does NOT consult writingSurfaceFor: the gesture IS the routing
+                                    // decision (identical to the tap under the FULL_EDITOR preset).
+                                    onQuoteFullEditorRequested = { preview ->
+                                        onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
+                                    },
+                                    onEdit = onEdit,
+                                    onEditFirstPost = onEditFirstPost,
+                                    onOpenPage = changePage,
+                                    onGoToPost = onGoToPost,
+                                    onOpenProfile = onOpenProfile,
+                                    onOpenImageViewer = onOpenImageViewer,
+                                    onSendPrivateMessage = onSendPrivateMessage,
+                                    onDeleteRequest = onDeleteRequest,
+                                    favoriteAtPostState = favoriteAtPostState,
+                                    onFavoriteMenuOpened = onFavoriteMenuOpened,
+                                    onFavoriteAction = onFavoriteAction,
+                                    onCitedBadgeClick = { post ->
+                                        onIntent(TopicIntent.OnCitedBadgeClick(post))
+                                    },
+                                    onDoubleTapRefresh = refreshWithMediaRetry,
+                                    onSearchNextResults = { onIntent(TopicIntent.SearchNextResultsPage) },
+                                    listState = listState,
+                                    multiQuoteSelection = multiQuoteNumreponses,
+                                    onToggleMultiQuote = onToggleMultiQuote,
+                                    onSetAuthorBlocked = { author, blocked ->
+                                        onIntent(TopicIntent.SetAuthorBlocked(author, blocked))
+                                    },
+                                    onPollSelectionChanged = { choice, selected ->
+                                        onIntent(TopicIntent.UpdatePollSelection(choice, selected))
+                                    },
+                                    onPollVoteSubmit = { onIntent(TopicIntent.SubmitPollVote) },
+                                    onPollBlankVoteSubmit = {
+                                        onIntent(TopicIntent.SubmitBlankPollVote)
+                                    },
+                                    pollManualExpanded = pollManualExpanded,
+                                    onPollExpansionChanged = onPollExpansionChanged,
+                                    onAlert = { onIntent(TopicIntent.RequestModerationAlert(it)) },
+                                    onClosePoll = onClosePoll,
+                                    onLastReadMarkerMeasured = onLastReadMarkerMeasured,
+                                )
+                            }
+                            PullToRefreshDefaults.Indicator(
+                                state = pullToRefreshState,
+                                isRefreshing = active.isRefreshing,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
+                            if (isZoomed) {
+                                // #182 — discreet, always-visible reset affordance while zoomed
+                                // (contract RESET). Chrome: stays OUTSIDE the zoomed layer.
+                                val zoomResetDescription = stringResource(R.string.topic_zoom_reset)
+                                Surface(
+                                    onClick = {
+                                        // Anchored on the viewport centre: the content the reader is
+                                        // looking at stays put while the scale animates back to 1×.
+                                        zoomState.settleAnchoredTo(
+                                            targetScale = 1f,
+                                            anchorX = zoomState.viewportWidthPx / 2f,
+                                            anchorY = zoomState.viewportHeightPx / 2f,
+                                            listState = listState,
+                                        )
+                                    },
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(12.dp)
+                                        // #937 — a11y : 48 dp minimum touch target, named action,
+                                        // explicit button role (validation 5.5).
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .semantics {
+                                            contentDescription = zoomResetDescription
+                                            role = Role.Button
+                                        },
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.topic_zoom_reset_chip),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.topic_zoom_reset_chip),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1807,6 +1737,9 @@ internal fun topicBarPageIndicator(state: TopicUiState, loaded: TopicUiState.Mod
     // the a11y description), never by blanking the pill. The #877 guarantee stands : this is the
     // REQUESTED page's own row (never the previous page's number), and « Chargement… » remains
     // for the pure Loading mode below.
+    state.returnPage != null && state.mode !is TopicUiState.Mode.Error ->
+        stringResource(R.string.topic_swipe_page, state.request.page)
+
     loaded != null -> stringResource(
         R.string.topic_page_indicator,
         loaded.topic.page,
@@ -1830,6 +1763,9 @@ private val TopBarExpandedTitleExtraHeight = 24.dp
 // post-submit refreshes; the 2 dp strip is permanently reserved so it never shifts the list.
 private val TopBarRefreshHairlineHeight = 2.dp
 
+private fun TopicUiState.canPickPage(loaded: TopicUiState.Mode.Loaded?): Boolean =
+    loaded != null || (returnPage != null && mode == TopicUiState.Mode.Loading)
+
 /**
  * #895/#1301 — the top-bar page pill. Shows the pagination OF THE DISPLAYED CONTENT (provisional
  * cache included — replacing known information with « Chargement… » was the reported flash).
@@ -1842,7 +1778,7 @@ private fun TopicBarPagePill(
     text: String,
     loaded: TopicUiState.Mode.Loaded?,
     refreshing: Boolean,
-    pagePickerLabel: String,
+    canPick: Boolean,
     onOpenPagePicker: () -> Unit,
 ) {
     val refreshingLabel = loaded?.takeIf { refreshing }?.let {
@@ -1852,15 +1788,18 @@ private fun TopicBarPagePill(
             it.topic.totalPages,
         )
     }
-    val base = if (loaded != null) {
-        Modifier.clickable(onClickLabel = pagePickerLabel, onClick = onOpenPagePicker)
+    val base = if (canPick) {
+        Modifier.clickable(
+            onClickLabel = stringResource(R.string.topic_page_picker_open),
+            onClick = onOpenPagePicker,
+        )
     } else {
         Modifier
     }
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = if (loaded != null) {
+        color = if (canPick) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
@@ -1904,7 +1843,7 @@ internal fun TopicTopBar(
 ) {
     val searchLabel = stringResource(R.string.topic_search_open)
     var pagePickerOpen by remember { mutableStateOf(false) }
-    val pagePickerLabel = stringResource(R.string.topic_page_picker_open)
+    val canPick = state.canPickPage(loaded)
     // #772 — tap on the title reveals it in full (2 lines max), tap again folds it back. Transient
     // by design (arbitrage XaTriX) : a page change or leaving the screen resets it. Since #895
     // étape 4 the composition SURVIVES a page change (in-VM engine, frozen route), so the post/page
@@ -1955,8 +1894,8 @@ internal fun TopicTopBar(
                     TopicBarPagePill(
                         text = barPageIndicator,
                         loaded = loaded,
-                        refreshing = showRefreshHairline,
-                        pagePickerLabel = pagePickerLabel,
+                        refreshing = showRefreshHairline && state.returnPage == null,
+                        canPick = canPick,
                         onOpenPagePicker = { pagePickerOpen = true },
                     )
                 }
@@ -2020,7 +1959,7 @@ internal fun TopicTopBar(
     // Vague 3 (#604) — page-picker sheet: the dissolved header card's PageNavigation in a bottom
     // sheet anchored to the top-bar pill. #1299 replaces redundant adjacent shortcuts here with
     // first/last; the Error path keeps adjacent recovery navigation inline and outside the sheet.
-    if (pagePickerOpen && loaded != null) {
+    if (pagePickerOpen && canPick) {
         val sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
             confirmValueChange = { true },
@@ -2039,7 +1978,7 @@ internal fun TopicTopBar(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 PageNavigation(
-                    currentPage = loaded.topic.page,
+                    currentPage = state.pagerPage,
                     availablePages = state.availablePages,
                     canGoPrevious = state.canGoPrevious,
                     canGoNext = state.canGoNext,
@@ -2382,49 +2321,7 @@ private fun TopicLoadedContent(
             )
         }
     }
-    // #282 — shared offset between the gesture (drives translationX) and the edge glow. A plain
-    // MutableFloatState: the gesture writes it synchronously per frame (no coroutine/alloc), the draw
-    // phase reads it; an Animatable inside the gesture handles only release transitions. The
-    // composition survives a committed swipe (#895 étape 4 — in-VM page switch): the reset back to
-    // rest is the `LaunchedEffect(topic.page)` below, when the target page renders.
-    val dragOffset = remember { mutableFloatStateOf(0f) }
-    // #282 — hoisted so the gesture can tick on arming and confirm on commit.
     val haptics = LocalHapticFeedback.current
-    // #282 — live page count for the swipe gesture, read through a lambda so the gesture sees the
-    // latest value WITHOUT re-keying its `pointerInput` (which would cancel an in-flight commit
-    // slide-out and drop the navigation — see `topicPageSwipe`). `rememberUpdatedState` keeps the
-    // State identity stable while its value tracks `topic.totalPages` across recompositions.
-    val currentTotalPages by rememberUpdatedState(topic.totalPages)
-    // #282 — the swipe must be INERT while this nav entry is not yet settled (mid NavDisplay
-    // transition INTO the topic, lifecycle < RESUMED — since #895 étape 4 page changes stay in the
-    // retained entry, so only entry/exit transitions remain). A cached page would otherwise accept
-    // a swipe during the transition and commit an onOpenPage mid-flight, interrupting the
-    // transition → frozen screen. The lambda reads `lifecycle.currentState` live, so the gesture
-    // (whose pointerInput does not re-key on this) always sees the current state.
-    val entryLifecycle = LocalLifecycleOwner.current.lifecycle
-    // POC #182 — the page swipe (and its edge hint) are suspended while zoomed. Gesture-time read
-    // through the lambda: no recomposition per pinch frame.
-    val swipeEnabled: () -> Boolean = {
-        entryLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !zoomState.zoomed
-    }
-    // #752 — system-gesture band widths for the swipe's start dead-zone, resolved here (composable)
-    // and handed as ALWAYS-FRESH lambdas (rememberUpdatedState) so the currentPage-keyed
-    // pointerInput sees rotation/split-screen changes ; px conversion happens per gesture.
-    val gestureDensity = rememberUpdatedState(LocalDensity.current)
-    val gestureLayoutDirection = rememberUpdatedState(LocalLayoutDirection.current)
-    val systemGestureInsets = rememberUpdatedState(WindowInsets.systemGestures)
-    // #282 (P2-b) — if the loaded page re-keys while we stay Loaded (a force-refresh or page jump that
-    // lands the same screen on a new page), drop any residual translation so the page is never left
-    // frozen off-centre. Keyed on `topic.page` ONLY — never `topic.totalPages`: a page-count change
-    // landing during a commit's slide-out must not reset the offset mid-animation (it would yank the
-    // sliding page back); the gesture reads the live count via `currentTotalPages` instead.
-    LaunchedEffect(topic.page) {
-        dragOffset.floatValue = 0f
-    }
-    // #351 — the list overlay (LazyColumn + auto-hiding scrollbar) is now the shared PostListScaffold
-    // (#300/#351). The swipe machinery stays feature-owned and is threaded through `listModifier`,
-    // applied to the LazyColumn itself (so the list follows the finger and the scrollbar overlay stays
-    // fixed); the contentPadding / verticalArrangement / scrollbar gate are passed unchanged.
     // POC #182 — native list scrolling is suspended while zoomed: the vertical axis is driven by
     // the magnifier's controlled dispatchRawDelta (screen deltas divided by scale — 1:1 under the
     // finger). derivedStateOf: recomposes on the 1× ↔ zoomed transition only.
@@ -2451,6 +2348,7 @@ private fun TopicLoadedContent(
     val islandModifier = Modifier.islandPadding(state.fullWidthPosts)
     PostListScaffold(
         listState = listState,
+        showScrollbar = false, // The stationary host owns the only scrollbar.
         userScrollEnabled = !zoomSuspendsScroll,
         contentPadding = topicListContentPadding(state.fullWidthPosts),
         verticalArrangement = topicListArrangement(state.fullWidthPosts),
@@ -2468,44 +2366,6 @@ private fun TopicLoadedContent(
             // #285 — system-bar insets (status + navigation) are now consumed by the Scaffold/TopAppBar
             // in TopicContent and applied via the content Surface's padding(innerPadding); the list no
             // longer adds statusBarsPadding()/navigationBarsPadding() here to avoid double-insetting.
-            // #282 — horizontal swipe changes page via the same onOpenPage as the pager (in-VM
-            // switchToPage since #895 étape 4), with
-            // drag-follow feedback: the page tracks the finger (graphicsLayer inside topicPageSwipe)
-            // and pageSwipeEdgeHint (shared, :core:ui) paints an edge glow as the swipe arms. It must
-            // precede topicPageSwipe so the glow draws in untranslated (screen) space.
-            // Engages on horizontal slop only, so vertical scroll and the page-grid's own
-            // horizontalScroll keep their gestures; edges are a damped no-op.
-            .pageSwipeEdgeHint(
-                currentPage = topic.page,
-                totalPages = { currentTotalPages },
-                dragOffset = dragOffset,
-                // #282 — desaturated edge-glow tint: mostly neutral (onSurfaceVariant) with a touch of
-                // primary, instead of full primary which read as an imposing pink/mauve panel.
-                accent = lerp(
-                    MaterialTheme.colorScheme.onSurfaceVariant,
-                    MaterialTheme.colorScheme.primary,
-                    0.3f,
-                ),
-                enabled = swipeEnabled,
-            )
-            .topicPageSwipe(
-                currentPage = topic.page,
-                totalPages = { currentTotalPages },
-                dragOffset = dragOffset,
-                handlers = TopicSwipeHandlers(
-                    haptics = haptics,
-                    onOpenPage = onOpenPage,
-                    enabled = swipeEnabled,
-                    leftGestureInsetPx = {
-                        systemGestureInsets.value
-                            .getLeft(gestureDensity.value, gestureLayoutDirection.value)
-                    },
-                    rightGestureInsetPx = {
-                        systemGestureInsets.value
-                            .getRight(gestureDensity.value, gestureLayoutDirection.value)
-                    },
-                ),
-            )
             // #382 — double-tap anywhere on the list to refresh the page (RF1 parity). Child
             // clickables (links, buttons, avatar) consume their own up events, so taps on them
             // never count toward this detector; drags past slop cancel it, so scrolling and the
@@ -2949,7 +2809,7 @@ private const val LAST_READ_RULE_ALPHA = 0.55f
  * presentation — the condition (`topic.page == topic.totalPages`) lives at the call site.
  */
 @Composable
-private fun EndOfTopicCard(modifier: Modifier = Modifier) {
+internal fun EndOfTopicCard(modifier: Modifier = Modifier) {
     OutlinedCard(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -2980,19 +2840,13 @@ private fun EndOfTopicCard(modifier: Modifier = Modifier) {
 @Composable
 // `internal` (#884): TopicListFullWidthAnchorTest mounts the real boundary card as the list's
 // closing island to guard the full-width toggle. Same visibility relaxation as other tested internals.
-internal fun PageBoundaryCard(donePage: Int, onNextPage: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PageBoundaryCard(donePage: Int, onNextPage: (() -> Unit)?, modifier: Modifier = Modifier) {
     val nextPageLabel = stringResource(R.string.topic_page_boundary_next, donePage + 1)
-    // Card(onClick) over an inner Row.clickable (gate Codex) : the whole surface is declared as
-    // ONE interactive Material component, and the action's wording is already the card's visible
-    // subtitle — TalkBack reads it as content, no custom onClickLabel needed.
-    Card(
-        onClick = onNextPage,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-        modifier = modifier.fillMaxWidth(),
-    ) {
+    val colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
+    val content: @Composable ColumnScope.() -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3012,6 +2866,11 @@ internal fun PageBoundaryCard(donePage: Int, onNextPage: () -> Unit, modifier: M
             }
             RedfaceVectorIcon(resId = fr.forumhfr.redface2.core.ui.R.drawable.ic_chevron_right)
         }
+    }
+    if (onNextPage == null) {
+        Card(modifier = modifier.fillMaxWidth(), colors = colors, content = content)
+    } else {
+        Card(onClick = onNextPage, modifier = modifier.fillMaxWidth(), colors = colors, content = content)
     }
 }
 
@@ -4163,7 +4022,7 @@ private fun ImmersiveNavBarScrollReporter(
  */
 @Composable
 @Suppress("LongParameterList") // hoisted Scaffold-slot host, mirrors the other hosts in this file.
-private fun TopicBottomActionsHost(
+internal fun TopicBottomActionsHost(
     state: TopicUiState,
     loaded: TopicUiState.Mode.Loaded?,
     bottomActionsVisible: Boolean,
@@ -4174,6 +4033,11 @@ private fun TopicBottomActionsHost(
     // #436 — empties the whole basket (« Tout vider », long-press on the « Citer N » FAB).
     onClearMultiQuote: () -> Unit,
 ) {
+    // During the grace period the VM still holds the old body. Navigation already addresses
+    // the selected page, and writing actions must wait for that page’s own capabilities.
+    val readable = loaded?.takeIf { state.returnPage == null }
+    val canNavigate = state.canPickPage(loaded)
+    val lastPage = state.pagerLastPage
     // #411 — tuck the cluster away while reading down, reveal it on the first upward scroll.
     // AnimatedVisibility in the Scaffold's FAB slot simply collapses to nothing when hidden;
     // the slide/fade mirrors the collapsible top bar (#286/#338).
@@ -4183,28 +4047,19 @@ private fun TopicBottomActionsHost(
         exit = fadeOut() + slideOutVertically { it },
     ) {
         TopicBottomActions(
-            showReply = loaded != null && shouldEnableReply(loaded.topic, state.isAuthenticated),
+            showReply = readable != null && shouldEnableReply(readable.topic, state.isAuthenticated),
             showPageFabs = state.showPageFabs,
-            canGoPrevious = loaded != null && state.canGoPrevious,
-            canGoNext = loaded != null && state.canGoNext,
-            // #291 — the « Citer N » FAB shares the reply gate: quoting IS replying.
-            multiQuoteCount = loaded?.let {
+            canGoPrevious = canNavigate && state.canGoPrevious,
+            canGoNext = canNavigate && state.canGoNext,
+            multiQuoteCount = readable?.let {
                 effectiveMultiQuoteCount(it.topic, state.isAuthenticated, multiQuoteSelection)
             } ?: 0,
-            // Clamp to [1, totalPages]: `canGoPrevious/Next` are derived from `request.page` while
-            // the target is computed from the parsed `topic.page`; if those ever desync (HFR clamps
-            // an out-of-range page to the last one), the clamp keeps navigation in bounds — same
-            // robustness as the header guard and the swipe (#282).
-            onPreviousPage = { loaded?.let { onOpenPage((it.topic.page - 1).coerceAtLeast(1)) } },
-            onNextPage = { loaded?.let { onOpenPage((it.topic.page + 1).coerceAtMost(it.topic.totalPages)) } },
-            // #822 — long press on ‹/› jumps to the first/last page. Both targets are in bounds by
-            // construction (1 and the parsed totalPages) ; same belt-and-braces null-guard as the
-            // single-page steps above. The #383 preference gate is untouched — the gestures live on
-            // FABs already governed by showPageFabs.
-            onFirstPage = { loaded?.let { onOpenPage(1) } },
-            onLastPage = { loaded?.let { onOpenPage(it.topic.totalPages) } },
-            onReply = { loaded?.let { onReply(it.topic.subcat, it.topic.page) } },
-            onMultiQuote = { loaded?.let { onMultiQuote(it.topic.subcat, it.topic.page) } },
+            onPreviousPage = { onOpenPage((state.pagerPage - 1).coerceAtLeast(1)) },
+            onNextPage = { onOpenPage((state.pagerPage + 1).coerceAtMost(lastPage)) },
+            onFirstPage = { onOpenPage(1) },
+            onLastPage = { onOpenPage(lastPage) },
+            onReply = { readable?.let { onReply(it.topic.subcat, it.topic.page) } },
+            onMultiQuote = { readable?.let { onMultiQuote(it.topic.subcat, it.topic.page) } },
             onClearMultiQuote = onClearMultiQuote,
         )
     }

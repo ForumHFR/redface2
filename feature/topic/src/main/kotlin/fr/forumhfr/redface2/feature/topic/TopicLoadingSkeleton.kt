@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.ui.loading.SkeletonBox
+import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
 
 /**
  * #604 — loading state of a topic page (mockup « Chargement · A Skeleton », arbitré sur le fil DEV) :
@@ -36,7 +37,8 @@ import fr.forumhfr.redface2.core.ui.loading.SkeletonBox
  * enough to fill a phone viewport without composing off-screen work.
  */
 @Composable
-internal fun TopicLoadingSkeleton(modifier: Modifier = Modifier) {
+internal fun TopicLoadingSkeleton(modifier: Modifier = Modifier, page: Int? = null) {
+    val animated = page == null && rememberScreenAnimationsEnabled()
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -44,22 +46,23 @@ internal fun TopicLoadingSkeleton(modifier: Modifier = Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CircularProgressIndicator()
+        if (animated) CircularProgressIndicator() else SkeletonBox(Modifier.size(40.dp).clip(CircleShape), false)
         Text(
-            text = stringResource(R.string.topic_loading_body),
+            text = if (page == null) stringResource(R.string.topic_loading_body)
+            else stringResource(R.string.topic_swipe_page, page),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(4.dp))
         repeat(SKELETON_CARD_COUNT) {
-            SkeletonPostCard()
+            SkeletonPostCard(animated)
         }
     }
 }
 
 /** One ghost post card: identity row (round avatar + author/date lines) above body lines. */
 @Composable
-private fun SkeletonPostCard() {
+private fun SkeletonPostCard(animated: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -73,22 +76,23 @@ private fun SkeletonPostCard() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SkeletonBox(modifier = Modifier.size(30.dp).clip(CircleShape))
+                SkeletonBox(Modifier.size(30.dp).clip(CircleShape), animated)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SkeletonLine(widthFraction = 0.45f, height = 10.dp)
-                    SkeletonLine(widthFraction = 0.28f, height = 8.dp)
+                    SkeletonLine(animated, widthFraction = 0.45f, height = 10.dp)
+                    SkeletonLine(animated, widthFraction = 0.28f, height = 8.dp)
                 }
             }
-            SkeletonLine(widthFraction = 1f, height = 9.dp)
-            SkeletonLine(widthFraction = 0.92f, height = 9.dp)
-            SkeletonLine(widthFraction = 0.68f, height = 9.dp)
+            SkeletonLine(animated, widthFraction = 1f, height = 9.dp)
+            SkeletonLine(animated, widthFraction = 0.92f, height = 9.dp)
+            SkeletonLine(animated, widthFraction = 0.68f, height = 9.dp)
         }
     }
 }
 
 @Composable
-private fun SkeletonLine(widthFraction: Float, height: Dp) {
+private fun SkeletonLine(animated: Boolean, widthFraction: Float, height: Dp) {
     SkeletonBox(
+        animated = animated,
         modifier = Modifier
             .fillMaxWidth(widthFraction)
             .height(height)

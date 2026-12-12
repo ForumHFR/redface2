@@ -3098,6 +3098,141 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
+    fun `a favorite preview opened during addFlag does not trigger a replacement fetch`() = runTest {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val response = CompletableDeferred<String>()
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } coAnswers { response.await() }
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+        val adding = async(start = CoroutineStart.UNDISPATCHED) { repo.addFlag(sampleFlagAddContext()) }
+        repo.observeCached(FlagType.FAVORITE).test {
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+            response.complete(ADD_SUCCESS_HTML)
+            assertTrue(adding.await().isSuccess)
+            runCurrent()
+            coVerify(exactly = 0) { forum.getCategories(any()) }
+            verify { api wasNot Called }
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `only a live selected favorite observer requests reconciliation and previews share the result`() = runTest {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+        repo.observeCached(FlagType.FAVORITE).test {
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+            repo.observeCached(FlagType.FAVORITE, active = true).test {
+                assertEquals(FlagsResult.NotLoaded, awaitItem())
+                assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+                assertEquals(FlagsResult.Loading, awaitItem())
+                assertTrue(awaitItem() is FlagsResult.Success)
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertEquals(FlagsResult.Loading, awaitItem())
+            assertTrue(awaitItem() is FlagsResult.Success)
+            runCurrent()
+            assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+            runCurrent()
+            expectNoEvents()
+            coVerify(exactly = 1) { forum.getCategories(any()) }
+        }
+    }
+
+    @Test
+    fun `a favorite add pending for Alice cannot trigger a read when the observer resumes as Bob`() = runTest {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val account = MutableStateFlow<AuthState>(AuthState.Authenticated("Alice"))
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val auth = mockk<AuthRepository> { every { observeAuthState() } returns account }
+        val repo = buildRepository(api, forum, authRepository = auth, hfrClient = hfr)
+        repo.cachedCoverage() // Bind Alice before pausing only the observer's session lookup.
+        every { auth.observeAuthState() } returns flow {
+            started.complete(Unit)
+            resume.await()
+            emit(account.value)
+        } andThen account
+
+        repo.observeCached(FlagType.FAVORITE, active = true).test {
+            started.await()
+            assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+            account.value = AuthState.Authenticated("Bob")
+            resume.complete(Unit)
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+            runCurrent()
+            coVerify(exactly = 0) { forum.getCategories(any()) }
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a selected favorite observer from another account cannot refresh the new account`() = runTest {
+        val authState = MutableStateFlow<AuthState>(AuthState.Authenticated("Alice"))
+        val auth = mockk<AuthRepository> { every { observeAuthState() } returns authState }
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, authRepository = auth, hfrClient = hfr)
+        repo.observeCached(FlagType.FAVORITE, active = true).test {
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+            authState.value = AuthState.Authenticated("Bob")
+            repo.observeCached(FlagType.FAVORITE).test {
+                assertEquals(FlagsResult.NotLoaded, awaitItem())
+                assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+                runCurrent()
+                coVerify(exactly = 0) { forum.getCategories(any()) }
+                expectNoEvents()
+            }
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a favorite observer opened while anonymous cannot own a refresh after sign in`() = runTest {
+        val authState = MutableStateFlow<AuthState>(AuthState.Anonymous)
+        val auth = mockk<AuthRepository> { every { observeAuthState() } returns authState }
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, authRepository = auth, hfrClient = hfr)
+        repo.observe(FlagType.FAVORITE).test {
+            assertTrue(awaitItem() is FlagsResult.Failure)
+            authState.value = AuthState.Authenticated("XaT")
+            // The new session is established before the old collector gets cancelled.
+            assertEquals(FlagsResult.NotLoaded, repo.observeCached(FlagType.FAVORITE).first())
+            cancelAndIgnoreRemainingEvents()
+        }
+        runCurrent()
+        repo.observeCached(FlagType.FAVORITE).test {
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+            assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
+            runCurrent()
+            coVerify(exactly = 0) { forum.getCategories(any()) }
+            expectNoEvents()
+        }
+    }
+
+    @Test
     fun `addFlag invalidates an empty favorite snapshot so the next observe refetches - 986`() = runTest {
         val (apiClient, forumRepository) = wireDeps {
             stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)

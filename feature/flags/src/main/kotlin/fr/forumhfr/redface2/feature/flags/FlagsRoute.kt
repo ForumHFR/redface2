@@ -1,10 +1,11 @@
 package fr.forumhfr.redface2.feature.flags
 
 import android.annotation.SuppressLint
+import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
@@ -63,28 +63,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -97,11 +94,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
@@ -138,6 +134,7 @@ import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -207,9 +204,9 @@ fun FlagsRoute(
     isCurrentRoute: Boolean = true,
     fromTabSwitch: Boolean = false,
     onTabSwitchConsumed: () -> Unit = {},
+    viewModel: FlagsViewModel = hiltViewModel(),
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
-    val viewModel: FlagsViewModel = hiltViewModel()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val flagsTabState by viewModel.flagsTabState.collectAsStateWithLifecycle()
@@ -239,11 +236,13 @@ fun FlagsRoute(
 
     // Opt-in « DT » tab (Settings toggle). Its MultiMP list is fetched on tab open (#6).
     val showDtTab by viewModel.showDtTab.collectAsStateWithLifecycle()
+    val swipe = rememberFlagsSwipeTransition(account.orEmpty(), showDtTab)
     // #662 — « états vides humoristiques » opt-in (smiley empty state).
     val funnyEmptyState by viewModel.funnyEmptyState.collectAsStateWithLifecycle()
-    // #546 directive XaTriX — the screen consumes the FILTERED DT state (dtDisplayState), not the raw
+    // #546 directive XaTriX — the screen consumes the filtered, account-bound DT state, not the raw
     // union: DT defaults to « non-lus uniquement » and a re-tap of the DT tab toggles « +lus ».
-    val dtListState by viewModel.dtDisplayState.collectAsStateWithLifecycle()
+    val dtSnapshot by viewModel.dtDisplaySnapshot.collectAsStateWithLifecycle()
+    val dtListState = dtSnapshot.forAccount(account)
     val dtIsRefreshing by viewModel.dtIsRefreshing.collectAsStateWithLifecycle()
     // « +lus » suffix on the DT tab, mirroring [cyanShowsRead]: DT selected AND its unread filter off.
     val dtShowsRead by viewModel.dtShowsRead.collectAsStateWithLifecycle()
@@ -291,20 +290,14 @@ fun FlagsRoute(
     // Cyan's scroll index onto Favori/Rouge when switching tabs. The current tab's state drives the
     // filter-flip reset (#385) and the landing recall-to-top (#546) below, both already scoped to the
     // active tab.
-    // #660 — hoisted holder (all tabs' states) so the body's Shared Axis X AnimatedContent can resolve
-    // each pane's state during a transition. The active tab's state still drives the filter-flip reset
-    // (#385) and the landing recall-to-top (#546) below, both already scoped to the current tab.
-    val flagTabListStates = rememberFlagTabListStates()
-    // #603 audit fix — key the scroll effects on the RENDERED TAB's own list (forTab), NOT
-    // forType(flagType): DT and Super both have flagType == null, so forType(null)==cyan made the
-    // recall/filter-reset fire on the hidden CYAN list and eroded the per-tab scroll of #695.
-    // #742 — the rendered tab comes from the atomic (tab, list) VM state, so scroll effects cannot
-    // run a new tab's LazyListState against the previous tab's rows.
-    val flagsListState: LazyListState? = flagTabListStates.forTab(flagsTabState.tab)
+    val flagTabListStates = key(account) { rememberFlagTabListStates() }
+    // #742/#1400 — wait for both the matching VM payload and the end of physical travel.
+    val renderedListTab = swipe.renderedTab(flagsTabState.tab)
+    val flagsListState = flagTabListStates.forTab(renderedListTab)
     // #665 — the overlay bar gains an opaque→transparent scrim only when content is actually scrolled
     // under it. The rendered tab's list drives it; empty/loading states report canScrollBackward =
     // false, so the bar stays non-elevated without a special case (isTabScrolled).
-    val barElevated = flagTabListStates.isTabScrolled(flagsTabState.tab)
+    val barElevated = flagTabListStates.isTabScrolled(renderedListTab)
     val tabUnreadFilter by viewModel.tabUnreadFilter.collectAsStateWithLifecycle()
     val recallListToTop by viewModel.recallListToTop.collectAsStateWithLifecycle()
     // #603 audit fix — wires the filter-flip reset (#385) + landing recall-to-top (#546) to the
@@ -313,7 +306,7 @@ fun FlagsRoute(
     FlagScrollEffects(
         params = FlagScrollEffectParams(
             selectedTab = selectedTab,
-            renderedTab = flagsTabState.tab,
+            renderedTab = renderedListTab,
             tabUnreadFilter = tabUnreadFilter,
             recallListToTop = recallListToTop,
         ),
@@ -485,7 +478,7 @@ fun FlagsRoute(
                         flagsAutoRefresh = flagsAutoRefresh,
                         lastSuccessfulRefreshAt = selectedFlagsSnapshot?.lastSuccessfulRefreshAt,
                     ),
-                    onSelectTab = viewModel::selectTab,
+                    onSelectTab = { swipe.tap(selectedTab, it, viewModel::selectTab) },
                     onQueryChange = { searchQuery = it },
                     onSearchActiveChange = { searchActive = it },
                     // #661 — open the quick-config sheet from the picker (same sheet as the bottom-bar re-tap).
@@ -547,12 +540,14 @@ fun FlagsRoute(
                                 LocalFlagMarkerBorder provides flagsViewSettings.markerBorder,
                             ) {
                                 AuthenticatedBody(
+                                    motion = swipe,
                                     state = FlagsBodyState(
                                         account = state.pseudo.lowercase(),
-                                        selectedTab = flagsTabState.tab,
-                                        flagsState = flagsState,
+                                        selectedTab = selectedTab,
+                                        flagsState = selectedFlagsSnapshot?.flagsState,
                                         cyanShowsRead = cyanShowsRead,
                                         isRefreshing = isRefreshing,
+                                        manualRefresh = manualRefresh,
                                         removeFlagState = removeFlagState,
                                         showDtTab = showDtTab,
                                         dtListState = dtListState,
@@ -567,6 +562,8 @@ fun FlagsRoute(
                                     ),
                                     actions = AuthenticatedActions(
                                         onSelectTab = viewModel::selectTab,
+                                        observePreview = viewModel::observeFlagPreview,
+                                        isCurrentTab = viewModel::isCurrentTab,
                                         onOpenFlag = { flag ->
                                             // #638 — the row tap opens the page the READER needs: the
                                             // last-read one, or the next one when the last-read post was
@@ -584,7 +581,6 @@ fun FlagsRoute(
                                         onRefreshDt = viewModel::refreshDt,
                                     ),
                                     listStates = flagTabListStates,
-                                    manualRefresh = manualRefresh,
                                     onManualRefresh = { manualRefresh = true },
                                 )
                             }
@@ -1044,7 +1040,7 @@ private fun ViewSettingsSwitchRow(
  * uses the full « Lus uniquement » (not the cramped « Lu » tab label) since the caption has room.
  * [FlagTab.Super] renders a fixed global-scope caption instead of going through this helper.
  */
-private fun flagTabLabel(tab: FlagTab): Int = when (tab) {
+internal fun flagTabLabel(tab: FlagTab): Int = when (tab) {
     FlagTab.Cyan -> R.string.flags_tab_my_topics
     FlagTab.Red -> R.string.flags_type_read_only
     FlagTab.Favorite -> R.string.flags_tab_favorite
@@ -1078,46 +1074,17 @@ private fun flagAppBarTabs(
 }
 
 // #603 PR2 — the entries of the app-bar tab picker (FlagsTopBar). Labels carry the « +lus »
-// suffix exactly like the retired tab row; order MUST match the swipe `tabs` list in AuthenticatedBody.
+// suffix exactly like the retired tab row; order MUST match the physical order in flagTabs.
 @Composable
 private fun flagTabEntries(
     showDtTab: Boolean,
     readShortcuts: FlagsReadShortcuts,
 ): List<FlagTabEntry> {
     val readSuffix = stringResource(R.string.flags_tab_cyan_read_shown_suffix)
-    return buildList {
-        add(
-            FlagTabEntry(
-                FlagTab.Cyan,
-                stringResource(R.string.flags_tab_my_topics) + if (readShortcuts.cyan) readSuffix else "",
-                FlagPalette.Cyan,
-            ),
-        )
-        // #751 — Red/Favori carry the same « +lus » suffix now that their filter is toggleable.
-        add(
-            FlagTabEntry(
-                FlagTab.Red,
-                stringResource(R.string.flags_tab_read_only) + if (readShortcuts.red) readSuffix else "",
-                FlagPalette.Red,
-            ),
-        )
-        add(
-            FlagTabEntry(
-                FlagTab.Favorite,
-                stringResource(R.string.flags_tab_favorite) + if (readShortcuts.favorite) readSuffix else "",
-                FlagPalette.Favorite,
-            ),
-        )
-        if (showDtTab) {
-            add(
-                FlagTabEntry(
-                    FlagTab.Dt,
-                    stringResource(R.string.flags_tab_dt) + if (readShortcuts.dt) readSuffix else "",
-                    FlagPalette.Dt,
-                ),
-            )
-        }
-        add(FlagTabEntry(FlagTab.Super, stringResource(R.string.flags_tab_super), FlagPalette.Favorite))
+    return flagTabs(showDtTab).map { tab ->
+        val label = if (tab == FlagTab.Red) R.string.flags_tab_read_only else flagTabLabel(tab)
+        val suffix = if (flagsReadFilterShowsRead(tab, readShortcuts) == true) readSuffix else ""
+        FlagTabEntry(tab, stringResource(label) + suffix, flagTabColor(tab))
     }
 }
 
@@ -1325,134 +1292,24 @@ private fun AnonymousBody(onLoginRequested: () -> Unit) {
 internal fun AuthenticatedBody(
     state: FlagsBodyState,
     actions: AuthenticatedActions,
-    // #660 — hoisted holder: the Shared Axis X AnimatedContent below composes two panes during a
-    // transition, so each resolves its own tab's LazyListState (never recreated, #695 preserved).
     listStates: FlagTabListStates,
-    // #728 — pull-refresh « manual » state, hoisted to the route so the thin top bar can be suppressed
-    // while the rich contained indicator shows; the bodies arm it from their pull gesture.
-    manualRefresh: Boolean,
     onManualRefresh: () -> Unit,
+    motion: FlagsSwipeTransition = rememberFlagsSwipeTransition(state.account, state.showDtTab),
 ) = key(state.account) {
-    // The outgoing pane retains its rows until the slide ends. Dispose it on account changes.
-    val selectedTab = state.selectedTab
-    // #603 PR2 — the text PrimaryTabRow is gone: the app-bar flag picker (FlagsTopBar) now
-    // both indicates the current tab and switches it, and the « +lus » re-tap survives there
-    // (re-selecting Cyan/DT routes through the same onSelectTab). This list is kept ONLY to map the
-    // committed horizontal-swipe index back to a FlagTab (placeholders included, so a swipe can
-    // leave Super/DT too). Its order MUST match the picker's (flagTabEntries).
-    val tabs = buildList {
-        add(FlagTab.Cyan)
-        add(FlagTab.Red)
-        add(FlagTab.Favorite)
-        if (state.showDtTab) add(FlagTab.Dt)
-        add(FlagTab.Super)
-    }
-    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-
-    // #457 — horizontal swipe between flag tabs, carried by the whole body under the app bar
-    // (placeholders included, so a swipe can leave Super/DT too). The committed target INDEX is
-    // mapped back to a FlagTab against the same `tabs` list the row renders — read through
-    // rememberUpdatedState because the gesture is keyed on Unit and never restarts, while the
-    // tab list itself can change (the DT tab is a Settings toggle).
-    val haptics = LocalHapticFeedback.current
-    val dragOffset = remember { mutableFloatStateOf(0f) }
-    // #752 — system-gesture band widths, resolved here (composable) and handed to the gesture as
-    // ALWAYS-FRESH lambdas: the insets object and density are read through rememberUpdatedState so
-    // the Unit-keyed pointerInput sees rotation/split-screen changes without re-keying, and the px
-    // conversion happens per gesture inside the provider.
-    val density = LocalDensity.current
-    val layoutDirection = LocalLayoutDirection.current
-    val systemGestureInsets = rememberUpdatedState(WindowInsets.systemGestures)
-    val updatedDensity = rememberUpdatedState(density)
-    val updatedLayoutDirection = rememberUpdatedState(layoutDirection)
-    val updatedTabs = rememberUpdatedState(tabs)
-    val updatedSelectedIndex = rememberUpdatedState(selectedIndex)
-    val updatedActions = rememberUpdatedState(actions)
-    // #660 — the swipe's direction for the NEXT committed transition (null = a tab tap, which falls
-    // back to the tabs' order). Reset after each tab change so a later tap never inherits a stale swipe
-    // direction. Set synchronously in the gesture handler, BEFORE the ViewModel emits the new tab, so
-    // the transitionSpec below reads it on the recomposition that starts the slide.
-    var pendingSwipeForward by remember { mutableStateOf<Boolean?>(null) }
-    val swipeHandlers = remember(haptics) {
-        FlagsTabSwipeHandlers(
-            haptics = haptics,
-            onSelectTab = { index, forward ->
-                pendingSwipeForward = forward
-                updatedTabs.value.getOrNull(index)
-                    ?.let { tab -> updatedActions.value.onSelectTab(tab) }
-            },
-            leftGestureInsetPx = {
-                systemGestureInsets.value.getLeft(updatedDensity.value, updatedLayoutDirection.value)
-            },
-            rightGestureInsetPx = {
-                systemGestureInsets.value.getRight(updatedDensity.value, updatedLayoutDirection.value)
-            },
-        )
-    }
-    LaunchedEffect(selectedTab) { pendingSwipeForward = null }
-    Box(
-        modifier = Modifier
-            // #665 — the body now fills the overlay Box (it is no longer a weighted child of a Column);
-            // the list's contentPadding (LocalFlagsContentTopPadding) reserves the bar height so the
-            // first item sits below the bar while content glides under it.
-            .fillMaxSize()
-            // #660 — clip so the outgoing/incoming panes don't draw past the viewport mid-slide.
-            .clipToBounds()
-            .flagsTabSwipe(
-                currentIndex = { updatedSelectedIndex.value },
-                tabCount = { updatedTabs.value.size },
-                dragOffset = dragOffset,
-                handlers = swipeHandlers,
-            ),
-    ) {
-        // #660 — Material « Shared Axis X » on tab commit (styx42's pick). targetState is the WHOLE
-        // FlagsBodyState and the lambda renders from its PARAMETER (`bodyState`), never the captured
-        // outer `state`: per the AnimatedContent contract (official docs: « use targetCount, not
-        // count ») each pane composes with its own state value, so the OUTGOING pane keeps its tab's
-        // data while it slides out — no flash of the incoming tab's data. contentKey = selectedTab so
-        // only a tab change slides; a data refresh within the same tab updates in place.
-        AnimatedContent(
-            targetState = state,
-            transitionSpec = {
-                val from = tabs.indexOf(initialState.selectedTab)
-                val to = tabs.indexOf(targetState.selectedTab)
-                flagsTabSlide(flagsTabSlideForward(from, to, pendingSwipeForward))
-            },
-            contentKey = { it.selectedTab },
-            label = "flagsTabSwipe",
-            modifier = Modifier.fillMaxSize(),
-        ) { bodyState ->
-            when (bodyState.selectedTab) {
-                // #737/#743 — Super is a local pin list, but an explicit refresh still fans out the
-                // backing real flag buckets so cached enrichment can catch up from the same gesture as
-                // the regular tabs. Fallback rows without a reliable category remain non-openable.
-                FlagTab.Super -> FlagListBody(
-                    state = bodyState,
-                    actions = actions,
-                    listState = listStates.superFavorite,
-                    manualRefresh = manualRefresh,
-                    onManualRefresh = onManualRefresh,
-                    rowActionsEnabled = ::flagRowActionsEnabled,
-                    rowClickEnabled = ::flagRowClickEnabled,
-                )
-                // #6 — DT is a real list now: the user's MultiMP conversations, enriched best-effort
-                // with the MPStorage reading positions.
-                FlagTab.Dt -> DtListBody(
-                    state = bodyState,
-                    actions = actions,
-                    // #665 — hoisted so the overlay scrim can read the DT scroll position.
-                    listState = listStates.dt,
-                    manualRefresh = manualRefresh,
-                    onManualRefresh = onManualRefresh,
-                )
-                else -> FlagListBody(
-                    state = bodyState,
-                    actions = actions,
-                    listState = listStates.forType(bodyState.selectedTab.flagType),
-                    manualRefresh = manualRefresh,
-                    onManualRefresh = onManualRefresh,
-                )
-            }
+    FlagsSwipeHost(motion, state, actions, listStates) { body ->
+        val manual = body.manualRefresh
+        when (body.selectedTab) {
+            FlagTab.Super -> FlagListBody(
+                state = body,
+                actions = actions,
+                listState = listStates.superFavorite,
+                manualRefresh = manual,
+                onManualRefresh = onManualRefresh,
+                rowActionsEnabled = ::flagRowActionsEnabled,
+                rowClickEnabled = ::flagRowClickEnabled,
+            )
+            FlagTab.Dt -> DtListBody(body, actions, listStates.dt, manual, onManualRefresh)
+            else -> FlagListBody(body, actions, listStates.forType(body.selectedTab.flagType), manual, onManualRefresh)
         }
     }
 }
@@ -1501,7 +1358,7 @@ internal suspend fun trackManualRefresh(armed: Boolean, refreshing: Flow<Boolean
 // is offset by `distanceFraction * MAX_PULL_PUSH` in a draw-phase graphicsLayer. Driven PURELY by the
 // per-body pull distance (no manual-refresh « hold ») so it is fresh-zero on a freshly-composed body — an
 // AUTO / cold refresh or a tab switch can never inherit a residual offset (the « gap fantôme » reload-auto
-// bug: holdProgress leaked across an AnimatedContent tab switch because manualRefresh is route-global and
+// bug: holdProgress leaked across a tab switch because manualRefresh is route-global and
 // isRefreshing is shared, so a new body snapped its initial animateFloatAsState target to 1, XaTriX dogfood).
 private val MAX_PULL_PUSH = 48.dp
 
@@ -1791,14 +1648,8 @@ private fun FlagListContent(
 }
 
 /**
- * #695 — one [LazyListState] per flag tab so the scroll position of Mes sujets / Lu / Favoris does not
- * bleed across tabs (a single shared state carried one tab's index onto another). The three states are
- * remembered + saveable, so each tab keeps its own position across switches and rotation.
- *
- * #660 — held as a HOISTED holder rather than resolving a single active state: the body's Shared Axis X
- * [AnimatedContent] composes BOTH the outgoing and incoming panes during a transition, so each pane must
- * read its own tab's state. Resolving (not recreating) per pane keeps every tab's scroll position intact
- * — recreating a [LazyListState] inside the transition would lose it and reintroduce the cross-tab bleed.
+ * #695 — each real list has an independent, saveable scroll state. Only the active body uses it.
+ * Previews always start at the top, as does a newly selected tab after its #106 recall.
  */
 @Stable
 internal class FlagTabListStates(
@@ -1927,21 +1778,12 @@ private fun CategorySectionedFlagList(
         // factual wording instead of the per-tab « aucun … » that would be misleading (#662 Codex).
         if (sections.isEmpty()) {
             item(key = "grouped-empty", contentType = CONTENT_TYPE_EMPTY) {
-                if (hideReadActive) {
-                    FlagsEmptyState(
-                        iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_flag,
-                        title = stringResource(R.string.flags_no_unread_category),
-                        subtitle = stringResource(R.string.flags_no_unread_category_subtitle),
-                        funny = funnyEmptyState,
-                        modifier = Modifier.fillParentMaxSize(),
-                    )
-                } else {
-                    FlagsTabEmptyState(
-                        tab = selectedTab,
-                        funny = funnyEmptyState,
-                        modifier = Modifier.fillParentMaxSize(),
-                    )
-                }
+                FlagsTabEmptyState(
+                    tab = selectedTab,
+                    funny = funnyEmptyState,
+                    modifier = Modifier.fillParentMaxSize(),
+                    hiddenCategories = hideReadActive,
+                )
             }
         }
 
@@ -2009,7 +1851,7 @@ private fun CategorySectionedFlagList(
  * deliberate density-over-target-size trade-off. A per-category band height setting is a future option.
  */
 @Composable
-private fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandStyle, onClick: () -> Unit) {
+internal fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandStyle, onClick: (() -> Unit)?) {
     when (style) {
         CategoryBandStyle.MINIMAL -> CategoryBandMinimal(catId, label, onClick)
         CategoryBandStyle.SOFT -> CategoryBandSoft(catId, label, onClick)
@@ -2018,7 +1860,14 @@ private fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandSty
     }
 }
 
-/** Trailing decorative chevron shared by the band styles; the open affordance is the band's onClickLabel. */
+/** Passive category bands keep the exact row geometry without a click or focus action. */
+@Composable
+private fun Modifier.categoryClick(onClick: (() -> Unit)?): Modifier =
+    if (onClick == null) this else clickable(
+        onClickLabel = stringResource(R.string.flags_category_open_label),
+        onClick = onClick,
+    )
+
 @Composable
 private fun CategoryBandChevron(tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     RedfaceVectorIcon(
@@ -2033,14 +1882,14 @@ private fun CategoryBandChevron(tint: Color = MaterialTheme.colorScheme.onSurfac
  * `onSurfaceVariant` + a hairline divider below. Reads as a light subhead, not a heavy block.
  */
 @Composable
-private fun CategoryBandMinimal(catId: Int, label: String, onClick: () -> Unit) {
+private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)?) {
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 38.dp)
-                .clickable(onClickLabel = stringResource(R.string.flags_category_open_label)) { onClick() }
+                .categoryClick(onClick)
                 .padding(horizontal = 24.dp, vertical = 5.dp),
         ) {
             RedfaceVectorIcon(
@@ -2068,7 +1917,7 @@ private fun CategoryBandMinimal(catId: Int, label: String, onClick: () -> Unit) 
  * `onSecondaryContainer`, no divider: the tonal block itself is the separator.
  */
 @Composable
-private fun CategoryBandSoft(catId: Int, label: String, onClick: () -> Unit) {
+private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2076,7 +1925,7 @@ private fun CategoryBandSoft(catId: Int, label: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .background(colors.secondaryContainer)
             .heightIn(min = 38.dp)
-            .clickable(onClickLabel = stringResource(R.string.flags_category_open_label)) { onClick() }
+            .categoryClick(onClick)
             .padding(horizontal = 24.dp, vertical = 5.dp),
     ) {
         RedfaceVectorIcon(
@@ -2101,14 +1950,14 @@ private fun CategoryBandSoft(catId: Int, label: String, onClick: () -> Unit) {
  * min intrinsic height (the bounded-height-parent contract the marker stripe relies on).
  */
 @Composable
-private fun CategoryBandAccent(catId: Int, label: String, onClick: () -> Unit) {
+private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?) {
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
-                .clickable(onClickLabel = stringResource(R.string.flags_category_open_label)) { onClick() },
+                .categoryClick(onClick),
         ) {
             Box(
                 modifier = Modifier
@@ -2150,7 +1999,7 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: () -> Unit) {
  * give the originally-transparent mockup an opaque sticky-safe ground.
  */
 @Composable
-private fun CategoryBandBullet(catId: Int, label: String, onClick: () -> Unit) {
+private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2159,7 +2008,7 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .heightIn(min = 38.dp)
-            .clickable(onClickLabel = stringResource(R.string.flags_category_open_label)) { onClick() }
+            .categoryClick(onClick)
             .padding(horizontal = 20.dp, vertical = 5.dp),
     ) {
         Surface(
@@ -2199,7 +2048,7 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: () -> Unit) {
  * nouveau message » is literally true (web parity); RED/FAVORITE list read topics too, so a
  * neutral « Aucun sujet dans cette catégorie » is used to avoid a misleading label.
  */
-private fun emptySectionLabel(tab: FlagTab): Int = when (tab) {
+internal fun emptySectionLabel(tab: FlagTab): Int = when (tab) {
     FlagTab.Cyan -> R.string.flags_category_empty_cyan
     else -> R.string.flags_category_empty
 }
@@ -2266,20 +2115,20 @@ private fun FlatFlagList(
 
 /**
  * #662 — per-tab visual empty state for a fully-empty Drapeaux tab. Resolves the tab's icon, title
- * and subtitle, then delegates to [FlagsEmptyState]. Used for the genuinely-empty case (the tab has
- * no flag at all). The grouped « masquer les catégories sans non-lu » case uses [FlagsEmptyState]
- * directly with a distinct, factual wording (cf. #662 Codex review).
+ * and subtitle, including the distinct wording for fully filtered categories.
  */
 @Composable
-private fun FlagsTabEmptyState(
+internal fun FlagsTabEmptyState(
     tab: FlagTab,
     funny: Boolean,
     modifier: Modifier = Modifier,
+    hiddenCategories: Boolean = false,
 ) {
+    val subtitle = if (hiddenCategories) R.string.flags_no_unread_category_subtitle else emptyStateSubtitle(tab)
     FlagsEmptyState(
-        iconRes = emptyStateIcon(tab),
-        title = stringResource(emptyStateTitle(tab)),
-        subtitle = emptyStateSubtitle(tab)?.let { stringResource(it) },
+        iconRes = if (hiddenCategories) fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_flag else emptyStateIcon(tab),
+        title = stringResource(if (hiddenCategories) R.string.flags_no_unread_category else emptyStateTitle(tab)),
+        subtitle = subtitle?.let { stringResource(it) },
         funny = funny,
         modifier = modifier,
     )
@@ -2307,14 +2156,16 @@ private fun FlagsEmptyState(
         verticalArrangement = Arrangement.Center,
     ) {
         if (funny) {
-            AsyncImage(
-                // #740 — local raw resource, no network (see [FUNNY_EMPTY_SMILEY_RES]).
-                model = FUNNY_EMPTY_SMILEY_RES,
-                // Decorative: the title/subtitle below carry the meaning (a11y). The perso smiley is a
-                // ~47×50 px PHOTO (not pixel-art), so the previous FilterQuality.None upscaled it into
-                // visible blocks (#662 feedback, rejected). Use smooth (default) filtering and a modest
-                // size so it stays clean. The app-wide ImageLoader registers AnimatedImageDecoder, so a
-                // multi-frame .gif would animate; this asset happens to be a single frame.
+            // One 47 × 50 frame bundled with the APK. Draw it on the first frame of both panes
+            // without a request, a placeholder or an asynchronous handoff.
+            val resources = LocalResources.current
+            val smiley = remember(resources) {
+                resources.openRawResource(FUNNY_EMPTY_SMILEY_RES).use {
+                    checkNotNull(BitmapFactory.decodeStream(it)).asImageBitmap()
+                }
+            }
+            Image(
+                bitmap = smiley,
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
                 contentScale = ContentScale.Fit,
@@ -2375,9 +2226,7 @@ private fun emptyStateSubtitle(tab: FlagTab): Int? = when (tab) {
 
 /**
  * #662 / #740 — perso smiley for the « états vides humoristiques » opt-in (style C), embedded as a
- * raw resource so a purely decorative element never depends on the network (no offline fallback
- * needed, no request on every empty render). Coil 3 maps a resource id to
- * `android.resource://<package>/<id>` and streams it through the registered decoders.
+ * raw resource so a purely decorative element never depends on the network.
  *
  * Provenance : HFR perso smiley `https://forum-images.hardware.fr/images/perso/eric le looser.gif`
  * (GIF89a, 47 × 50 px, single frame, 2 288 bytes, sha256
@@ -2386,34 +2235,32 @@ private fun emptyStateSubtitle(tab: FlagTab): Int? = when (tab) {
  * HFR client exactly as the forum itself renders it — no third-party licence involved.
  *
  * Lives in `res/raw/` rather than `res/drawable/` : raw keeps the bytes untouched by AAPT, stays
- * out of the icon/`GifUsage` lint sweeps of the drawable folders, and matches how Coil reads it
- * (`Resources.openRawResource`). `internal` so `FunnyEmptySmileyAssetTest` can pin the contract.
+ * out of the icon/`GifUsage` lint sweeps of the drawable folders and can be decoded directly.
+ * `internal` so `FunnyEmptySmileyAssetTest` can pin the contract.
  */
 internal val FUNNY_EMPTY_SMILEY_RES: Int = R.raw.smiley_eric_le_looser
 
 /**
- * #662 — [FlagsEmptyState] wrapped in a scrollable, centred container for the non-lazy bodies (the DT
- * tab states). Unlike the flag tabs (a lazy `item` using `fillParentMaxSize`), these sit directly
- * under a `PullToRefreshBox`, so the body itself must stay vertically scrollable to anchor the pull
- * gesture (#229) — even when the empty content is shorter than the viewport.
+ * #662 — only the active DT body scrolls to anchor pull-to-refresh (#229). Its passive twin
+ * shares the same inset and centred content.
  */
 @Composable
-private fun ScrollableFlagsEmptyState(
-    iconRes: Int,
-    title: String,
-    subtitle: String?,
-    funny: Boolean,
-) {
+internal fun DtEmptyState(noUnread: Boolean, funny: Boolean, preview: Boolean = false) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
             // #665 — centre the empty state in the area below the overlaid bar.
             .padding(top = LocalFlagsContentTopPadding.current)
-            .verticalScroll(rememberScrollState()),
+            .then(if (preview) Modifier else Modifier.verticalScroll(rememberScrollState())),
         contentAlignment = Alignment.Center,
     ) {
-        FlagsEmptyState(iconRes = iconRes, title = title, subtitle = subtitle, funny = funny)
+        FlagsEmptyState(
+            iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_mail,
+            title = stringResource(if (noUnread) R.string.flags_dt_no_unread else R.string.flags_dt_empty_title),
+            subtitle = if (noUnread) null else stringResource(R.string.flags_dt_empty_subtitle),
+            funny = funny,
+        )
     }
 }
 
@@ -2651,23 +2498,11 @@ private fun DtListContent(
         )
 
         // #662 — visual empty state (icon/smiley + message) for the DT tab, like the flag tabs.
-        DtListUiState.Empty -> ScrollableFlagsEmptyState(
-            iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_mail,
-            title = stringResource(R.string.flags_dt_empty_title),
-            subtitle = stringResource(R.string.flags_dt_empty_subtitle),
-            funny = funny,
-        )
+        DtListUiState.Empty -> DtEmptyState(noUnread = false, funny = funny)
 
         // #546 — the union is non-empty but « non-lus uniquement » hid every row: a dedicated message
         // (not the « aucune conversation » empty copy). Re-tapping the DT tab reveals « +lus ».
-        DtListUiState.NoUnread -> ScrollableFlagsEmptyState(
-            iconRes = fr.forumhfr.redface2.core.ui.R.drawable.ic_ms_mail,
-            title = stringResource(R.string.flags_dt_no_unread),
-            // #662 (demande XaTriX) — pas de sous-texte : le caveat de balayage vit dans la description du
-            // réglage « Section DT » (settings), plus dans la vue. La découvrabilité « +lus » reste #661.
-            subtitle = null,
-            funny = funny,
-        )
+        DtListUiState.NoUnread -> DtEmptyState(noUnread = true, funny = funny)
 
         is DtListUiState.Error -> DtErrorBody(cause = state.cause, actions = actions)
 
@@ -2890,7 +2725,7 @@ private fun DtStorageOnlyRow(item: DtListItem.StorageOnly, onClick: () -> Unit) 
  * state is carried by the row text, so this stays decorative.
  */
 @Composable
-private fun DtUnreadDot(unread: Boolean) {
+internal fun DtUnreadDot(unread: Boolean) {
     if (unread) {
         Box(
             modifier = Modifier
@@ -2942,6 +2777,8 @@ internal data class FlagsBodyState(
     val hideReadActive: Boolean = false,
     val restBlock: HfrRestBlock? = null,
     val userProxyEnabled: Boolean = false,
+    /** #728 — preserve the outgoing pull indicator with its body during a tab switch. */
+    val manualRefresh: Boolean = false,
 )
 
 internal data class AuthenticatedActions(
@@ -2957,6 +2794,8 @@ internal data class AuthenticatedActions(
     val onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit = { _, _, _ -> },
     /** #6 — explicit user reload of the DT list (retry). */
     val onRefreshDt: () -> Unit = {},
+    val observePreview: (String, FlagTab) -> Flow<FlagTabPreview> = { _, tab -> flowOf(FlagTabPreview(tab)) },
+    val isCurrentTab: (String, FlagTab, Boolean) -> Boolean = { _, _, _ -> true },
     val onPullRefresh: (() -> Unit) -> Unit = { onAdmitted ->
         onAdmitted()
         onRefresh()
@@ -2993,5 +2832,5 @@ private data class FlagsViewSettingsActions(
  * now the trailing [fr.forumhfr.redface2.core.ui.PagesToReadPill] of the row. Blank when REST omits
  * a field.
  */
-private fun flagRowMetadata(row: FlagRowUiModel): FlagMetadata =
+internal fun flagRowMetadata(row: FlagRowUiModel): FlagMetadata =
     FlagMetadata(start = row.flag.lastReplyAuthor, end = formatLastReplyTimestamp(row.flag.lastReplyAt))

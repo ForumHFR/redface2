@@ -170,6 +170,8 @@ class DefaultFlagRepository @Inject constructor(
     // lock. A fetch that began before a switch must not write its result into the (type-keyed)
     // singleton cache afterwards (#501 Codex P1) — it compares this generation at write time.
     private var cacheSession = CacheSession(userId = null, generation = 0)
+    // Guarded by cachedSuccesses. Previews share the publications but never own a replacement fetch.
+    private var activeFavoriteObservers = 0
     private val sessionGeneration: Int get() = cacheSession.generation
 
     private data class CacheSession(val userId: String?, val generation: Int)
@@ -270,24 +272,33 @@ class DefaultFlagRepository @Inject constructor(
     private val inFlightFavoriteResolutions: MutableMap<FavoriteResolutionFetchKey, Deferred<Result<Boolean>>> =
         mutableMapOf()
 
-    override fun observe(type: FlagType): Flow<FlagsResult> = observe(type, revalidate = true)
+    override fun observe(type: FlagType): Flow<FlagsResult> = observe(type, revalidate = true, active = true)
 
-    override fun observeCached(type: FlagType): Flow<FlagsResult> = observe(type, revalidate = false)
+    override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> =
+        observe(type, revalidate = false, active = active)
 
-    private fun observe(type: FlagType, revalidate: Boolean): Flow<FlagsResult> = channelFlow<PublishedFlags> {
-        // Subscribe first so a mutation during the initial Room read can publish its refresh.
-        val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) {
-            refreshes.getValue(type).asSharedFlow().collect { send(it) }
-        }
-        val session = currentCacheSession()
-        val cached = readCache(session) { cachedSuccesses[type] }
-        when {
-            cached != null -> send(PublishedFlags(session, cached))
-            session.userId == null -> send(PublishedFlags(session, notAuthenticatedFailure()))
-            else -> sendInitialSnapshot(type, session, revalidate)
-        }
-        refreshJob.join()
-    }.filter { isCurrentSession(it.session) }.map { it.result }
+    private fun observe(type: FlagType, revalidate: Boolean, active: Boolean): Flow<FlagsResult> =
+        channelFlow<PublishedFlags> {
+            // Subscribe before reading the session or Room so mutations cannot race the initial snapshot.
+            val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                refreshes.getValue(type).asSharedFlow().collect { send(it) }
+            }
+            val session = currentCacheSession()
+            // Signing in can bind the anonymous session to a user without resetting the cache.
+            val ownsFavorites = active && type == FlagType.FAVORITE && session.userId != null
+            if (ownsFavorites) readCache(session) { activeFavoriteObservers++ }
+            try {
+                val cached = readCache(session) { cachedSuccesses[type] }
+                when {
+                    cached != null -> send(PublishedFlags(session, cached))
+                    session.userId == null -> send(PublishedFlags(session, notAuthenticatedFailure()))
+                    else -> sendInitialSnapshot(type, session, revalidate)
+                }
+                refreshJob.join()
+            } finally {
+                if (ownsFavorites) readCache(session) { activeFavoriteObservers-- }
+            }
+        }.filter { isCurrentSession(it.session) }.map { it.result }
 
     private suspend fun ProducerScope<PublishedFlags>.sendInitialSnapshot(
         type: FlagType,
@@ -465,6 +476,7 @@ class DefaultFlagRepository @Inject constructor(
 
     /** Must be called under the cache monitor. */
     private fun resetSessionCache(userId: String?): CacheSession {
+        activeFavoriteObservers = 0
         cachedSuccesses.clear()
         refreshFailures.clear()
         cachedFetchTraces.clear()
@@ -982,8 +994,7 @@ class DefaultFlagRepository @Inject constructor(
         // A destination kept STARTED under another navigation pane may still be collecting the old
         // list. Refresh it authoritatively; with no active collector, the purge above is sufficient
         // and the next observe() performs the fetch without paying the 30-second Room TTL.
-        val favoriteRefresh = refreshes.getValue(FlagType.FAVORITE)
-        if (favoriteRefresh.subscriptionCount.value > 0) {
+        if (readCache(session) { activeFavoriteObservers > 0 } == true) {
             fetchScope.launch {
                 publishRefresh(FlagType.FAVORITE, session, FlagsResult.Loading)
                 fetchDeduplicated(type = FlagType.FAVORITE, session = session) {

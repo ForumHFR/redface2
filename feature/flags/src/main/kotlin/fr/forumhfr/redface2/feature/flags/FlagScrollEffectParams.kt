@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.feature.flags
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +16,41 @@ internal data class FlagScrollEffectParams(
     val tabUnreadFilter: Pair<FlagTab, Boolean>,
     val recallListToTop: Boolean,
 )
+
+/**
+ * #546 — after a switch the cached list may already be uncovered when the network prepends rows.
+ * Forget the previous first key before the new data is measured, only if the reader is still at
+ * rest at the top. A late refresh must not cancel a drag or move a reader who has scrolled away.
+ */
+@Composable
+internal fun KeepFlagLandingAtTop(body: FlagsBodyState, list: LazyListState?) {
+    // Track the actual body switch, including a picker selection before measurement. Mounting
+    // the route (in particular on return from a topic) does not count as a switch.
+    var previousTab by remember { mutableStateOf(body.selectedTab) }
+    val switched = remember(body.selectedTab) { previousTab != body.selectedTab }
+    SideEffect { previousTab = body.selectedTab }
+    if (!switched || list == null || body.searchQuery.isNotBlank()) return
+
+    val first = body.firstRowKey() ?: return
+    var previous by remember(list) { mutableStateOf(first) }
+    SideEffect {
+        if (previous != first && !list.isScrollInProgress && !list.canScrollBackward) {
+            list.requestScrollToItem(0)
+        }
+        previous = first
+    }
+}
+
+private fun FlagsBodyState.firstRowKey(): Any? {
+    if (selectedTab == FlagTab.Dt) {
+        return (dtListState as? DtListUiState.Content)?.items?.firstOrNull()?.threadId
+    }
+    return when (val content = (flagsState as? FlagsListUiState.Success)?.content) {
+        is FlagsContent.Flat -> content.rows.firstOrNull()?.let { it.cat to it.topicId }
+        is FlagsContent.Grouped -> content.sections.firstOrNull()?.catId
+        null -> null
+    }
+}
 
 /**
  * #603 audit fix — drives the per-tab scroll effects (filter-flip reset #385 + landing recall #546)

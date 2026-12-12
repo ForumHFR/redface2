@@ -16,6 +16,22 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.75.0` — `internal` (dev) — 2026-12-12
+
+Swipe « Astra C/D » à volets jointifs, premier lot du chantier ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), à essayer avant d'arbitrer avec la variante « Fable B » :
+- Onglets des Drapeaux, pages d'un sujet et pages d'une conversation MP : la page voisine glisse collée à la page courante et suit le doigt. La page change au lever du doigt, au-delà de 20 % de la largeur (72 dp au moins) ou sur un geste rapide ; sinon les deux volets reviennent en place. En butée (premier ou dernier onglet, première ou dernière page), la page résiste et ne se décale que de 16 dp au plus. Retour haptique de confirmation au changement, si le système l'autorise.
+- Pendant le geste, le volet entrant montre un aperçu inerte de la page déjà en mémoire : liste en cache de l'onglet, page de sujet ou de MP déjà vue pendant la lecture (sans média distant ni action). Sinon, un squelette s'affiche jusqu'au premier contenu reçu, cache compris.
+- Arrivée : une page déjà vue reprend sa position mémorisée. Dans un sujet, la page précédente jamais vue s'ouvre sur son dernier message ; en MP, elle s'ouvre en haut. Les autres pages s'ouvrent en haut.
+- Sans animations (réglage système), une indication fixe accompagne le geste à la place du glissement.
+- MP : l'aperçu d'une page est retiré dès qu'une revalidation montre un message supprimé ou modifié, au changement de compte et à la déconnexion.
+- Le moteur du geste (volets, ressorts, vitesse de lâcher) est partagé par les trois écrans dans `:core:ui`.
+
+Défauts connus :
+- Drapeaux : le rappel des sujets réapparus (« +lus ») peut se perdre s'il tombe pendant le retour d'un swipe annulé, tant qu'aucun changement d'onglet n'a eu lieu depuis l'ouverture de l'écran.
+- Sujet ouvert depuis une occurrence de recherche : choisir la page normale fait glisser un volet « Page N », puis les résultats réapparaissent (comportement proche de 0.74.0).
+- Sujet : si HFR corrige la page demandée après l'affichage du cache, la correction s'affiche sans glissement.
+- MP : après trois sauts rapides par des liens cités, revenir plus tard sur la page intermédiaire peut la rouvrir ailleurs qu'en haut.
+
 ## `0.74.0` — `open` (bêta) — 2026-12-08
 
 Promotion bêta du lot développé en dev de `0.71.0` à `0.73.5`, depuis la précédente bêta `0.70.0`. Le détail par version dev figure dans les entrées ci-dessous. Contenu :
