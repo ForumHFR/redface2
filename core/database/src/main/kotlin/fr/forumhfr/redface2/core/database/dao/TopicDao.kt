@@ -7,9 +7,13 @@ import androidx.room.Upsert
 import fr.forumhfr.redface2.core.database.entities.FetchMode
 import fr.forumhfr.redface2.core.database.entities.PostEntity
 import fr.forumhfr.redface2.core.database.entities.TopicEntity
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TopicDao {
+    @Query("SELECT * FROM topic_pages WHERE cat = :cat AND post = :post AND page = :page LIMIT 1")
+    fun observeTopicPage(cat: Int, post: Int, page: Int): Flow<TopicEntity?>
+
     @Query("SELECT * FROM topic_pages WHERE cat = :cat AND post = :post AND page = :page LIMIT 1")
     suspend fun getTopicPage(cat: Int, post: Int, page: Int): TopicEntity?
 

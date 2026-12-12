@@ -91,7 +91,7 @@ Ce qui reste est donc étroit et bien identifié — et c'est là que se joue l'
 ### 1. Partage topic↔MP à deux niveaux dans `:core:ui` — amendé le 12 décembre 2026 (#1712)
 
 Le sujet et les MP partagent les fonctions de décision de `PageSwipe.kt`, la mesure de vitesse,
-les ressorts, les volets `SwipePanes` et les lignes passives `ReadingPostPreview`. Ces primitives
+les ressorts, les volets `SwipePanes` et l’isolation de l’aperçu `SwipeReadingPreview`. Ces primitives
 rejoignent l'ascenseur, la carte de lecture `ReadingPostCard`, la machine de zoom `PinchZoomState`
 et les commandes `PageFab` et `PageNavigation` dans `:core:ui`. Chaque lecteur garde son
 `pointerInput` (`Modifier.topicPageSwipe` ou `Modifier.threadPageSwipe`), la capture du geste,
@@ -105,10 +105,20 @@ La voisine couvre la liste réelle jusqu'au placement de la première page reçu
 l'application de son ancre. Les [règles de navigation]({{ site.baseurl }}/specs/navigation#messages)
 décrivent les arrivées et les échecs.
 
-Seule la **RAM de session** alimente l'aperçu. Sa consultation ne promeut aucune entrée du LRU.
+Au repos, les lecteurs préparent uniquement les données. Dès que le glissement horizontal
+révèle une voisine, son volet compose les cartes visibles de la liste de lecture, à l’ancre
+d’arrivée, dans un registre d’état éphémère. Le volet est inerte et inaccessible aux actions
+d’accessibilité. Les avatars, smileys, images et GIF suivent le même traitement Coil que dans
+la liste active. Pour les médias des messages et signatures, le cache disque est activé dans
+les sujets et désactivé dans les MP (#1096). Le passage à la liste placée se fait sans fondu.
+Si la revalidation termine pendant le mouvement, la première image conserve les cartes du volet
+avant de présenter les mises à jour en place.
+
+Seule la **RAM de session** alimente l'aperçu MP. Sa consultation ne promeut aucune entrée du LRU.
 L'éviction, la purge, la déconnexion et le changement de compte révoquent aussi une projection
 déjà visible, même si le même compte ou la même clé revient aussitôt. En l'absence de projection
-valide, un squelette prend sa place. L'aperçu ne lit jamais Room et ne lance aucune requête.
+valide, un squelette prend sa place. L’aperçu MP ne lit jamais Room, ne demande aucune page HFR
+et n’enregistre ni lecture ni position.
 Les règles de sélection et de cache de la décision 4 et le préchargement de la décision 7
 restent inchangés.
 

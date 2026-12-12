@@ -3,8 +3,12 @@ package fr.forumhfr.redface2.core.domain.topic
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.Topic
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 interface TopicRepository {
+    /** Observe the same Room row as a foreground read, including anonymous warmups. Never refresh or mark read. */
+    fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<Topic?> = flowOf(null)
+
     /**
      * Emits the cached page first if available. A fresh network refresh follows
      * only when the cached row is stale relative to the implementation's TTL

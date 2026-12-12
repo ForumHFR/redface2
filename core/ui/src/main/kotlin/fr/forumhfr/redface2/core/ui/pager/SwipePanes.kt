@@ -5,19 +5,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 
 /**
  * Three fixed full-viewport slots. Only the layers read [offsetPx] (positive towards the right).
  * [preview] receives the physical side (true for right) and must supply passive, non-scrolling
- * content, including any fallback. Both neighbours stay measured across capture and reversals.
+ * content, including any fallback. Readers mount [SwipeReadingPreview] only on the visible side.
  *
  * Attach the detector to [modifier] in stationary coordinates. Set [locked] while changing the
  * active content. At full travel, [covered] centres the new [current] behind the incoming pane
@@ -67,14 +80,59 @@ fun SwipePanes(
         }
         if (locked) {
             // Keep new pointers away from the real rows during a handoff. The parent still sees them.
-            Box(
-                Modifier.matchParentSize().pointerInput(Unit) {
-                    awaitPointerEventScope { while (true) awaitPointerEvent() }
-                },
-            )
+            Box(Modifier.matchParentSize().blockPaneInput())
         }
     }
 }
 
+private fun Modifier.blockPaneInput(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent() }
+}
+
 private fun Modifier.passivePane(): Modifier =
     focusProperties { canFocus = false }.clearAndSetSemantics { hideFromAccessibility() }
+
+/**
+ * Keep the slot, but compose its list only after motion exposes this side. Pixel changes within
+ * the same side stay in the graphics layer. The registry dies with the pane, including on reversal.
+ */
+@Composable
+fun SwipeReadingPreview(forward: Boolean, offsetPx: () -> Float, content: @Composable () -> Unit) {
+    val offset by rememberUpdatedState(offsetPx)
+    val visible by remember(forward) {
+        derivedStateOf { if (forward) offset() < 0f else offset() > 0f }
+    }
+    if (!visible) return
+
+    val registry = remember { SaveableStateRegistry(restoredValues = null, canBeSaved = { true }) }
+    val inertLinks = remember {
+        object : UriHandler {
+            override fun openUri(uri: String) = Unit
+        }
+    }
+    CompositionLocalProvider(LocalSaveableStateRegistry provides registry, LocalUriHandler provides inertLinks) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            // Hit-test above every row (including selectable text). Do not consume the stationary
+            // parent's stream: it still needs to see second pointers and cancellation.
+            Box(Modifier.matchParentSize().blockPaneInput())
+        }
+    }
+}
+
+/**
+ * A fast revalidation can overtake the spring. For a new [landing], place the very same rows
+ * the user pulled in and keep them through the first uncovered frame. The live reader owns every
+ * subsequent frame. A different landing or owner immediately discards the old presentation.
+ */
+@Composable
+fun <T : Any> rememberSwipeArrival(owner: Any, landing: Any, covered: Boolean, incoming: T?): T? {
+    var first by remember(owner, landing) { mutableStateOf(incoming.takeIf { covered }) }
+    if (first != null && !covered) {
+        LaunchedEffect(owner, landing) {
+            withFrameNanos { }
+            first = null
+        }
+    }
+    return first
+}

@@ -1465,7 +1465,11 @@ internal fun TopicContent(
                 .padding(innerPadding),
             color = MaterialTheme.colorScheme.surface,
         ) {
-            TopicSwipeHost(motion, state, listState, alignment, peekPage, onOpenPage) { active, zoomState ->
+            TopicSwipeHost(
+                motion, state, listState, alignment, peekPage, onOpenPage,
+                pollManualExpanded = pollManualExpanded,
+                multiQuoteSelection = multiQuoteNumreponses,
+            ) { active, zoomState ->
                 when (val mode = active.mode) {
                     TopicUiState.Mode.Loading -> {
                         // #604 — skeleton loading (mockup « Chargement A ») : loader centré + cartes
@@ -1541,7 +1545,6 @@ internal fun TopicContent(
                                     state = active,
                                     topic = mode.topic,
                                     hiddenNumreponses = mode.hiddenNumreponses,
-                                    staffByPseudo = mode.staffByPseudo,
                                     zoomState = zoomState,
                                     // #604 lot 2 / #806 — « Citer » opens the quick-reply sheet with the
                                     // card pre-armed (1-citation session), unless the preset routes any
@@ -2148,8 +2151,7 @@ private fun TopicSearchResultNav(
 
 @Composable
 // LongParameterList : state-hoisted Composable, each param has a distinct call-site.
-// CyclomaticComplexMethod : dense list builder (header + per-post action gates + #509 hidden branch);
-// splitting it would scatter one visual unit across helpers (same stance as TopicPostCard).
+// CyclomaticComplexMethod: the interactive effects and menu gates stay outside the shared list.
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun TopicLoadedContent(
     state: TopicUiState,
@@ -2157,8 +2159,6 @@ private fun TopicLoadedContent(
     // #509 — `numreponse` of posts whose author is blacklisted; rendered as a collapsed
     // "post masqué" placeholder instead of the full card (the post stays in the list).
     hiddenNumreponses: Set<Int> = emptySet(),
-    // #221 — global staff snapshot, independent from the loaded topic page.
-    staffByPseudo: Map<String, AuthorRole> = emptyMap(),
     // Vague 3 (#604) — onReply dropped: the dissolved header card was its only consumer here
     // (the bottom FAB cluster replies from TopicContent's own callback).
     onQuoteRequested: (selection: QuoteSelection) -> Unit,
@@ -2208,41 +2208,6 @@ private fun TopicLoadedContent(
     // #1137 — reports the « Dernier message lu » separator's measured height (px) — cf. its mount.
     onLastReadMarkerMeasured: (heightPx: Int) -> Unit = {},
 ) {
-    // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
-    // Marked by tinting ONLY its identity band with tertiaryContainer (XaTriX: the left-rail attempt was
-    // ugly; the old card+band double tint stays removed) — one subtle band, no layout shift.
-    val highlight = state.request.scrollTo
-    // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
-    // page's post authors once while building the set below. Lazy cards only consume the resulting
-    // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
-    // sessions collapse to the safe null/empty values.
-    val egoCanonicalPseudo = remember(
-        state.egoQuoteEnabled,
-        state.egoPostEnabled,
-        state.isAuthenticated,
-        state.connectedPseudo,
-    ) {
-        deriveEgoCanonicalPseudo(
-            enabled = state.egoQuoteEnabled || state.egoPostEnabled,
-            isAuthenticated = state.isAuthenticated,
-            connectedPseudo = state.connectedPseudo,
-        )
-    }
-    val egoQuoteCanonicalPseudo = egoCanonicalPseudo.takeIf { state.egoQuoteEnabled }
-    val egoPostNumreponses = remember(
-        state.egoPostEnabled,
-        egoCanonicalPseudo,
-        topic.posts,
-    ) {
-        if (!state.egoPostEnabled || egoCanonicalPseudo == null) {
-            emptySet()
-        } else {
-            topic.posts
-                .asSequence()
-                .filter { post -> isEgoPost(post, egoCanonicalPseudo) }
-                .mapTo(mutableSetOf()) { post -> post.numreponse }
-        }
-    }
     // #362 — post whose contextual menu is open (null = closed). Plain local UI state at the
     // Loaded level: the menu carries no async data, so no ViewModel/hoisting is needed — the
     // sheet lives in :feature:topic (unlike ProfilePreviewSheet, hoisted in :app only because
@@ -2298,11 +2263,6 @@ private fun TopicLoadedContent(
             ).show()
         }
     }
-    // #509 — posts the reader chose to reveal despite the author being blacklisted. Temporary and
-    // re-keyed on `topic.page`, not persisted: re-hiding on a page change is the intended "masqué by
-    // default" behaviour (decision #6). This composable instance is bound to one (cat, post), so the
-    // page is the only key dimension that matters here.
-    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
     // #509 — a post hidden (author blacklisted) while it sat in the multi-quote basket is dropped from
     // the selection: the placeholder exposes no deselect affordance (decision #1), so leaving it
     // selected would silently quote a masqué post. The basket is hoisted in :app; reuse its toggle.
@@ -2340,18 +2300,33 @@ private fun TopicLoadedContent(
             }
         }
     }
-    // #884 (vague 3) — list geometry switched by the « posts en pleine largeur » preference. The
-    // historical values (#283 bottom clearance, #398 local side gutter, #287 8 dp rhythm) moved to
-    // TopicListLayout.kt and stay byte-identical in card mode; full-width drops the side gutters
-    // and the inter-item gap (posts touch, the shell hairline separates them) while every NON-post
-    // island below re-inserts its own 8/4 dp inset via this shared modifier.
-    val islandModifier = Modifier.islandPadding(state.fullWidthPosts)
-    PostListScaffold(
+    TopicPostList(
+        state = state,
         listState = listState,
-        showScrollbar = false, // The stationary host owns the only scrollbar.
         userScrollEnabled = !zoomSuspendsScroll,
-        contentPadding = topicListContentPadding(state.fullWidthPosts),
-        verticalArrangement = topicListArrangement(state.fullWidthPosts),
+        selectionEpoch = selectionEpoch,
+        multiQuoteSelection = multiQuoteSelection,
+        pollManualExpanded = pollManualExpanded,
+        onQuoteRequested = onQuoteRequested,
+        onQuoteFullEditorRequested = onQuoteFullEditorRequested,
+        onToggleMultiQuote = onToggleMultiQuote,
+        onEdit = onEdit,
+        onOpenPage = onOpenPage,
+        onGoToPost = onGoToPost,
+        onOpenProfile = onOpenProfile,
+        onCitedBadgeClick = onCitedBadgeClick,
+        onSearchNextResults = onSearchNextResults,
+        onOpenMenu = { post ->
+            menuPost = post
+            if (state.isAuthenticated && (post.quoteRef ?: 0) >= 1) onFavoriteMenuOpened()
+        },
+        postImageActions = postImageActions,
+        onPollSelectionChanged = onPollSelectionChanged,
+        onPollVoteSubmit = onPollVoteSubmit,
+        onPollBlankVoteSubmit = onPollBlankVoteSubmit,
+        onPollExpansionChanged = onPollExpansionChanged,
+        onClosePoll = onClosePoll,
+        onLastReadMarkerMeasured = onLastReadMarkerMeasured,
         listModifier = Modifier
             // POC #182 (#935) — the magnifier gesture listens FIRST (Initial pass) so that, once
             // pinching, consuming the moves starves the sibling swipe / child scrollers below. It
@@ -2388,6 +2363,202 @@ private fun TopicLoadedContent(
             // layer (identity while zoomed — the swipe is suspended) composes OUTSIDE this scale.
             // Top-left origin and draw-phase state reads now live in the promoted modifier.
             .topicZoomTransform(zoomState),
+    )
+    // #362 — per-post contextual menu. The permalink is rebuilt from the LOADED topic's
+    // (cat, post, page) — not the request — so it always reflects the page HFR actually
+    // served (HFR clamps out-of-range pages). citedCount = the server counter (#863).
+    menuPost?.let { post ->
+        // #292 → #418 — « Supprimer » lives in the contextual menu now (anti accidental tap,
+        // beta feedback by nicko). Same gates as before : « Modifier »'s gate (HFR allows
+        // deletion via the edit form), never the topic's first post (deleting it would remove
+        // the whole topic — out-of-scope destructive path), and no delete affordance while a
+        // deletion is in flight (the ViewModel also guards ; hiding is the honest UI signal).
+        val menuDeleteAction: (() -> Unit)? = if (
+            state.deletingNumreponse == null &&
+            !isFirstPostOfTopic(topic, post) &&
+            shouldShowDeleteAction(topic, post, state.isAuthenticated, state.connectedPseudo)
+        ) {
+            { onDeleteRequest(post.numreponse) }
+        } else {
+            null
+        }
+        // Vague 3 (#604) — « Modifier le premier message » migrated here from the dissolved
+        // header card (Phase 2D #148, gates unchanged incl. the strict `subcat > 0` of #213 —
+        // cf. shouldShowEditFirstPost): the action acts on the topic through its FIRST post,
+        // so its natural home is that post's contextual menu.
+        val menuEditFirstPostAction: (() -> Unit)? = if (
+            isFirstPostOfTopic(topic, post) &&
+            shouldShowEditFirstPost(topic, state.isAuthenticated, state.connectedPseudo)
+        ) {
+            { onEditFirstPost(topic.subcat, topic.page, topic.posts.first().numreponse) }
+        } else {
+            null
+        }
+        PostMenuSheet(
+            post = post,
+            permalink = buildPostPermalink(
+                cat = topic.cat,
+                post = topic.post,
+                page = topic.page,
+                numreponse = post.numreponse,
+            ),
+            citedCount = post.citedCount ?: 0,
+            onDismiss = { menuPost = null },
+            onAlert = onAlert.takeIf { state.isAuthenticated },
+            onDelete = menuDeleteAction,
+            onEditFirstPost = menuEditFirstPostAction,
+            favoriteAction = favoriteActionFor(
+                isAuthenticated = state.isAuthenticated,
+                quoteRef = post.quoteRef,
+                state = favoriteAtPostState,
+            ),
+            onFavoriteClick = { onFavoriteAction(post) },
+            // #395 — same profileId gate as the post card (#208): Publicité rows and
+            // anonymous reads expose no profile link, the hero stays inert.
+            onOpenProfile = post.profileId?.let { profileId ->
+                { onOpenProfile(profileId, post.author, post.avatarUrl) }
+            },
+            // #792 — « Envoyer un MP » : auth-gated, never on own posts, real profiles only
+            // (« Publicité » rows are not messageable). Carries the author pseudo to `:app`.
+            onSendPrivateMessage = if (
+                shouldShowSendPrivateMessage(post, state.isAuthenticated, state.connectedPseudo)
+            ) {
+                { onSendPrivateMessage(post.author) }
+            } else {
+                null
+            },
+            // #291 — multi-quote toggle, same gate as « Citer » (quoting is a flavour of
+            // replying; a locked topic or an anonymous session has nothing to quote).
+            multiQuoteSelected = post.numreponse in multiQuoteSelection,
+            onToggleMultiQuote = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
+                { onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
+            } else {
+                null
+            },
+            onQuoteStart = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
+                { onQuoteRequested(post.toQuoteSelection(topic.page, truncate = true)) }
+            } else {
+                null
+            },
+            // #509 — a post reachable through the menu is either not blocked, or blocked-but-revealed;
+            // either way `numreponse in hiddenNumreponses` tells whether the author is blacklisted, so
+            // the entry flips between Masquer / Ne plus masquer. Hidden for the user's own posts.
+            authorBlocked = post.numreponse in hiddenNumreponses,
+            // #509 + #545 — never offer self-masking, including when the toolbar-blind parser
+            // could not flag the post as own (affichoutils=0 profiles).
+            onToggleBlockAuthor = if (isOwnPostEffective(post, state.connectedPseudo)) {
+                null
+            } else {
+                { onSetAuthorBlocked(post.author, post.numreponse !in hiddenNumreponses) }
+            },
+        )
+    }
+    // #831 — per-image contextual menu, opened by a long-press on a post image (wired through
+    // LocalPostImageActions inside TopicPostCard). Hosted at the same level as PostMenuSheet so
+    // the two sheets share one lifecycle model.
+    imageMenuTarget?.let { target ->
+        PostImageMenuSheet(
+            target = target,
+            onSave = imageActionsViewModel::saveImage,
+            onShare = imageActionsViewModel::shareImage,
+            onOpenViewer = { imageTarget ->
+                imageMenuTarget = null
+                viewerRequestFor(
+                    target = imageTarget.copy(linkUrl = null),
+                    diskCache = true,
+                )?.let(onOpenImageViewer)
+            },
+            onDismiss = { imageMenuTarget = null },
+        )
+    }
+}
+
+/** Shared by the screen and its inert neighbour. Only the screen supplies gesture and action owners. */
+@Composable
+@Suppress("LongParameterList", "CyclomaticComplexMethod") // One list definition, including every item gate.
+internal fun TopicPostList(
+    state: TopicUiState,
+    listState: LazyListState,
+    pollManualExpanded: Boolean?,
+    multiQuoteSelection: List<Int>,
+    listModifier: Modifier = Modifier,
+    userScrollEnabled: Boolean = false,
+    selectionEpoch: Int = 0,
+    onQuoteRequested: (QuoteSelection) -> Unit = {},
+    onQuoteFullEditorRequested: (QuoteSelection) -> Unit = {},
+    onToggleMultiQuote: (QuoteSelection) -> Unit = {},
+    onEdit: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onOpenPage: (Int) -> Unit = {},
+    onGoToPost: (Int, Int) -> Unit = { _, _ -> },
+    onOpenProfile: (Int, String, String?) -> Unit = { _, _, _ -> },
+    onCitedBadgeClick: (Post) -> Unit = {},
+    onSearchNextResults: () -> Unit = {},
+    onOpenMenu: (Post) -> Unit = {},
+    postImageActions: PostImageActions = PostImageActions(onLongPress = {}, onOpenViewer = {}),
+    onPollSelectionChanged: (PollVoteChoice, Boolean) -> Unit = { _, _ -> },
+    onPollVoteSubmit: () -> Unit = {},
+    onPollBlankVoteSubmit: () -> Unit = {},
+    onPollExpansionChanged: (Boolean) -> Unit = {},
+    onClosePoll: () -> Unit = {},
+    onLastReadMarkerMeasured: (Int) -> Unit = {},
+) {
+    val loaded = state.mode as TopicUiState.Mode.Loaded
+    val topic = loaded.topic
+    val hiddenNumreponses = loaded.hiddenNumreponses
+    val staffByPseudo = loaded.staffByPseudo
+    // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
+    // Marked by tinting ONLY its identity band with tertiaryContainer (XaTriX: the left-rail attempt was
+    // ugly; the old card+band double tint stays removed) — one subtle band, no layout shift.
+    val highlight = state.request.scrollTo
+    // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
+    // page's post authors once while building the set below. Lazy cards only consume the resulting
+    // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
+    // sessions collapse to the safe null/empty values.
+    val egoCanonicalPseudo = remember(
+        state.egoQuoteEnabled,
+        state.egoPostEnabled,
+        state.isAuthenticated,
+        state.connectedPseudo,
+    ) {
+        deriveEgoCanonicalPseudo(
+            enabled = state.egoQuoteEnabled || state.egoPostEnabled,
+            isAuthenticated = state.isAuthenticated,
+            connectedPseudo = state.connectedPseudo,
+        )
+    }
+    val egoQuoteCanonicalPseudo = egoCanonicalPseudo.takeIf { state.egoQuoteEnabled }
+    val egoPostNumreponses = remember(
+        state.egoPostEnabled,
+        egoCanonicalPseudo,
+        topic.posts,
+    ) {
+        if (!state.egoPostEnabled || egoCanonicalPseudo == null) {
+            emptySet()
+        } else {
+            topic.posts
+                .asSequence()
+                .filter { post -> isEgoPost(post, egoCanonicalPseudo) }
+                .mapTo(mutableSetOf()) { post -> post.numreponse }
+        }
+    }
+    // #509 — posts the reader chose to reveal despite the author being blacklisted. Temporary and
+    // re-keyed on `topic.page`, not persisted: re-hiding on a page change is the intended "masqué by
+    // default" behaviour (decision #6). This composable instance is bound to one (cat, post), so the
+    // page is the only key dimension that matters here.
+    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
+    // #884 (vague 3) — list geometry switched by the « posts en pleine largeur » preference. The
+    // historical values (#283 bottom clearance, #398 local side gutter, #287 8 dp rhythm) moved to
+    // TopicListLayout.kt and stay byte-identical in card mode; full-width drops the side gutters
+    // and the inter-item gap (posts touch, the shell hairline separates them) while every NON-post
+    // island below re-inserts its own 8/4 dp inset via this shared modifier.
+    val islandModifier = Modifier.islandPadding(state.fullWidthPosts)
+    PostListScaffold(
+        listState = listState,
+        showScrollbar = false, // The stationary host owns the only scrollbar.
+        userScrollEnabled = userScrollEnabled,
+        contentPadding = topicListContentPadding(state.fullWidthPosts),
+        verticalArrangement = topicListArrangement(state.fullWidthPosts),
+        listModifier = listModifier,
     ) {
         item {
             // Vague 3 (#604, mockup « Lecture A ») — the header card is DISSOLVED: title and page
@@ -2402,7 +2573,7 @@ private fun TopicLoadedContent(
             topic.poll?.let { poll ->
                 TopicPollCard(
                     poll = poll,
-                    pollVote = (state.mode as? TopicUiState.Mode.Loaded)?.pollVote?.let { slice ->
+                    pollVote = loaded.pollVote?.let { slice ->
                         TopicPollVoteUi(
                             state = slice,
                             onSelectionChanged = onPollSelectionChanged,
@@ -2417,7 +2588,7 @@ private fun TopicLoadedContent(
                             expandUnansweredPolls = state.expandUnansweredPolls,
                             pollVoteForm = topic.pollVoteForm,
                             pollClosed = poll.closed,
-                            justVoted = (state.mode as? TopicUiState.Mode.Loaded)?.pollJustVoted == true,
+                            justVoted = loaded.pollJustVoted,
                         ),
                     ),
                     onExpansionChanged = onPollExpansionChanged,
@@ -2544,12 +2715,7 @@ private fun TopicLoadedContent(
                         onQuoteLongPress = quoteLongPressAction,
                         onEdit = editAction,
                         onOpenProfile = profileAction,
-                        onOpenMenu = {
-                            menuPost = post
-                            if (state.isAuthenticated && (post.quoteRef ?: 0) >= 1) {
-                                onFavoriteMenuOpened()
-                            }
-                        },
+                        onOpenMenu = { onOpenMenu(post) },
                         // #436 — same membership source as the menu entry (PostMenuSheet).
                         multiQuoteSelected = post.numreponse in multiQuoteSelection,
                         // #436 — per-post add/remove affordance (RF1 quote+/quote- parity), reachable
@@ -2632,113 +2798,6 @@ private fun TopicLoadedContent(
                 )
             }
         }
-    }
-    // #362 — per-post contextual menu. The permalink is rebuilt from the LOADED topic's
-    // (cat, post, page) — not the request — so it always reflects the page HFR actually
-    // served (HFR clamps out-of-range pages). citedCount = the server counter (#863).
-    menuPost?.let { post ->
-        // #292 → #418 — « Supprimer » lives in the contextual menu now (anti accidental tap,
-        // beta feedback by nicko). Same gates as before : « Modifier »'s gate (HFR allows
-        // deletion via the edit form), never the topic's first post (deleting it would remove
-        // the whole topic — out-of-scope destructive path), and no delete affordance while a
-        // deletion is in flight (the ViewModel also guards ; hiding is the honest UI signal).
-        val menuDeleteAction: (() -> Unit)? = if (
-            state.deletingNumreponse == null &&
-            !isFirstPostOfTopic(topic, post) &&
-            shouldShowDeleteAction(topic, post, state.isAuthenticated, state.connectedPseudo)
-        ) {
-            { onDeleteRequest(post.numreponse) }
-        } else {
-            null
-        }
-        // Vague 3 (#604) — « Modifier le premier message » migrated here from the dissolved
-        // header card (Phase 2D #148, gates unchanged incl. the strict `subcat > 0` of #213 —
-        // cf. shouldShowEditFirstPost): the action acts on the topic through its FIRST post,
-        // so its natural home is that post's contextual menu.
-        val menuEditFirstPostAction: (() -> Unit)? = if (
-            isFirstPostOfTopic(topic, post) &&
-            shouldShowEditFirstPost(topic, state.isAuthenticated, state.connectedPseudo)
-        ) {
-            { onEditFirstPost(topic.subcat, topic.page, topic.posts.first().numreponse) }
-        } else {
-            null
-        }
-        PostMenuSheet(
-            post = post,
-            permalink = buildPostPermalink(
-                cat = topic.cat,
-                post = topic.post,
-                page = topic.page,
-                numreponse = post.numreponse,
-            ),
-            citedCount = post.citedCount ?: 0,
-            onDismiss = { menuPost = null },
-            onAlert = onAlert.takeIf { state.isAuthenticated },
-            onDelete = menuDeleteAction,
-            onEditFirstPost = menuEditFirstPostAction,
-            favoriteAction = favoriteActionFor(
-                isAuthenticated = state.isAuthenticated,
-                quoteRef = post.quoteRef,
-                state = favoriteAtPostState,
-            ),
-            onFavoriteClick = { onFavoriteAction(post) },
-            // #395 — same profileId gate as the post card (#208): Publicité rows and
-            // anonymous reads expose no profile link, the hero stays inert.
-            onOpenProfile = post.profileId?.let { profileId ->
-                { onOpenProfile(profileId, post.author, post.avatarUrl) }
-            },
-            // #792 — « Envoyer un MP » : auth-gated, never on own posts, real profiles only
-            // (« Publicité » rows are not messageable). Carries the author pseudo to `:app`.
-            onSendPrivateMessage = if (
-                shouldShowSendPrivateMessage(post, state.isAuthenticated, state.connectedPseudo)
-            ) {
-                { onSendPrivateMessage(post.author) }
-            } else {
-                null
-            },
-            // #291 — multi-quote toggle, same gate as « Citer » (quoting is a flavour of
-            // replying; a locked topic or an anonymous session has nothing to quote).
-            multiQuoteSelected = post.numreponse in multiQuoteSelection,
-            onToggleMultiQuote = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                { onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
-            } else {
-                null
-            },
-            onQuoteStart = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                { onQuoteRequested(post.toQuoteSelection(topic.page, truncate = true)) }
-            } else {
-                null
-            },
-            // #509 — a post reachable through the menu is either not blocked, or blocked-but-revealed;
-            // either way `numreponse in hiddenNumreponses` tells whether the author is blacklisted, so
-            // the entry flips between Masquer / Ne plus masquer. Hidden for the user's own posts.
-            authorBlocked = post.numreponse in hiddenNumreponses,
-            // #509 + #545 — never offer self-masking, including when the toolbar-blind parser
-            // could not flag the post as own (affichoutils=0 profiles).
-            onToggleBlockAuthor = if (isOwnPostEffective(post, state.connectedPseudo)) {
-                null
-            } else {
-                { onSetAuthorBlocked(post.author, post.numreponse !in hiddenNumreponses) }
-            },
-        )
-    }
-    // #831 — per-image contextual menu, opened by a long-press on a post image (wired through
-    // LocalPostImageActions inside TopicPostCard). Hosted at the same level as PostMenuSheet so
-    // the two sheets share one lifecycle model.
-    imageMenuTarget?.let { target ->
-        PostImageMenuSheet(
-            target = target,
-            onSave = imageActionsViewModel::saveImage,
-            onShare = imageActionsViewModel::shareImage,
-            onOpenViewer = { imageTarget ->
-                imageMenuTarget = null
-                viewerRequestFor(
-                    target = imageTarget.copy(linkUrl = null),
-                    diskCache = true,
-                )?.let(onOpenImageViewer)
-            },
-            onDismiss = { imageMenuTarget = null },
-        )
     }
 }
 

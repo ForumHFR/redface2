@@ -1,15 +1,23 @@
 package fr.forumhfr.redface2.core.ui.pager
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +32,60 @@ import org.robolectric.annotation.GraphicsMode
 class SwipePanesTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun `reading panes are lazy inert and own a fresh registry on each appearance`() {
+        val x = mutableFloatStateOf(0f)
+        val mounts = mutableListOf<Boolean>()
+        val registries = mutableListOf<SaveableStateRegistry>()
+        var clicks = 0
+        var live = 0
+        compose.setContent {
+            val parent = LocalSaveableStateRegistry.current
+            SwipePanes(
+                offsetPx = { x.floatValue },
+                locked = false,
+                covered = false,
+                preview = { forward ->
+                    SwipeReadingPreview(forward, { x.floatValue }) {
+                        val registry = requireNotNull(LocalSaveableStateRegistry.current)
+                        DisposableEffect(Unit) {
+                            assertNotSame(parent, registry)
+                            mounts += forward
+                            registries += registry
+                            live++
+                            onDispose { live-- }
+                        }
+                        Text("Passive", Modifier.fillMaxSize().clickable { clicks++ })
+                    }
+                },
+            ) {
+                Text("Active")
+            }
+        }
+        compose.runOnIdle {
+            assertTrue(mounts.isEmpty())
+            x.floatValue = -1080f
+        }
+        compose.onNodeWithText("Passive").assertDoesNotExist()
+        compose.onNodeWithText("Passive", useUnmergedTree = true).assertExists()
+        compose.onRoot().performTouchInput { click(center) }
+        compose.runOnIdle {
+            assertEquals(0, clicks)
+            assertEquals(1, live)
+            x.floatValue = 450f
+        }
+        compose.runOnIdle {
+            assertEquals(1, live)
+            x.floatValue = -500f
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(true, false, true), mounts)
+            assertNotSame(registries.first(), registries.last())
+            x.floatValue = 0f
+        }
+        compose.runOnIdle { assertEquals(0, live) }
+    }
 
     @Test
     fun `drag and reversal neither compose nor measure the parked panes again`() {

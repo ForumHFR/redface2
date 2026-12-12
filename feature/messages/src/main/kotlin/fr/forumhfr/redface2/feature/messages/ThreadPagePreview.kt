@@ -1,17 +1,17 @@
 package fr.forumhfr.redface2.feature.messages
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,23 +21,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
+import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.loading.SkeletonBox
 import fr.forumhfr.redface2.core.ui.pager.swipeTargetPage
-import fr.forumhfr.redface2.core.ui.post.ReadingPostPreview
-import fr.forumhfr.redface2.core.ui.post.ReadingPreviewRow
-import fr.forumhfr.redface2.core.ui.post.readingPreviewRow
+import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,81 +43,49 @@ internal class ThreadPreviewSource(
     val landing: PrivateMessagePageLanding,
 )
 
-/** Only coordinates survive departure. No second cache of messages or media. */
-internal data class ThreadGeometry(
-    val anchor: PrivateMessageScrollAnchor,
-    val viewport: IntSize,
-    val fullWidth: Boolean,
-    val heights: Map<Int, Int>,
-    val offsets: Map<Int, Int>,
+internal class ThreadPagePreview(
+    val content: PrivateMessageThreadUiState.Mode.Content,
+    val position: PrivateMessageScrollAnchor,
+    val isCurrent: StateFlow<Boolean>,
 )
 
-internal fun LazyListState.threadGeometry(fullWidth: Boolean): ThreadGeometry {
-    val layout = layoutInfo
-    return ThreadGeometry(
-        PrivateMessageScrollAnchor(firstVisibleItemIndex, firstVisibleItemScrollOffset),
-        layout.viewportSize,
-        fullWidth,
-        layout.visibleItemsInfo.associate { it.index to it.size },
-        layout.visibleItemsInfo.associate { it.index to it.offset },
-    )
-}
-
-internal class ThreadPagePreview(
-    val rows: List<ReadingPreviewRow>,
-    val geometry: ThreadGeometry?,
-    val isCurrent: StateFlow<Boolean>,
-) {
-    var measured by mutableStateOf(false)
-}
-
-/** A non-zero arrival needs an exact viewport match. Never invent height below a short excerpt. */
-@Suppress("ReturnCount") // Fail closed on owner, content or geometry mismatch.
-internal fun ThreadPreviewSource.project(
-    state: PrivateMessageThreadUiState,
-    page: Int,
-    previous: ThreadGeometry?,
-): ThreadPagePreview? {
-    val content = state.mode as? PrivateMessageThreadUiState.Mode.Content ?: return null
+internal fun ThreadPreviewSource.project(state: PrivateMessageThreadUiState, page: Int): ThreadPagePreview? {
+    val current = state.mode as? PrivateMessageThreadUiState.Mode.Content
     val thread = snapshot.thread
     val samePage = thread.threadId == state.request.threadId && thread.page == page && landing.page == page
-    if (!snapshot.isCurrent.value || landing.account != state.connectedPseudo || !samePage) return null
-    val anchor = (landing as? PrivateMessagePageLanding.Anchor)?.anchor
-    val geometry = if (anchor == null || anchor == PrivateMessageScrollAnchor(0, 0)) {
-        null
-    } else {
-        previous?.takeIf { it.anchor == anchor && it.fullWidth == state.fullWidthPosts } ?: return null
+    val sameSession = snapshot.isCurrent.value && landing.account == state.connectedPseudo
+    if (current == null || !sameSession || !samePage) {
+        return null
     }
-    val rows = thread.messages.map { message ->
-        readingPreviewRow(message, canonicalizePseudo(message.author) in content.blockedQuoteAuthors)
-    }
-    return ThreadPagePreview(rows, geometry, snapshot.isCurrent)
+    val anchor = (landing as? PrivateMessagePageLanding.Anchor)?.anchor ?: PrivateMessageScrollAnchor(0, 0)
+    val content = current.copy(
+        thread = thread,
+        source = PrivateMessageThreadPage.Source.SESSION_CACHE,
+        hiddenNumreponses = hiddenMessageIds(thread.messages, current.blockedQuoteAuthors),
+    )
+    return ThreadPagePreview(content, anchor, snapshot.isCurrent)
 }
 
-/** Observe the two physical slots. Stagger projection work after the first real frame and any return. */
+/** Observe data only. Fill a missing slot immediately, but keep a visible valid frame during travel. */
 @Composable
 internal fun prepareThreadPreview(
     motion: ThreadSwipeTransition,
     source: PrivateMessageThreadUiState,
     forward: Boolean,
-    alignment: PrivateMessageListAlignment,
     observe: (Int) -> Flow<ThreadPreviewSource?>,
 ): ThreadPagePreview? {
     val latest by rememberUpdatedState(observe)
     val page = swipeTargetPage(source.page, source.totalPages, forward)
-    val width = motion.width
-    var prepared by remember(motion, page, width, source.fullWidthPosts) { mutableStateOf<ThreadPagePreview?>(null) }
-    LaunchedEffect(motion, page, width, source.fullWidthPosts) {
-        if (!motion.animated || page == null || width == 0) return@LaunchedEffect
+    val staff = (source.mode as? PrivateMessageThreadUiState.Mode.Content)?.staffByPseudo
+    var prepared by remember(motion, page, staff) { mutableStateOf<ThreadPagePreview?>(null) }
+    LaunchedEffect(motion, page, staff) {
+        if (page == null) return@LaunchedEffect
         try {
             latest(page).collectLatest { candidate ->
-                if (candidate == null) {
-                    prepared = null
-                } else {
-                    repeat(if (forward) 1 else 2) { withFrameNanos {} }
+                if (candidate != null && prepared?.isCurrent?.value == true) {
                     snapshotFlow { motion.frozen == null }.first { it }
-                    prepared = candidate.project(source, page, alignment.geometry[page])
                 }
+                prepared = candidate?.project(source, page)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -135,20 +97,42 @@ internal fun prepareThreadPreview(
     val preview = prepared ?: return null
     // Independent of the idle gate: eviction may be immediately followed by a refill of the same key.
     val valid by key(preview.isCurrent) { preview.isCurrent.collectAsState() }
-    return preview.takeIf { valid }
+    return preview.takeIf { valid && it.isCurrent.value }
 }
 
-/** Keep the inexpensive skeleton measured even while verifying a candidate at rest. */
 @Composable
+@Suppress("LongParameterList") // Keep real callbacks out of this pane, passing only their availability.
 internal fun ThreadPreviewPane(
     page: Int,
     source: PrivateMessageThreadUiState,
     preview: ThreadPagePreview?,
-    motion: ThreadSwipeTransition,
+    multiQuoteSelections: List<QuoteSelection>,
+    showQuote: Boolean,
+    linkQuotes: Boolean,
 ) {
+    if (preview != null) {
+        val list = remember(preview) { LazyListState(preview.position.index, preview.position.offset) }
+        val mode = preview.content
+        // The validity bit may flip between composition and draw (including A → B → A).
+        val current by preview.isCurrent.collectAsState()
+        CompositionLocalProvider(LocalBlockedQuoteAuthors provides mode.blockedQuoteAuthors) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = if (current && preview.isCurrent.value) 1f else 0f },
+            ) {
+                ThreadMessages(
+                    state = source,
+                    mode = mode,
+                    listState = list,
+                    multiQuoteSelections = multiQuoteSelections,
+                    quoteCallbacks = MessageQuoteCallbacks(if (showQuote) ({}) else null, {}),
+                    onGoToCitedPost = if (linkQuotes) ({ _, _ -> }) else null,
+                )
+            }
+        }
+        return
+    }
     Column(
-        Modifier.fillMaxSize().graphicsLayer { alpha = if (preview?.measured == true) 0f else 1f }
-            .padding(16.dp),
+        Modifier.fillMaxSize().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -158,35 +142,6 @@ internal fun ThreadPreviewPane(
         )
         repeat(5) {
             SkeletonBox(Modifier.fillMaxWidth().height(116.dp), animated = false)
-        }
-    }
-    if (preview == null) return
-    val geometry = preview.geometry
-    val fullWidth = source.fullWidthPosts
-    val list = remember(preview) {
-        LazyListState(geometry?.anchor?.index ?: 0, geometry?.anchor?.offset ?: 0)
-    }
-    val density = LocalDensity.current
-    LazyColumn(
-        modifier = Modifier.fillMaxSize()
-            .graphicsLayer { alpha = if (preview.measured && preview.isCurrent.value) 1f else 0f }
-            .onGloballyPositioned {
-                if (motion.frozen == null) {
-                    preview.measured = geometry == null || geometry == list.threadGeometry(fullWidth)
-                }
-            },
-        state = list,
-        userScrollEnabled = false,
-        contentPadding = threadListContentPadding(fullWidth),
-        verticalArrangement = threadListArrangement(fullWidth),
-    ) {
-        items(preview.rows.size) { index ->
-            val row = preview.rows[index]
-            val bounds = geometry?.heights?.get(index)?.let { px ->
-                Modifier.heightIn(max = with(density) { px.toDp() }).clipToBounds()
-            } ?: Modifier
-            val modifier = if (row.excerpt == null) bounds.threadIslandPadding(fullWidth) else bounds
-            ReadingPostPreview(row, fullWidth, modifier)
         }
     }
 }

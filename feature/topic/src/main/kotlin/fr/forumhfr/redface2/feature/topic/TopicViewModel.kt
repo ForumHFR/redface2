@@ -57,6 +57,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
@@ -222,14 +223,13 @@ class TopicViewModel @AssistedInject constructor(
     }
 
     private var loadJob: Job? = null
-    private var prefetchJob: Job? = null
+    private val neighbourJobs = mutableMapOf<Int, Job>()
     private var moderationLoadJob: Job? = null
     private var moderationSubmitJob: Job? = null
     private var moderationGeneration: Int = 0
     private var pendingModerationAlertFor: Int? = request.moderationAlertFor
     // A cached page may arrive before the cold auth flow reads the persisted session.
     private val initialAuthObserved = CompletableDeferred<Unit>()
-    private var prefetchedPage: Int? = null
 
     /** Chantier C (#546) — at most one intra-topic search POST in flight at a time. */
     private var searchJob: Job? = null
@@ -309,7 +309,6 @@ class TopicViewModel @AssistedInject constructor(
      * mirrored to [SavedStateHandle] (primitives only) so a process death restores the position.
      */
     private val pageAnchors = mutableMapOf<Int, TopicScrollAnchor>()
-    private val pageGeometry = mutableMapOf<Int, TopicPageGeometry>()
     private var invalidSnapshotOwner: Int? = null
 
     /**
@@ -1274,11 +1273,6 @@ class TopicViewModel @AssistedInject constructor(
                 recordPageVisit()
                 dispatchPendingLanding(topic, terminal = true)
                 recordSnapshot(topic)
-                // Re-arm the page+1 warmup, like `loadCurrentPage` (l. ~219). Unlike the post-submit
-                // `performSubmitRefresh` (which deliberately skips it), a manual mid-page pull is
-                // exactly when the user keeps reading forward, so re-warming page+1 restores the
-                // prefetch benefit lost by the `prefetchedPage = null` reset above.
-                maybeSchedulePrefetch(totalPages = topic.totalPages)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") refreshError: Exception) {
@@ -1409,11 +1403,10 @@ class TopicViewModel @AssistedInject constructor(
         // A refresh can replace a load before its first emission and never start another trace.
         endFirstContentSectionIfNeeded()
         loadJob?.cancel()
-        prefetchJob?.cancel()
+        cancelNeighbours()
         // #1188 — a page switch during a citing-post probe owns the page now : cancel the late
         // navigation so its resolved goToPost cannot rip the user off the page they just chose.
         citingPostNavigationJob?.cancel()
-        prefetchedPage = null
         reclaimRefreshState()
         // Gate Sol PR1 — a SAME-PAGE re-own (Retry, refresh, search takeover) keeps the
         // not-yet-dispatched landing alive by re-tagging it to the new generation (historical
@@ -1553,9 +1546,10 @@ class TopicViewModel @AssistedInject constructor(
                         if (effectiveForceRefresh) {
                             savedStateHandle[KEY_FORCE_REFRESH_DONE] = true
                         }
+                    } else {
+                        maybeSchedulePrefetch(topic.totalPages)
                     }
                     dispatchPendingLanding(topic, terminal = !emission.provisional)
-                    maybeSchedulePrefetch(totalPages = topic.totalPages)
                 }
             grace?.cancel()
             finishPageLoad(generation, received, settleRetainedPageOnCompletion)
@@ -1592,6 +1586,7 @@ class TopicViewModel @AssistedInject constructor(
 
     /** A clamped response owns both the cursor and a fresh landing, even after a cache hit. */
     private fun adoptEffectivePage(page: Int, original: ArmedLanding?) {
+        cancelNeighbours()
         val intent = currentLanding() ?: original
         pageSnapshots.remove(request.page)
         updateCanonicalPage(page)
@@ -1918,8 +1913,9 @@ class TopicViewModel @AssistedInject constructor(
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
         pageSnapshots[topic.page] = topic.copy(pollVoteForm = null)
-        pageGeometry.remove(topic.page)
-        pageGeometry.keys.retainAll(pageSnapshots.keys)
+        // Re-arm after an explicit refresh, submit or deletion too. A preceding provisional
+        // emission may already own both jobs for this page.
+        maybeSchedulePrefetch(topic.totalPages)
     }
 
     /** Iteration is intentional. LinkedHashMap.get promotes a page in the access-order LRU. */
@@ -1928,29 +1924,20 @@ class TopicViewModel @AssistedInject constructor(
     internal fun previewForPage(page: Int): TopicPagePreview? {
         val source = _state.value.mode as? TopicUiState.Mode.Loaded
         if (source == null || source.fromSearch || source.topic.page != request.page) return null
-        return peekPageSnapshot(page)?.let { snapshot ->
+        val visited = peekPageSnapshot(page)
+        return (visited ?: _state.value.cachedNeighbours[page])?.let { topic ->
             val landing = resolveSwipeLanding(request.page, page, pageAnchors[page])
-            resolveTopicPreview(loadedMode(snapshot), landing, pageGeometry[page])
-        }
-    }
-
-    /** Do not pair measurements from a provisional or filtered list with a different snapshot. */
-    internal fun recordPageGeometry(displayed: TopicUiState.Mode.Loaded, geometry: TopicPageGeometry) {
-        val page = displayed.topic.page
-        val snapshot = peekPageSnapshot(page)
-        val sameContent = snapshot?.posts === displayed.topic.posts && snapshot.poll == displayed.topic.poll
-        if (!displayed.fromSearch && sameContent) {
-            pageGeometry[page] = geometry
+            resolveTopicPreview(loadedMode(topic, provisional = visited == null), landing)
         }
     }
 
     private fun invalidatePreviews() {
-        pageGeometry.clear()
         _state.update { it.copy(previewEpoch = it.previewEpoch + 1) }
     }
 
     private fun invalidatePageSnapshots() {
         pageSnapshots.clear()
+        cancelNeighbours()
         invalidatePreviews()
     }
 
@@ -2266,6 +2253,9 @@ class TopicViewModel @AssistedInject constructor(
         landing: PendingLanding?,
     ) {
         submitAcknowledgements.clear()
+        // A prepared Room row can be displayed at UP. It remains provisional and still goes
+        // through the normal foreground observation, including its authenticated GET when anonymous.
+        val neighbour = _state.value.cachedNeighbours[target]?.takeIf { landing is PendingLanding.PageStep }
         // F4 step 1 — save the departure anchor before anything else.
         departureAnchor?.let { pageAnchors[request.page] = it }
         // Steps 2-3 — new owner : generation bump + cancel search / form fetch / load / prefetch.
@@ -2282,17 +2272,18 @@ class TopicViewModel @AssistedInject constructor(
         // Step 5 — landing by priority (F3) : explicit > saved anchor > page-1 bottom > top.
         // Armed AFTER the ownership bump and the page update, so it carries the right tags.
         armLanding(landing ?: pageAnchors[target]?.let { PendingLanding.Anchor(it) } ?: PendingLanding.Top)
-        // Steps 6-8 — activate the terminal memory snapshot atomically (blacklist recomputed
-        // through loadedMode, F2) and refresh in place ; a miss keeps the CURRENT page on screen
+        // Steps 6-8 — activate the RAM snapshot or prepared cache row with the current blacklist
+        // and refresh in place. A miss keeps the CURRENT page on screen
         // under a grace timer (#910 stale-while-switching) — the skeleton only appears when the
         // target genuinely takes longer than the grace, or when there is nothing to keep showing.
-        val snapshot = pageSnapshots[target]
+        val visited = pageSnapshots[target]
+        val snapshot = visited ?: neighbour
         val displayed = _state.value.mode as? TopicUiState.Mode.Loaded
         when {
             snapshot != null -> {
                 _state.update {
                     it.copy(
-                        mode = loadedMode(snapshot),
+                        mode = loadedMode(snapshot, provisional = visited == null),
                         returnPage = null,
                         availablePages = (1..snapshot.totalPages).toList(),
                         search = it.search.capturingAnchor(snapshot),
@@ -2500,35 +2491,44 @@ class TopicViewModel @AssistedInject constructor(
         _state.update { it.copy(request = request) }
     }
 
-    /**
-     * Fires off an anonymous prefetch of `currentPage + 1` once per loaded
-     * page. We deliberately:
-     *
-     * - Run **only one** page ahead — multi-page prefetching is explicitly out
-     *   of scope (§ "Ne pas prefetch plusieurs pages d'avance" in the PR 4
-     *   prompt). Two-page-ahead would scale costs without matching real
-     *   reading patterns.
-     * - Skip the call when already at the last page.
-     * - Track [prefetchedPage] so we don't re-issue a request if the same
-     *   page emits twice (cache + refresh emission of the stale path, or any
-     *   future intermediate emission). The marker is set **before** the
-     *   coroutine runs, so a transient prefetch failure (network glitch) is
-     *   **not** retried for the same emission — prefetch is best-effort by
-     *   design and the next user-driven `observeTopicPage` on `page+1` will
-     *   re-fetch through the normal cache-miss path.
-     * - Hang the job off [viewModelScope] so leaving the screen cancels the
-     *   in-flight request — the structured-concurrency cancel propagates down
-     *   to OkHttp.
-     */
+    /** One job per physical neighbour across cache + network emissions, even if the tail grows. */
     private fun maybeSchedulePrefetch(totalPages: Int) {
-        val nextPage = request.page + 1
-        if (nextPage > totalPages) return
-        if (prefetchedPage == nextPage) return
-        prefetchedPage = nextPage
-        prefetchJob?.cancel()
-        prefetchJob = viewModelScope.launch {
-            topicRepository.prefetch(request.cat, request.post, nextPage)
+        val source = request
+        val loaded = _state.value.mode as? TopicUiState.Mode.Loaded ?: return
+        if (loaded.fromSearch || loaded.topic.page != source.page || ownerGeneration == invalidSnapshotOwner) return
+        val pages = listOf(source.page - 1, source.page + 1).filter { it in 1..totalPages }
+        for (page in neighbourJobs.keys - pages.toSet()) {
+            neighbourJobs.remove(page)?.cancel()
+            _state.update { it.copy(cachedNeighbours = it.cachedNeighbours - page) }
         }
+        for (page in pages) {
+            neighbourJobs.getOrPut(page) {
+                viewModelScope.launch {
+                    // Subscribe independently: a hot row is useful immediately, a cold one on Room invalidation.
+                    launch { observeNeighbour(source, page) }
+                    topicRepository.prefetch(source.cat, source.post, page)
+                }
+            }
+        }
+    }
+
+    private suspend fun observeNeighbour(source: TopicRequest, page: Int) {
+        topicRepository.observeCachedTopicPage(source.cat, source.post, page)
+            .catch { emit(null) }
+            .collect { row ->
+                currentCoroutineContext().ensureActive()
+                val topic = row?.takeIf { it.cat == source.cat && it.post == source.post && it.page == page }
+                _state.update { state ->
+                    val slots = state.cachedNeighbours
+                    state.copy(cachedNeighbours = if (topic == null) slots - page else slots + (page to topic))
+                }
+            }
+    }
+
+    private fun cancelNeighbours() {
+        neighbourJobs.values.forEach { it.cancel() }
+        neighbourJobs.clear()
+        _state.update { it.copy(cachedNeighbours = emptyMap()) }
     }
 
     /**
@@ -3333,7 +3333,7 @@ class TopicViewModel @AssistedInject constructor(
         endFirstContentSectionIfNeeded()
         searchJob?.cancel()
         loadJob?.cancel()
-        prefetchJob?.cancel()
+        cancelNeighbours()
         // Gate r4 (bloquant 1) — a search takeover supersedes an in-flight pull-to-refresh too.
         reclaimRefreshState()
         val interruptedTarget = interruptSwitchForSearch()

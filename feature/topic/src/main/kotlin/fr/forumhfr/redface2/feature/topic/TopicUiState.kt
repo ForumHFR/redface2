@@ -144,6 +144,8 @@ data class TopicUiState(
     val returnPage: Int? = null,
     /** Invalidates even frozen panes on an account, visibility or post mutation. */
     val previewEpoch: Long = 0,
+    /** Passive Room slots for this page only. These carry neither visit history nor anchors. */
+    val cachedNeighbours: Map<Int, Topic> = emptyMap(),
 ) {
     /**
      * Helper used by the screen / ViewModel : `true` when the user has navigated to a

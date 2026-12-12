@@ -198,8 +198,7 @@ class TopicLandingAlignmentComposeTest {
             assertNull(reader.motion.flight)
             val previous = requireNotNull(reader.model.previewForPage(2))
             assertEquals(TopicScrollAnchor(1, 1200), previous.position)
-            assertEquals(3600, previous.geometry?.heights?.get(1))
-            assertNull(reader.motion.presented?.left)
+            assertEquals(previous, reader.motion.presented?.left)
         }
         turn(400f)
         compose.mainClock.advanceTimeBy(900)
@@ -299,7 +298,6 @@ class TopicLandingAlignmentComposeTest {
         compose.mainClock.advanceTimeBy(120)
         compose.runOnIdle {
             val neighbour = requireNotNull(reader.motion.presented?.right)
-            assertNull(neighbour.geometry)
             assertEquals(anchor, neighbour.position)
             assertEquals(listOf(2, 3, 2), repo.visits)
         }
@@ -340,7 +338,7 @@ class TopicLandingAlignmentComposeTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `a short excerpt cannot cover the visible middle of a measured long post`() {
+    fun `a long quoted post keeps its real viewport without a skeleton`() {
         val paragraph = PostBlock.Paragraph(listOf(PostInline.Text("A short quoted reply")))
         val content = PostContent(
             listOf(PostBlock.Paragraph(listOf(PostInline.Text("Short excerpt")))) +
@@ -350,12 +348,12 @@ class TopicLandingAlignmentComposeTest {
         assertEquals(1, list.firstVisibleItemIndex)
         assertEquals(1200, list.firstVisibleItemScrollOffset)
         assertTrue(list.layoutInfo.visibleItemsInfo.first { it.index == 1 }.size > 1200)
-        compose.onNodeWithText("Page 2").assertExists()
+        compose.onNodeWithText("Page 2").assertDoesNotExist()
     }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `a collapsed poll at the top keeps the real preview despite different card heights`() {
+    fun `a collapsed poll is rendered in both panes`() {
         val poll = Poll("Question", List(3) { PollOption("Option $it", 1, 33f) }, false, 3, true)
         val list = measurePageAndPreview(PostContent(emptyList()), poll, TopicScrollAnchor(0, 0), revealed = false)
         assertEquals(0, list.firstVisibleItemIndex)
@@ -373,10 +371,10 @@ class TopicLandingAlignmentComposeTest {
         assertEquals(0, list.firstVisibleItemIndex)
         assertTrue(list.firstVisibleItemScrollOffset > 0)
         assertTrue(list.layoutInfo.visibleItemsInfo.any { it.index == 2 })
-        compose.onNodeWithText("Page 2").assertExists()
+        compose.onNodeWithText("Page 2").assertDoesNotExist()
     }
 
-    /** Measure the real cards, capture their departure geometry and mount the actual passive list. */
+    /** Capture the clamped anchor, then mount the same cards in a second list. */
     private fun measurePageAndPreview(
         content: PostContent,
         poll: Poll?,
@@ -402,7 +400,7 @@ class TopicLandingAlignmentComposeTest {
                         item { TopicPostCard(post, citedCount = 0, onQuote = null, onEdit = null) }
                         item { PageBoundaryCard(2, {}) }
                     }
-                    preview.value?.let { TopicPreviewPane(it, fullWidth = false) }
+                    preview.value?.let { TopicPreviewPane(it, model.state.value, pollManualExpanded = revealed) }
                 }
             }
         }
@@ -414,9 +412,6 @@ class TopicLandingAlignmentComposeTest {
             val candidate = requireNotNull(model.previewForPage(2))
             assertEquals(list.firstVisibleItemIndex, candidate.position.index)
             assertEquals(list.firstVisibleItemScrollOffset, candidate.position.offset)
-            if (candidate.position != TopicScrollAnchor(0, 0)) {
-                assertEquals(list.pageGeometry(false), candidate.geometry)
-            }
             preview.value = candidate
         }
         compose.waitForIdle()
@@ -871,8 +866,7 @@ private class SwipeTopicRepository(
         val topic = when {
             source?.page == page -> source
             warm && page == 3 -> {
-                // Static media slots fill the measured item without any network load.
-                val content = PostContent(List(8) { PostBlock.Image("https://example.invalid/$it", null) })
+                val content = PostContent(List(8) { PostBlock.Fixed("Warm body") })
                 fakeTopic(page, 4, posts = listOf(posts.first().copy(author = "Warm preview", content = content)))
             }
             else -> fakeTopic(page, 4, posts = posts)

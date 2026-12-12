@@ -23,7 +23,6 @@ internal fun PrivateMessageThreadUiState.placement() = ThreadPlacement(page, pag
  */
 internal class PrivateMessageListAlignment {
 
-    val geometry = mutableMapOf<Int, ThreadGeometry>()
     var placed by mutableStateOf<ThreadPlacement?>(null)
     var alignedPage by mutableStateOf<Int?>(null)
         private set

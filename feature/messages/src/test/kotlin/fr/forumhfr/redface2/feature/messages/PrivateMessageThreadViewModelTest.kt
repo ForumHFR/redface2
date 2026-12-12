@@ -1407,15 +1407,26 @@ class PrivateMessageThreadViewModelTest {
             repository.getPrivateMessageThread(threadId = 42, page = 2, fallbackCorrespondent = null)
         } returns network(thread(page = 2, totalPages = 2))
         coEvery { repository.prefetchPrivateMessageThread(threadId = 42, page = 1) } returns Unit
-        coEvery { repository.prefetchPrivateMessageThread(threadId = 42, page = 2) } returns Unit
+        val slot = MutableStateFlow<PrivateMessageThreadPreview?>(null)
+        every { repository.observePrivateMessageThreadPreview("xaat", 42, 2) } returns slot
+        coEvery { repository.prefetchPrivateMessageThread(threadId = 42, page = 2) } coAnswers {
+            slot.value = PrivateMessageThreadPreview(thread(page = 2, totalPages = 2), MutableStateFlow(true))
+        }
         val viewModel = threadViewModel(repository)
         viewModel.acknowledgePageLanding(requireNotNull(viewModel.state.value.pageLanding))
 
+        val neighbour = viewModel.observePagePreview(2)
+        assertNull(neighbour.first())
         viewModel.setPrefetchActive(true)
         advanceUntilIdle()
         coVerify(exactly = 1) {
             repository.prefetchPrivateMessageThread(threadId = 42, page = 2)
         }
+
+        val preview = requireNotNull(neighbour.first()).project(viewModel.state.value, 2)
+        assertEquals(PrivateMessageScrollAnchor(0, 0), preview?.position)
+        assertEquals(2, preview?.content?.thread?.page)
+        coVerify(exactly = 0) { repository.getPrivateMessageThread(42, 2, null) }
 
         viewModel.selectPage(2)
         advanceUntilIdle()

@@ -25,11 +25,9 @@ class TopicPagePreviewTest {
         val preview = requireNotNull(resolveTopicPreview(loaded, previous))
         assertEquals(TopicScrollAnchor(3, 0), previous.position(3))
         assertEquals(previous.position(3), preview.position)
-        assertTrue(preview.fits(1080, false))
         assertEquals(TopicScrollAnchor(1, 0), previous.position(1))
         assertNull(previous.position(0))
-        assertFalse(preview.lastPage)
-        assertEquals(poll.question, preview.question)
+        assertEquals(poll.question, preview.loaded.topic.poll?.question)
     }
 
     @Test
@@ -39,42 +37,23 @@ class TopicPagePreviewTest {
         assertEquals(next, resolveSwipeLanding(4, 2, null))
         val candidate = requireNotNull(resolveTopicPreview(loaded, next))
         assertEquals(next.position(3), candidate.position)
-        assertTrue(candidate.fits(1080, false))
         val empty = TopicUiState.Mode.Loaded(fakeTopic(2, 2))
         val preview = requireNotNull(resolveTopicPreview(empty, next))
-        assertTrue(preview.lastPage)
-        assertTrue(preview.rows.isEmpty())
+        assertTrue(preview.loaded.topic.posts.isEmpty())
         assertNull(next.position(0))
     }
 
     @Test
-    fun `either direction allows a deep offset unless a known viewport differs`() {
+    fun `either direction restores a deep offset without a viewport measurement`() {
         val anchor = TopicScrollAnchor(1, 1200)
         val landing = resolveSwipeLanding(3, 2, anchor)
         assertEquals(landing, resolveSwipeLanding(1, 2, anchor))
         assertEquals(anchor, landing.position(3))
-        val geometry = TopicPageGeometry(anchor, 1080, false, mapOf(1 to 3600), 900, mapOf(1 to -1200))
-        val preview = requireNotNull(resolveTopicPreview(loaded, landing, geometry))
-        assertEquals(anchor, preview.position)
-        assertTrue(preview.fits(1080, false))
-        assertFalse(preview.fits(1080, true))
-        assertFalse(preview.fits(720, false))
-        assertTrue(requireNotNull(resolveTopicPreview(loaded, landing)).fits(1080, false))
-        val otherRow = geometry.copy(heights = mapOf(2 to 3600))
-        assertTrue(requireNotNull(resolveTopicPreview(loaded, landing, otherRow)).fits(1080, false))
+        assertEquals(anchor, resolveTopicPreview(loaded, landing)?.position)
     }
 
     @Test
-    fun `a visible poll does not rule out a matching viewport`() {
-        val anchor = TopicScrollAnchor(0, 60)
-        val geometry = TopicPageGeometry(anchor, 1080, false, mapOf(0 to 240), 900, mapOf(0 to -60))
-        val preview = requireNotNull(resolveTopicPreview(loaded, resolveSwipeLanding(1, 2, anchor), geometry))
-        assertEquals(geometry, preview.geometry)
-        assertTrue(preview.fits(1080, false))
-    }
-
-    @Test
-    fun `formatted inline media keep a static slot without exposing the source or description`() {
+    fun `formatted inline media reach the same renderer intact`() {
         val image = PostInline.InlineImage("https://example.invalid/photo", "sensitive")
         val paragraph = PostBlock.Paragraph(
             listOf(PostInline.Text("A"), PostInline.Strong(listOf(image)), PostInline.Text("B")),
@@ -82,14 +61,14 @@ class TopicPagePreviewTest {
         val post = posts.first().copy(content = PostContent(listOf(paragraph)))
         val page = loaded.copy(topic = loaded.topic.copy(posts = listOf(post)))
         val preview = requireNotNull(resolveTopicPreview(page, resolveSwipeLanding(1, 2, null)))
-        assertEquals("A▧B", preview.rows.single().excerpt)
+        assertEquals(listOf(paragraph), preview.loaded.topic.posts.single().content.blocks)
     }
 
     @Test
-    fun `search results provisional responses and wrong pages never become previews`() {
+    fun `search results and wrong pages are refused but cache content is usable`() {
         val landing = resolveSwipeLanding(1, 2, null)
         assertNull(resolveTopicPreview(loaded.copy(fromSearch = true), landing))
-        assertNull(resolveTopicPreview(loaded.copy(provisional = true), landing))
+        assertTrue(requireNotNull(resolveTopicPreview(loaded.copy(provisional = true), landing)).loaded.provisional)
         assertNull(resolveTopicPreview(loaded, resolveSwipeLanding(2, 3, null)))
     }
 

@@ -23,9 +23,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 @Singleton
@@ -39,6 +45,18 @@ class TopicRepositoryImpl @Inject constructor(
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val flagRefreshCadence: FlagRefreshCadence,
 ) : TopicRepository {
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<Topic?> =
+        userPreferencesRepository.observeIgnoreTopicCache().distinctUntilChanged().flatMapLatest { ignore ->
+            if (ignore) {
+                flowOf(null)
+            } else {
+                topicDao.observeTopicPage(cat, post, page).distinctUntilChanged().map { row ->
+                    row?.let { readTopic(it) }
+                }
+            }
+        }.flowOn(ioDispatcher)
 
     /**
      * Cache-first read with TTL-driven refresh.
@@ -265,13 +283,15 @@ class TopicRepositoryImpl @Inject constructor(
         // `traceAsync` from `androidx.tracing` handles begin/end across suspend boundaries.
         traceAsync(ROOM_READ_SECTION, asyncCookie.incrementAndGet()) {
             val topicEntity = topicDao.getTopicPage(cat, post, page) ?: return@traceAsync null
-            val postEntities = topicDao.getPostsByNumreponse(cat, topicEntity.numreponses)
             CachedTopic(
-                topic = TopicMappers.toDomain(topicEntity, postEntities),
+                topic = readTopic(topicEntity),
                 fetchedAt = topicEntity.fetchedAt,
                 authMode = topicEntity.authMode,
             )
         }
+
+    private suspend fun readTopic(row: TopicEntity): Topic =
+        TopicMappers.toDomain(row, topicDao.getPostsByNumreponse(row.cat, row.numreponses))
 
     private data class CachedTopic(
         val topic: Topic,

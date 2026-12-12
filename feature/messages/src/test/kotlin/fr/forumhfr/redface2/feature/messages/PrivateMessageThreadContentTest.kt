@@ -1505,12 +1505,12 @@ class PrivateMessageThreadContentTest {
         )
         compose.runOnIdle { neighbour.value = preview("First", valid) }
         compose.waitForIdle()
-        compose.onNodeWithText("First", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("First").assertDoesNotExist()
+        compose.onNodeWithText("First", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).performTouchInput {
             down(center)
             moveBy(Offset(-600f, 0f))
         }
+        compose.onNodeWithText("First").assertDoesNotExist()
         compose.runOnIdle { neighbour.value = preview("Second", valid) }
         compose.waitForIdle()
         compose.onNodeWithText("First", useUnmergedTree = true).assertIsDisplayed()
@@ -1522,6 +1522,28 @@ class PrivateMessageThreadContentTest {
         compose.waitForIdle()
         assertTrue(selections.isEmpty())
         assertEquals(0, positions)
+    }
+
+    @Test
+    fun `an unvisited neighbour arriving during the drag fills the missing pane without selection`() {
+        val neighbour = MutableStateFlow<ThreadPreviewSource?>(null)
+        mountSwipe(
+            mutableStateOf(swipeState(2)),
+            NO_OP_CALLBACKS.copy(
+                observePagePreview = { number -> if (number == 3) neighbour else flowOf(null) },
+                onSelectPage = { _, _ -> error("No selection before UP") },
+            ),
+        )
+        compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-600f, 0f))
+        }
+        compose.onNodeWithText("Page 3 / 4", useUnmergedTree = true).assertExists()
+        compose.runOnIdle { neighbour.value = preview("Ready", MutableStateFlow(true)) }
+        compose.onNodeWithText("Ready", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Page 3 / 4", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).performTouchInput { cancel() }
+        compose.onNodeWithText("Ready", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -1602,18 +1624,24 @@ class PrivateMessageThreadContentTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         compose.onNodeWithText("First", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Second", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-500f, 0f))
+        }
         compose.onNodeWithText("Second", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).performTouchInput { cancel() }
     }
 
     @Test
-    fun `a deep offset survives a round trip even when the passive excerpt is shorter`() {
+    fun `a deep offset survives a round trip and the anchored message appears during drag`() {
         val anchor = PrivateMessageScrollAnchor(0, 3200)
         val longPage = swipeState(2, "Long message\n".repeat(220))
         val landing = PrivateMessagePageLanding.Anchor(2, "alice", 2, anchor)
         val page = mutableStateOf(longPage.copy(pageLanding = landing))
         val departures = mutableListOf<PrivateMessageScrollAnchor?>()
-        val short = (swipeState(2, "Short").mode as PrivateMessageThreadUiState.Mode.Content).thread
-        val candidate = ThreadPreviewSource(PrivateMessageThreadPreview(short, MutableStateFlow(true)), landing)
+        val thread = (longPage.mode as PrivateMessageThreadUiState.Mode.Content).thread
+        val candidate = ThreadPreviewSource(PrivateMessageThreadPreview(thread, MutableStateFlow(true)), landing)
         mountSwipe(
             page,
             NO_OP_CALLBACKS.copy(
@@ -1635,7 +1663,12 @@ class PrivateMessageThreadContentTest {
             down(center)
             moveBy(Offset(800f, 0f))
         }
-        compose.onNodeWithText("Page 2 / 4", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Page 2 / 4", useUnmergedTree = true).assertDoesNotExist()
+        // The tall text starts above the clipped viewport. Inspect the actual translated layout.
+        val text = compose.onNodeWithText("Long message", substring = true, useUnmergedTree = true)
+            .fetchSemanticsNode()
+        assertTrue(text.positionInRoot.y < 0f)
+        assertTrue(text.positionInRoot.y + text.size.height > 0f)
         compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).performTouchInput { up() }
         compose.waitForIdle()
         swipeThreadLeft()

@@ -272,8 +272,8 @@ class TopicViewModelTest {
         }
         assertEquals(listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 2)), repository.calls)
         assertEquals(
-            "anonymous prefetch should fire on page+1 once the topic is loaded",
-            listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 3)),
+            "anonymous prefetch warms both neighbours once the topic is loaded",
+            listOf(1, 3).map { Triple(SAMPLE_CAT, SAMPLE_POST, it) },
             repository.prefetches,
         )
     }
@@ -1070,7 +1070,7 @@ class TopicViewModelTest {
         }
         assertEquals(
             "prefetch should have been launched on Loaded(page=2)",
-            listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 3)),
+            listOf(1, 3).map { Triple(SAMPLE_CAT, SAMPLE_POST, it) },
             repository.prefetches,
         )
 
@@ -1090,6 +1090,76 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `anonymous neighbours become visible without visits or anchors and selection uses one foreground read`() =
+        runTest {
+            val previous = fakeTopic(1, 3, posts = listOf(fakePost(11, author = "Alice"), fakePost(12)))
+            val next = fakeTopic(3, 3, posts = listOf(fakePost(31)))
+            val blocked = FakeBlacklistRepository().apply { block("ALICE") }
+            val repo = FakeTopicRepository(emptyList()).apply {
+                observeResponder = { page, _ ->
+                    if (page == 2) {
+                        val topic = fakeTopic(2, 3)
+                        flowOf(TopicPageEmission(topic, true), TopicPageEmission(topic, false))
+                    } else {
+                        flow {
+                            emit(TopicPageEmission(previous, true))
+                            kotlinx.coroutines.awaitCancellation()
+                        }
+                    }
+                }
+            }
+            val model = topicViewModel(
+                topicRequest(2), repo, FakeAuthRepository(AuthState.Authenticated("Reader")),
+                blacklistRepository = blocked,
+            )
+            assertEquals(listOf(1, 3), repo.prefetches.map { it.third })
+            assertNull(model.previewForPage(1))
+            repo.cached.getValue(1).value = previous.copy(post = 0)
+            assertNull(model.previewForPage(1))
+            repo.cached.getValue(1).value = previous
+            repo.cached.getValue(3).value = next
+            val preview = requireNotNull(model.previewForPage(1))
+            assertEquals(setOf(11), preview.loaded.hiddenNumreponses)
+            assertEquals(TopicScrollAnchor(2, 0), preview.position)
+            assertEquals(TopicScrollAnchor(0, 0), model.previewForPage(3)?.position)
+            assertNull(model.peekPageSnapshot(1))
+            assertNull(model.peekPageSnapshot(3))
+            assertEquals(listOf(2), repo.calls.map { it.third })
+            assertTrue(repo.refreshCalls.isEmpty())
+            model.effects.test {
+                model.switchToPage(1)
+                assertEquals(TopicEffect.ScrollToEndOfPage(1), awaitItem())
+                val first = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
+                assertEquals(preview.loaded, first)
+                assertEquals(listOf(2, 1), repo.calls.map { it.third })
+                assertTrue(repo.refreshCalls.isEmpty())
+                assertNull(model.peekPageSnapshot(1))
+                assertEquals(0, repo.cached.getValue(3).subscriptionCount.value)
+                expectNoEvents()
+            }
+            destroyViewModel(model)
+        }
+
+    @Test
+    fun `a switch cancels both warmups and a visited page wins over the Room slot`() = runTest {
+        val cancelled = mutableSetOf<Int>()
+        val repo = FakeTopicRepository(listOf(flowOf(fakeTopic(2, 4)), flowOf(fakeTopic(3, 4))))
+        repo.prefetchHook = { _, _, page ->
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                cancelled += page
+            }
+        }
+        val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Anonymous))
+        model.switchToPage(3, TopicScrollAnchor(1, 88))
+        assertEquals(setOf(1, 3), cancelled)
+        repo.cached.getValue(2).value = fakeTopic(2, 4, title = "Room")
+        assertEquals(model.peekPageSnapshot(2), model.previewForPage(2)?.loaded?.topic)
+        destroyViewModel(model)
+    }
+
+    @Test
     fun `last page does not trigger an out-of-range prefetch`() = runTest {
         val topic = fakeTopic(page = 5, totalPages = 5)
         val repository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(topic) }))
@@ -1103,7 +1173,7 @@ class TopicViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
 
-        assertTrue("no prefetch on the final page", repository.prefetches.isEmpty())
+        assertEquals(listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 4)), repository.prefetches)
     }
 
 
@@ -4538,6 +4608,9 @@ class TopicViewModelTest {
             val results = assertMode<TopicUiState.Mode.Loaded>(viewModel.state.value)
             assertEquals("results 700", results.topic.title)
             assertTrue(results.fromSearch)
+            assertEquals(listOf(2), repository.prefetches.map { it.third })
+            assertTrue(viewModel.state.value.cachedNeighbours.isEmpty())
+            assertNull(viewModel.previewForPage(2))
 
             viewModel.send(TopicIntent.CloseSearch)
             runCurrent()
@@ -5462,12 +5535,12 @@ class TopicViewModelTest {
         val repository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 2, posts = posts)), flowOf(fakeTopic(2, 2))))
         val model = topicViewModel(topicRequest(1), repository, auth, blacklistRepository = blocks)
         model.switchToPage(2)
-        assertEquals("secret", model.previewForPage(1)?.rows?.first()?.excerpt)
+        assertEquals(secret, model.previewForPage(1)?.loaded?.topic?.posts?.first()?.content)
         blocks.block("ALICE")
         val preview = requireNotNull(model.previewForPage(1))
-        assertNull(preview.rows.first().excerpt)
-        assertEquals("visible", preview.rows.last().excerpt)
-        assertEquals(1, preview.rows.last().imageCount)
+        assertEquals(setOf(5), preview.loaded.hiddenNumreponses)
+        assertEquals(setOf("alice"), preview.loaded.blockedQuoteAuthors)
+        assertEquals(content, preview.loaded.topic.posts.last().content)
         assertEquals(TopicScrollAnchor(posts.size, 0), preview.position)
         val epoch = model.state.value.previewEpoch
         auth.emit(AuthState.Authenticated("SomeoneElse"))
@@ -5795,7 +5868,7 @@ class TopicViewModelTest {
         viewModel.switchToPage(4)
 
         assertEquals(
-            listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 3), Triple(SAMPLE_CAT, SAMPLE_POST, 5)),
+            listOf(1, 3, 3, 5).map { Triple(SAMPLE_CAT, SAMPLE_POST, it) },
             repository.prefetches,
         )
     }
@@ -8740,10 +8813,7 @@ class TopicViewModelTest {
     }
 
     @Test
-    fun `Refresh re-arms the page+1 prefetch (#335)`() = runTest {
-        // A successful manual pull on an intermediate page re-arms the page+1 warmup (the user keeps
-        // reading forward) — unlike the post-submit force refresh which deliberately skips it. Expect
-        // two prefetches of page+1: one on the initial load, one after the Refresh re-fetch.
+    fun `Refresh re-arms both adjacent prefetches (#335)`() = runTest {
         val loaded = fakeTopic(page = 2, totalPages = 5, title = "loaded")
         val refreshed = fakeTopic(page = 2, totalPages = 5, title = "refreshed")
         val repository = FakeTopicRepository(
@@ -8758,16 +8828,16 @@ class TopicViewModelTest {
         )
 
         assertEquals(
-            "the initial load warms page+1 once",
-            listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 3)),
+            "the initial load warms both neighbours once",
+            listOf(1, 3).map { Triple(SAMPLE_CAT, SAMPLE_POST, it) },
             repository.prefetches,
         )
 
         viewModel.send(TopicIntent.Refresh)
 
         assertEquals(
-            "a manual refresh re-arms the page+1 warmup",
-            listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 3), Triple(SAMPLE_CAT, SAMPLE_POST, 3)),
+            "a manual refresh re-arms both warmups",
+            listOf(1, 3, 1, 3).map { Triple(SAMPLE_CAT, SAMPLE_POST, it) },
             repository.prefetches,
         )
     }
@@ -9495,6 +9565,11 @@ private class FakeTopicRepository(
      * fast: `prefetch` returns immediately after recording the call.
      */
     var prefetchHook: (suspend (cat: Int, post: Int, page: Int) -> Unit)? = null
+
+    val cached = mutableMapOf<Int, MutableStateFlow<Topic?>>()
+
+    override fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<Topic?> =
+        cached.getOrPut(page) { MutableStateFlow(null) }
 
     var lastForceRefresh: Boolean? = null
         private set
