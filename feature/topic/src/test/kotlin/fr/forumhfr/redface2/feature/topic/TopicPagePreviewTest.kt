@@ -53,6 +53,24 @@ class TopicPagePreviewTest {
     }
 
     @Test
+    fun `avatar history is bounded and the latest member page wins without mutating a frozen pane`() {
+        val authors = List(200) { posts.first().copy(author = "Author $it", avatarUrl = "avatar-$it") }
+        val previous = emptyMap<String, String>().withPageAvatars(authors)
+        val current = previous.withPageAvatars(
+            listOf(
+                authors.first().copy(author = "AUTHOR 0", avatarUrl = "new"),
+                authors.last().copy(author = "Another", avatarUrl = "another"),
+            ),
+        )
+        assertEquals("avatar-0", previous["author 0"])
+        assertEquals(200, current.size)
+        assertEquals("new", current["author 0"])
+        assertNull(current["author 1"])
+        assertEquals("another", current["another"])
+        assertNull(current.withPageAvatars(listOf(authors.first().copy(avatarUrl = null)))["author 0"])
+    }
+
+    @Test
     fun `formatted inline media reach the same renderer intact`() {
         val image = PostInline.InlineImage("https://example.invalid/photo", "sensitive")
         val paragraph = PostBlock.Paragraph(

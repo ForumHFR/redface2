@@ -4,22 +4,39 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.model.Poll
+import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.model.write.PollVoteForm
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 
 /**
  * Session-local presentation of a topic, shared across its pages. No POST fields, selection,
- * ownership bits or page coordinates are transferred to a cached neighbour. An avatar can only
- * be filled in for a known profile. Unknown authors retain the same fixed-size placeholder.
+ * ownership bits or page coordinates are transferred to a guest neighbour. Unknown authors
+ * retain the same fixed-size placeholder.
  */
 data class TopicPageLayout(
     val canReply: Boolean,
     val poll: Poll?,
     val vote: PollVoteForm?,
-    val avatars: Map<Int, String>,
+    val avatars: Map<String, String>,
 )
+
+private const val MAX_SESSION_AVATARS = 200
+
+/** Keep the most recently seen authors without mutating a layout already frozen for a swipe. */
+internal fun Map<String, String>.withPageAvatars(posts: List<Post>): Map<String, String> {
+    val avatars = LinkedHashMap(this)
+    for (post in posts) {
+        val author = canonicalizePseudo(post.author)
+        if (author.isEmpty()) continue
+        avatars.remove(author)
+        post.avatarUrl?.takeIf { it.isNotBlank() }?.let { avatars[author] = it }
+        if (avatars.size > MAX_SESSION_AVATARS) avatars.remove(avatars.keys.first())
+    }
+    return avatars
+}
 
 internal val TopicUiState.Mode.Loaded.displayTopic: Topic
     get() {
@@ -29,7 +46,7 @@ internal val TopicUiState.Mode.Loaded.displayTopic: Topic
             poll = layout.poll ?: topic.poll?.copy(canClose = false),
             pollVoteForm = null,
             posts = topic.posts.map { post ->
-                val avatar = layout.avatars[post.profileId] ?: post.avatarUrl
+                val avatar = post.avatarUrl ?: layout.avatars[canonicalizePseudo(post.author)]
                 if (post.isEditable || post.isOwnPost || post.avatarUrl != avatar) {
                     post.copy(avatarUrl = avatar, isEditable = false, isOwnPost = false)
                 } else {

@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.feature.topic
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
+import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.Post
@@ -147,7 +148,7 @@ data class TopicUiState(
     /** Invalidates even frozen panes on an account, visibility or post mutation. */
     val previewEpoch: Long = 0,
     /** Passive Room slots for this page only. These carry neither visit history nor anchors. */
-    val cachedNeighbours: Map<Int, Topic> = emptyMap(),
+    val cachedNeighbours: Map<Int, TopicPageEmission> = emptyMap(),
 ) {
     /**
      * Helper used by the screen / ViewModel : `true` when the user has navigated to a

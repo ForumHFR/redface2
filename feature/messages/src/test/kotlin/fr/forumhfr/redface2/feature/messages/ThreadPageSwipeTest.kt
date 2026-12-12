@@ -7,7 +7,10 @@ import android.view.View
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +62,25 @@ class ThreadPageSwipeTest {
             up()
         }
         assertEquals(listOf(3), pages)
+    }
+
+    @Test
+    fun `a diagonal hook followed by a vertical fling does not select a page`() {
+        val pages = mutableListOf<Int>()
+        val list = LazyListState()
+        setSwipeContent(onSelectPage = pages::add, list = list)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-9.dp.toPx(), -10.dp.toPx()), delayMillis = 16)
+            repeat(4) { moveBy(Offset(-8.dp.toPx(), -48.dp.toPx()), delayMillis = 16) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(0f, motion.offset, 0f)
+        assertNull(motion.flight)
+        assertTrue(list.canScrollBackward)
+        assertEquals(0, taps)
     }
 
     @Test
@@ -337,6 +359,7 @@ class ThreadPageSwipeTest {
         gestureBlocked: State<Boolean> = mutableStateOf(false),
         leftGestureInsetPx: Int = 0,
         animated: Boolean = true,
+        list: LazyListState? = null,
     ) {
         compose.setContent {
             view = LocalView.current
@@ -349,7 +372,13 @@ class ThreadPageSwipeTest {
                         insets = WindowInsets(left = leftGestureInsetPx),
                     )
                     .clickable { taps++ },
-            )
+            ) {
+                if (list != null) {
+                    LazyColumn(Modifier.fillMaxSize(), state = list) {
+                        items(30) { Box(Modifier.height(100.dp)) }
+                    }
+                }
+            }
         }
     }
 

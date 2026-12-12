@@ -77,6 +77,8 @@ frontière — cf. #1040 et
 **Swipe Astra** — les [onglets des Drapeaux]({{ site.baseurl }}/specs/navigation#drapeaux-accueil)
 (C, #1400), les [pages du sujet]({{ site.baseurl }}/specs/navigation#topic-lecture) et les conversations
 MP (D, #1712) partagent `trackPageDrag`, `SwipePanes`, `animatePaneOffset` et `SwipeReleaseVelocity` dans `:core:ui`.
+Les trois écrans rendent la main à la liste si le geste devient nettement vertical après capture
+et vérifient son angle au lâcher, même pour un lancer court.
 Les deux lecteurs partagent aussi le rendu des cartes, la mémorisation des spoilers et citations
 et le préchargement borné des avatars et smileys. Chaque écran garde les conditions de départ
 du geste, ses sources d’aperçu et son protocole de sélection.

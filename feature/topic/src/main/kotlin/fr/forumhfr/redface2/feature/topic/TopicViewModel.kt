@@ -25,6 +25,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
 import fr.forumhfr.redface2.core.domain.topic.NoTopicSearchResultsException
+import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
 import fr.forumhfr.redface2.core.domain.topic.TopicSearchRepository
 import fr.forumhfr.redface2.core.domain.write.DeletePostRepository
@@ -286,18 +287,19 @@ class TopicViewModel @AssistedInject constructor(
     // ─── #895 étape 4 — in-ViewModel pagination engine ───────────────────────────
 
     /**
-     * F2 — LRU memory snapshots of TERMINAL page emissions (raw [Topic], the blacklist filter is
-     * recomputed at activation through [loadedMode]). Bounded to [MAX_PAGE_SNAPSHOTS] terminal
+     * F2 — LRU memory snapshots of TERMINAL page emissions. Keep the raw [Topic] and guest
+     * provenance even after an offline fallback. Recompute the blacklist filter at activation
+     * through [loadedMode]. Bounded to [MAX_PAGE_SNAPSHOTS] terminal
      * pages ; access-ordered so revisits refresh recency. Provisional emissions are displayed but
      * never recorded (they must not replace a terminal snapshot) ; `transsearch` result pages are
      * never recorded either (they are a search VIEW of the topic, not a canonical page).
      */
-    private val pageSnapshots = object : LinkedHashMap<Int, Topic>(
+    private val pageSnapshots = object : LinkedHashMap<Int, TopicPageEmission>(
         SNAPSHOTS_INITIAL_CAPACITY,
         SNAPSHOTS_LOAD_FACTOR,
         true,
     ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Topic>): Boolean =
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, TopicPageEmission>): Boolean =
             size > MAX_PAGE_SNAPSHOTS
     }
 
@@ -1541,12 +1543,12 @@ class TopicViewModel @AssistedInject constructor(
                     received = true
                     grace?.cancel()
                     val topic = emission.topic
-                    publishPage(topic, emission.provisional, original, emission.anonymousCache)
+                    publishPage(emission, original)
                     completeFirstContent(firstContent, topic, onFirstContent)
                     if (!emission.provisional) {
                         // F2 — only TERMINAL emissions become memory snapshots ; a provisional
                         // page may be displayed but must never replace a terminal snapshot.
-                        recordSnapshot(topic, rememberLayout = !emission.anonymousCache)
+                        recordSnapshot(topic, anonymousCache = emission.anonymousCache)
                         if (effectiveForceRefresh) {
                             savedStateHandle[KEY_FORCE_REFRESH_DONE] = true
                         }
@@ -1574,17 +1576,15 @@ class TopicViewModel @AssistedInject constructor(
     private fun currentLanding(): ArmedLanding? =
         pendingLanding ?: deliveredLanding?.armed?.takeIf { it.page == request.page }
 
+    private fun publishPage(topic: Topic) = publishPage(TopicPageEmission(topic, provisional = false))
+
     /** A refresh can replace a switch GET. Both must reconcile the cursor before dispatch. */
-    private fun publishPage(
-        topic: Topic,
-        provisional: Boolean = false,
-        original: ArmedLanding? = null,
-        anonymousCache: Boolean = false,
-    ) {
+    private fun publishPage(emission: TopicPageEmission, original: ArmedLanding? = null) {
+        val topic = emission.topic
         if (topic.page != request.page) adoptEffectivePage(topic.page, original)
         _state.update {
             it.copy(
-                mode = loadedMode(topic, provisional = provisional, cached = provisional || anonymousCache),
+                mode = loadedMode(emission),
                 returnPage = null,
                 availablePages = (1..topic.totalPages).toList(),
                 search = it.search.capturingAnchor(topic),
@@ -1692,13 +1692,13 @@ class TopicViewModel @AssistedInject constructor(
         previousLoaded: TopicUiState.Mode.Loaded? = _state.value.mode as? TopicUiState.Mode.Loaded,
         // #1437 — default false : every canonical producer replaces a search view by a topic page.
         fromSearch: Boolean = false,
-        cached: Boolean = provisional,
+        anonymousCache: Boolean = false,
     ): TopicUiState.Mode.Loaded {
         val page = if (ownerGeneration == invalidSnapshotOwner) topic.withoutSessionControls() else topic
         return TopicUiState.Mode.Loaded(
             topic = page,
             cachedLayout = sessionLayout.takeIf {
-                cached && !fromSearch && _state.value.isAuthenticated &&
+                anonymousCache && !fromSearch && _state.value.isAuthenticated &&
                     topic.cat == request.cat && topic.post == request.post
             },
             hiddenNumreponses = computeHiddenNumreponses(topic, blockedCanonicals),
@@ -1714,6 +1714,10 @@ class TopicViewModel @AssistedInject constructor(
             fromSearch = fromSearch,
         )
     }
+
+    /** Apply identical permissions in the pane and on activation, regardless of freshness. */
+    private fun loadedMode(page: TopicPageEmission): TopicUiState.Mode.Loaded =
+        loadedMode(page.topic, provisional = page.provisional, anonymousCache = page.anonymousCache)
 
     /**
      * LOCAL rebuild of the page already on screen (blacklist / staff change): the content is the
@@ -1931,12 +1935,14 @@ class TopicViewModel @AssistedInject constructor(
      * The page guard drops late replies raced from a previous page ; `transsearch` renders never
      * call this (a search view is not a canonical page).
      */
-    private fun recordSnapshot(topic: Topic, rememberLayout: Boolean = true) {
+    private fun recordSnapshot(topic: Topic, anonymousCache: Boolean = false) {
         if (topic.page != request.page || ownerGeneration == invalidSnapshotOwner) return
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
-        pageSnapshots[topic.page] = topic.copy(pollVoteForm = null)
-        if (rememberLayout && topic.cat == request.cat && topic.post == request.post) {
+        pageSnapshots[topic.page] = TopicPageEmission(
+            topic.copy(pollVoteForm = null), provisional = false, anonymousCache = anonymousCache,
+        )
+        if (!anonymousCache && topic.cat == request.cat && topic.post == request.post) {
             sessionLayout = topic.pageLayout()
         }
     }
@@ -1945,22 +1951,21 @@ class TopicViewModel @AssistedInject constructor(
         canReply = canReply,
         poll = poll,
         vote = pollVoteForm?.takeIf { it.hashCheck.isNotBlank() }?.withoutPollVoteSubmitCapability(),
-        avatars = posts.mapNotNull { post ->
-            val id = post.profileId ?: return@mapNotNull null
-            post.avatarUrl?.let { id to it }
-        }.toMap(),
+        avatars = sessionLayout?.avatars.orEmpty().withPageAvatars(posts),
     )
 
     /** Iteration is intentional. LinkedHashMap.get promotes a page in the access-order LRU. */
-    internal fun peekPageSnapshot(page: Int): Topic? = pageSnapshots.entries.firstOrNull { it.key == page }?.value
+    private fun peekSnapshot(page: Int): TopicPageEmission? =
+        pageSnapshots.entries.firstOrNull { it.key == page }?.value
+
+    internal fun peekPageSnapshot(page: Int): Topic? = peekSnapshot(page)?.topic
 
     internal fun previewForPage(page: Int): TopicPagePreview? {
         val source = _state.value.mode as? TopicUiState.Mode.Loaded
         if (source == null || source.fromSearch || source.topic.page != request.page) return null
-        val visited = peekPageSnapshot(page)
-        return (visited ?: _state.value.cachedNeighbours[page])?.let { topic ->
+        return (peekSnapshot(page) ?: _state.value.cachedNeighbours[page])?.let { snapshot ->
             val landing = resolveSwipeLanding(request.page, page, pageAnchors[page])
-            resolveTopicPreview(loadedMode(topic, provisional = visited == null, cached = true), landing)
+            resolveTopicPreview(loadedMode(snapshot), landing)
         }
     }
 
@@ -2105,8 +2110,8 @@ class TopicViewModel @AssistedInject constructor(
         _state.update {
             it.copy(
                 mode = loadedMode(snapshot),
-                availablePages = (1..snapshot.totalPages).toList(),
-                search = it.search.capturingAnchor(snapshot),
+                availablePages = (1..snapshot.topic.totalPages).toList(),
+                search = it.search.capturingAnchor(snapshot.topic),
             )
         }
         return true
@@ -2307,17 +2312,16 @@ class TopicViewModel @AssistedInject constructor(
         // and refresh in place. A miss keeps the CURRENT page on screen
         // under a grace timer (#910 stale-while-switching) — the skeleton only appears when the
         // target genuinely takes longer than the grace, or when there is nothing to keep showing.
-        val visited = pageSnapshots[target]
-        val snapshot = visited ?: neighbour
+        val snapshot = pageSnapshots[target] ?: neighbour
         val displayed = _state.value.mode as? TopicUiState.Mode.Loaded
         when {
             snapshot != null -> {
                 _state.update {
                     it.copy(
-                        mode = loadedMode(snapshot, provisional = visited == null, cached = true),
+                        mode = loadedMode(snapshot),
                         returnPage = null,
-                        availablePages = (1..snapshot.totalPages).toList(),
-                        search = it.search.capturingAnchor(snapshot),
+                        availablePages = (1..snapshot.topic.totalPages).toList(),
+                        search = it.search.capturingAnchor(snapshot.topic),
                     )
                 }
                 recordPageVisit()
@@ -2548,10 +2552,12 @@ class TopicViewModel @AssistedInject constructor(
             .catch { emit(null) }
             .collect { row ->
                 currentCoroutineContext().ensureActive()
-                val topic = row?.takeIf { it.cat == source.cat && it.post == source.post && it.page == page }
+                val slot = row?.takeIf {
+                    it.topic.cat == source.cat && it.topic.post == source.post && it.topic.page == page
+                }
                 _state.update { state ->
                     val slots = state.cachedNeighbours
-                    state.copy(cachedNeighbours = if (topic == null) slots - page else slots + (page to topic))
+                    state.copy(cachedNeighbours = if (slot == null) slots - page else slots + (page to slot))
                 }
             }
     }
@@ -2796,12 +2802,13 @@ class TopicViewModel @AssistedInject constructor(
 
         sessionLayout = currentTopic.withClosedPoll().pageLayout()
         pageSnapshots.replaceAll { _, snapshot ->
+            val topic = snapshot.topic
             if (
-                snapshot.cat == currentTopic.cat &&
-                snapshot.post == currentTopic.post &&
-                snapshot.poll != null
+                topic.cat == currentTopic.cat &&
+                topic.post == currentTopic.post &&
+                topic.poll != null
             ) {
-                snapshot.withClosedPoll()
+                snapshot.copy(topic = topic.withClosedPoll())
             } else {
                 snapshot
             }

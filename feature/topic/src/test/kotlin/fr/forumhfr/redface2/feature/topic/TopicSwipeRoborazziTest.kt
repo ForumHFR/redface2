@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -143,6 +144,69 @@ class TopicSwipeRoborazziTest {
 
     @Test
     fun `anonymous poll to live vote controls keeps the same pixels`() = anonymousArrival(3, results = false)
+
+    @Test
+    fun `a visited page accepts reply quote moderator edit and menu while Room revalidates`() =
+        checkRevalidatingActions(guest = false)
+
+    @Test
+    fun `a guest page opens the menu but keeps projected writes inert`() =
+        checkRevalidatingActions(guest = true)
+
+    private fun checkRevalidatingActions(guest: Boolean) {
+        model.viewModelScope.cancel()
+        repository.anonymous = guest
+        repository.moderator = !guest
+        model = submitFeedbackTestViewModel(repository)
+        if (!guest) {
+            model.switchToPage(3)
+            model.switchToPage(2)
+        }
+        repository.refresh = true
+        repository.hold = true
+        model.switchToPage(3)
+        val state = model.state.value
+        val loaded = state.mode as TopicUiState.Mode.Loaded
+        assertTrue(loaded.provisional)
+        val actions = mutableListOf<String>()
+        val list = LazyListState()
+        compose.setContent {
+            RedfaceTheme {
+                TopicPostList(
+                    state, list, null, emptyList(),
+                    onQuoteRequested = { actions += "quote" },
+                    onEdit = { _, _, _ -> actions += "edit" },
+                    onOpenMenu = { actions += "menu" },
+                )
+                TopicBottomActionsHost(
+                    state.copy(showPageFabs = false), loaded, true, emptyList(), {},
+                    { _, _ -> actions += "reply" }, { _, _ -> }, {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Répondre").performClick()
+        compose.onAllNodesWithText("Citer")[0].performClick()
+        compose.onAllNodesWithContentDescription("Options du post")[0].performClick()
+        assertEquals(if (guest) listOf("menu") else listOf("reply", "quote", "menu"), actions)
+        compose.onAllNodesWithText("Modifier")[0].performClick()
+        assertEquals(if (guest) "menu" else "edit", actions.last())
+    }
+
+    @Test
+    fun `guest neighbours warm a known avatar even before any card is composed`() {
+        model.viewModelScope.cancel()
+        repository.anonymous = true
+        model = submitFeedbackTestViewModel(repository)
+        val list = LazyListState()
+        val alignment = TopicListAlignment()
+        compose.setContent {
+            val state by model.state.collectAsState()
+            motion = rememberTopicSwipeTransition(animated = true)
+            TopicSwipeHost(motion, state, list, alignment, model::previewForPage, {}) { _, _ -> }
+        }
+        compose.waitUntil(5_000) { requests.isNotEmpty() }
+        assertEquals(listOf(AVATAR to CachePolicy.ENABLED), requests.toList())
+    }
 
     private fun anonymousArrival(target: Int, results: Boolean? = null) {
         model.viewModelScope.cancel()
@@ -282,10 +346,11 @@ class TopicSwipeRoborazziTest {
     }
 
     private class Pages : TopicRepository {
-        private val rows = (1..3).associateWith { MutableStateFlow<Topic?>(null) }
+        private val rows = (1..3).associateWith { MutableStateFlow<TopicPageEmission?>(null) }
         var refresh = false
         var hold = false
         var anonymous = false
+        var moderator = false
         var results: Boolean? = null
         val release = CompletableDeferred<Unit>()
 
@@ -293,7 +358,7 @@ class TopicSwipeRoborazziTest {
 
         override suspend fun prefetch(cat: Int, post: Int, page: Int) {
             val live = topic(page)
-            rows.getValue(page).value = if (anonymous) {
+            val row = if (anonymous) {
                 live.copy(
                     canReply = false, subcat = Topic.SUBCAT_UNKNOWN,
                     posts = live.posts.map { it.copy(isOwnPost = false, isEditable = false, avatarUrl = null) },
@@ -303,11 +368,13 @@ class TopicSwipeRoborazziTest {
             } else {
                 live
             }
+            rows.getValue(page).value = TopicPageEmission(row, provisional = true, anonymousCache = anonymous)
         }
 
         override fun observeTopicPage(cat: Int, post: Int, page: Int, forceRefresh: Boolean) = flow {
-            val cached = rows.getValue(page).value ?: topic(page)
-            emit(TopicPageEmission(cached, provisional = refresh))
+            val row = rows.getValue(page).value
+            val cached = row?.topic ?: topic(page)
+            emit(TopicPageEmission(cached, provisional = refresh, anonymousCache = row?.anonymousCache == true))
             if (hold && anonymous) {
                 release.await()
                 emit(TopicPageEmission(topic(page), provisional = false))
@@ -335,7 +402,7 @@ class TopicSwipeRoborazziTest {
                 }
                 Post(
                     page * 10 + index, "Jasmin", Instant.EPOCH, PostContent(body),
-                    AVATAR.takeIf { page != 2 }, false, false, emptyList(), null,
+                    AVATAR.takeIf { page != 2 }, moderator, false, emptyList(), null,
                 )
             }
             if (!anonymous) return fakeTopic(page, 3, posts = posts)

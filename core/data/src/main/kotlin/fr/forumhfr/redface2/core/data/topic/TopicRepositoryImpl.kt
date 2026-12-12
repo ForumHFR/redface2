@@ -47,13 +47,17 @@ class TopicRepositoryImpl @Inject constructor(
 ) : TopicRepository {
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    override fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<Topic?> =
+    override fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<TopicPageEmission?> =
         userPreferencesRepository.observeIgnoreTopicCache().distinctUntilChanged().flatMapLatest { ignore ->
             if (ignore) {
                 flowOf(null)
             } else {
                 topicDao.observeTopicPage(cat, post, page).distinctUntilChanged().map { row ->
-                    row?.let { readTopic(it) }
+                    row?.let {
+                        TopicPageEmission(
+                            readTopic(it), provisional = true, anonymousCache = it.authMode == FetchMode.ANONYMOUS,
+                        )
+                    }
                 }
             }
         }.flowOn(ioDispatcher)

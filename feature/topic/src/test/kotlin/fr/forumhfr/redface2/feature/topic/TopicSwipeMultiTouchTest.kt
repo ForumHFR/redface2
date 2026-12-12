@@ -87,8 +87,7 @@ class TopicSwipeMultiTouchTest {
     fun `70 degrees stays vertical even with enough horizontal travel to change pages`() =
         replayArc(2.75f, horizontal = false)
 
-    private fun replayArc(slope: Float, horizontal: Boolean) {
-        val pages = mutableListOf<Int>()
+    private fun setScrollablePage(pages: MutableList<Int>): LazyListState {
         val list = LazyListState()
         compose.setContent {
             motion = rememberTopicSwipeTransition(animated = true)
@@ -98,6 +97,12 @@ class TopicSwipeMultiTouchTest {
                 }
             }
         }
+        return list
+    }
+
+    private fun replayArc(slope: Float, horizontal: Boolean) {
+        val pages = mutableListOf<Int>()
+        val list = setScrollablePage(pages)
         compose.onNodeWithTag("page").performTouchInput {
             down(center)
             repeat(5) { moveBy(Offset(-20.dp.toPx(), -20.dp.toPx() * slope), delayMillis = 30) }
@@ -106,6 +111,55 @@ class TopicSwipeMultiTouchTest {
         compose.waitForIdle()
         assertEquals(if (horizontal) listOf(6) else emptyList(), pages)
         assertEquals(horizontal, !list.canScrollBackward)
+    }
+
+    @Test
+    fun `a diagonal hook followed by fast vertical scrolling returns the drag to the list`() {
+        val pages = mutableListOf<Int>()
+        val list = setScrollablePage(pages)
+        val page = compose.onNodeWithTag("page")
+        page.performTouchInput {
+            down(center)
+            moveBy(Offset(-9.dp.toPx(), -10.dp.toPx()), delayMillis = 16)
+        }
+        compose.runOnIdle { assertTrue(motion.offset < 0f) }
+        page.performTouchInput {
+            // Over 24 dp and 400 dp/s on X alone, but most of the travel is vertical.
+            repeat(4) { moveBy(Offset(-8.dp.toPx(), -48.dp.toPx()), delayMillis = 16) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(0f, motion.offset, 0f)
+        assertTrue(list.canScrollBackward)
+    }
+
+    @Test
+    fun `a short fling must still satisfy the capture angle at release`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(pages::add)
+        val page = compose.onNodeWithTag("page")
+        page.performTouchInput {
+            down(center)
+            moveBy(Offset(-10.dp.toPx(), -10.dp.toPx()), delayMillis = 20)
+            // 30 dp at 500 dp/s on X. Just outside the angle but still within the drag tolerance.
+            repeat(2) { moveBy(Offset(-10.dp.toPx(), -15.dp.toPx()), delayMillis = 20) }
+        }
+        compose.runOnIdle { assertTrue(motion.offset < 0f) }
+        page.performTouchInput { up() }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(0f, motion.offset, 0f)
+    }
+
+    @Test
+    fun `a vertical turn first seen on UP defeats even the distance threshold`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(pages::add)
+        compose.runOnIdle { releaseAfterSmallMove(100f, firstMoveDp = 12f, upHeightDp = 200f) }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(0f, motion.offset, 0f)
     }
 
     @Test
@@ -276,9 +330,8 @@ class TopicSwipeMultiTouchTest {
         }
         val engaged = motion.offset
         compose.onNodeWithTag("page").performTouchInput {
-            // Purely vertical deltas: the former horizontalDrag ignored them; the hand-rolled
-            // loop must too (gate Sol: positionChanged() accepted them, stealing the scroll).
-            repeat(5) { moveBy(0, Offset(0f, 80f)) }
+            // Still inside the capture angle, pure vertical travel cannot increase the offset.
+            moveBy(0, Offset(0f, 80f))
         }
         compose.runOnIdle {
             assertEquals(
@@ -288,6 +341,11 @@ class TopicSwipeMultiTouchTest {
                 0.5f,
             )
         }
+        compose.onNodeWithTag("page").performTouchInput {
+            repeat(4) { moveBy(0, Offset(0f, 80f)) }
+        }
+        compose.waitForIdle()
+        assertEquals("a clear vertical turn releases the pane before UP", 0f, motion.offset, 0f)
         compose.onNodeWithTag("page").performTouchInput { up(0) }
         compose.waitForIdle()
         assertNull("under the commit distance, release must not navigate", opened)
@@ -347,13 +405,19 @@ class TopicSwipeMultiTouchTest {
     }
 
     // TouchInjectionScope.up reuses the last MOVE position. Supply a real batched Android UP.
-    private fun releaseAfterSmallMove(distanceDp: Float, historyDp: Float? = null) {
+    private fun releaseAfterSmallMove(
+        distanceDp: Float,
+        historyDp: Float? = null,
+        firstMoveDp: Float = 2f,
+        upHeightDp: Float = 0f,
+    ) {
         val down = SystemClock.uptimeMillis()
         val x = view.width / 2f
         val y = view.height / 2f
         val density = view.resources.displayMetrics.density
         fun send(time: Long, action: Int, distance: Float, batchUp: Boolean = false) {
-            val event = MotionEvent.obtain(down, down + time, action, x - distance * density, y, 0)
+            val eventY = if (action == MotionEvent.ACTION_UP) y - upHeightDp * density else y
+            val event = MotionEvent.obtain(down, down + time, action, x - distance * density, eventY, 0)
             try {
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 if (batchUp) {
@@ -367,7 +431,7 @@ class TopicSwipeMultiTouchTest {
             }
         }
         send(0L, MotionEvent.ACTION_DOWN, 0f)
-        send(20L, MotionEvent.ACTION_MOVE, 2f)
+        send(20L, MotionEvent.ACTION_MOVE, firstMoveDp)
         if (historyDp == null) {
             send(150L, MotionEvent.ACTION_UP, distanceDp)
         } else {

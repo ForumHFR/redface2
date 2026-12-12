@@ -426,8 +426,8 @@ private fun WarmTopicMedia(live: TopicSwipeFrame) {
     if (!state.search.isActive && (state.mode as? TopicUiState.Mode.Loaded)?.fromSearch == false) {
         WarmNeighbourMedia(
             owner = Triple(state.request, state.sessionGeneration, state.previewEpoch),
-            previous = live.left?.let { NeighbourMediaPage(it.loaded.topic.posts) },
-            next = live.right?.let { NeighbourMediaPage(it.loaded.topic.posts) },
+            previous = remember(live.left) { live.left?.let { NeighbourMediaPage(it.loaded.displayTopic.posts) } },
+            next = remember(live.right) { live.right?.let { NeighbourMediaPage(it.loaded.displayTopic.posts) } },
             showSignatures = state.showSignatures,
             policy = PostMediaDiskCachePolicy.ENABLED,
         )

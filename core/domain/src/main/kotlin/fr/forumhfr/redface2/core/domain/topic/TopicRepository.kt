@@ -6,8 +6,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
 interface TopicRepository {
-    /** Observe the same Room row as a foreground read, including anonymous warmups. Never refresh or mark read. */
-    fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<Topic?> = flowOf(null)
+    /**
+     * Observe the Room row with its original fetch mode. A passive slot is provisional until
+     * foreground observation settles it. This read never refreshes or marks a page as read.
+     */
+    fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<TopicPageEmission?> = flowOf(null)
 
     /**
      * Emits the cached page first if available. A fresh network refresh follows
@@ -77,9 +80,9 @@ interface TopicRepository {
 }
 
 /**
- * #877 — one emission of [TopicRepository.observeTopicPage], tagged with its provenance.
+ * #877 — a topic page with independent freshness and authentication provenance.
  *
- * [provisional] is `true` only when this page comes from the cache AND a network refresh is
+ * For [TopicRepository.observeTopicPage], [provisional] is true when a network refresh is
  * still expected to follow on the same flow. It is `false` for network pages, for cache pages
  * the TTL skip settles on (no refresh coming), and for the terminal re-emission after a failed
  * refresh — so `provisional` always terminates: the UI can safely hold back derived affordances

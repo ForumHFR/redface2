@@ -23,6 +23,9 @@ private class PageDrag(val down: PointerInputChange, val slop: Float) {
     fun horizontal(delta: Offset): Boolean =
         maxOf(abs(delta.x), abs(delta.y)) > slop && abs(delta.y) <= abs(delta.x) * VERTICAL_TOLERANCE
 
+    // Allow one slop of wobble around the capture angle before yielding the rest of the gesture.
+    fun turnedVertical(delta: Offset): Boolean = abs(delta.y) > abs(delta.x) * VERTICAL_TOLERANCE + slop
+
     fun held(change: PointerInputChange, timeout: Long): Boolean =
         !captured && change.uptimeMillis - down.uptimeMillis >= timeout
 
@@ -32,9 +35,9 @@ private class PageDrag(val down: PointerInputChange, val slop: Float) {
 }
 
 /**
- * Decide the axis once, before a diagonal MOVE can start the vertical list. For purely horizontal
- * movement we can still give children first refusal on Main. The feature owns the motion, target
- * and selection. Its [commit] returns true only for an accepted target, the only UP we consume.
+ * Capture before a diagonal MOVE can start the vertical list. Yield a clear vertical turn to the
+ * list and check the final angle again on UP, including a turn in the last batch. Purely horizontal
+ * movement gives children first refusal on Main. Only an accepted [commit] consumes UP.
  */
 @Suppress("LongParameterList") // Independent reader-owned motion and selection hooks.
 suspend fun AwaitPointerEventScope.trackPageDrag(
@@ -81,6 +84,7 @@ private suspend fun AwaitPointerEventScope.trackMovement(
 ): Boolean {
     if (!change.pressed || change.isConsumed) return false
     val delta = change.position - drag.down.position
+    if (drag.captured && drag.turnedVertical(delta)) return false
     if (!drag.captured && abs(delta.y) <= drag.slop) {
         val final = awaitPointerEvent(PointerEventPass.Final).primary(change.id)
         if (final == null || final.isConsumed) return false
@@ -108,7 +112,7 @@ private fun AwaitPointerEventScope.releasePageDrag(
     commit: (Boolean, Float) -> Boolean,
 ): Boolean {
     val delta = up.position - drag.down.position
-    if (!drag.captured && (up.isConsumed || !drag.horizontal(delta))) return false
+    if (!drag.horizontal(delta) || (!drag.captured && up.isConsumed)) return false
     drag.velocity.add(up)
     val dx = delta.x - if (drag.captured) drag.signedSlop else delta.x.sign * drag.slop
     val speed = drag.velocity.releaseVelocityX(up.uptimeMillis)

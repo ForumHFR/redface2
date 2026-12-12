@@ -1090,6 +1090,78 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `a moderator keeps the member page in the pane and throughout a slow revalidation`() = runTest {
+        val member = fakeTopic(2, 3, posts = listOf(fakePost(41, isEditable = true, author = "Other")))
+        val room = CompletableDeferred<Unit>()
+        val repo = FakeTopicRepository(listOf(flowOf(member), flowOf(fakeTopic(3, 3))))
+        val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Authenticated("Reader")))
+        model.switchToPage(3)
+        val preview = requireNotNull(model.previewForPage(2)).loaded
+        assertTrue(preview.displayTopic.posts.single().isEditable)
+        repo.observeResponder = { _, _ ->
+            flow {
+                room.await()
+                emit(TopicPageEmission(member, provisional = true))
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        model.switchToPage(2)
+        val ram = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
+        assertEquals(preview, ram)
+        assertNull(ram.cachedLayout)
+        room.complete(Unit)
+        val stale = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
+        assertTrue(stale.provisional)
+        assertNull(stale.cachedLayout)
+        assertEquals(member, stale.displayTopic)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `a member row in Room keeps moderator controls before the first visit`() = runTest {
+        val member = fakeTopic(1, 3, posts = listOf(fakePost(11, isEditable = true, author = "Other")))
+        val repo = FakeTopicRepository(listOf(flowOf(fakeTopic(2, 3))))
+        val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Authenticated("Reader")))
+        repo.cache(member, anonymous = false)
+        val preview = requireNotNull(model.previewForPage(1)).loaded
+        assertNull(model.peekPageSnapshot(1))
+        assertNull(preview.cachedLayout)
+        assertEquals(member, preview.displayTopic)
+        repo.observeResponder = { _, _ -> flow { kotlinx.coroutines.awaitCancellation() } }
+        model.switchToPage(1)
+        assertEquals(preview, model.state.value.mode)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `guest avatars use canonical authors across pages and expire with the session`() = runTest {
+        val avatar = "https://example.invalid/alice.png"
+        val alice = fakePost(10, author = "Alice").copy(avatarUrl = avatar, profileId = 42)
+        val first = fakeTopic(1, 3, posts = listOf(alice))
+        val guest = fakeTopic(
+            3, 3,
+            posts = listOf(fakePost(30, author = " ALICE "), fakePost(31, author = "Bob")),
+        ).copy(canReply = false)
+        val repo = FakeTopicRepository(listOf(flowOf(first), flowOf(fakeTopic(2, 3))))
+        val auth = FakeAuthRepository(AuthState.Authenticated("Reader"))
+        val model = topicViewModel(topicRequest(1), repo, auth)
+        model.switchToPage(2)
+        repo.cache(guest)
+        val preview = requireNotNull(model.previewForPage(3)).loaded
+        assertEquals(guest, preview.topic)
+        assertEquals(listOf(avatar, null), preview.displayTopic.posts.map { it.avatarUrl })
+        assertNull(preview.displayTopic.posts.first().profileId)
+
+        auth.emit(AuthState.Authenticated("Other"))
+        repo.observeResponder = { _, _ -> flowOf(TopicPageEmission(fakeTopic(1, 3), false)) }
+        model.switchToPage(1)
+        repo.cache(guest.copy(page = 2))
+        val cleared = requireNotNull(model.previewForPage(2)).loaded
+        assertTrue(cleared.displayTopic.posts.all { it.avatarUrl == null })
+        destroyViewModel(model)
+    }
+
+    @Test
     fun `anonymous landing borrows layout only until the session changes`() = runTest {
         val vote = fakePollVoteForm()
         val source = fakeTopic(2, 3, poll = fakeClosablePoll(vote), pollVoteForm = vote)
@@ -1101,7 +1173,7 @@ class TopicViewModelTest {
                     flowOf(TopicPageEmission(source, false))
                 } else {
                     flow {
-                        emit(TopicPageEmission(guest, true))
+                        emit(TopicPageEmission(guest, provisional = true, anonymousCache = true))
                         kotlinx.coroutines.awaitCancellation()
                     }
                 }
@@ -1113,7 +1185,7 @@ class TopicViewModelTest {
         val model = topicViewModel(
             topicRequest(2), repo, auth, pollVoteRepository = votes, deletePostRepository = deletes,
         )
-        repo.cached.getValue(1).value = guest
+        repo.cache(guest)
         val preview = requireNotNull(model.previewForPage(1)).loaded
         val display = preview.displayTopic
         assertTrue(display.canReply)
@@ -1177,13 +1249,18 @@ class TopicViewModelTest {
             }
         }
         val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Authenticated("Reader")))
-        repo.cached.getValue(1).value = guest
+        repo.cache(guest)
         model.switchToPage(1)
         val settled = assertMode<TopicUiState.Mode.Loaded>(model.state.value)
         assertFalse(settled.provisional)
         assertTrue(settled.displayTopic.canReply)
         assertFalse(settled.topic.canReply)
         assertTrue(requireNotNull(model.previewForPage(2)).loaded.displayTopic.canReply)
+        model.switchToPage(2)
+        val offline = requireNotNull(model.previewForPage(1)).loaded
+        assertFalse(offline.provisional)
+        assertTrue(offline.displayTopic.canReply)
+        assertFalse(offline.topic.canReply)
         destroyViewModel(model)
     }
 
@@ -1192,7 +1269,7 @@ class TopicViewModelTest {
         val locked = fakeTopic(2, 3).copy(canReply = false)
         val repo = FakeTopicRepository(listOf(flowOf(locked)))
         val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Authenticated("Reader")))
-        repo.cached.getValue(3).value = fakeTopic(3, 3)
+        repo.cache(fakeTopic(3, 3))
         val display = requireNotNull(model.previewForPage(3)).loaded.displayTopic
         assertFalse(shouldEnableReply(display, true))
         assertFalse(shouldShowQuoteAction(display, true))
@@ -1212,7 +1289,7 @@ class TopicViewModelTest {
                         flowOf(TopicPageEmission(topic, true), TopicPageEmission(topic, false))
                     } else {
                         flow {
-                            emit(TopicPageEmission(previous, true))
+                            emit(TopicPageEmission(previous, provisional = true, anonymousCache = true))
                             kotlinx.coroutines.awaitCancellation()
                         }
                     }
@@ -1224,10 +1301,10 @@ class TopicViewModelTest {
             )
             assertEquals(listOf(1, 3), repo.prefetches.map { it.third })
             assertNull(model.previewForPage(1))
-            repo.cached.getValue(1).value = previous.copy(post = 0)
+            repo.cache(previous.copy(post = 0))
             assertNull(model.previewForPage(1))
-            repo.cached.getValue(1).value = previous
-            repo.cached.getValue(3).value = next
+            repo.cache(previous)
+            repo.cache(next)
             val preview = requireNotNull(model.previewForPage(1))
             assertEquals(setOf(11), preview.loaded.hiddenNumreponses)
             assertEquals(TopicScrollAnchor(2, 0), preview.position)
@@ -1264,7 +1341,7 @@ class TopicViewModelTest {
         val model = topicViewModel(topicRequest(2), repo, FakeAuthRepository(AuthState.Anonymous))
         model.switchToPage(3, TopicScrollAnchor(1, 88))
         assertEquals(setOf(1, 3), cancelled)
-        repo.cached.getValue(2).value = fakeTopic(2, 4, title = "Room")
+        repo.cache(fakeTopic(2, 4, title = "Room"))
         assertEquals(model.peekPageSnapshot(2), model.previewForPage(2)?.loaded?.topic)
         destroyViewModel(model)
     }
@@ -9678,9 +9755,13 @@ private class FakeTopicRepository(
      */
     var prefetchHook: (suspend (cat: Int, post: Int, page: Int) -> Unit)? = null
 
-    val cached = mutableMapOf<Int, MutableStateFlow<Topic?>>()
+    val cached = mutableMapOf<Int, MutableStateFlow<TopicPageEmission?>>()
 
-    override fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<Topic?> =
+    fun cache(topic: Topic, anonymous: Boolean = true) {
+        cached.getValue(topic.page).value = TopicPageEmission(topic, provisional = true, anonymousCache = anonymous)
+    }
+
+    override fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<TopicPageEmission?> =
         cached.getOrPut(page) { MutableStateFlow(null) }
 
     var lastForceRefresh: Boolean? = null

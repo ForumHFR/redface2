@@ -61,6 +61,24 @@ class FlagsRouteSuperTest {
     }
 
     @Test
+    fun `a diagonal hook followed by a vertical fling leaves the tab in place`() {
+        val host = mountSwipe()
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(flagsState = rowsFrom(1)) }
+        composeTestRule.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(-9.dp.toPx(), -10.dp.toPx()), delayMillis = 16)
+            repeat(4) { moveBy(Offset(-8.dp.toPx(), -48.dp.toPx()), delayMillis = 16) }
+            up()
+        }
+        settle()
+        assertTrue(host.selected.isEmpty())
+        assertTrue(host.haptics.isEmpty())
+        assertEquals(0f, host.motion.offset, 0f)
+        assertNull(host.motion.frozen)
+        assertTrue(host.lists.superFavorite.canScrollBackward)
+    }
+
+    @Test
     fun `Super body pull-to-refresh calls refresh action`() {
         var refreshCalls = 0
         mountSuperFlagList(

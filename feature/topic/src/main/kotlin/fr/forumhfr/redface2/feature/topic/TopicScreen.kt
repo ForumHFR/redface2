@@ -2505,7 +2505,7 @@ internal fun TopicPostList(
 ) {
     val loaded = state.mode as TopicUiState.Mode.Loaded
     val topic = remember(loaded) { loaded.displayTopic }
-    // A projected card is visually complete, but owns no actionable post, subcat or vote form.
+    // Guest cards borrow the layout only. The menu gates its own actions against the actual topic.
     val projected = loaded.cachedLayout != null
     val hiddenNumreponses = loaded.hiddenNumreponses
     val staffByPseudo = loaded.staffByPseudo
@@ -2722,7 +2722,7 @@ internal fun TopicPostList(
                         onQuoteLongPress = quoteLongPressAction,
                         onEdit = editAction,
                         onOpenProfile = profileAction,
-                        onOpenMenu = { if (!projected) onOpenMenu(post) },
+                        onOpenMenu = { onOpenMenu(post) },
                         // #436 — same membership source as the menu entry (PostMenuSheet).
                         multiQuoteSelected = post.numreponse in multiQuoteSelection,
                         // #436 — per-post add/remove affordance (RF1 quote+/quote- parity), reachable
