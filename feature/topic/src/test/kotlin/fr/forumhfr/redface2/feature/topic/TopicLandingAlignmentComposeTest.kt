@@ -488,6 +488,38 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
+    fun `a page command aimed at the displayed search page opens the normal page`() {
+        val form = TopicSearchForm("token", 84_540, 13, firstnum = 21)
+        val post = Post(21, "Author", Instant.EPOCH, PostContent(emptyList()), null, false, false, emptyList(), null)
+        val source = fakeTopic(2, 4, posts = listOf(post), searchForm = form)
+        val repo = SwipeTopicRepository(source = source).apply {
+            first.complete(Unit)
+            terminal.complete(Unit)
+        }
+        // Filtered results are served as their own page 3 while the canonical page stays 2.
+        val reader = mountReader(repo, searchResult = source.copy(page = 3))
+        compose.runOnIdle {
+            reader.model.send(TopicIntent.OpenSearch)
+            reader.model.send(TopicIntent.SearchWordChanged("query"))
+            reader.model.send(TopicIntent.SubmitSearch)
+        }
+        compose.runOnIdle {
+            val state = reader.model.state.value
+            assertTrue((state.mode as TopicUiState.Mode.Loaded).fromSearch)
+            assertEquals(3, state.pagerPage)
+            // What a long press on a page button or the picker sends through TopicContent.
+            reader.motion.commit(state.pagerPage, 3, 0f, reader::select)
+        }
+        compose.runOnIdle {
+            val state = reader.model.state.value
+            assertEquals(listOf(2, 3), repo.visits)
+            assertEquals(3, state.request.page)
+            assertFalse((state.mode as TopicUiState.Mode.Loaded).fromSearch)
+            assertNull(reader.motion.flight)
+        }
+    }
+
+    @Test
     fun `grace cannot reveal the source as destination and a picker can supersede an arrival`() {
         val repo = SwipeTopicRepository()
         val reader = mountReader(repo)

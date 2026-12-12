@@ -156,7 +156,10 @@ internal class TopicSwipeTransition(
     }
 
     fun commit(source: Int, target: Int, velocity: Float, select: (Int) -> Unit) {
-        if (source == target || target < 1) return
+        if (target < 1) return
+        // No pane to slide onto the page already on screen. A search view still leaves for its
+        // normal page; the ViewModel ignores a command aimed at the canonical page.
+        if (source == target) return select(target)
         capture()
         // A picker/FAB can supersede an accepted swipe. Continue from the exact current x,
         // including a partially returned or already centred pane. Never flash the outgoing list.
