@@ -1,18 +1,19 @@
 package fr.forumhfr.redface2.feature.messages
 
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,9 +22,6 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
-import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
-import fr.forumhfr.redface2.core.ui.pager.swipeArmed
-import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
 import io.mockk.every
 import io.mockk.mockk
@@ -38,13 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * #1040 lot 6 — transition and hardening contract of the in-place MP pager gesture. The gesture
- * mechanics mount [threadPageSwipe] without the magnifier so multi-touch cancellation is proved by
- * the swipe's own topology loop, not incidentally by the magnifier's Initial-pass consumption.
- * Separate wiring cases mount [rememberThreadSwipeModifier] and [PrivateMessageThreadContent] so
- * the production gate and composition-level reset cannot drift away from those mechanics tests.
- */
+/** Exercise the MP detector without a magnifier that could mask a multi-touch regression. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -53,130 +45,79 @@ class ThreadPageSwipeTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private lateinit var motion: ThreadSwipeTransition
+    private lateinit var view: View
+    private var taps = 0
+
     @Test
-    fun `cache chaud - latch slide puis selection - la transition va au bout`() {
-        val currentPage = mutableStateOf(2)
-        val isRefreshing = mutableStateOf(false)
-        val dragOffset = mutableFloatStateOf(0f)
-        val selectedPages = mutableListOf<Int>()
-        val offsetsAtSelection = mutableListOf<Float>()
-        setSwipeContent(
-            currentPage = currentPage,
-            isRefreshing = isRefreshing,
-            dragOffset = dragOffset,
-            isTargetPageWarm = { true },
-            onSelectPage = { target ->
-                offsetsAtSelection += dragOffset.floatValue
-                selectedPages += target
-                // The production load first keeps mode.thread (the rendered page) and closes the
-                // load gate. Only a later cache/network emission may replace currentPage.
-                isRefreshing.value = true
-            },
-        )
-        val pageWidthPx = pageWidth()
+    fun `UP alone may select but a short jump preserves the child tap`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(onSelectPage = pages::add)
+        compose.runOnIdle { releaseAfterSmallMove(12f) }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(1, taps)
         compose.mainClock.autoAdvance = false
-
-        swipeLeft(waitForIdle = false)
-        assertEquals("selection must wait for the slide-out", emptyList<Int>(), selectedPages)
-        // A second gesture starts inside the 200 ms slide-out window. The committed latch must
-        // ignore it rather than compute another target from the still-rendered page 2. Freezing
-        // the frame clock is essential: a second Compose test action otherwise advances the first
-        // animation to idle before injecting its DOWN and no longer represents overlapping input.
-        swipeLeft(waitForIdle = false)
-        compose.mainClock.advanceTimeBy(SLIDE_OUT_TEST_ADVANCE_MILLIS)
-        compose.waitForIdle()
-
-        assertEquals(listOf(3), selectedPages)
-        assertEquals("selection alone must not replace rendered content", 2, currentPage.value)
-        assertTrue("selection must close the production load gate", isRefreshing.value)
-        assertEquals(
-            "warm selection must happen only after the outgoing page reached the left edge",
-            -pageWidthPx,
-            offsetsAtSelection.single(),
-            GEOMETRY_TOLERANCE_PX,
-        )
-        assertEquals(
-            "the rendered target resets the retained offset",
-            0f,
-            dragOffset.floatValue,
-            GEOMETRY_TOLERANCE_PX,
-        )
-
-        // Mirror the production order: the asynchronous cache emission renders page 3 while
-        // revalidation keeps the fresh pointer block disabled, then the terminal network emission
-        // reopens the gate. Only then is another intentional swipe independent.
-        compose.runOnIdle { currentPage.value = 3 }
-        compose.waitForIdle()
-        assertTrue(isRefreshing.value)
-        compose.runOnIdle { isRefreshing.value = false }
-        compose.mainClock.autoAdvance = true
-        compose.waitForIdle()
-        swipeLeft()
-        assertEquals(listOf(3, 4), selectedPages)
+        compose.runOnIdle {
+            releaseAfterSmallMove(120f)
+            assertEquals(listOf(3), pages)
+            assertEquals(1, taps)
+            releaseAfterSmallMove(120f)
+            assertEquals(listOf(3), pages)
+        }
     }
 
     @Test
-    fun `cache froid - selection a offset nul - la page sortante reste au repos`() {
-        val isRefreshing = mutableStateOf(false)
-        val dragOffset = mutableFloatStateOf(0f)
-        var offsetAtSelection: Float? = null
-        val selectedPages = mutableListOf<Int>()
-        setSwipeContent(
-            currentPage = mutableStateOf(2),
-            isRefreshing = isRefreshing,
-            dragOffset = dragOffset,
-            isTargetPageWarm = { false },
-            onSelectPage = { target ->
-                offsetAtSelection = dragOffset.floatValue
-                selectedPages += target
-                // Mirrors the ViewModel's keep-content load: rendered page stays 2 while loading.
-                isRefreshing.value = true
-            },
-        )
-
-        swipeLeft()
-
-        assertEquals(listOf(3), selectedPages)
-        assertEquals(
-            "a cold selection must start only after spring-back reached readable rest",
-            0f,
-            requireNotNull(offsetAtSelection),
-            GEOMETRY_TOLERANCE_PX,
-        )
-        assertEquals(0f, dragOffset.floatValue, GEOMETRY_TOLERANCE_PX)
-        assertTrue(isRefreshing.value)
+    fun `a short fling requires the final batch on UP`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(onSelectPage = pages::add)
+        compose.runOnIdle { releaseAfterSmallMove(40f) }
+        assertTrue(pages.isEmpty())
+        compose.runOnIdle { releaseAfterSmallMove(40f, historyDp = 10f) }
+        assertEquals(listOf(3), pages)
     }
 
     @Test
-    fun `echec reseau - retour au repos contenu lisible et geste rearmable`() {
-        val currentPage = mutableStateOf(2)
-        val isRefreshing = mutableStateOf(false)
-        val dragOffset = mutableFloatStateOf(0f)
-        val selectedPages = mutableListOf<Int>()
-        setSwipeContent(
-            currentPage = currentPage,
-            isRefreshing = isRefreshing,
-            dragOffset = dragOffset,
-            isTargetPageWarm = { false },
-            onSelectPage = { target ->
-                selectedPages += target
-                isRefreshing.value = true
-            },
-        )
-
-        swipeLeft()
-        assertEquals(listOf(3), selectedPages)
-        assertEquals(2, currentPage.value)
-        assertEquals(0f, dragOffset.floatValue, GEOMETRY_TOLERANCE_PX)
-
-        // A failed keep-content load returns true→false without changing the rendered page. That
-        // transition is deliberately a pointerInput key, so it must replace the committed latch.
-        compose.runOnIdle { isRefreshing.value = false }
+    fun `cancel and refresh both return the captured pane to rest`() {
+        val refreshing = mutableStateOf(false)
+        val pages = mutableListOf<Int>()
+        setSwipeContent(isRefreshing = refreshing, onSelectPage = pages::add)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-400f, 0f))
+            cancel()
+        }
         compose.waitForIdle()
-        swipeLeft()
+        assertEquals(0f, motion.offset, 0.1f)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-400f, 0f))
+        }
+        compose.runOnIdle {
+            assertTrue(motion.offset < -200f)
+            refreshing.value = true
+        }
+        compose.waitForIdle()
+        assertEquals(0f, motion.offset, 0.1f)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput { up() }
+        assertTrue(pages.isEmpty())
+    }
 
-        assertEquals("the same target can be retried after failure", listOf(3, 3), selectedPages)
-        assertEquals(0f, dragOffset.floatValue, GEOMETRY_TOLERANCE_PX)
+    @Test
+    fun `reduced motion gives a static hint and an immediate selection`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(onSelectPage = pages::add, animated = false)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-400f, 0f))
+        }
+        assertEquals(ThreadSwipeHint(3, true), motion.hint)
+        assertEquals(0f, motion.offset, 0f)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput { up() }
+        assertEquals(listOf(3), pages)
+        assertTrue(motion.flight?.arrived == true)
+        assertEquals(0f, motion.offset, 0f)
+        assertNull(motion.hint)
     }
 
     @Test
@@ -221,15 +162,12 @@ class ThreadPageSwipeTest {
 
     @Test
     fun `a second pointer cancels an armed MP swipe without selecting`() {
-        val dragOffset = mutableFloatStateOf(0f)
         var selected: Int? = null
         setSwipeContent(
             currentPage = mutableStateOf(2),
             isRefreshing = mutableStateOf(false),
-            dragOffset = dragOffset,
             onSelectPage = { selected = it },
         )
-        val commitDistancePx = pageCommitDistance()
 
         compose.onNodeWithTag(PAGE_TAG).performTouchInput {
             down(0, center)
@@ -238,7 +176,7 @@ class ThreadPageSwipeTest {
         compose.runOnIdle {
             assertTrue(
                 "the primary drag must be armed before cancellation",
-                swipeArmed(dragOffset.floatValue, commitDistancePx),
+                motion.offset < -300f,
             )
         }
         compose.onNodeWithTag(PAGE_TAG).performTouchInput {
@@ -249,22 +187,19 @@ class ThreadPageSwipeTest {
         compose.waitForIdle()
 
         assertNull(selected)
-        assertEquals(0f, dragOffset.floatValue, GEOMETRY_TOLERANCE_PX)
+        assertEquals(0f, motion.offset, GEOMETRY_TOLERANCE_PX)
     }
 
     @Test
     fun `a competing producer starting during drag cancels before commit`() {
-        val dragOffset = mutableFloatStateOf(0f)
         val gestureBlocked = mutableStateOf(false)
         var selected: Int? = null
         setSwipeContent(
             currentPage = mutableStateOf(2),
             isRefreshing = mutableStateOf(false),
-            dragOffset = dragOffset,
             gestureBlocked = gestureBlocked,
             onSelectPage = { selected = it },
         )
-        val commitDistancePx = pageCommitDistance()
 
         compose.onNodeWithTag(PAGE_TAG).performTouchInput {
             down(0, center)
@@ -273,7 +208,7 @@ class ThreadPageSwipeTest {
         compose.runOnIdle {
             assertTrue(
                 "the swipe must be armed before the producer starts",
-                swipeArmed(dragOffset.floatValue, commitDistancePx),
+                motion.offset < -300f,
             )
             gestureBlocked.value = true
         }
@@ -281,7 +216,7 @@ class ThreadPageSwipeTest {
         compose.waitForIdle()
 
         assertNull(selected)
-        assertEquals(0f, dragOffset.floatValue, GEOMETRY_TOLERANCE_PX)
+        assertEquals(0f, motion.offset, GEOMETRY_TOLERANCE_PX)
     }
 
     @Test
@@ -382,159 +317,27 @@ class ThreadPageSwipeTest {
         assertEquals("the same production wiring must re-arm after landing", listOf(3), selectedPages)
     }
 
-    @Test
-    fun `production modifier keeps one commit until the warm page has landed`() {
-        val renderedPage = mutableStateOf(2)
-        val isRefreshing = mutableStateOf(false)
-        val competingProducer = mutableStateOf(false)
-        val selectedPages = mutableListOf<Int>()
-        setProductionSwipeContent(
-            currentPage = renderedPage,
-            isRefreshing = isRefreshing,
-            interaction = ThreadSwipeInteraction(
-                onSelectPage = { target ->
-                    selectedPages += target
-                    // PrivateMessageThreadViewModel.fetchPage publishes this keep-content state
-                    // before its repository Flow can emit the target page on the IO dispatcher.
-                    isRefreshing.value = true
-                },
-                isTargetPageWarm = { true },
-                hasCompetingListProducer = { competingProducer.value },
-            ),
-        )
-        compose.mainClock.autoAdvance = false
-
-        swipeLeft(waitForIdle = false)
-        assertEquals("selection must wait for the slide-out", emptyList<Int>(), selectedPages)
-        // The decision was acquired at lift-off. A scrollbar/zoom/list producer appearing during
-        // the release may invalidate the departure anchor, but must not revoke the page switch.
-        competingProducer.value = true
-        swipeLeft(waitForIdle = false)
-        compose.mainClock.advanceTimeBy(SLIDE_OUT_TEST_ADVANCE_MILLIS)
-        compose.waitForIdle()
-
-        assertEquals("the committed production modifier must select exactly once", listOf(3), selectedPages)
-        assertEquals("the outgoing page remains rendered until content arrives", 2, renderedPage.value)
-        assertTrue(isRefreshing.value)
-
-        competingProducer.value = false
-        // A cache hit now replaces the rendered page and re-keys pointerInput, but mandatory
-        // network revalidation keeps the new block disabled: a fresh latch is not yet a re-arm.
-        compose.runOnIdle { renderedPage.value = 3 }
-        compose.waitForIdle()
-        swipeLeft(waitForIdle = false)
-        assertEquals("cache landing must stay gated during revalidation", listOf(3), selectedPages)
-
-        compose.runOnIdle { isRefreshing.value = false }
-        compose.mainClock.autoAdvance = true
-        compose.waitForIdle()
-        swipeLeft()
-
-        assertEquals("terminal landing must re-arm one later intentional swipe", listOf(3, 4), selectedPages)
-    }
-
-    @Test
-    fun `remember modifier resets an unfinished drag when refresh rekeys the gesture`() {
-        val isRefreshing = mutableStateOf(false)
-        setProductionSwipeContent(
-            currentPage = mutableStateOf(2),
-            isRefreshing = isRefreshing,
-            interaction = ThreadSwipeInteraction(onSelectPage = {}),
-        )
-        val restLeft = pageLeft()
-        val pageWidthPx = pageWidth()
-
-        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
-            down(0, center)
-            repeat(4) { moveBy(0, Offset(-60f, 0f)) }
-        }
-        assertTrue(
-            "the unfinished production drag must translate the rendered page",
-            pageLeft() < restLeft - pageWidthPx * VISIBLE_TRANSLATION_FRACTION,
-        )
-        compose.runOnIdle { isRefreshing.value = true }
-        compose.waitForIdle()
-
-        assertEquals(
-            "the composition-level reset must park retained content after pointer cancellation",
-            restLeft,
-            pageLeft(),
-            GEOMETRY_TOLERANCE_PX,
-        )
-        compose.onNodeWithTag(PAGE_TAG).performTouchInput { up(0) }
-    }
-
-    @Suppress("LongParameterList") // Gesture harness: every independent gate is intentionally injectable.
+    @Suppress("LongParameterList") // Independent input gates and the system inset for the detector.
     private fun setSwipeContent(
-        currentPage: State<Int>,
-        isRefreshing: State<Boolean>,
         onSelectPage: (Int) -> Unit,
-        dragOffset: MutableFloatState = mutableFloatStateOf(0f),
-        totalPages: Int = 5,
-        isTargetPageWarm: (Int) -> Boolean = { false },
-        leftGestureInsetPx: Int = 0,
-        rightGestureInsetPx: Int = 0,
+        currentPage: State<Int> = mutableStateOf(PAGE),
+        isRefreshing: State<Boolean> = mutableStateOf(false),
         gestureBlocked: State<Boolean> = mutableStateOf(false),
+        leftGestureInsetPx: Int = 0,
+        animated: Boolean = true,
     ) {
         compose.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                val currentTotal = rememberUpdatedState(totalPages)
-                val currentRefreshing = rememberUpdatedState(isRefreshing.value)
-                val currentOnSelectPage = rememberUpdatedState(onSelectPage)
-                val currentWarmProbe = rememberUpdatedState(isTargetPageWarm)
-                val currentLeftInset = rememberUpdatedState(leftGestureInsetPx)
-                val currentRightInset = rememberUpdatedState(rightGestureInsetPx)
-                val currentGestureBlocked = rememberUpdatedState(gestureBlocked.value)
-                val haptics = LocalHapticFeedback.current
-                val handlers = remember(haptics) {
-                    ThreadSwipeHandlers(
-                        haptics = haptics,
-                        onSelectPage = { page -> currentOnSelectPage.value(page) },
-                        enabled = { !currentRefreshing.value && !currentGestureBlocked.value },
-                        isTargetPageWarm = { page -> currentWarmProbe.value(page) },
-                        leftGestureInsetPx = { currentLeftInset.value },
-                        rightGestureInsetPx = { currentRightInset.value },
+            view = LocalView.current
+            motion = rememberThreadSwipeTransition(Unit, animated)
+            val state = loadedState(false).copy(page = currentPage.value, isRefreshing = isRefreshing.value)
+            Box(
+                Modifier.size(360.dp, 600.dp).testTag(PAGE_TAG)
+                    .threadPageSwipe(
+                        motion, state, { !gestureBlocked.value }, onSelectPage,
+                        insets = WindowInsets(left = leftGestureInsetPx),
                     )
-                }
-                LaunchedEffect(currentPage.value, isRefreshing.value) {
-                    dragOffset.floatValue = 0f
-                }
-                Box(
-                    modifier = Modifier
-                        .size(360.dp, 600.dp)
-                        .testTag(PAGE_TAG)
-                        .threadPageSwipe(
-                            currentPage = currentPage.value,
-                            totalPages = { currentTotal.value },
-                            isRefreshing = isRefreshing.value,
-                            dragOffset = dragOffset,
-                            handlers = handlers,
-                        ),
-                )
-            }
-        }
-    }
-
-    private fun setProductionSwipeContent(
-        currentPage: State<Int>,
-        isRefreshing: State<Boolean>,
-        interaction: ThreadSwipeInteraction,
-    ) {
-        compose.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                val swipeModifier = rememberThreadSwipeModifier(
-                    renderedPage = currentPage.value,
-                    totalPages = 5,
-                    isRefreshing = isRefreshing.value,
-                    interaction = interaction,
-                )
-                Box(
-                    modifier = Modifier
-                        .size(360.dp, 600.dp)
-                        .then(swipeModifier)
-                        .testTag(PAGE_TAG),
-                )
-            }
+                    .clickable { taps++ },
+            )
         }
     }
 
@@ -604,30 +407,42 @@ class ThreadPageSwipeTest {
         onManageRecipients = {},
     )
 
-    private fun pageLeft(): Float = compose
-        .onNodeWithTag(PAGE_TAG)
-        .fetchSemanticsNode()
-        .boundsInRoot
-        .left
-
-    private fun pageWidth(): Float = compose
-        .onNodeWithTag(PAGE_TAG)
-        .fetchSemanticsNode()
-        .boundsInRoot
-        .width
-
-    private fun pageCommitDistance(): Float {
-        val minCommitPx = with(compose.density) { MIN_COMMIT_DISTANCE.toPx() }
-        return swipeCommitDistancePx(pageWidth(), minCommitPx)
+    // TouchInjectionScope.up reuses the last MOVE position. Supply a real batched Android UP.
+    private fun releaseAfterSmallMove(distanceDp: Float, historyDp: Float? = null) {
+        val down = SystemClock.uptimeMillis()
+        val x = view.width / 2f
+        val y = view.height / 2f
+        val density = view.resources.displayMetrics.density
+        fun send(time: Long, action: Int, distance: Float, batchUp: Boolean = false) {
+            val event = MotionEvent.obtain(down, down + time, action, x - distance * density, y, 0)
+            try {
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                if (batchUp) {
+                    event.addBatch(down + 150L, x - distanceDp * density, y, 1f, 1f, 0)
+                    event.action = MotionEvent.ACTION_UP
+                    assertEquals(1, event.historySize)
+                }
+                view.dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        send(0L, MotionEvent.ACTION_DOWN, 0f)
+        send(20L, MotionEvent.ACTION_MOVE, 2f)
+        if (historyDp == null) {
+            send(150L, MotionEvent.ACTION_UP, distanceDp)
+        } else {
+            send(130L, MotionEvent.ACTION_MOVE, historyDp, batchUp = true)
+        }
     }
 
-    private fun swipeLeft(waitForIdle: Boolean = true) {
+    private fun swipeLeft() {
         compose.onNodeWithTag(PAGE_TAG).performTouchInput {
             down(0, center)
             repeat(8) { moveBy(0, Offset(-60f, 0f)) }
             up(0)
         }
-        if (waitForIdle) compose.waitForIdle()
+        compose.waitForIdle()
     }
 
     private fun swipeRight() {
@@ -653,8 +468,6 @@ class ThreadPageSwipeTest {
         const val THREAD_ID = 42
         const val PAGE = 2
         const val GEOMETRY_TOLERANCE_PX = 0.5f
-        const val VISIBLE_TRANSLATION_FRACTION = 0.05f
-        const val SLIDE_OUT_TEST_ADVANCE_MILLIS = 250L
     }
 
     private data class ProducerScenario(

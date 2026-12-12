@@ -52,7 +52,7 @@ fun SwipePanes(
                     Modifier.fillMaxSize()
                         .graphicsLayer {
                             val x = offsetPx()
-                            val panes = paneTranslations(x, size.width)
+                            val panes = paneTranslations(x, size.width, SwipePaneGap.toPx())
                             translationX = if (forward) panes.right else panes.left
                             val visible = if (forward) x < 0f else x > 0f
                             alpha = if (visible) previewAlpha() else 0f

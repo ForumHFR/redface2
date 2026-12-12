@@ -1,5 +1,13 @@
 package fr.forumhfr.redface2.feature.messages
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+internal data class ThreadPlacement(val page: Int, val generation: Int)
+
+internal fun PrivateMessageThreadUiState.placement() = ThreadPlacement(page, pageGeneration)
+
 /**
  * #1040 lot 6 — page whose CONTENT and scroll POSITION are both represented by the shared MP
  * `LazyListState`.
@@ -10,13 +18,14 @@ package fr.forumhfr.redface2.feature.messages
  * coordinates under B. [onLandingApplied] closes the window only after the unique landing effect
  * completed; [shouldPersist] gates every anchor capture until then.
  *
- * Plain class: it is read only from event/effect lambdas and never drives composition. The screen
- * recreates it when the authenticated pseudo changes, so an equal page number in a new account is
- * unaligned until that account's own landing completes.
+ * Placement and alignment are observable so the cover can leave after the first real layout.
+ * The screen replaces this object on every display session change, even for the same pseudo.
  */
 internal class PrivateMessageListAlignment {
 
-    var alignedPage: Int? = null
+    val geometry = mutableMapOf<Int, ThreadGeometry>()
+    var placed by mutableStateOf<ThreadPlacement?>(null)
+    var alignedPage by mutableStateOf<Int?>(null)
         private set
 
     fun onLandingApplied(page: Int) {

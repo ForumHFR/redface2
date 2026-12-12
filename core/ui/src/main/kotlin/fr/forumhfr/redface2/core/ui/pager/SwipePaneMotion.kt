@@ -1,20 +1,33 @@
 package fr.forumhfr.redface2.core.ui.pager
 
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sqrt
 
+// Shared by the three surfaces. Distances are in dp, speed in dp/s.
+internal val SwipePaneGap = 0.dp
+private const val WALL_FRICTION = 0.25f
+private const val WALL_LIMIT = 16f
+private const val RETURN_STIFFNESS = 700f
+private const val COMMIT_STIFFNESS = 400f
+private const val MAX_SPRING_SPEED = 2000f
+
 /** Draw offset in pixels for a signed, post-slop drag. The host resolves the physical neighbour. */
 fun paneOffset(dx: Float, widthPx: Float, density: Float, hasTarget: Boolean): Float {
-    val limit = if (hasTarget) widthPx else 16f * density
-    return (if (hasTarget) dx else dx * 0.25f).coerceIn(-limit, limit)
+    val limit = if (hasTarget) widthPx else WALL_LIMIT * density
+    return (if (hasTarget) dx else dx * WALL_FRICTION).coerceIn(-limit, limit)
 }
 
 internal data class PaneTranslations(val left: Float, val current: Float, val right: Float)
 
-internal fun paneTranslations(x: Float, widthPx: Float): PaneTranslations =
-    PaneTranslations(x - widthPx, x, x + widthPx)
+/** At full travel the incoming pane must always cover the viewport exactly. */
+internal fun paneTranslations(x: Float, widthPx: Float, gapPx: Float = 0f): PaneTranslations {
+    val gap = if (gapPx == 0f || widthPx <= 0f) 0f else gapPx * (1f - abs(x) / widthPx).coerceIn(0f, 1f)
+    val distance = widthPx + gap
+    return PaneTranslations(x - distance, x, x + distance)
+}
 
 internal data class SpringStep(val displacement: Float, val velocity: Float)
 
@@ -45,8 +58,9 @@ suspend fun animatePaneOffset(
     onFrame: (Float) -> Unit,
 ) {
     val returning = toPx == 0f
-    val stiffness = if (returning) 700f else 400f
-    val speed = if (returning) 0f else velocityX.coerceIn(-2000f * density, 2000f * density)
+    val stiffness = if (returning) RETURN_STIFFNESS else COMMIT_STIFFNESS
+    val limit = MAX_SPRING_SPEED * density
+    val speed = if (returning) 0f else velocityX.coerceIn(-limit, limit)
     var step = SpringStep(fromPx - toPx, speed)
     var lastFrame: Long? = null
     while (step.displacement != 0f &&

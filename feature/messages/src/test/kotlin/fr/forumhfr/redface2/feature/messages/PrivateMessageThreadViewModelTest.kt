@@ -19,6 +19,7 @@ import fr.forumhfr.redface2.core.domain.media.SavedPostImage
 import fr.forumhfr.redface2.core.domain.messages.MessagesRepository
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageReadPositionStore
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
+import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageRepository
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageWritePreview
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
@@ -735,6 +736,126 @@ class PrivateMessageThreadViewModelTest {
         val restored = viewModel.state.value.pageLanding
         assertTrue(restored is PrivateMessagePageLanding.Anchor)
         assertEquals(pageOneAnchor, (restored as PrivateMessagePageLanding.Anchor).anchor)
+    }
+
+    @Test
+    fun `session cache completion without network releases the gate and keeps the landing without writes`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageThread(42, 2, null) } returns network(thread(2, 2))
+        coEvery { repository.getPrivateMessageThread(42, 1, null) } returns flowOf(
+            PrivateMessageThreadPage(thread(1, 2), PrivateMessageThreadPage.Source.SESSION_CACHE),
+        )
+        val store = FakeReadPositionStore()
+        val remote = FakeMpStorageRepository()
+        val vm = threadViewModel(
+            repository, threadRequest = request.copy(page = 2), readPositionStore = store, mpStorageRepository = remote,
+        )
+        vm.acknowledgePageLanding(requireNotNull(vm.state.value.pageLanding))
+        vm.selectPage(1, PrivateMessageScrollAnchor(2, 314))
+        advanceUntilIdle()
+
+        assertEquals(1, vm.state.value.page)
+        assertFalse(vm.state.value.isRefreshing)
+        assertTrue(vm.state.value.pageLanding is PrivateMessagePageLanding.Top)
+        assertEquals(2, store.saved[42])
+        assertEquals(listOf(2), remote.ifPresentCalls.map { it.page })
+        vm.acknowledgePageLanding(requireNotNull(vm.state.value.pageLanding))
+        vm.selectPage(2)
+        val restored = vm.state.value.pageLanding as PrivateMessagePageLanding.Anchor
+        assertEquals(PrivateMessageScrollAnchor(2, 314), restored.anchor)
+    }
+
+    @Test
+    fun `a failed revalidation keeps the target and its landing without writing either read position`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 2))
+        coEvery { repository.getPrivateMessageThread(42, 2, null) } returns flow {
+            emit(PrivateMessageThreadPage(thread(2, 2), PrivateMessageThreadPage.Source.SESSION_CACHE))
+            throw IOException()
+        }
+        val store = FakeReadPositionStore()
+        val remote = FakeMpStorageRepository()
+        val vm = threadViewModel(repository, readPositionStore = store, mpStorageRepository = remote)
+
+        vm.effects.test {
+            vm.selectPage(2)
+            assertEquals(PrivateMessageThreadEffect.RefreshFailed, awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertFalse(vm.state.value.isRefreshing)
+        assertNull(vm.state.value.pendingPage)
+        assertEquals(2, vm.state.value.page)
+        assertEquals(2, vm.state.value.pageLanding?.page)
+        assertEquals(1, store.saved[42])
+        assertEquals(listOf(1), remote.ifPresentCalls.map { it.page })
+    }
+
+    @Test
+    fun `an edit replacing revalidation before layout keeps the arrival and is acknowledged once`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 2))
+        coEvery { repository.getPrivateMessageThread(42, 2, null) } returnsMany listOf(
+            flow {
+                emit(PrivateMessageThreadPage(thread(2, 2), PrivateMessageThreadPage.Source.SESSION_CACHE))
+                awaitCancellation()
+            },
+            network(thread(2, 2)),
+        )
+        val vm = threadViewModel(repository)
+        vm.selectPage(2)
+        val landing = requireNotNull(vm.state.value.pageLanding)
+        assertTrue(vm.state.value.isRefreshing)
+        val result = PrivateMessageSubmitResult(19L, 2, "xaat", PostSubmitOperation.Edit)
+        repeat(2) { assertTrue(vm.applySubmitResult(result)) }
+        advanceUntilIdle()
+
+        assertEquals(landing, vm.state.value.pageLanding)
+        assertEquals(19L, vm.state.value.editAcknowledgement)
+        assertFalse(vm.state.value.isRefreshing)
+        vm.acknowledgePageLanding(landing)
+        assertNull(vm.state.value.pageLanding)
+        coVerify(exactly = 2) { repository.getPrivateMessageThread(42, 2, null) }
+    }
+
+    @Test
+    fun `a submit can supersede a cold swipe and an old acknowledgement cannot erase its arrival`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3))
+        coEvery { repository.getPrivateMessageThread(42, 2, null) } returns flow { awaitCancellation() }
+        coEvery { repository.getPrivateMessageThread(42, 3, null) } returns network(thread(3, 3))
+        val vm = threadViewModel(repository)
+        val previous = requireNotNull(vm.state.value.pageLanding)
+        vm.selectPage(2)
+        assertEquals(2, vm.state.value.pendingPage)
+        assertTrue(vm.applySubmitResult(PrivateMessageSubmitResult(17L, 3, "xaat")))
+        advanceUntilIdle()
+        vm.acknowledgePageLanding(previous)
+
+        assertEquals(3, vm.state.value.pageLanding?.page)
+        assertEquals(3, vm.state.value.page)
+        assertNull(vm.state.value.pendingPage)
+        assertFalse(vm.state.value.isRefreshing)
+    }
+
+    @Test
+    fun `revalidation correcting a page after cache acknowledgement lands on the parsed page`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        val networkGate = CompletableDeferred<Unit>()
+        coEvery { repository.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3))
+        coEvery { repository.getPrivateMessageThread(42, 3, null) } returns flow {
+            emit(PrivateMessageThreadPage(thread(3, 3), PrivateMessageThreadPage.Source.SESSION_CACHE))
+            networkGate.await()
+            emit(networkPage(thread(2, 2)))
+        }
+        val vm = threadViewModel(repository)
+        vm.selectPage(3)
+        val cached = requireNotNull(vm.state.value.pageLanding)
+        vm.acknowledgePageLanding(cached)
+        networkGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.state.value.page)
+        assertEquals(PrivateMessagePageLanding.Top(cached.generation, cached.account, 2), vm.state.value.pageLanding)
     }
 
     @Test
@@ -1537,19 +1658,35 @@ class PrivateMessageThreadViewModelTest {
     }
 
     @Test
-    fun `swipe warmth probe delegates with the authenticated account and route thread`() = runTest {
-        val repository = loadedRepository()
-        every {
-            repository.isPrivateMessageThreadPageWarm(
-                account = "xaat",
-                threadId = 42,
-                page = 2,
-            )
-        } returns true
-        val viewModel = threadViewModel(repository)
+    fun `a passive neighbour and its selection share the same landing and cannot cross A to B to A`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageThread(42, any(), null) } answers {
+            network(thread(secondArg(), 2))
+        }
+        val slot = MutableStateFlow<PrivateMessageThreadPreview?>(null)
+        every { repository.observePrivateMessageThreadPreview("alice", 42, 1) } returns slot
+        val auth = FakeAuthRepository(AuthState.Authenticated("alice"))
+        val vm = threadViewModel(repository, request.copy(page = 2), auth)
+        val oldSession = vm.state.value.sessionGeneration
+        val old = vm.observePagePreview(1)
+        val snapshot = PrivateMessageThreadPreview(thread(1, 2), MutableStateFlow(true))
+        slot.value = snapshot
+        assertTrue(old.first()?.landing is PrivateMessagePageLanding.Top)
+        coVerify(exactly = 0) { repository.getPrivateMessageThread(42, 1, null) }
 
-        assertTrue(viewModel.isPageWarm(2))
-        assertFalse(viewModel.isPageWarm(0))
+        vm.selectPage(1)
+        assertTrue(vm.state.value.pageLanding is PrivateMessagePageLanding.Top)
+        val anchor = PrivateMessageScrollAnchor(3, 512)
+        vm.selectPage(2, anchor)
+        val preview = requireNotNull(vm.observePagePreview(1).first())
+        assertEquals(anchor, (preview.landing as PrivateMessagePageLanding.Anchor).anchor)
+        vm.selectPage(1)
+        assertEquals(anchor, (vm.state.value.pageLanding as PrivateMessagePageLanding.Anchor).anchor)
+        auth.emit(AuthState.Authenticated("bob"))
+        auth.emit(AuthState.Authenticated("alice"))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.sessionGeneration != oldSession)
+        assertNull(old.first())
     }
 
     @Test

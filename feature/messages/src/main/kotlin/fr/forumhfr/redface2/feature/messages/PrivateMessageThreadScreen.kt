@@ -7,14 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -45,7 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,13 +54,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -104,7 +100,6 @@ import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
 import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
-import fr.forumhfr.redface2.core.ui.pager.pageSwipeEdgeHint
 import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
@@ -133,9 +128,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * One private-message conversation (#298): renders the messages of a `cat=prive` thread,
@@ -289,7 +287,8 @@ fun PrivateMessageThreadScreen(
             onRetry = viewModel::retry,
             onRefresh = viewModel::refresh,
             onSelectPage = viewModel::selectPage,
-            isPageWarm = viewModel::isPageWarm,
+            observePagePreview = viewModel::observePagePreview,
+            liveState = { viewModel.state.value },
             onGoToCitedPost = viewModel::goToCitedMessage,
             onAnchorSettled = viewModel::reportPageAnchor,
             onPageLandingConsumed = viewModel::acknowledgePageLanding,
@@ -442,6 +441,7 @@ internal data class PrivateMessageLandingRenderContext(
     val connectedPseudo: String?,
     val isRefreshing: Boolean,
     val alignment: PrivateMessageListAlignment,
+    val placement: ThreadPlacement? = null,
 )
 
 /**
@@ -460,7 +460,7 @@ internal fun PrivateMessagePageLandingEffect(
     context: PrivateMessageLandingRenderContext,
     presentation: PrivateMessageLandingPresentation,
 ) {
-    val lastRenderedPage = remember { mutableStateOf<Int?>(null) }
+    val lastRenderedPage = remember(context.alignment) { mutableStateOf<Int?>(null) }
     val currentOnConsumed by rememberUpdatedState(presentation.onConsumed)
     val landing = presentation.landing
     val renderedPage = context.thread.page
@@ -480,7 +480,10 @@ internal fun PrivateMessagePageLandingEffect(
             lastRenderedPage = lastRenderedPage.value,
         ),
     )
-    LaunchedEffect(renderedPage, landing, decision) {
+    LaunchedEffect(context.alignment, context.placement, renderedPage, landing, decision) {
+        context.placement?.let { expected ->
+            snapshotFlow { context.alignment.placed }.first { it == expected }
+        }
         val scrolled = when (val action = decision.action) {
             is PrivateMessageLandingAction.Anchor -> {
                 context.listState.scrollToItem(action.value.index, action.value.offset)
@@ -525,8 +528,9 @@ internal data class PrivateMessageThreadCallbacks(
     val onRetry: () -> Unit,
     val onRefresh: () -> Unit,
     val onSelectPage: (page: Int, departureAnchor: PrivateMessageScrollAnchor?) -> Unit,
-    /** Generation/account-sealed RAM availability probe used only to choose the swipe release. */
-    val isPageWarm: (page: Int) -> Boolean = { false },
+    val observePagePreview: (Int) -> Flow<ThreadPreviewSource?> = { flowOf(null) },
+    /** Guard synchronous input and late settles before the screen collector has caught up. */
+    val liveState: (() -> PrivateMessageThreadUiState)? = null,
     val onOpenRoster: () -> Unit,
     val onDismissRoster: () -> Unit,
     val onRetryRoster: () -> Unit,
@@ -570,7 +574,7 @@ internal fun PrivateMessageThreadContent(
     callbacks: PrivateMessageThreadCallbacks,
     presentation: PrivateMessageThreadPresentation = PrivateMessageThreadPresentation(),
     topBarActions: @Composable (() -> Unit)? = null,
-) {
+) = key(state.sessionGeneration) {
     val mode = state.mode
     val snackbarHost = remember(state.connectedPseudo) { SnackbarHostState() }
     val editedMessage = stringResource(R.string.messages_message_edited)
@@ -586,8 +590,12 @@ internal fun PrivateMessageThreadContent(
     // Account is part of the alignment owner even when the numeric page stays identical across an
     // A -> B switch. Recreating the lock prevents B's first Content frame from accepting A's old
     // list coordinates before B's Top landing runs.
-    val alignment = remember(state.connectedPseudo) { PrivateMessageListAlignment() }
-    var isScrollbarDragging by remember { mutableStateOf(false) }
+    val alignment = remember(state.request.threadId, state.connectedPseudo, state.sessionGeneration) {
+        PrivateMessageListAlignment()
+    }
+    val content = mode as? PrivateMessageThreadUiState.Mode.Content
+    val motion = rememberThreadSwipeTransition(alignment to content?.blockedQuoteAuthors)
+    var isScrollbarDragging by remember(alignment) { mutableStateOf(false) }
     // #1051/#1117 — private message whose feature-owned menu is open, plus whether a blocked body
     // was explicitly revealed at the originating target. Kept local like the image menu: ephemeral
     // UI state contains no route/private-data persistence across process death.
@@ -614,10 +622,9 @@ internal fun PrivateMessageThreadContent(
             messageMenuTarget = MessageMenuTarget(message.numreponse, contentRevealed)
         }
     }
-    val content = mode as? PrivateMessageThreadUiState.Mode.Content
     val zoomAnimationScope = rememberCoroutineScope()
     val zoomState = rememberPinchZoomState(
-        pageKey = state.request.threadId to (content?.thread?.page ?: state.page),
+        pageKey = alignment to (content?.thread?.page ?: state.page),
         animationScope = zoomAnimationScope,
     )
     val readerSession = PrivateMessageReaderSession(
@@ -631,6 +638,7 @@ internal fun PrivateMessageThreadContent(
         callbacks = callbacks,
         session = readerSession,
         zoomState = zoomState,
+        motion = motion,
     )
     // Keep-content loading is the observable switch state and disarms every chrome control. Other
     // producers can start between composition and the tap, so the action rechecks the live gate.
@@ -756,21 +764,22 @@ internal fun PrivateMessageThreadContent(
                     }
                 }
 
-                is PrivateMessageThreadUiState.Mode.Content -> PrivateMessageThreadReader(
-                    state = state,
-                    callbacks = callbacks,
-                    session = readerSession,
-                    runtime = PrivateMessageReaderRuntime(
-                        zoomState = zoomState,
-                        pageInteraction = pageInteraction,
-                    ),
-                    presentation = PrivateMessageReaderPresentation(
-                        multiQuoteSelections = multiQuoteSelections,
-                        onOpenMessageMenu = openMessageMenu,
-                        onImageLongPress = postImageActions.onLongPress,
-                        onOpenImageViewer = postImageActions.onOpenViewer,
-                    ),
-                )
+                is PrivateMessageThreadUiState.Mode.Content -> ThreadSwipeHost(
+                    motion, state, callbacks, readerSession, zoomState, pageInteraction.selectFromSwipe,
+                ) { active ->
+                    PrivateMessageThreadReader(
+                        state = active,
+                        callbacks = callbacks,
+                        session = readerSession,
+                        runtime = PrivateMessageReaderRuntime(zoomState, pageInteraction, motion),
+                        presentation = PrivateMessageReaderPresentation(
+                            multiQuoteSelections = multiQuoteSelections,
+                            onOpenMessageMenu = openMessageMenu,
+                            onImageLongPress = postImageActions.onLongPress,
+                            onOpenImageViewer = postImageActions.onOpenViewer,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -851,29 +860,24 @@ private data class MessageMenuTarget(
 private data class PrivateMessagePageInteraction(
     val alignedDepartureAnchor: () -> PrivateMessageScrollAnchor?,
     val onSelectPage: (Int) -> Boolean,
+    val selectFromSwipe: (Int) -> Unit,
 )
 
-/**
- * Builds the tap-time page authority used by the picker and page FABs. Bounds and the rendered page
- * come from the latest parsed state; a concurrent list producer rejects those chrome actions. The
- * swipe machine consumes the same producer gate before commit, then reuses only
- * [PrivateMessagePageInteraction.alignedDepartureAnchor] when its irrevocable release completes.
- */
+/** Buttons keep their direct path at rest. During travel only the destination changes. */
 @Composable
 private fun rememberPrivateMessagePageInteraction(
     state: PrivateMessageThreadUiState,
     callbacks: PrivateMessageThreadCallbacks,
     session: PrivateMessageReaderSession,
     zoomState: PinchZoomState,
+    motion: ThreadSwipeTransition,
 ): PrivateMessagePageInteraction {
-    val currentState = rememberUpdatedState(state)
-    val currentCallbacks = rememberUpdatedState(callbacks)
+    val currentState by rememberUpdatedState(state)
+    val currentCallbacks by rememberUpdatedState(callbacks)
     val alignedDepartureAnchor = {
-        val current = currentState.value
-        PrivateMessageScrollAnchor(
-            index = session.listState.firstVisibleItemIndex,
-            offset = session.listState.firstVisibleItemScrollOffset,
-        ).takeIf {
+        val current = currentCallbacks.liveState?.invoke() ?: currentState
+        val aligned = current.sessionGeneration == currentState.sessionGeneration &&
+            current.placement() == session.alignment.placed && current.pageLanding == null &&
             shouldPersistPrivateMessageAnchor(
                 alignment = session.alignment,
                 canonicalPage = current.page,
@@ -881,18 +885,26 @@ private fun rememberPrivateMessagePageInteraction(
                 isScrollbarDragging = session.isScrollbarDragging(),
                 isZoomPositionMutationInProgress = zoomState.isListPositionMutationInProgress,
             )
+        if (aligned) {
+            val geometry = session.listState.threadGeometry(current.fullWidthPosts)
+            session.alignment.geometry[current.page] = geometry
+            geometry.anchor
+        } else {
+            null
         }
     }
+    val select = { page: Int -> currentCallbacks.onSelectPage(page, alignedDepartureAnchor()) }
     return PrivateMessagePageInteraction(
         alignedDepartureAnchor = alignedDepartureAnchor,
+        selectFromSwipe = select,
         onSelectPage = { target ->
-            val current = currentState.value
-            val valid = target in 1..current.totalPages &&
-                target != current.page &&
-                !current.isRefreshing &&
-                !hasCompetingThreadListProducer(current, session, zoomState)
+            val current = currentCallbacks.liveState?.invoke() ?: currentState
+            val valid = current.acceptsPageInputFrom(currentState) &&
+                target in 1..current.totalPages && target != current.page &&
+                (motion.flight != null || !hasCompetingThreadListProducer(current, session, zoomState))
             if (valid) {
-                currentCallbacks.value.onSelectPage(target, alignedDepartureAnchor())
+                if (motion.frozen == null) select(target)
+                else motion.commit(target, target > current.page, 0f, select)
             }
             valid
         },
@@ -949,6 +961,7 @@ private fun ThreadPagePickerHost(
 private data class PrivateMessageReaderRuntime(
     val zoomState: PinchZoomState,
     val pageInteraction: PrivateMessagePageInteraction,
+    val motion: ThreadSwipeTransition,
 )
 
 /** Loaded reading mode: landing, anchor persistence, zoom, refresh and message-list rendering. */
@@ -984,18 +997,6 @@ private fun PrivateMessageThreadReader(
             offset = session.listState.firstVisibleItemScrollOffset,
         )
     }
-    val swipeInteraction = ThreadSwipeInteraction(
-        // Competing producers are consumed by the swipe machine up to lift-off. Once it has
-        // committed, a producer appearing during the release animation must not revoke the page
-        // switch; only its now-unaligned departure anchor is discarded.
-        onSelectPage = { page ->
-            callbacks.onSelectPage(page, pageInteraction.alignedDepartureAnchor())
-        },
-        isTargetPageWarm = callbacks.isPageWarm,
-        hasCompetingListProducer = {
-            hasCompetingThreadListProducer(latestState, session, zoomState)
-        },
-    )
     // #1074/#1040 — cited > saved anchor > top, one scroll authority. The effect closes the
     // alignment window only after the selected scroll completes.
     PrivateMessagePageLandingEffect(
@@ -1005,6 +1006,7 @@ private fun PrivateMessageThreadReader(
             connectedPseudo = state.connectedPseudo,
             isRefreshing = state.isRefreshing,
             alignment = session.alignment,
+            placement = state.placement(),
         ),
         presentation = PrivateMessageLandingPresentation(
             landing = state.pageLanding,
@@ -1015,12 +1017,15 @@ private fun PrivateMessageThreadReader(
     // initial idle value is skipped so a pending restore cannot be clobbered by (0, 0). Scrollbar drag
     // and zoom gesture/settle are producers, not reading intent, and remain excluded through their
     // final programmatic scroll.
-    LaunchedEffect(session.listState, zoomState) {
+    LaunchedEffect(session.listState, zoomState, runtime.motion) {
         snapshotFlow { session.listState.isScrollInProgress }
             .drop(1)
             .filter { scrolling -> !scrolling }
             .collect {
-                val current = latestState
+                val current = latestCallbacks.liveState?.invoke() ?: latestState
+                val sameSession = current.sessionGeneration == latestState.sessionGeneration
+                if (!sameSession || current.placement() != session.alignment.placed) return@collect
+                if (runtime.motion.frozen != null || current.pageLanding != null) return@collect
                 val canPersist = shouldPersistPrivateMessageAnchor(
                     alignment = session.alignment,
                     canonicalPage = current.page,
@@ -1028,7 +1033,7 @@ private fun PrivateMessageThreadReader(
                     isScrollbarDragging = session.isScrollbarDragging(),
                     isZoomPositionMutationInProgress = zoomState.isListPositionMutationInProgress,
                 )
-                if (canPersist) callbacks.onAnchorSettled(currentAnchor())
+                if (canPersist) latestCallbacks.onAnchorSettled(currentAnchor())
             }
     }
     // #335/#351/#1040 — PullToRefreshBox cannot disable its gesture. The low-level modifier prevents
@@ -1046,10 +1051,6 @@ private fun PrivateMessageThreadReader(
                 onRefresh = callbacks.onRefresh,
             ),
     ) {
-        // #300/#351c — the list overlay (LazyColumn + auto-hiding scrollbar) is now the shared
-        // PostListScaffold; the swipe chain rides the inner list via listModifier (so the scrollbar
-        // stays fixed while the page follows the finger) and the MP list chrome is the feature-owned
-        // ThreadListLayout.kt geometry (#1046).
         // #785/#1050 — the same snapshot that selects hidden message placeholders also reaches
         // PostRenderer, so a third party quoting a blocked author cannot leak that author's body.
         // Scoped to the reading list only.
@@ -1088,15 +1089,6 @@ private fun PrivateMessageThreadReader(
                     listState = session.listState,
                     zoomState = zoomState,
                     onDoubleTapRefresh = onDoubleTapRefresh,
-                    onScrollbarDragStateChanged = session.onScrollbarDragStateChanged,
-                    // #351b — horizontal swipe changes page in place (same thresholds and feel as
-                    // topic via the shared geometry).
-                    swipeModifier = rememberThreadSwipeModifier(
-                        renderedPage = mode.thread.page,
-                        totalPages = state.totalPages,
-                        isRefreshing = state.isRefreshing,
-                        interaction = swipeInteraction,
-                    ),
                 ),
             )
         }
@@ -1578,93 +1570,11 @@ private fun ThreadReplyFab(onReply: () -> Unit) {
     )
 }
 
-/**
- * #351b — builds the swipe modifier chain for the message list: shared edge glow
- * ([pageSwipeEdgeHint]) + in-place page-change gesture ([threadPageSwipe]).
- *
- * The load started by selection publishes `isRefreshing=true` while the outgoing page is still
- * rendered; a later cache/network emission alone may change that page. Both values re-key the
- * pointer block, but the fresh block remains disabled while refresh is true. Terminal
- * `isRefreshing=true→false` is the usable re-arm, including after a cold failure whose rendered page
- * never changed. Counts, callbacks, cache warmth, competing producers and gesture insets stay live
- * through [rememberUpdatedState] without making a page-count/inset change cancel an in-flight release.
- */
-internal data class ThreadSwipeInteraction(
-    val onSelectPage: (Int) -> Unit,
-    val isTargetPageWarm: (Int) -> Boolean = { false },
-    val hasCompetingListProducer: () -> Boolean = { false },
-)
-
-@Composable
-internal fun rememberThreadSwipeModifier(
-    renderedPage: Int,
-    totalPages: Int,
-    isRefreshing: Boolean,
-    interaction: ThreadSwipeInteraction,
-): Modifier {
-    val dragOffset = remember { mutableFloatStateOf(0f) }
-    val haptics = LocalHapticFeedback.current
-    val currentTotal = rememberUpdatedState(totalPages)
-    val currentRefreshing = rememberUpdatedState(isRefreshing)
-    val currentInteraction = rememberUpdatedState(interaction)
-    val gestureDensity = rememberUpdatedState(LocalDensity.current)
-    val gestureLayoutDirection = rememberUpdatedState(LocalLayoutDirection.current)
-    val systemGestureInsets = rememberUpdatedState(WindowInsets.systemGestures)
-    val swipeEnabled: () -> Boolean = {
-        !currentRefreshing.value && !currentInteraction.value.hasCompetingListProducer()
-    }
-    // The release owner already parks zero after handing off a warm selection. Repeat the reset on
-    // both pointer-input keys as a composition-level belt: a page emission, a failed load or an
-    // external refresh that cancels a release can never leave retained content translated.
-    LaunchedEffect(renderedPage, isRefreshing) {
-        dragOffset.floatValue = 0f
-    }
-    // Same desaturated accent as the topic edge glow (#282): mostly neutral with a touch of primary.
-    val accent = lerp(
-        MaterialTheme.colorScheme.onSurfaceVariant,
-        MaterialTheme.colorScheme.primary,
-        ACCENT_PRIMARY_BLEND,
-    )
-    val handlers = remember(haptics) {
-        ThreadSwipeHandlers(
-            haptics = haptics,
-            onSelectPage = { page -> currentInteraction.value.onSelectPage(page) },
-            enabled = swipeEnabled,
-            isTargetPageWarm = { page -> currentInteraction.value.isTargetPageWarm(page) },
-            leftGestureInsetPx = {
-                systemGestureInsets.value
-                    .getLeft(gestureDensity.value, gestureLayoutDirection.value)
-            },
-            rightGestureInsetPx = {
-                systemGestureInsets.value
-                    .getRight(gestureDensity.value, gestureLayoutDirection.value)
-            },
-        )
-    }
-    return Modifier
-        .pageSwipeEdgeHint(
-            currentPage = renderedPage,
-            totalPages = { currentTotal.value },
-            dragOffset = dragOffset,
-            accent = accent,
-            enabled = swipeEnabled,
-        )
-        .threadPageSwipe(
-            currentPage = renderedPage,
-            totalPages = { currentTotal.value },
-            isRefreshing = isRefreshing,
-            dragOffset = dragOffset,
-            handlers = handlers,
-        )
-}
-
 /** Scroll-position producers grouped so the already-large list host keeps one coherent input. */
 private data class ThreadScrollSession(
     val listState: LazyListState,
     val zoomState: PinchZoomState,
-    val swipeModifier: Modifier,
     val onDoubleTapRefresh: () -> Unit,
-    val onScrollbarDragStateChanged: (Boolean) -> Unit,
 )
 
 /**
@@ -1766,10 +1676,7 @@ private fun ThreadMessages(
     // the global full-width preference, independently of the density preset. This is the same stance
     // as the topic, whose list gutters/insets live in TopicListLayout.kt; DisplayMetrics deliberately
     // scopes out absolute chrome dimensions.
-    // The swipe chain (edge glow + gesture + graphicsLayer follow) goes on the inner LazyColumn via
-    // [PostListScaffold.listModifier], like the topic's LazyColumn: the scrollbar overlay outside
-    // stays fixed on screen. [LocalShowScrollbar] (#105) is honoured by the scaffold's scrollbar,
-    // so the call leaves showScrollbar at its default.
+    // ThreadSwipeHost keeps the single scrollbar outside the moving panes.
     val zoomSuspendsScroll by remember(scrollSession.zoomState) {
         derivedStateOf { scrollSession.zoomState.zoomed }
     }
@@ -1791,10 +1698,9 @@ private fun ThreadMessages(
         userScrollEnabled = !zoomSuspendsScroll,
         contentPadding = threadListContentPadding(fullWidthPosts),
         verticalArrangement = threadListArrangement(fullWidthPosts),
-        onScrollbarDragStateChanged = scrollSession.onScrollbarDragStateChanged,
+        showScrollbar = false,
         listModifier = Modifier
             .pinchZoom(scrollSession.zoomState, scrollSession.listState)
-            .then(scrollSession.swipeModifier)
             .releasePostSelectionOnTap(
                 onSelectionPlausible = markPostSelectionPossible,
                 onTap = releasePostSelection,
@@ -2285,8 +2191,6 @@ private fun MessageCitedCountBadge(citedCount: Int, horizontalPadding: Dp) {
     }
 }
 
-// #351b — same blend as the topic edge glow (#282): a full-primary glow read as an imposing panel.
-private const val ACCENT_PRIMARY_BLEND = 0.3f
 internal const val PRIVATE_MESSAGE_THREAD_READER_TAG = "private_message_thread_reader"
 internal const val PRIVATE_MESSAGE_THREAD_REFRESH_INDICATOR_TAG =
     "private_message_thread_refresh_indicator"

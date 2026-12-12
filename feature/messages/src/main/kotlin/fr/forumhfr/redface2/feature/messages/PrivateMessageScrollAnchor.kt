@@ -43,3 +43,15 @@ sealed interface PrivateMessagePageLanding {
         override val page: Int,
     ) : PrivateMessagePageLanding
 }
+
+/** Both unseen directions start at the first message. Preview and selection share this decision. */
+internal fun resolveThreadLanding(
+    generation: Int,
+    account: String,
+    page: Int,
+    anchor: PrivateMessageScrollAnchor?,
+): PrivateMessagePageLanding = if (anchor == null) {
+    PrivateMessagePageLanding.Top(generation, account, page)
+} else {
+    PrivateMessagePageLanding.Anchor(generation, account, page, anchor)
+}

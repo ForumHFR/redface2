@@ -20,12 +20,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import fr.forumhfr.redface2.core.model.PostBlock
-import fr.forumhfr.redface2.core.model.PostContent
-import fr.forumhfr.redface2.core.model.PostInline
-import fr.forumhfr.redface2.core.model.postContentExcerpt
 import fr.forumhfr.redface2.core.ui.post.ReadingPostPreview
 import fr.forumhfr.redface2.core.ui.post.ReadingPreviewRow
+import fr.forumhfr.redface2.core.ui.post.readingPreviewRow
 
 /** Capture the actual viewport at departure, including any clamp at the end of the list. */
 internal data class TopicPageGeometry(
@@ -76,46 +73,11 @@ internal fun resolveTopicPreview(
         lastPage = topic.page == topic.totalPages,
         question = topic.poll?.question,
         rows = topic.posts.map { post ->
-            if (post.numreponse in loaded.hiddenNumreponses) {
-                ReadingPreviewRow(post.author, null)
-            } else {
-                ReadingPreviewRow(
-                    author = post.author,
-                    excerpt = postContentExcerpt(post.content.withInlineSlots(), maxChars = 4096),
-                    imageCount = post.content.blocks.count { it is PostBlock.Image },
-                )
-            }
+            readingPreviewRow(post, hidden = post.numreponse in loaded.hiddenNumreponses)
         },
         position = position,
         geometry = matching,
     )
-}
-
-// Keep a text-sized placeholder in reading order, including linked images. Never descend
-// into quote or spoiler blocks. The normal excerpt strips formatting, destinations and media.
-private fun PostContent.withInlineSlots(): PostContent = PostContent(
-    blocks.map { block ->
-        if (block is PostBlock.Paragraph) {
-            PostBlock.Paragraph(buildList { appendPreviewInlines(block.inlines) })
-        } else {
-            block
-        }
-    },
-)
-
-private fun MutableList<PostInline>.appendPreviewInlines(inlines: List<PostInline>) {
-    for (inline in inlines) {
-        when (inline) {
-            is PostInline.InlineImage -> add(PostInline.Text("▧"))
-            is PostInline.Link -> appendPreviewInlines(inline.children)
-            is PostInline.Strong -> appendPreviewInlines(inline.children)
-            is PostInline.Underline -> appendPreviewInlines(inline.children)
-            is PostInline.Emphasis -> appendPreviewInlines(inline.children)
-            is PostInline.Color -> appendPreviewInlines(inline.children)
-            is PostInline.Strike -> appendPreviewInlines(inline.children)
-            else -> add(inline)
-        }
-    }
 }
 
 internal fun TopicPagePreview.fits(width: Int, fullWidth: Boolean): Boolean {

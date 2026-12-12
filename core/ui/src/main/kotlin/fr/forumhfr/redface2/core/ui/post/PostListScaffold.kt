@@ -23,9 +23,8 @@ import fr.forumhfr.redface2.core.ui.list.LazyListScrollbar
  *    feature-owned geometries (both mode-switched: `TopicListLayout.kt`, and the MP's
  *    `ThreadListLayout.kt` since #1046/#1050), so forcing every call-site to pass them keeps c1
  *    from silently changing either screen's spacing.
- *  - Each feature owns its swipe and pull-to-refresh gestures. The message thread moves the list
- *    via [listModifier]. The topic reader moves the entire scaffold inside its page panes.
- *  - [showScrollbar] lets the topic reader place its single scrollbar outside the moving panes.
+ *  - Each reader owns its swipe and pull-to-refresh gestures and moves the whole scaffold.
+ *  - [showScrollbar] lets both readers place their single scrollbar outside the moving panes.
  *    Both hosts use [LazyListScrollbar], which observes the user's visibility preference.
  *  - [onScrollbarDragStateChanged] exposes the fast-scroll producer to feature-owned position
  *    persistence. It stays true through the final programmatic seek's idle frame, so that seek is

@@ -17,9 +17,9 @@ class PrivateMessageThreadSessionCacheTest {
 
         cache.write(alice, threadId = 42, page = 2, thread = stored)
 
-        assertTrue(cache.contains(cache.capture("alice"), threadId = 42, page = 2))
+        assertEquals(stored, cache.peek(cache.capture("alice"), threadId = 42, page = 2)?.thread)
         assertEquals(stored, cache.read(cache.capture("alice"), threadId = 42, page = 2))
-        assertFalse(cache.contains(cache.capture("bob"), threadId = 42, page = 2))
+        assertNull(cache.peek(cache.capture("bob"), threadId = 42, page = 2))
         assertNull(cache.read(cache.capture("alice"), threadId = 43, page = 2))
         assertNull(cache.read(cache.capture("alice"), threadId = 42, page = 1))
         assertNull(cache.read(cache.capture("bob"), threadId = 42, page = 2))
@@ -44,6 +44,47 @@ class PrivateMessageThreadSessionCacheTest {
     }
 
     @Test
+    fun `peek never promotes and a frozen slot cannot survive eviction refill or a generation change`() {
+        val cache = PrivateMessageThreadSessionCache()
+        val alice = cache.capture("alice")
+        (1..5).forEach { cache.write(alice, 42, it, thread(page = it)) }
+        val first = requireNotNull(cache.peek(alice, 42, 1))
+        cache.write(alice, 42, 6, thread(page = 6))
+        assertNull(cache.peek(alice, 42, 1))
+        cache.write(alice, 42, 1, first.thread)
+        assertFalse(first.isCurrent.value)
+        val second = requireNotNull(cache.peek(alice, 42, 1))
+        cache.write(alice, 42, 1, thread(subject = "updated"))
+        assertTrue(second.isCurrent.value)
+        cache.clearAndAdvanceGeneration()
+        cache.write(cache.capture("alice"), 42, 1, first.thread)
+        assertFalse(second.isCurrent.value)
+        assertNull(cache.peek(alice, 42, 1))
+    }
+
+    @Test
+    fun `retiring a preview cannot invalidate a selection or the next session`() {
+        val cache = PrivateMessageThreadSessionCache()
+        val alice = cache.capture("alice")
+        val bob = cache.capture("bob")
+        cache.write(alice, 42, 1, thread())
+        cache.write(bob, 42, 1, thread())
+        val old = requireNotNull(cache.peek(alice, 42, 1))
+
+        cache.revokePreviews(alice)
+
+        assertFalse(old.isCurrent.value)
+        assertNull(cache.peek(alice, 42, 1))
+        assertEquals(thread(), cache.read(alice, 42, 1))
+        assertEquals(thread(), cache.peek(bob, 42, 1)?.thread)
+        cache.clearAndAdvanceGeneration()
+        val next = cache.capture("alice")
+        cache.write(next, 42, 1, thread())
+        cache.revokePreviews(alice)
+        assertEquals(thread(), cache.peek(next, 42, 1)?.thread)
+    }
+
+    @Test
     fun `clear advances the generation and rejects every stale stamp`() {
         val cache = PrivateMessageThreadSessionCache()
         val stale = cache.capture("alice")
@@ -52,7 +93,7 @@ class PrivateMessageThreadSessionCacheTest {
         cache.clearAndAdvanceGeneration()
 
         assertFalse(cache.isCurrent(stale))
-        assertFalse(cache.contains(stale, threadId = 42, page = 1))
+        assertNull(cache.peek(stale, threadId = 42, page = 1))
         assertNull(cache.read(stale, threadId = 42, page = 1))
         cache.write(stale, threadId = 42, page = 1, thread = thread(subject = "late"))
         val current = cache.capture("alice")

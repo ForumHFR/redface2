@@ -11,7 +11,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.ui.pager.FLING_VELOCITY_THRESHOLD
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
 import fr.forumhfr.redface2.core.ui.pager.SwipeReleaseVelocity
+import fr.forumhfr.redface2.core.ui.pager.confirmPageSwipe
 import fr.forumhfr.redface2.core.ui.pager.inStartGestureDeadZone
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDirection
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
@@ -192,7 +192,7 @@ private fun AwaitPointerEventScope.release(input: SwipeInput, drag: FlagDrag, up
         input.motion.follow(dx, drag.width.toFloat())
         up.consume()
         input.motion.commit(target, forward, speed, input.actions.onSelectTab)
-        input.haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        input.haptics.confirmPageSwipe()
     }
     return target != null
 }

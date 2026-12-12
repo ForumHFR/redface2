@@ -10,7 +10,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.ui.pager.FLING_VELOCITY_THRESHOLD
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
 import fr.forumhfr.redface2.core.ui.pager.SwipeReleaseVelocity
+import fr.forumhfr.redface2.core.ui.pager.confirmPageSwipe
 import fr.forumhfr.redface2.core.ui.pager.inStartGestureDeadZone
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDirection
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
@@ -61,7 +61,7 @@ internal fun Modifier.topicPageSwipe(
             motion, currentPage, totalPages, enabled,
             onOpenPage = { page ->
                 onOpenPage(page)
-                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                haptics.confirmPageSwipe()
             },
             excluded = { x, width ->
                 inStartGestureDeadZone(x, width, insets.getLeft(this, layout), insets.getRight(this, layout))

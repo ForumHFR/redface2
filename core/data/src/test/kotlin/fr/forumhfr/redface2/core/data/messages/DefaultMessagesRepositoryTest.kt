@@ -583,23 +583,38 @@ class DefaultMessagesRepositoryTest {
     }
 
     @Test
-    fun `warm page probe uses the cache account and current generation seal`() {
+    fun `passive preview follows RAM writes and revocation without consulting disk or HFR`() = runTest {
         val cache = PrivateMessageThreadSessionCache()
-        cache.write(
-            cache.capture("xaat"),
-            threadId = 42,
-            page = 2,
-            thread = thread(page = 2, totalPages = 3),
+        val disk = mockk<PrivateMessageThreadDiskCache>()
+        val client = mockk<HfrClient>()
+        val (repo, auth) = buildRepository(
+            hfrClient = client, threadSessionCache = cache, persistentCache = PersistentCacheFixture(disk),
         )
-        val (repo, _) = buildRepository(threadSessionCache = cache)
-
-        assertTrue(repo.isPrivateMessageThreadPageWarm(" XaaT ", threadId = 42, page = 2))
-        assertFalse(repo.isPrivateMessageThreadPageWarm("bob", threadId = 42, page = 2))
-        assertFalse(repo.isPrivateMessageThreadPageWarm("xaat", threadId = 42, page = 1))
-
-        cache.clearAndAdvanceGeneration()
-
-        assertFalse(repo.isPrivateMessageThreadPageWarm("xaat", threadId = 42, page = 2))
+        auth.emit(AuthState.Authenticated("xaat"))
+        val page = thread(page = 2, totalPages = 3)
+        repo.observePrivateMessageThreadPreview(" XaaT ", 42, 2).test {
+            assertNull(awaitItem())
+            cache.write(cache.capture("bob"), 42, 2, page)
+            cache.write(cache.capture("xaat"), 42, 2, page)
+            val snapshot = requireNotNull(awaitItem())
+            assertEquals(page, snapshot.thread)
+            auth.emit(AuthState.Authenticated("bob"))
+            assertNull(awaitItem())
+            // The auth collector can beat the global purge, even on an A -> B -> A round trip.
+            assertFalse(snapshot.isCurrent.value)
+            auth.emit(AuthState.Authenticated("xaat"))
+            assertNull(awaitItem())
+            cache.write(cache.capture("xaat"), 42, 2, page)
+            val fresh = requireNotNull(awaitItem())
+            assertEquals(page, fresh.thread)
+            assertFalse(snapshot.isCurrent.value)
+            cache.clearAndAdvanceGeneration()
+            assertFalse(fresh.isCurrent.value)
+            assertNull(awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 0) { client.getPrivateMessageThreadPage(any(), any()) }
+        coVerify(exactly = 0) { disk.read(any(), any(), any()) }
     }
 
     @Test
