@@ -328,7 +328,8 @@ internal fun TopicSwipeHost(
     val loaded = active.mode as? TopicUiState.Mode.Loaded
     val page = active.request.page
     val source = active.pagerPage
-    val zoom = rememberTopicZoomState(Triple(active.request.cat, active.request.post, page), rememberCoroutineScope())
+    // Keyed on the page on screen: a search occurrence never inherits the zoom of its source page.
+    val zoom = rememberTopicZoomState(Triple(active.request.cat, active.request.post, source), rememberCoroutineScope())
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val total = (state.mode as? TopicUiState.Mode.Loaded)?.topic?.totalPages ?: 0
     TopicHandoff(state, motion, frame, alignment)

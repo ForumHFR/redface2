@@ -160,6 +160,12 @@ data class TopicUiState(
     val pagerPage: Int
         get() = (mode as? Mode.Loaded)?.takeIf { it.fromSearch }?.topic?.page ?: request.page
 
+    /** Upper bound of [pagerPage]. A search occurrence carries its own, possibly newer, total. */
+    val pagerLastPage: Int
+        get() = (mode as? Mode.Loaded)?.takeIf { it.fromSearch }?.topic?.totalPages
+            ?: availablePages.lastOrNull()
+            ?: request.page
+
     val canGoNext: Boolean
         get() = when (mode) {
             is Mode.Loaded -> request.page < mode.topic.totalPages

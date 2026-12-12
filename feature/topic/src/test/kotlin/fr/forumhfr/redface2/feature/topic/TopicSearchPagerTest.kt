@@ -75,6 +75,32 @@ class TopicSearchPagerTest {
     }
 
     @Test
+    fun `the next button reaches a page the topic gained since the search started`() {
+        // Launched on 3 / 40. The occurrence is served as 40 / 41.
+        val grown = occurrence.copy(topic = occurrence.topic.copy(totalPages = 41))
+        val stale = state.copy(mode = grown, availablePages = (1..40).toList())
+        val opened = mutableListOf<Int>()
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                TopicBottomActionsHost(
+                    state = stale,
+                    loaded = grown,
+                    bottomActionsVisible = true,
+                    multiQuoteSelection = emptyList(),
+                    onOpenPage = { opened += it },
+                    onReply = { _, _ -> },
+                    onMultiQuote = { _, _ -> },
+                    onClearMultiQuote = {},
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("Page suivante").performClick()
+
+        assertEquals(listOf(41), opened)
+    }
+
+    @Test
     fun `the page picker marks the search occurrence`() {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {

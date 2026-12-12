@@ -4037,7 +4037,7 @@ internal fun TopicBottomActionsHost(
     // the selected page, and writing actions must wait for that page’s own capabilities.
     val readable = loaded?.takeIf { state.returnPage == null }
     val canNavigate = state.canPickPage(loaded)
-    val lastPage = state.availablePages.lastOrNull() ?: state.request.page
+    val lastPage = state.pagerLastPage
     // #411 — tuck the cluster away while reading down, reveal it on the first upward scroll.
     // AnimatedVisibility in the Scaffold's FAB slot simply collapses to nothing when hidden;
     // the slide/fade mirrors the collapsible top bar (#286/#338).

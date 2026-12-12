@@ -94,6 +94,7 @@ class TopicLandingAlignmentComposeTest {
         val mounted = mutableStateOf(true)
         val effects = mutableListOf<TopicEffect.PagePosition>()
         var rendered: Int? = null
+        var zoom: TopicZoomState? = null
         var itemCountAtPostLanding: Int? = null
 
         fun select(page: Int) = alignment.selectPage(model, list, page)
@@ -134,9 +135,12 @@ class TopicLandingAlignmentComposeTest {
                 Box(Modifier.fillMaxWidth().height(300.dp).testTag("reader")) {
                     TopicSwipeHost(
                         reader.motion, state, list, reader.alignment, peek ?: model::previewForPage, reader::select,
-                    ) { active, _ ->
+                    ) { active, zoom ->
                         val topic = (active.mode as? TopicUiState.Mode.Loaded)?.topic
-                        SideEffect { reader.rendered = topic?.page }
+                        SideEffect {
+                            reader.rendered = topic?.page
+                            reader.zoom = zoom
+                        }
                         if (topic != null) {
                             LazyColumn(state = list) {
                                 item { Box(Modifier.height(24.dp)) }
@@ -456,6 +460,7 @@ class TopicLandingAlignmentComposeTest {
         )
         val repo = SwipeTopicRepository(source = source)
         val reader = mountReader(repo, searchResult = occurrence)
+        val sourceZoom = compose.runOnIdle { requireNotNull(reader.zoom) }
         compose.runOnIdle {
             reader.model.send(TopicIntent.OpenSearch)
             reader.model.send(TopicIntent.SearchWordChanged("query"))
@@ -467,6 +472,8 @@ class TopicLandingAlignmentComposeTest {
             assertTrue((state.mode as TopicUiState.Mode.Loaded).fromSearch)
             assertEquals(2, state.request.page)
             assertEquals(3, reader.rendered)
+            // The occurrence is another page: a zoom held on the source must not carry over.
+            assertNotSame(sourceZoom, reader.zoom)
         }
         compose.mainClock.autoAdvance = false
         turn()
