@@ -1,7 +1,5 @@
-Redface 2 v0.74.0 — beta.
-- Flags: fewer requests sent to HFR, and the list stays on screen if part of a refresh fails.
-- Pull to refresh always works, except during a pause requested by HFR.
-- Status banners fit on one line; tap one for details.
-- Profiles: your avatar and member profiles show again.
-- Network statistics, kept on the device (Réglages › Maintenance).
-- Editor: no more crash on opening on some screens.
+Redface 2 v0.75.0 — dev.
+- New joined-pane swipe on the Flags tabs, topic pages and private message pages: the next page slides in attached to the current one.
+- The page changes when you lift your finger, past 20% of the width or after a quick flick; otherwise everything slides back.
+- A page you already saw shows as a preview during the gesture and keeps its position.
+- Topic: an unseen previous page opens on its last post; in private messages, at the top.

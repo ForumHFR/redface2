@@ -1,7 +1,5 @@
-Redface 2 v0.74.0 — bêta.
-- Drapeaux : moins de requêtes envoyées à HFR, et la liste reste affichée si une partie de l'actualisation échoue.
-- Tirer pour actualiser marche toujours, sauf pendant une pause demandée par HFR.
-- Bandeaux d'état sur une ligne : un appui ouvre le détail.
-- Profils : l'avatar et les fiches des membres s'affichent de nouveau.
-- Statistiques réseau, gardées sur l'appareil (Réglages › Maintenance).
-- Éditeur : plus de plantage à l'ouverture sur certains écrans.
+Redface 2 v0.75.0 — dev.
+- Nouveau swipe à volets jointifs sur les onglets des Drapeaux, les pages d'un sujet et celles d'un MP : la page voisine glisse collée à la page courante.
+- La page change au lever du doigt, après 20 % de la largeur ou un geste rapide ; sinon tout revient en place.
+- Une page déjà vue s'affiche en aperçu pendant le geste et reprend sa position.
+- Sujet : la page précédente jamais vue s'ouvre sur son dernier message ; en MP, en haut.
