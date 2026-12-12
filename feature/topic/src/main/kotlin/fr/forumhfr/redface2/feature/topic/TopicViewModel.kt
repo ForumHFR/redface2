@@ -310,7 +310,6 @@ class TopicViewModel @AssistedInject constructor(
      */
     private val pageAnchors = mutableMapOf<Int, TopicScrollAnchor>()
     private val pageGeometry = mutableMapOf<Int, TopicPageGeometry>()
-    private var invalidSnapshotOwner: Int? = null
 
     /**
      * #782 — quote-jump return stack, now owned by the ViewModel (F1) : each [goToPost] pushes the
@@ -494,8 +493,8 @@ class TopicViewModel @AssistedInject constructor(
                     // The detached POST is deliberately not cancelled; its late result is fenced by
                     // the account snapshot, while the next account must fetch its own fresh form.
                     pollVoteMutationGeneration = null
-                    // A late terminal emission from the previous account cannot refill the LRU.
-                    invalidSnapshotOwner = ownerGeneration
+                    // Invalidate the writer too. Cancellation alone cannot fence a late GET.
+                    becomePageOwner()
                     invalidatePageSnapshots()
                     if (_closePollState.value is ClosePollState.Confirming) {
                         _closePollState.value = ClosePollState.Idle
@@ -520,6 +519,7 @@ class TopicViewModel @AssistedInject constructor(
                                 topic = loaded.topic.copy(
                                     poll = loaded.topic.poll?.copy(canClose = false),
                                     pollVoteForm = null,
+                                    searchForm = null,
                                 ),
                                 pollVote = null,
                                 pollJustVoted = false,
@@ -535,6 +535,14 @@ class TopicViewModel @AssistedInject constructor(
                         // with affichoutils=0 get no toolbar : isEditable/isOwnPost are blind).
                         connectedPseudo = connectedPseudo,
                     )
+                }
+                if (pollVoteAccountChanged) {
+                    // Keep a sanitized page if one landed. A cold switch still offers retry/return.
+                    val retained = _state.value.mode as? TopicUiState.Mode.Loaded
+                    if (retained?.fromSearch != true) {
+                        terminalizeEmptyCompletion()
+                        settleRetainedPageLanding(ownerGeneration)
+                    }
                 }
                 initialAuthObserved.complete(Unit)
             }
@@ -1270,13 +1278,7 @@ class TopicViewModel @AssistedInject constructor(
                 val topic = topicRepository.refreshTopicPage(request.cat, request.post, request.page)
                 ensureActive()
                 if (generation != ownerGeneration) return@launch
-                _state.update {
-                    it.copy(
-                        mode = loadedMode(topic),
-                        availablePages = (1..topic.totalPages).toList(),
-                        search = it.search.capturingAnchor(topic),
-                    )
-                }
+                publishPage(topic)
                 recordPageVisit()
                 dispatchPendingLanding(topic, terminal = true)
                 recordSnapshot(topic)
@@ -1550,21 +1552,7 @@ class TopicViewModel @AssistedInject constructor(
                     received = true
                     grace?.cancel()
                     val topic = emission.topic
-                    if (topic.page != request.page) adoptEffectivePage(topic.page, original)
-                    _state.update {
-                        it.copy(
-                            // #877 — the provenance flag rides into Mode.Loaded so the top-bar
-                            // pill can hold « Chargement… » through the cache emission and only
-                            // show « page X / Y » once the page is settled (network / TTL skip /
-                            // terminal after a failed refresh).
-                            mode = loadedMode(topic, provisional = emission.provisional),
-                            returnPage = null,
-                            availablePages = (1..topic.totalPages).toList(),
-                            // #894 — a REAL topic page refreshes the search session anchor
-                            // (a transsearch response has no form anchor : no-op there).
-                            search = it.search.capturingAnchor(topic),
-                        )
-                    }
+                    publishPage(topic, emission.provisional, original)
                     completeFirstContent(firstContent, topic, onFirstContent)
                     if (!emission.provisional) {
                         // F2 — only TERMINAL emissions become memory snapshots ; a provisional
@@ -1597,6 +1585,19 @@ class TopicViewModel @AssistedInject constructor(
     private fun currentLanding(): ArmedLanding? =
         pendingLanding ?: deliveredLanding?.armed?.takeIf { it.page == request.page }
 
+    /** A refresh can replace a switch GET. Both must reconcile the cursor before dispatch. */
+    private fun publishPage(topic: Topic, provisional: Boolean = false, original: ArmedLanding? = null) {
+        if (topic.page != request.page) adoptEffectivePage(topic.page, original)
+        _state.update {
+            it.copy(
+                mode = loadedMode(topic, provisional = provisional),
+                returnPage = null,
+                availablePages = (1..topic.totalPages).toList(),
+                search = it.search.capturingAnchor(topic),
+            )
+        }
+    }
+
     /** A clamped response owns both the cursor and a fresh landing, even after a cache hit. */
     private fun adoptEffectivePage(page: Int, original: ArmedLanding?) {
         val intent = currentLanding() ?: original
@@ -1616,7 +1617,9 @@ class TopicViewModel @AssistedInject constructor(
         val loaded = (_state.value.mode as? TopicUiState.Mode.Loaded)
             ?.takeIf { it.topic.page == request.page }
             ?: return
-        _state.update { it.copy(mode = loaded.copy(provisional = false)) }
+        _state.update {
+            it.copy(mode = loaded.copy(provisional = false, revalidatingSnapshot = false), returnPage = null)
+        }
         dispatchPendingLanding(loaded.topic, terminal = true)
     }
 
@@ -1709,6 +1712,7 @@ class TopicViewModel @AssistedInject constructor(
      */
     private fun relocalizedMode(loaded: TopicUiState.Mode.Loaded): TopicUiState.Mode.Loaded =
         loadedMode(loaded.topic, provisional = loaded.provisional, fromSearch = loaded.fromSearch)
+            .copy(revalidatingSnapshot = loaded.revalidatingSnapshot)
 
     /** #1296 — results change counters, not the identity of the page's single HFR poll. */
     private fun isSamePollPage(previous: Topic, current: Topic): Boolean {
@@ -1921,7 +1925,7 @@ class TopicViewModel @AssistedInject constructor(
      * call this (a search view is not a canonical page).
      */
     private fun recordSnapshot(topic: Topic) {
-        if (topic.page != request.page || ownerGeneration == invalidSnapshotOwner) return
+        if (topic.page != request.page) return
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
         pageSnapshots[topic.page] = topic.copy(pollVoteForm = null)
@@ -1946,7 +1950,7 @@ class TopicViewModel @AssistedInject constructor(
         val page = displayed.topic.page
         val snapshot = peekPageSnapshot(page)
         val sameContent = snapshot?.posts === displayed.topic.posts && snapshot.poll == displayed.topic.poll
-        if (!displayed.fromSearch && sameContent) {
+        if (!displayed.fromSearch && !displayed.awaitingConfirmation && sameContent) {
             pageGeometry[page] = geometry
         }
     }
@@ -2280,6 +2284,10 @@ class TopicViewModel @AssistedInject constructor(
         // A navigation supersedes the #231 catch-up (entry intention of the ENTRY page) ; the
         // initial scrollTo supersession is handled by armLanding below (Sol points 4-5).
         savedStateHandle[KEY_FORCE_REFRESH_DONE] = true
+        // A second selection can interrupt grace or an error. Never offer a return to the
+        // target itself or to the independent pager of a transsearch response.
+        val current = _state.value
+        val source = current.returnPage ?: request.page.takeIf { current.mode is TopicUiState.Mode.Loaded }
         // Step 4 — the canonical current page (route stays untouched, F1).
         updateCanonicalPage(target)
         // Step 5 — landing by priority (F3) : explicit > saved anchor > page-1 bottom > top.
@@ -2295,7 +2303,7 @@ class TopicViewModel @AssistedInject constructor(
             snapshot != null -> {
                 _state.update {
                     it.copy(
-                        mode = loadedMode(snapshot),
+                        mode = loadedMode(snapshot).copy(revalidatingSnapshot = true),
                         returnPage = null,
                         availablePages = (1..snapshot.totalPages).toList(),
                         search = it.search.capturingAnchor(snapshot),
@@ -2305,7 +2313,7 @@ class TopicViewModel @AssistedInject constructor(
                 dispatchLandingAgainstScreen()
                 startPageLoad(showLoading = false)
             }
-            displayed != null -> {
+            displayed != null && !displayed.fromSearch && displayed.topic.page != target -> {
                 // #910 — the departed page stays visible, flagged provisional : the pill keeps
                 // describing the displayed content (#877 rule) and the 2 dp hairline signals the
                 // switch. A fast target (Room hit ~30 ms, quick network) swaps Loaded→Loaded
@@ -2316,7 +2324,10 @@ class TopicViewModel @AssistedInject constructor(
                 }
                 startPageLoad(showLoading = false, graceLoading = true) { recordPageVisit() }
             }
-            else -> startPageLoad(showLoading = true) { recordPageVisit() }
+            else -> {
+                _state.update { it.copy(returnPage = source?.takeUnless { page -> page == target }) }
+                startPageLoad(showLoading = true) { recordPageVisit() }
+            }
         }
     }
 
@@ -2472,6 +2483,7 @@ class TopicViewModel @AssistedInject constructor(
         } else if (_state.value.mode !is TopicUiState.Mode.Loaded) {
             _state.update { it.copy(mode = TopicUiState.Mode.Loading) }
         }
+        _state.update { it.copy(returnPage = null) }
         armLanding(landing)
     }
 
@@ -2608,6 +2620,8 @@ class TopicViewModel @AssistedInject constructor(
      */
     private fun refreshAfterDelete() {
         becomePageOwner()
+        // The list is removed below. A delivered effect may still be waiting for placement.
+        deliveredLanding?.armed?.let { armLanding(it.landing, it.initialScrollTo) }
         _state.update { it.copy(mode = TopicUiState.Mode.Loading) }
         // Gate Sol PR1 r2 (bloquant 1) — ownership guard, like every other async producer.
         val generation = ownerGeneration
@@ -2615,12 +2629,7 @@ class TopicViewModel @AssistedInject constructor(
             try {
                 val topic = topicRepository.refreshTopicPage(request.cat, request.post, request.page)
                 if (generation != ownerGeneration) return@launch
-                _state.update {
-                    it.copy(
-                        mode = loadedMode(topic),
-                        availablePages = (1..topic.totalPages).toList(),
-                    )
-                }
+                publishPage(topic)
                 dispatchPendingLanding(topic, terminal = true)
                 recordSnapshot(topic)
             } catch (cancellation: CancellationException) {
@@ -2861,19 +2870,14 @@ class TopicViewModel @AssistedInject constructor(
             try {
                 val topic = topicRepository.refreshTopicPage(request.cat, request.post, request.page)
                 if (generation != ownerGeneration) return@launch
-                _state.update {
-                    it.copy(
-                        mode = loadedMode(topic),
-                        availablePages = (1..topic.totalPages).toList(),
-                        search = it.search.capturingAnchor(topic),
-                    )
-                }
+                publishPage(topic)
                 dispatchPendingLanding(topic, terminal = true)
                 recordSnapshot(topic)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") refreshError: Exception) {
                 android.util.Log.w(LOG_TAG, "Post-poll-close refresh failed", refreshError)
+                settleRetainedPageLanding(generation)
             }
         }
     }
@@ -3054,7 +3058,7 @@ class TopicViewModel @AssistedInject constructor(
         // re-emission drops `provisional` and a re-open of the bar or the submit failure path
         // retries from here) ; or a fetch is already running.
         val shouldFetch = loaded.topic.searchForm?.canSearch != true &&
-            !loaded.provisional &&
+            !loaded.awaitingConfirmation &&
             searchFormJob?.isActive != true
         if (!shouldFetch) return
         // Snapshot the request AND the generation token : `request` is a var (page changes mutate
@@ -3068,17 +3072,14 @@ class TopicViewModel @AssistedInject constructor(
             runCatching {
                 topicRepository.refreshTopicPage(fetchedFor.cat, fetchedFor.post, fetchedFor.page)
             }.onSuccess { fresh ->
+                ensureActive()
                 // Latest-wins : same page still on screen AND no newer owner took over.
                 val stillCurrent = _state.value.mode is TopicUiState.Mode.Loaded &&
                     request == fetchedFor &&
                     generation == ownerGeneration
                 if (stillCurrent) {
-                    _state.update { state ->
-                        state.copy(
-                            mode = loadedMode(fresh),
-                            availablePages = (1..fresh.totalPages).toList(),
-                        )
-                    }
+                    publishPage(fresh)
+                    dispatchPendingLanding(fresh, terminal = true)
                     // F2 — a fresh authenticated render of the current page is terminal : record it.
                     recordSnapshot(fresh)
                 }
@@ -3089,26 +3090,22 @@ class TopicViewModel @AssistedInject constructor(
     /**
      * Close the search bar and drop any active filtered view by reloading the normal current page.
      * The typed criteria are kept so re-opening restores them. We only reload when a search was
-     * actually applied (`status == Done`) to avoid a needless refetch on a cancel-before-submit.
+     * actually applied, including a previous batch kept on screen after a later empty search.
      */
     private fun closeSearch() {
         val current = _state.value
-        val hadResults = current.search.status == TopicSearchStatus.Done
-        // #913 (verdict Sol loupe/#910) — a search submitted during a page transition took over
-        // the switch load ; closing WITHOUT results used to skip the reload, leaving the departed
-        // page displayed while the canonical page is the target with NO load in flight — the
-        // durable « displayed ≠ canonical » state the #907 gates forbid. Reload whenever the
-        // displayed page is not the canonical one (a missing Loaded — skeleton — reloads too).
-        val displayedPage = (current.mode as? TopicUiState.Mode.Loaded)?.topic?.page
-        val mustReload = hadResults || displayedPage != request.page
+        val loaded = current.mode as? TopicUiState.Mode.Loaded
         _state.update {
             it.copy(search = it.search.copy(isActive = false, status = TopicSearchStatus.Idle))
         }
-        // loadCurrentPage already cancels searchJob + bumps the generation (takeOverFromSearch).
-        // Reload on results (Done) OR on a displayed/canonical mismatch ; only the aligned
-        // no-result close skips it — then drop the in-flight search ourselves so a late reply
-        // can't write.
-        if (mustReload) loadCurrentPage() else takeOverFromSearch()
+        // Closing an unsubmitted bar must not orphan a cache-aside load or its grace timer.
+        searchFormJob?.cancel()
+        when {
+            loaded?.fromSearch == true -> loadCurrentPage(
+                entryLanding = pageAnchors[request.page]?.let { PendingLanding.Anchor(it) },
+            )
+            current.search.status == TopicSearchStatus.Loading -> takeOverFromSearch()
+        }
     }
 
     /**
@@ -3124,11 +3121,11 @@ class TopicViewModel @AssistedInject constructor(
      * typed criteria preserved so the user can retry; we never close the bar from here.
      */
     private fun takeOverFromSearch() {
+        ownerGeneration++
         searchJob?.cancel()
         // #877 — a form fetch tied to the outgoing page is moot (its inject guard would drop the
         // result anyway) : cancel it so it does not waste a network round-trip.
         searchFormJob?.cancel()
-        ownerGeneration++
         // A normal-load path owns the page now, so the result cursor history is stale: a later
         // next/prev would step from a position that no longer matches what is on screen. Reset it
         // and clear the navigation affordances. (Covers closeSearch, which routes through here.)
@@ -3322,6 +3319,22 @@ class TopicViewModel @AssistedInject constructor(
         isStep = true,
     )
 
+    /** Search owns its own pager. During grace its form belongs to the last readable page. */
+    private fun interruptSwitchForSearch(): Int? {
+        val state = _state.value
+        val loaded = state.mode as? TopicUiState.Mode.Loaded ?: return null
+        val interruptedTarget = request.page.takeIf { state.returnPage != null }
+        state.returnPage?.let(::updateCanonicalPage)
+        armLanding(null)
+        _state.update {
+            it.copy(
+                mode = loaded.copy(provisional = false, revalidatingSnapshot = false),
+                returnPage = null,
+            )
+        }
+        return interruptedTarget
+    }
+
     /**
      * Chantier B (#546) — shared launcher for a fresh search, a forward step or a backward replay.
      * Snapshots the generation (latest-wins), keeps the current page on screen while the POST is in
@@ -3332,13 +3345,14 @@ class TopicViewModel @AssistedInject constructor(
     private fun launchSearch(request: TopicSearchRequest, isFresh: Boolean, rewindToIndex: Int? = null) {
         // Take over from any previous search; cancel the in-flight normal load / prefetch so a late
         // observeTopicPage emission cannot land on top of the page this search is about to render.
+        val generation = ++ownerGeneration
         endFirstContentSectionIfNeeded()
         searchJob?.cancel()
         loadJob?.cancel()
         prefetchJob?.cancel()
         // Gate r4 (bloquant 1) — a search takeover supersedes an in-flight pull-to-refresh too.
         reclaimRefreshState()
-        val generation = ++ownerGeneration
+        val interruptedTarget = interruptSwitchForSearch()
         _state.update { it.copy(search = it.search.copy(status = TopicSearchStatus.Loading)) }
         searchJob = viewModelScope.launch {
             try {
@@ -3376,11 +3390,11 @@ class TopicViewModel @AssistedInject constructor(
             } catch (@Suppress("TooGenericExceptionCaught") searchError: Exception) {
                 android.util.Log.w(LOG_TAG, "Intra-topic search failed", searchError)
                 if (generation != ownerGeneration) return@launch
-                // The current page is still on screen — just mark the search as failed so the user
-                // can retry or close it. Status FIRST : the suspending send must be the terminal
-                // operation (gate r4 — no vulnerable write after a suspension).
+                // Mark the failed search before notifying the reader.
                 _state.update { it.copy(search = it.search.copy(status = TopicSearchStatus.Error)) }
-                _effects.send(TopicEffect.SearchFailed)
+                // #913 — resuming the interrupted target cancels this job. Keep delivery independent.
+                viewModelScope.launch { _effects.send(TopicEffect.SearchFailed) }
+                if (interruptedTarget != null) switchToPage(interruptedTarget)
             }
         }
     }

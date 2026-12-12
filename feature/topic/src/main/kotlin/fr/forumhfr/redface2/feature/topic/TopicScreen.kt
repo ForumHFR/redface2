@@ -581,8 +581,12 @@ fun TopicScreen(
                 TopicEffect.ScrollToTopOfResults -> {
                     // #879 — a filtered result page replaced the list in place : reposition at the
                     // top (item 0 = header slot) so its first results are on screen.
-                    viewModel.state.first { it.mode is TopicUiState.Mode.Loaded }
-                    lazyListState.scrollToItem(0)
+                    val page = viewModel.state.value.request.page
+                    scrollLandingJob = launch {
+                        if (alignment.awaitPage(viewModel, page)?.fromSearch == true) {
+                            lazyListState.scrollToItem(0)
+                        }
+                    }
                 }
                 is TopicEffect.PagePosition -> {
                     scrollLandingJob = launch { alignment.applyPosition(viewModel, lazyListState, effect) }

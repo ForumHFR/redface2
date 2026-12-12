@@ -64,6 +64,7 @@ internal data class TopicSwipeFrame(
 
 internal data class TopicFlight(
     val target: Int,
+    val coverPage: Int,
     val forward: Boolean,
     val arrived: Boolean,
     val previousLandingId: Long?,
@@ -71,7 +72,15 @@ internal data class TopicFlight(
     // At full travel (or scale zero) the frame clock can beat the StateFlow collector. A change
     // of landing id also admits an HFR correction back onto the very same page.
     fun acceptedBy(state: TopicUiState): Boolean =
-        state.request.page == target || state.placement().landingId != previousLandingId
+        state.request.page == target || state.placement().landingId != previousLandingId ||
+            (state.mode as? TopicUiState.Mode.Loaded)?.fromSearch == true
+
+    /** A superseding command changes the destination behind the already visible pane. */
+    fun displayedPage(frame: TopicSwipeFrame, state: TopicUiState): Int = when {
+        !arrived || !acceptedBy(state) -> coverPage
+        coverPage != target && frame.side(forward)?.page == coverPage -> coverPage
+        else -> state.request.page
+    }
 }
 
 internal data class TopicSwipeHint(val page: Int, val forward: Boolean, val armed: Boolean)
@@ -154,7 +163,10 @@ internal class TopicSwipeTransition(
         val forward = flight?.forward ?: (target > source)
         val exit = if (forward) -width.toFloat() else width.toFloat()
         val previousId = presented?.state?.placement()?.landingId
-        val journey = TopicFlight(target, forward, !animated || offset == exit, previousId)
+        // Keep the content already crossing the viewport, including an interrupted return.
+        val visible = if (forward) offset < 0f else offset > 0f
+        val cover = if (visible) flight?.coverPage ?: frozen?.side(forward)?.page else null
+        val journey = TopicFlight(target, cover ?: target, forward, !animated || offset == exit, previousId)
         flight = journey
         hint = null
         alpha = 1f
@@ -186,6 +198,12 @@ internal class TopicSwipeTransition(
     }
 }
 
+/** Only a measured neighbour may enter a frozen frame. */
+private class PreparedPreview(val candidate: TopicPagePreview) {
+    var matched by mutableStateOf(false)
+    val ready: TopicPagePreview? get() = candidate.takeIf { matched }
+}
+
 /** Schedule the two RAM reads on different idle frames. A failed projection is just a miss. */
 @Composable
 private fun prepareTopicPreview(
@@ -193,13 +211,13 @@ private fun prepareTopicPreview(
     state: TopicUiState,
     forward: Boolean,
     peek: (Int) -> TopicPagePreview?,
-): TopicPagePreview? {
+): PreparedPreview? {
     val loaded = state.mode as? TopicUiState.Mode.Loaded
     val topic = loaded?.takeUnless { it.fromSearch }?.topic
     val page = topic?.let { swipeTargetPage(it.page, it.totalPages, forward) }
     val latest by rememberUpdatedState(peek)
     val width = motion.width
-    var prepared by remember(motion, page, width, state.fullWidthPosts) { mutableStateOf<TopicPagePreview?>(null) }
+    var prepared by remember(motion, page, width, state.fullWidthPosts) { mutableStateOf<PreparedPreview?>(null) }
     LaunchedEffect(motion, page, width, state.fullWidthPosts) {
         if (!motion.animated || page == null || width == 0) return@LaunchedEffect
         val idle = snapshotFlow { motion.frozen == null }
@@ -207,7 +225,7 @@ private fun prepareTopicPreview(
         repeat(if (forward) 1 else 2) { withFrameNanos { } }
         idle.first { it }
         prepared = try {
-            latest(page)?.takeIf { it.page == page && it.fits(width, state.fullWidthPosts) }
+            latest(page)?.takeIf { it.page == page && it.fits(width, state.fullWidthPosts) }?.let(::PreparedPreview)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
@@ -228,7 +246,8 @@ internal fun canRevealTarget(state: TopicUiState, placed: TopicPlacement?): Bool
     return when (val mode = state.mode) {
         is TopicUiState.Mode.Error -> true
         TopicUiState.Mode.Loading -> false
-        is TopicUiState.Mode.Loaded -> aligned && mode.topic.page == state.request.page
+        is TopicUiState.Mode.Loaded -> aligned && !mode.awaitingConfirmation &&
+            (mode.fromSearch || mode.topic.page == state.request.page)
     }
 }
 
@@ -246,17 +265,16 @@ private fun TopicNeighbour(
     motion: TopicSwipeTransition,
     forward: Boolean,
     state: TopicUiState,
+    preparation: PreparedPreview?,
 ) {
     val source = (frame.state.mode as? TopicUiState.Mode.Loaded)?.topic
     val incoming = motion.flight?.takeIf { forward == it.forward }
-    val target = when {
-        incoming == null -> source?.let { swipeTargetPage(it.page, it.totalPages, forward) } ?: return
-        incoming.arrived && incoming.acceptedBy(state) -> state.request.page
-        else -> incoming.target
-    }
+    val target = incoming?.displayedPage(frame, state)
+        ?: source?.let { swipeTargetPage(it.page, it.totalPages, forward) }
+        ?: return
     val preview = frame.side(forward)?.takeIf { it.page == target }
     when {
-        preview != null -> TopicPreviewPane(preview, frame.state.fullWidthPosts)
+        preview != null -> TopicPreviewPane(preview, frame.state.fullWidthPosts) { preparation?.matched = it }
         motion.animated || incoming != null -> TopicLoadingSkeleton(page = target)
     }
 }
@@ -278,7 +296,7 @@ private fun TopicHandoff(
             repeat(2) { withFrameNanos { } }
             if (motion.flight === journey) motion.reset()
         } else if (ready) {
-            val skeleton = frame.side(journey.forward)?.page != state.request.page
+            val skeleton = frame.side(journey.forward)?.page != journey.displayedPage(frame, state)
             motion.reveal(journey, skeleton && state.mode is TopicUiState.Mode.Loaded)
         }
     }
@@ -295,12 +313,10 @@ internal fun TopicSwipeHost(
     select: (Int) -> Unit,
     content: @Composable (TopicUiState, TopicZoomState) -> Unit,
 ) {
-    val live = TopicSwipeFrame(
-        state,
-        prepareTopicPreview(motion, state, false, peek),
-        prepareTopicPreview(motion, state, true, peek),
-    )
-    val frame = motion.frozen ?: live
+    val left = prepareTopicPreview(motion, state, false, peek)
+    val right = prepareTopicPreview(motion, state, true, peek)
+    val live = TopicSwipeFrame(state, left?.ready, right?.ready)
+    val frame = motion.frozen ?: TopicSwipeFrame(state, left?.candidate, right?.candidate)
     val journey = motion.flight
     val covered = journey?.arrived == true
     val active = if (covered && journey.acceptedBy(state)) state else frame.state
@@ -325,7 +341,10 @@ internal fun TopicSwipeHost(
             locked = journey != null,
             covered = covered,
             previewAlpha = { motion.alpha },
-            preview = { forward -> TopicNeighbour(frame, motion, forward, state) },
+            preview = { forward ->
+                val preparation = if (forward) right else left
+                TopicNeighbour(frame, motion, forward, state, preparation.takeIf { motion.frozen == null })
+            },
         ) {
             // The grace hold is still the outgoing page. It must never become the destination.
             if (loaded != null && active.returnPage != null && loaded.topic.page != page) {
@@ -345,7 +364,8 @@ internal fun TopicSwipeHost(
 /** A fresh sibling is placed in the same layout pass as this generation of the real list. */
 @Composable
 private fun BoxScope.PlacementMarker(placement: TopicPlacement, alignment: TopicListAlignment) {
-    key(placement) {
+    // Compose hashes group keys. Keep the full post tree out of that hot path.
+    key(remember(placement) { Any() }) {
         DisposableEffect(placement) {
             onDispose { if (alignment.placed == placement) alignment.placed = null }
         }

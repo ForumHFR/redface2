@@ -16,16 +16,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
+import fr.forumhfr.redface2.core.model.Poll
+import fr.forumhfr.redface2.core.model.PollOption
 import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.Topic
+import fr.forumhfr.redface2.core.model.TopicSearchForm
+import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.PostListScaffold
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +42,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -50,6 +60,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** #1300 — lifecycle regression around the real composition-local [TopicListAlignment] gate. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -81,6 +92,7 @@ class TopicLandingAlignmentComposeTest {
         val mounted = mutableStateOf(true)
         val effects = mutableListOf<TopicEffect.PagePosition>()
         var rendered: Int? = null
+        var itemCountAtPostLanding: Int? = null
 
         fun select(page: Int) = alignment.selectPage(model, list, page)
     }
@@ -88,9 +100,10 @@ class TopicLandingAlignmentComposeTest {
     private fun mountReader(
         repository: SwipeTopicRepository,
         animated: Boolean = true,
+        searchResult: Topic? = null,
         peek: ((Int) -> TopicPagePreview?)? = null,
     ): Reader {
-        val reader = Reader(submitFeedbackTestViewModel(repository).also { models += it })
+        val reader = Reader(submitFeedbackTestViewModel(repository, searchResult).also { models += it })
         compose.setContent {
             if (reader.mounted.value) {
                 val model = reader.model
@@ -106,6 +119,13 @@ class TopicLandingAlignmentComposeTest {
                         if (effect is TopicEffect.PagePosition) {
                             reader.effects += effect
                             launch { reader.alignment.applyPosition(model, list, effect) }
+                        } else if (effect is TopicEffect.ScrollToPost) {
+                            val page = model.state.value.request.page
+                            val loaded = reader.alignment.awaitPage(model, page) ?: return@collect
+                            reader.itemCountAtPostLanding = list.layoutInfo.totalItemsCount
+                            val index = loaded.topic.posts.indexOfFirst { it.numreponse == effect.numreponse }
+                            list.scrollToItem(index + 1)
+                            model.onLandingApplied(effect)
                         }
                     }
                 }
@@ -155,18 +175,19 @@ class TopicLandingAlignmentComposeTest {
         compose.mainClock.advanceTimeBy(900)
         compose.runOnIdle {
             assertEquals(3, reader.rendered)
-            assertEquals(0, reader.list.firstVisibleItemIndex)
-            assertEquals(3, reader.alignment.alignedPage)
-            assertNull(reader.motion.flight)
+            assertTrue(reader.motion.flight?.arrived == true)
             repo.terminal.complete(Unit)
         }
-        compose.mainClock.advanceTimeBy(120)
+        compose.mainClock.advanceTimeBy(300)
         compose.runOnIdle {
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+            assertEquals(3, reader.alignment.alignedPage)
             assertEquals(listOf(TopicEffect.ScrollToTop(3)), reader.effects)
             assertNull(reader.motion.flight)
-            val previous = requireNotNull(reader.motion.presented?.left)
+            val previous = requireNotNull(reader.model.previewForPage(2))
             assertEquals(TopicScrollAnchor(1, 1200), previous.position)
             assertEquals(3600, previous.geometry?.heights?.get(1))
+            assertNull(reader.motion.presented?.left)
         }
         turn(400f)
         compose.mainClock.advanceTimeBy(900)
@@ -174,6 +195,173 @@ class TopicLandingAlignmentComposeTest {
             assertEquals(2, reader.rendered)
             assertEquals(1, reader.list.firstVisibleItemIndex)
             assertEquals(1200, reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
+    fun `a cited post appended by the GET waits for the network list to be measured`() {
+        val repo = SwipeTopicRepository(appendPost = true).apply { first.complete(Unit) }
+        val reader = mountReader(repo)
+        compose.runOnIdle { reader.model.goToPost(3, 39) }
+        compose.runOnIdle {
+            assertEquals(4, reader.list.layoutInfo.totalItemsCount)
+            assertNull(reader.itemCountAtPostLanding)
+            repo.terminal.complete(Unit)
+        }
+        compose.runOnIdle {
+            assertEquals(5, reader.itemCountAtPostLanding)
+            assertEquals(4, reader.list.firstVisibleItemIndex)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+        }
+    }
+
+    @Test
+    fun `a late HFR correction keeps the cover through the provisional page and the new landing`() {
+        val repo = SwipeTopicRepository(correctedPage = 2).apply { first.complete(Unit) }
+        val reader = mountReader(repo)
+        compose.mainClock.autoAdvance = false
+        turn()
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle {
+            assertEquals(3, reader.rendered)
+            assertTrue(reader.motion.flight?.arrived == true)
+            assertEquals(1f, reader.motion.alpha, 0f)
+            repo.terminal.complete(Unit)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Pending)
+        }
+        compose.mainClock.advanceTimeBy(400)
+        compose.runOnIdle {
+            assertEquals(2, reader.rendered)
+            assertEquals(2, reader.alignment.alignedPage)
+            assertEquals(1200, reader.list.firstVisibleItemScrollOffset)
+            assertNull(reader.motion.flight)
+        }
+    }
+
+    @Test
+    fun `a picker takeover keeps the warm pane visible during the remaining travel`() {
+        val repo = SwipeTopicRepository(warm = true).apply {
+            first.complete(Unit)
+            terminal.complete(Unit)
+        }
+        val reader = mountReader(repo)
+        compose.runOnIdle { reader.select(3) }
+        compose.runOnIdle { runBlocking { reader.list.scrollToItem(1, 60) } }
+        compose.runOnIdle { reader.select(2) }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(120)
+        assertEquals(TopicScrollAnchor(1, 60), reader.motion.presented?.right?.position)
+        turn()
+        compose.mainClock.advanceTimeBy(64)
+        val pane = compose.onNodeWithText("Warm preview", useUnmergedTree = true)
+        pane.assertIsDisplayed()
+        compose.runOnIdle {
+            val x = reader.motion.offset
+            reader.motion.commit(3, 4, 0f, reader::select)
+            assertEquals(x, reader.motion.offset, 0f)
+        }
+        compose.mainClock.advanceTimeBy(48)
+        assertFalse(requireNotNull(reader.motion.flight).arrived)
+        pane.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(900)
+        compose.runOnIdle {
+            assertEquals(4, reader.rendered)
+            assertNull(reader.motion.flight)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a short excerpt cannot cover the visible middle of a measured long post`() {
+        val paragraph = PostBlock.Paragraph(listOf(PostInline.Text("A short quoted reply")))
+        val content = PostContent(
+            listOf(PostBlock.Paragraph(listOf(PostInline.Text("Short excerpt")))) +
+                List(16) { PostBlock.Quote("Quoted", it + 1, 1, PostContent(listOf(paragraph))) },
+        )
+        val list = measurePageAndPreview(content, poll = null, offset = 1200)
+        assertEquals(1, list.firstVisibleItemIndex)
+        assertEquals(1200, list.firstVisibleItemScrollOffset)
+        assertTrue(list.layoutInfo.visibleItemsInfo.first { it.index == 1 }.size > 1200)
+        compose.onNodeWithText("Page 2").assertExists()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `an expanded poll changes the bottom clamp on a short page`() {
+        val options = List(3) { PollOption("Option $it", 1, 33f) }
+        val poll = Poll("Question", options, false, 3, true)
+        val list = measurePageAndPreview(PostContent(emptyList()), poll, offset = 0)
+        assertEquals(0, list.firstVisibleItemIndex)
+        assertTrue(list.firstVisibleItemScrollOffset > 0)
+        assertTrue(list.layoutInfo.visibleItemsInfo.any { it.index == 2 })
+        compose.onNodeWithText("Page 2").assertExists()
+    }
+
+    /** Measure the real cards, capture their departure geometry and mount the actual passive list. */
+    private fun measurePageAndPreview(content: PostContent, poll: Poll?, offset: Int): LazyListState {
+        val post = Post(21, "Author", Instant.EPOCH, content, null, false, false, emptyList(), null)
+        val topic = fakeTopic(2, 4, posts = listOf(post), poll = poll)
+        val repo = SwipeTopicRepository(source = topic)
+        val model = submitFeedbackTestViewModel(repo).also { models += it }
+        val list = LazyListState(1, offset)
+        val preview = mutableStateOf<TopicPagePreview?>(null)
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                Box(Modifier.fillMaxWidth().height(360.dp)) {
+                    PostListScaffold(
+                        listState = list,
+                        contentPadding = topicListContentPadding(false),
+                        verticalArrangement = topicListArrangement(false),
+                        showScrollbar = false,
+                    ) {
+                        item { poll?.let { TopicPollCard(it, revealed = true, onExpansionChanged = {}) } }
+                        item { TopicPostCard(post, citedCount = 0, onQuote = null, onEdit = null) }
+                        item { PageBoundaryCard(2, {}) }
+                    }
+                    preview.value?.let { TopicPreviewPane(it, fullWidth = false) }
+                }
+            }
+        }
+        compose.runOnIdle {
+            val alignment = TopicListAlignment()
+            alignment.displayed = model.state.value
+            alignment.onLandingApplied(2)
+            alignment.selectPage(model, list, 4)
+            val candidate = requireNotNull(model.previewForPage(2))
+            assertEquals(list.firstVisibleItemIndex, candidate.position.index)
+            assertEquals(list.firstVisibleItemScrollOffset, candidate.position.offset)
+            assertTrue(candidate.geometry != null)
+            preview.value = candidate
+        }
+        compose.waitForIdle()
+        return list
+    }
+
+    @Test
+    fun `search results on another pager uncover the reader after a cold swipe`() {
+        val form = TopicSearchForm("token", 84_540, 13, firstnum = 21)
+        val post = Post(21, "Author", Instant.EPOCH, PostContent(emptyList()), null, false, false, emptyList(), null)
+        val source = fakeTopic(2, 4, posts = listOf(post), searchForm = form)
+        val repo = SwipeTopicRepository(source = source)
+        val reader = mountReader(repo, searchResult = source.copy(page = 1, totalPages = 1))
+        compose.runOnIdle {
+            reader.model.send(TopicIntent.OpenSearch)
+            reader.model.send(TopicIntent.SearchWordChanged("query"))
+        }
+        compose.mainClock.autoAdvance = false
+        turn()
+        compose.mainClock.advanceTimeBy(80)
+        compose.runOnIdle {
+            assertEquals(2, reader.model.state.value.returnPage)
+            reader.model.send(TopicIntent.SubmitSearch)
+        }
+        compose.mainClock.advanceTimeBy(900)
+        compose.runOnIdle {
+            assertEquals(1, reader.rendered)
+            assertEquals(TopicSearchStatus.Done, reader.model.state.value.search.status)
+            assertNull(reader.motion.flight)
+            assertNull(reader.model.state.value.returnPage)
         }
     }
 
@@ -259,7 +447,10 @@ class TopicLandingAlignmentComposeTest {
 
     @Test
     fun `a failed preview still allows a page button to interrupt the return without jumping`() {
-        val repo = SwipeTopicRepository().apply { first.complete(Unit) }
+        val repo = SwipeTopicRepository().apply {
+            first.complete(Unit)
+            terminal.complete(Unit)
+        }
         val attempted = mutableListOf<Int>()
         val reader = mountReader(repo) { page ->
             attempted += page
@@ -295,7 +486,10 @@ class TopicLandingAlignmentComposeTest {
 
     @Test
     fun `a full width release accepts a correction back to the source with a new landing id`() {
-        val repo = SwipeTopicRepository(correctedPage = 2).apply { first.complete(Unit) }
+        val repo = SwipeTopicRepository(correctedPage = 2, cachedPage = 2).apply {
+            first.complete(Unit)
+            terminal.complete(Unit)
+        }
         val reader = mountReader(repo)
         compose.mainClock.autoAdvance = false
         turn(-1200f)
@@ -322,6 +516,7 @@ class TopicLandingAlignmentComposeTest {
         compose.runOnIdle {
             assertEquals(listOf(2, 3), repo.visits)
             assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Pending)
+            repo.terminal.complete(Unit)
             reader.mounted.value = true
         }
         compose.mainClock.autoAdvance = true
@@ -498,7 +693,13 @@ private class MissingPostLandingRepository : TopicRepository {
     override suspend fun prefetch(cat: Int, post: Int, page: Int) = Unit
 }
 
-private class SwipeTopicRepository(private val correctedPage: Int = 3) : TopicRepository {
+private class SwipeTopicRepository(
+    private val correctedPage: Int = 3,
+    private val cachedPage: Int = 3,
+    private val appendPost: Boolean = false,
+    private val source: Topic? = null,
+    private val warm: Boolean = false,
+) : TopicRepository {
     val visits = mutableListOf<Int>()
     val first = CompletableDeferred<Unit>()
     val terminal = CompletableDeferred<Unit>()
@@ -511,13 +712,24 @@ private class SwipeTopicRepository(private val correctedPage: Int = 3) : TopicRe
                 null, false, false, emptyList(), null,
             )
         }
-        val topic = fakeTopic(if (page == 3) correctedPage else page, 4, posts = posts)
+        val topic = when {
+            source?.page == page -> source
+            warm && page == 3 -> {
+                // Static media slots fill the measured item without any network load.
+                val content = PostContent(List(8) { PostBlock.Image("https://example.invalid/$it", null) })
+                fakeTopic(page, 4, posts = listOf(posts.first().copy(author = "Warm preview", content = content)))
+            }
+            else -> fakeTopic(page, 4, posts = posts)
+        }
         if (page == 3) {
             first.await()
-            emit(TopicPageEmission(topic, provisional = true))
+            emit(TopicPageEmission(topic.copy(page = cachedPage), provisional = true))
             terminal.await()
+            val fresh = if (appendPost) posts + posts.first().copy(numreponse = 39) else topic.posts
+            emit(TopicPageEmission(topic.copy(page = correctedPage, posts = fresh), provisional = false))
+        } else {
+            emit(TopicPageEmission(topic, provisional = false))
         }
-        emit(TopicPageEmission(topic, provisional = false))
     }
 
     override suspend fun refreshTopicPage(cat: Int, post: Int, page: Int): Topic = error("Unexpected refresh")

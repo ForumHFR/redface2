@@ -2,7 +2,7 @@ package fr.forumhfr.redface2.feature.topic
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -10,9 +10,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.model.PostBlock
@@ -22,13 +27,27 @@ import fr.forumhfr.redface2.core.model.postContentExcerpt
 import fr.forumhfr.redface2.core.ui.post.ReadingPostPreview
 import fr.forumhfr.redface2.core.ui.post.ReadingPreviewRow
 
-/** Only visible heights, captured at departure. A long post can dwarf its static excerpt. */
+/** Capture the actual viewport at departure, including any clamp at the end of the list. */
 internal data class TopicPageGeometry(
     val anchor: TopicScrollAnchor,
     val width: Int,
     val fullWidth: Boolean,
     val heights: Map<Int, Int>,
+    val viewportHeight: Int,
+    val offsets: Map<Int, Int>,
 )
+
+internal fun LazyListState.pageGeometry(fullWidth: Boolean): TopicPageGeometry {
+    val layout = layoutInfo
+    return TopicPageGeometry(
+        anchor = TopicScrollAnchor(firstVisibleItemIndex, firstVisibleItemScrollOffset),
+        width = layout.viewportSize.width,
+        fullWidth = fullWidth,
+        heights = layout.visibleItemsInfo.associate { it.index to it.size },
+        viewportHeight = layout.viewportSize.height,
+        offsets = layout.visibleItemsInfo.associate { it.index to it.offset },
+    )
+}
 
 internal data class TopicPagePreview(
     val page: Int,
@@ -46,7 +65,7 @@ internal fun resolveTopicPreview(
     geometry: TopicPageGeometry? = null,
 ): TopicPagePreview? {
     val topic = loaded.topic
-    if (loaded.fromSearch || loaded.provisional || topic.page != landing.page) return null
+    if (loaded.fromSearch || loaded.awaitingConfirmation || topic.page != landing.page) return null
     val position = landing.position(topic.posts.size) ?: TopicScrollAnchor(0, 0)
     val matching = geometry?.takeIf { it.anchor == position && position.index in it.heights }
     return TopicPagePreview(
@@ -97,20 +116,45 @@ private fun MutableList<PostInline>.appendPreviewInlines(inlines: List<PostInlin
 }
 
 internal fun TopicPagePreview.fits(width: Int, fullWidth: Boolean): Boolean {
-    val measured = geometry ?: return position.offset == 0
-    return measured.width == width && measured.fullWidth == fullWidth
+    val measured = geometry ?: return false
+    // A question alone cannot reproduce an expanded poll. Its expansion is owned by the reader.
+    val visiblePoll = question != null && 0 in measured.heights
+    return !visiblePoll && measured.width == width && measured.fullWidth == fullWidth
 }
 
 /** No rememberSaveable, scrollbar, gestures or active cards. The leading slot is always present. */
 @Composable
-internal fun TopicPreviewPane(preview: TopicPagePreview, fullWidth: Boolean) {
+internal fun TopicPreviewPane(
+    preview: TopicPagePreview,
+    fullWidth: Boolean,
+    onMeasured: (Boolean) -> Unit = {},
+) {
     val list = remember(preview) { LazyListState(preview.position.index, preview.position.offset) }
+    var matches by remember(preview, fullWidth) { mutableStateOf<Boolean?>(null) }
+    // Never draw an unverified list, even when the gesture beats the first measurement.
+    if (matches != false) {
+        val measure = Modifier
+            .graphicsLayer { alpha = if (matches == true) 1f else 0f }
+            .onGloballyPositioned {
+                val measured = list.pageGeometry(fullWidth)
+                val compatible = preview.fits(measured.width, fullWidth) && preview.geometry == measured
+                matches = compatible
+                onMeasured(compatible)
+            }
+        PreviewList(preview, fullWidth, list, measure)
+    }
+    if (matches != true) TopicLoadingSkeleton(page = preview.page)
+}
+
+@Composable
+private fun PreviewList(preview: TopicPagePreview, fullWidth: Boolean, list: LazyListState, modifier: Modifier) {
     val density = LocalDensity.current
     fun row(index: Int): Modifier = preview.geometry?.heights?.get(index)?.let { px ->
-        Modifier.height(with(density) { px.toDp() }).clipToBounds()
+        // Cap tall excerpts, but never stretch a short one to manufacture a matching height.
+        Modifier.heightIn(max = with(density) { px.toDp() }).clipToBounds()
     } ?: Modifier
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         state = list,
         userScrollEnabled = false,
         contentPadding = topicListContentPadding(fullWidth),

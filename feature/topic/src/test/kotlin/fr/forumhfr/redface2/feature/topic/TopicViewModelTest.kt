@@ -5475,6 +5475,211 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `deletion during a cold switch lands on the remaining page and releases the return action`() = runTest {
+        val deleted = CompletableDeferred<Unit>()
+        val delete = FakeDeletePostRepository().apply { gate = deleted }
+        val source = fakeTopic(3, 4, posts = listOf(fakePost(81), fakePost(82, isEditable = true)))
+        val remaining = fakeTopic(3, 3, posts = listOf(fakePost(81)))
+        val repository = FakeTopicRepository(
+            listOf(flowOf(source), flow { kotlinx.coroutines.awaitCancellation() }),
+            refreshTopicsToReturn = listOf(remaining),
+        )
+        val model = topicViewModel(
+            topicRequest(3), repository, FakeAuthRepository(AuthState.Authenticated("Alice")),
+            deletePostRepository = delete,
+        )
+        val anchor = TopicScrollAnchor(1, 25)
+        model.effects.test {
+            model.send(TopicIntent.DeletePost(82))
+            model.switchToPage(4, anchor)
+            assertEquals(3, model.state.value.returnPage)
+            deleted.complete(Unit)
+            assertEquals(TopicEffect.PostDeleted, awaitItem())
+            assertEquals(3, model.state.value.request.page)
+            assertNull(model.state.value.returnPage)
+            assertEquals(remaining, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic)
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 3), effect)
+            model.onLandingApplied(effect)
+            val state = model.state.value
+            assertTrue(canRevealTarget(state, state.placement()))
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `manual refresh can correct a provisional switch after the first landing was delivered`() = runTest {
+        val repository = FakeTopicRepository(emptyList(), refreshTopicsToReturn = listOf(fakeTopic(3, 3))).apply {
+            observeResponder = { page, _ ->
+                flow {
+                    emit(TopicPageEmission(fakeTopic(page, 4), provisional = page == 4))
+                    if (page == 4) kotlinx.coroutines.awaitCancellation()
+                }
+            }
+        }
+        val model = topicViewModel(topicRequest(3), repository, FakeAuthRepository(AuthState.Anonymous))
+        val anchor = TopicScrollAnchor(1, 32)
+        model.effects.test {
+            model.switchToPage(4, anchor)
+            val stale = awaitItem()
+            model.send(TopicIntent.Refresh)
+            assertEquals(3, model.state.value.request.page)
+            assertFalse(model.ownsLanding(stale))
+            val current = awaitItem()
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 3), current)
+            model.onLandingApplied(current)
+            val state = model.state.value
+            assertNull(state.returnPage)
+            assertTrue(canRevealTarget(state, state.placement()))
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a search submitted during grace replaces the switch even when results have another pager`() = runTest {
+        val form = TopicSearchForm(hashCheck = "token", topicId = SAMPLE_POST, cat = SAMPLE_CAT, firstnum = 81)
+        val results = fakeTopic(1, 1, posts = listOf(fakePost(100)), searchForm = form)
+        val repository = FakeTopicRepository(
+            listOf(flowOf(fakeTopic(3, 4, searchForm = form)), flow { kotlinx.coroutines.awaitCancellation() }),
+        )
+        val model = topicViewModel(
+            topicRequest(3), repository, FakeAuthRepository(AuthState.Authenticated("Alice")),
+            topicSearchRepository = FakeTopicSearchRepository(results),
+        )
+        model.send(TopicIntent.OpenSearch)
+        model.send(TopicIntent.SearchWordChanged("query"))
+        model.switchToPage(4, TopicScrollAnchor(1, 25))
+        model.send(TopicIntent.SubmitSearch)
+        advanceTimeBy(300)
+        runCurrent()
+        val state = model.state.value
+        assertEquals(TopicSearchStatus.Done, state.search.status)
+        assertEquals(results, assertMode<TopicUiState.Mode.Loaded>(state).topic)
+        assertEquals(3, state.request.page)
+        assertNull(state.returnPage)
+        assertEquals(TopicUiState.Landing.None, state.landing)
+        assertTrue(canRevealTarget(state, state.placement()))
+    }
+
+    @Test
+    fun `closing an unsubmitted search leaves the provisional switch owned until its correction`() = runTest {
+        val terminal = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { page, _ ->
+                flow {
+                    emit(TopicPageEmission(fakeTopic(page, 4), provisional = page == 4))
+                    if (page == 4) {
+                        terminal.await()
+                        emit(TopicPageEmission(fakeTopic(3, 3), provisional = false))
+                    }
+                }
+            }
+        }
+        val model = topicViewModel(topicRequest(3), repository, FakeAuthRepository(AuthState.Authenticated("Alice")))
+        model.switchToPage(4)
+        model.send(TopicIntent.OpenSearch)
+        model.send(TopicIntent.CloseSearch)
+        terminal.complete(Unit)
+        val state = model.state.value
+        assertEquals(3, state.request.page)
+        assertFalse(assertMode<TopicUiState.Mode.Loaded>(state).provisional)
+    }
+
+    @Test
+    fun `account change fences an in-flight page response including poll capabilities and permits retry`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"))
+        val gate = CompletableDeferred<Unit>()
+        val form = fakePollVoteForm()
+        val old = fakeTopic(4, 4, "Alice", poll = fakeClosablePoll(form), pollVoteForm = form)
+        val fresh = fakeTopic(4, 4, "Bob")
+        val repository = FakeTopicRepository(
+            listOf(flowOf(fakeTopic(3, 4)), flow {
+                gate.await()
+                emit(old)
+            }, flowOf(fresh)),
+        )
+        val model = topicViewModel(topicRequest(3), repository, auth)
+        model.switchToPage(4)
+        auth.emit(AuthState.Authenticated("Bob"))
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val state = model.state.value
+        val loaded = state.mode as? TopicUiState.Mode.Loaded
+        assertNull(loaded?.topic?.pollVoteForm)
+        assertNull(loaded?.pollVote)
+        assertTrue(loaded?.topic?.poll?.canClose != true)
+        assertNull(model.peekPageSnapshot(4))
+        assertMode<TopicUiState.Mode.Error>(state)
+        assertEquals(3, state.returnPage)
+        assertTrue(canRevealTarget(state, state.placement()))
+        model.send(TopicIntent.Retry)
+        assertEquals(fresh, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic)
+        assertNull(model.state.value.returnPage)
+    }
+
+    @Test
+    fun `a RAM revisit stays covered until even an empty revalidation settles the retained page`() = runTest {
+        val terminal = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(
+            listOf(flowOf(fakeTopic(2, 4)), flowOf(fakeTopic(3, 4)), flow { terminal.await() }),
+        )
+        val model = topicViewModel(topicRequest(2), repository, FakeAuthRepository(AuthState.Anonymous))
+        model.effects.test {
+            model.switchToPage(3)
+            model.onLandingApplied(awaitItem())
+            model.switchToPage(2)
+            model.onLandingApplied(awaitItem())
+            val transient = model.state.value
+            assertFalse(canRevealTarget(transient, transient.placement()))
+            terminal.complete(Unit)
+            val settled = model.state.value
+            assertEquals(2, assertMode<TopicUiState.Mode.Loaded>(settled).topic.page)
+            assertTrue(canRevealTarget(settled, settled.placement()))
+            assertNull(settled.returnPage)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `closing results after a grace takeover restores the source anchor once`() = runTest {
+        val form = TopicSearchForm("token", SAMPLE_POST, SAMPLE_CAT, firstnum = 81)
+        val source = fakeTopic(3, 4, posts = listOf(fakePost(81)), searchForm = form)
+        val repository = FakeTopicRepository(
+            listOf(flowOf(source), flow { kotlinx.coroutines.awaitCancellation() }, flowOf(source)),
+        )
+        val searchGate = CompletableDeferred<Unit>()
+        val search = FakeTopicSearchRepository(source.copy(page = 1, totalPages = 1)).apply {
+            gate = { searchGate.await() }
+        }
+        val model = topicViewModel(
+            topicRequest(3), repository, FakeAuthRepository(AuthState.Authenticated("Alice")),
+            topicSearchRepository = search,
+        )
+        val anchor = TopicScrollAnchor(1, 25)
+        model.effects.test {
+            model.send(TopicIntent.OpenSearch)
+            model.send(TopicIntent.SearchWordChanged("query"))
+            model.switchToPage(4, anchor)
+            model.send(TopicIntent.SubmitSearch)
+            advanceTimeBy(300)
+            val waiting = model.state.value
+            assertEquals(TopicSearchStatus.Loading, waiting.search.status)
+            assertTrue(canRevealTarget(waiting, waiting.placement()))
+            searchGate.complete(Unit)
+            assertEquals(TopicEffect.ScrollToTopOfResults, awaitItem())
+            model.send(TopicIntent.CloseSearch)
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 3), effect)
+            model.onLandingApplied(effect)
+            assertEquals(listOf(3, 4, 3), repository.calls.map { it.third })
+            val restored = model.state.value
+            assertTrue(canRevealTarget(restored, restored.placement()))
+            assertNull(restored.returnPage)
+            expectNoEvents()
+        }
+    }
+
+    @Test
     fun `a clamped cold switch recomputes the landing on the effective page`() = runTest {
         val repository = FakeTopicRepository(listOf(flowOf(fakeTopic(3, 5)), flowOf(fakeTopic(2, 2))))
         val model = topicViewModel(topicRequest(3), repository, FakeAuthRepository(AuthState.Anonymous))
@@ -9225,7 +9430,7 @@ internal fun fakeTopic(
 )
 
 /** Share the existing domain fakes with Compose tests of the real ViewModel-to-presenter path. */
-internal fun submitFeedbackTestViewModel(repository: TopicRepository): TopicViewModel = TopicViewModel(
+internal fun submitFeedbackTestViewModel(repository: TopicRepository, searchResult: Topic? = null) = TopicViewModel(
     request = TopicRequest(cat = 13, post = 84_540, page = 2, scrollTo = null),
     savedStateHandle = SavedStateHandle(),
     topicRepository = repository,
@@ -9236,7 +9441,7 @@ internal fun submitFeedbackTestViewModel(repository: TopicRepository): TopicView
     pollVoteRepository = FakePollVoteRepository(),
     blacklistRepository = FakeBlacklistRepository(),
     authorRoleRepository = FakeAuthorRoleRepository(),
-    topicSearchRepository = FakeTopicSearchRepository(),
+    topicSearchRepository = FakeTopicSearchRepository(searchResult),
     searchRepository = FakeSearchRepository(),
     flagRepository = FakeFlagRepository(),
     draftStore = VersionedEditorDraftStore(),

@@ -227,7 +227,11 @@ data class TopicUiState(
              * only falls when a canonical page actually replaces it.
              */
             val fromSearch: Boolean = false,
-        ) : Mode
+            /** A terminal RAM snapshot can still be clamped by the new owner's first GET. */
+            val revalidatingSnapshot: Boolean = false,
+        ) : Mode {
+            val awaitingConfirmation: Boolean get() = provisional || revalidatingSnapshot
+        }
 
         data class Error(
             val message: String,

@@ -8,7 +8,8 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
-internal data class TopicPlacement(val page: Int, val landingId: Long?, val loaded: Boolean, val error: Boolean)
+/** The same landing id may span a cache miss for the cited post and a different network list. */
+internal data class TopicPlacement(val page: Int, val landingId: Long?, val mode: TopicUiState.Mode)
 
 internal fun TopicUiState.placement(): TopicPlacement {
     val id = when (val phase = landing) {
@@ -16,7 +17,7 @@ internal fun TopicUiState.placement(): TopicPlacement {
         is TopicUiState.Landing.Applied -> phase.id
         TopicUiState.Landing.None -> null
     }
-    return TopicPlacement(request.page, id, mode is TopicUiState.Mode.Loaded, mode is TopicUiState.Mode.Error)
+    return TopicPlacement(request.page, id, mode)
 }
 
 /**
@@ -60,29 +61,33 @@ internal class TopicListAlignment {
             null
         }
         if (anchor != null && loaded != null) {
-            val layout = list.layoutInfo
-            model.recordPageGeometry(
-                loaded,
-                TopicPageGeometry(
-                    anchor, layout.viewportSize.width, frame.fullWidthPosts,
-                    layout.visibleItemsInfo.associate { it.index to it.size },
-                ),
-            )
+            model.recordPageGeometry(loaded, list.pageGeometry(frame.fullWidthPosts))
         }
         model.switchToPage(target, anchor)
     }
 
     /** The VM can emit a RAM hit at UP while the only real list still draws the departure page. */
-    suspend fun awaitPage(model: TopicViewModel, page: Int): TopicUiState.Mode.Loaded? {
-        model.state.combine(snapshotFlow { placed }) { state, placement ->
-            state.request.page != page || state.mode is TopicUiState.Mode.Error ||
-                (state.mode is TopicUiState.Mode.Loaded && state.placement() == placement)
-        }.first { it }
-        return model.state.value.takeIf { it.request.page == page }?.mode as? TopicUiState.Mode.Loaded
+    suspend fun awaitPage(
+        model: TopicViewModel,
+        page: Int,
+        confirmed: Boolean = false,
+    ): TopicUiState.Mode.Loaded? {
+        // A producer can publish again while first() tears down its collectors. Always use
+        // the exact state that passed the placement check, including after waking up.
+        val updates = model.state.combine(snapshotFlow { placed }) { state, marker -> state to marker }
+        while (true) {
+            val state = model.state.value
+            val marker = placed
+            if (state.request.page != page || state.mode is TopicUiState.Mode.Error) return null
+            val loaded = (state.mode as? TopicUiState.Mode.Loaded)
+                ?.takeUnless { confirmed && it.awaitingConfirmation }
+            if (loaded != null && state.placement() == marker) return loaded
+            updates.first { (next, placement) -> next != state || placement != marker }
+        }
     }
 
     suspend fun applyPosition(model: TopicViewModel, list: LazyListState, effect: TopicEffect.PagePosition) {
-        val loaded = awaitPage(model, effect.page) ?: return
+        val loaded = awaitPage(model, effect.page, confirmed = true) ?: return
         if (!model.ownsLanding(effect)) return
         effect.position(loaded.topic.posts.size)?.let { list.scrollToItem(it.index, it.offset) }
         if (model.ownsLanding(effect)) {
