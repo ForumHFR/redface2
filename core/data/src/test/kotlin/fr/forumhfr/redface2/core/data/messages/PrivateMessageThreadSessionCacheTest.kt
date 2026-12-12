@@ -1,6 +1,11 @@
 package fr.forumhfr.redface2.core.data.messages
 
+import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.model.PostBlock
+import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
+import fr.forumhfr.redface2.core.parser.PostContentParser
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,6 +65,32 @@ class PrivateMessageThreadSessionCacheTest {
         cache.write(cache.capture("alice"), 42, 1, first.thread)
         assertFalse(second.isCurrent.value)
         assertNull(cache.peek(alice, 42, 1))
+    }
+
+    @Test
+    fun `a removed message revokes only its frozen page even when another fills the gap`() {
+        val cache = PrivateMessageThreadSessionCache()
+        val stamp = cache.capture("alice")
+        val body = PostContent(listOf(PostBlock.Fixed("Private")))
+        val post = Post(1, "Alice", Instant.EPOCH, body, null, false, false, emptyList(), null)
+        cache.write(stamp, 42, 1, thread().copy(messages = listOf(post)))
+        cache.write(stamp, 42, 2, thread(page = 2))
+        val frozen = requireNotNull(cache.peek(stamp, 42, 1))
+        val neighbour = requireNotNull(cache.peek(stamp, 42, 2))
+        val updated = thread().copy(messages = listOf(post.copy(numreponse = 2)))
+
+        cache.write(stamp, 42, 1, updated)
+
+        assertFalse(frozen.isCurrent.value)
+        assertTrue(neighbour.isCurrent.value)
+        val fresh = requireNotNull(cache.peek(stamp, 42, 1))
+        assertEquals(updated, fresh.thread)
+        assertEquals(updated, cache.read(stamp, 42, 1))
+
+        // A missing body can also leave the same numreponse with the parser's deleted placeholder.
+        val deleted = updated.messages.single().copy(content = PostContentParser().parse(null).ast)
+        cache.write(stamp, 42, 1, updated.copy(messages = listOf(deleted)))
+        assertFalse(fresh.isCurrent.value)
     }
 
     @Test

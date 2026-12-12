@@ -942,10 +942,22 @@ class PrivateMessageThreadContentTest {
         assertEquals("the cited message, not item 0, owns the landing", 20, listState.firstVisibleItemIndex)
         assertEquals(listOf(anchor, target), consumed)
 
+        // A second jump supersedes a missing cache target but fails before replacing this page.
+        compose.runOnIdle {
+            renderedPage.value = 4
+            isRefreshing.value = true
+            landing.value = target.copy(generation = 4, page = 4, numreponse = 99)
+        }
+        compose.waitForIdle()
         compose.runOnIdle {
             landing.value = null
-            renderedPage.value = 4
+            isRefreshing.value = false
         }
+        compose.waitForIdle()
+        assertEquals("the cached page stays put", 20, listState.firstVisibleItemIndex)
+        assertEquals(listOf(anchor, target), consumed)
+
+        compose.runOnIdle { renderedPage.value = 1 }
         compose.waitForIdle()
         assertEquals("a later ordinary page change still lands at the top", 0, listState.firstVisibleItemIndex)
     }
@@ -1833,13 +1845,15 @@ class PrivateMessageThreadContentTest {
         target.performTouchInput { click() }
         assertEquals("the target must work at rest", 1, toggles)
 
-        val targetCenterAtRest = target.fetchSemanticsNode().boundsInRoot.center
-        pinchOutThreadAround(anchorInRoot = targetCenterAtRest)
+        val targetAtRest = target.fetchSemanticsNode().boundsInRoot
+        pinchOutThreadAround(anchorInRoot = targetAtRest.center)
         compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).assertIsDisplayed()
 
         val readerBounds = compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG)
             .fetchSemanticsNode().boundsInRoot
         val zoomedTargetBounds = target.fetchSemanticsNode().boundsInRoot
+        val scale = ANCHORED_PINCH_END_HALF_GAP_PX / ANCHORED_PINCH_START_HALF_GAP_PX
+        assertEquals("the whole pinch must apply", targetAtRest.height * scale, zoomedTargetBounds.height, 0.5f)
         val resetBounds = compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION)
             .fetchSemanticsNode().boundsInRoot
         assertTrue(

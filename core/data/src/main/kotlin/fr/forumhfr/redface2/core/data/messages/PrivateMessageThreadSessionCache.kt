@@ -51,6 +51,13 @@ internal class PrivateMessageThreadSessionCache @Inject constructor() {
         if (!isStampCurrent(stamp)) return
         val key = Key(stamp.account, threadId, page)
         val slot = pages[key]
+        if (slot != null && slot.valid.value) {
+            // A deletion can remove the row or replace its body under the same numreponse.
+            val updated = thread.messages.associateBy { it.numreponse }
+            if (slot.preview.thread.messages.any { updated[it.numreponse]?.content != it.content }) {
+                slot.valid.value = false
+            }
+        }
         if (slot == null || !slot.valid.value) {
             pages[key] = Slot(thread)
             if (pages.size > MAX_PAGES) pages.remove(pages.keys.first())?.valid?.value = false

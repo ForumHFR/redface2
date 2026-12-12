@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -133,8 +134,8 @@ internal fun prepareThreadPreview(
     }
     val preview = prepared ?: return null
     // Independent of the idle gate: eviction may be immediately followed by a refill of the same key.
-    val valid by preview.isCurrent.collectAsState()
-    return preview.takeIf { valid && it.isCurrent.value }
+    val valid by key(preview.isCurrent) { preview.isCurrent.collectAsState() }
+    return preview.takeIf { valid }
 }
 
 /** Keep the inexpensive skeleton measured even while verifying a candidate at rest. */

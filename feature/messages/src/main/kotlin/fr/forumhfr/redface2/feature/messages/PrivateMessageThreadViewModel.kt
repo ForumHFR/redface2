@@ -657,9 +657,16 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             )
         }
         pendingPageLanding = pending?.let { ArmedPageLanding(it, owner) }
-        // Keep the displayed page's unacknowledged landing until its replacement actually arrives.
-        // In particular a same-page editor refresh can supersede a swipe before its first layout.
-        _state.update { current -> current.copy(pendingPage = page.takeUnless { it == current.page }) }
+        // A new destination cancels a cited jump even on a cold miss. A same-page editor
+        // refresh must still preserve a swipe's unacknowledged landing before first layout.
+        _state.update { current ->
+            current.copy(
+                pendingPage = page.takeUnless { it == current.page },
+                pageLanding = current.pageLanding?.takeUnless {
+                    page != current.page && it is PrivateMessagePageLanding.CitedMessage
+                },
+            )
+        }
         activeLoadOwner = owner
         loadJob = viewModelScope.launch {
             try {

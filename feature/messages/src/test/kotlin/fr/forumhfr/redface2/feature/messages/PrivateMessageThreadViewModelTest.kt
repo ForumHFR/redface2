@@ -1264,6 +1264,30 @@ class PrivateMessageThreadViewModelTest {
     }
 
     @Test
+    fun `a cold failure on a second cited jump cannot resolve the first missing cache target`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3))
+        coEvery { repository.getPrivateMessageThread(42, 2, null) } returns flow {
+            val cached = thread(2, 3, listOf(post(201)))
+            emit(PrivateMessageThreadPage(cached, PrivateMessageThreadPage.Source.SESSION_CACHE))
+            awaitCancellation()
+        }
+        coEvery { repository.getPrivateMessageThread(42, 3, null) } returns failure(IOException())
+        val vm = threadViewModel(repository)
+        vm.acknowledgePageLanding(requireNotNull(vm.state.value.pageLanding))
+        vm.goToCitedMessage(targetPage = 2, numreponse = 202)
+        assertTrue(vm.state.value.isRefreshing)
+        assertTrue(vm.state.value.pageLanding is PrivateMessagePageLanding.CitedMessage)
+
+        vm.goToCitedMessage(targetPage = 3, numreponse = 303)
+
+        assertEquals(PrivateMessageThreadEffect.RefreshFailed, vm.effects.first())
+        assertEquals(2, vm.state.value.page)
+        assertFalse(vm.state.value.isRefreshing)
+        assertNull(vm.state.value.pageLanding)
+    }
+
+    @Test
     fun `missing target is cleared against the parsed fallback page`() = runTest {
         val repository = mockk<MessagesRepository>()
         val target = 999

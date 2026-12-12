@@ -417,8 +417,9 @@ private fun decidePrivateMessageLanding(
                 action = PrivateMessageLandingAction.CitedMessage(citedTargetIndex),
                 acknowledge = true,
             )
+        // The cache page is already on screen. Cancelling the jump must not look like a new page.
         landing is PrivateMessagePageLanding.CitedMessage && inputs.isRefreshing ->
-            PrivateMessageLandingDecision(PrivateMessageLandingAction.None)
+            PrivateMessageLandingDecision(PrivateMessageLandingAction.None, alignWithoutScroll = true)
         landing is PrivateMessagePageLanding.CitedMessage -> PrivateMessageLandingDecision(
             action = PrivateMessageLandingAction.Top,
             acknowledge = true,
@@ -1581,18 +1582,14 @@ private data class ThreadScrollSession(
  * #382/#1103 — the topic detector reused as the single MP double-tap arbiter on the LazyColumn.
  * Since #1117 removed the card-wide long press, free card surfaces and list interstices reach this
  * one owner. Explicit child targets consume their up, which cancels the detector; drags beyond
- * touch slop cancel through [detectTapGestures]. While zoomed, the detector is removed entirely
- * because `detectTapGestures` consumes tap events before its callback-level guard can decline them.
+ * touch slop cancel through [detectTapGestures]. Keep the pointer node in place so disabling
+ * tap detection mid-pinch cannot restart the adjacent magnifier's pointer input.
  */
 private fun Modifier.privateMessageDoubleTapRefresh(
     enabled: Boolean,
     onDoubleTapRefresh: () -> Unit,
-): Modifier = if (enabled) {
-    pointerInput(Unit) {
-        detectTapGestures(onDoubleTap = { onDoubleTapRefresh() })
-    }
-} else {
-    this
+): Modifier = pointerInput(enabled) {
+    if (enabled) detectTapGestures(onDoubleTap = { onDoubleTapRefresh() })
 }
 
 /** Quote callbacks travel together so the hot list cannot grow a third independent capability. */
