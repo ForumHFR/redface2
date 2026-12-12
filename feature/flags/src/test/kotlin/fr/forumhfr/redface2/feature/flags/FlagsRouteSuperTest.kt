@@ -479,54 +479,15 @@ class FlagsRouteSuperTest {
             host.tap(FlagTab.Red)
             assertEquals(listOf(FlagTab.Red, FlagTab.Red), host.selected)
             assertTrue(flight === host.motion.flight)
-            val position = host.motion.offset
-            assertTrue(position > 0f)
             host.next = loaded("New choice")
             host.tap(FlagTab.Favorite)
             assertEquals(FlagTab.Favorite, host.motion.flight?.preview?.tab)
-            assertEquals(position, host.motion.offset, 0f)
+            assertEquals(0f, host.motion.offset, 0f)
         }
         settle()
         assertEquals(listOf(FlagTab.Red, FlagTab.Red, FlagTab.Favorite), host.selected)
         assertNull(host.motion.flight)
         composeTestRule.onNodeWithText("New choice").assertExists()
-    }
-
-    @Test
-    fun `choosing Favorites during Cyan to Lu keeps both panes moving from their current positions`() {
-        val host = mountSwipe { _, tab -> flowOf(resolveFlagPreview(tab, rowsFrom(1))) }
-        // Lu has an old saved scroll. Its top-aligned preview must cross the viewport intact.
-        composeTestRule.runOnIdle {
-            host.current.value = host.current.value.copy(selectedTab = FlagTab.Red, flagsState = rowsFrom(1))
-        }
-        composeTestRule.runOnIdle { host.lists.red.requestScrollToItem(8, 11) }
-        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(selectedTab = FlagTab.Cyan) }
-        settle()
-        composeTestRule.runOnIdle { host.lists.cyan.requestScrollToItem(4, 17) }
-        composeTestRule.waitForIdle()
-        composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.runOnIdle { host.tap(FlagTab.Red) }
-        repeat(4) { composeTestRule.mainClock.advanceTimeByFrame() }
-        val position = host.motion.offset
-        val lu = host.motion.flight?.preview
-        assertTrue(position < 0f)
-        assertEquals(FlagTab.Red, lu?.tab)
-        composeTestRule.runOnIdle { host.tap(FlagTab.Favorite) }
-        assertEquals(position, host.motion.offset, 0f)
-        composeTestRule.mainClock.advanceTimeByFrame()
-        assertTrue(host.motion.offset < position)
-        assertEquals(FlagTab.Cyan, host.motion.frozen?.body?.selectedTab)
-        assertEquals(lu, host.motion.frozen?.right)
-        assertEquals(4, host.lists.cyan.firstVisibleItemIndex)
-        assertEquals(17, host.lists.cyan.firstVisibleItemScrollOffset)
-        repeat(8) { composeTestRule.mainClock.advanceTimeByFrame() }
-        assertEquals(FlagTab.Favorite, host.motion.frozen?.right?.tab)
-        assertEquals(8, host.lists.red.firstVisibleItemIndex)
-        assertEquals(11, host.lists.red.firstVisibleItemScrollOffset)
-        settle()
-        assertEquals(listOf(FlagTab.Red, FlagTab.Favorite), host.selected)
-        assertNull(host.motion.flight)
-        composeTestRule.onNodeWithText("Destination").assertExists()
     }
 
     @Test

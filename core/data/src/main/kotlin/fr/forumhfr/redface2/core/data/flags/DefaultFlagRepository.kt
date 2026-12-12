@@ -172,8 +172,6 @@ class DefaultFlagRepository @Inject constructor(
     private var cacheSession = CacheSession(userId = null, generation = 0)
     // Guarded by cachedSuccesses. Previews share the publications but never own a replacement fetch.
     private var activeFavoriteObservers = 0
-    // Only an active subscription already opening when addFlag finished may claim this generation.
-    private var unclaimedFavoriteAdd: Int? = null
     private val sessionGeneration: Int get() = cacheSession.generation
 
     private data class CacheSession(val userId: String?, val generation: Int)
@@ -281,21 +279,18 @@ class DefaultFlagRepository @Inject constructor(
 
     private fun observe(type: FlagType, revalidate: Boolean, active: Boolean): Flow<FlagsResult> =
         channelFlow<PublishedFlags> {
-            val selectingFavorites = active && type == FlagType.FAVORITE
-            val previousAdd = if (selectingFavorites) synchronized(cachedSuccesses) { unclaimedFavoriteAdd } else null
             // Subscribe before reading the session or Room so mutations cannot race the initial snapshot.
             val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 refreshes.getValue(type).asSharedFlow().collect { send(it) }
             }
             val session = currentCacheSession()
             // Signing in can bind the anonymous session to a user without resetting the cache.
-            val ownsFavorites = selectingFavorites && session.userId != null
-            val missedAdd = ownsFavorites && registerFavoriteObserver(session, previousAdd)
+            val ownsFavorites = active && type == FlagType.FAVORITE && session.userId != null
+            if (ownsFavorites) readCache(session) { activeFavoriteObservers++ }
             try {
                 val cached = readCache(session) { cachedSuccesses[type] }
                 when {
                     cached != null -> send(PublishedFlags(session, cached))
-                    missedAdd -> reloadFavorites(session)
                     session.userId == null -> send(PublishedFlags(session, notAuthenticatedFailure()))
                     else -> sendInitialSnapshot(type, session, revalidate)
                 }
@@ -304,16 +299,6 @@ class DefaultFlagRepository @Inject constructor(
                 if (ownsFavorites) readCache(session) { activeFavoriteObservers-- }
             }
         }.filter { isCurrentSession(it.session) }.map { it.result }
-
-    // Session lookup can suspend. Check for an intervening add and register under the same lock
-    // as the mutation's decision, without authorising a fetch for an unconfirmed account.
-    private fun registerFavoriteObserver(session: CacheSession, previousAdd: Int?): Boolean =
-        readCache(session) {
-            activeFavoriteObservers++
-            val missed = unclaimedFavoriteAdd != null && unclaimedFavoriteAdd != previousAdd
-            if (missed) unclaimedFavoriteAdd = null
-            missed
-        } == true
 
     private suspend fun ProducerScope<PublishedFlags>.sendInitialSnapshot(
         type: FlagType,
@@ -492,7 +477,6 @@ class DefaultFlagRepository @Inject constructor(
     /** Must be called under the cache monitor. */
     private fun resetSessionCache(userId: String?): CacheSession {
         activeFavoriteObservers = 0
-        unclaimedFavoriteAdd = null
         cachedSuccesses.clear()
         refreshFailures.clear()
         cachedFetchTraces.clear()
@@ -1007,27 +991,18 @@ class DefaultFlagRepository @Inject constructor(
             publishRefresh(type, session, success)
         }
 
-        reconcileFavoriteObservers(session)
-        generationMutex.withLock { cancelSupersededFetches() }
-    }
-
-    private fun reconcileFavoriteObservers(session: CacheSession) {
-        // An observer already selecting Favorites may still be waiting for its account. Leave it
-        // the invalidation generation, without turning a later passive cache read into a fetch.
-        val reload = readCache(session) {
-            val observed = activeFavoriteObservers > 0
-            unclaimedFavoriteAdd = if (observed) null else cacheGenerations.getValue(FlagType.FAVORITE)
-            observed
-        }
-        if (reload == true) reloadFavorites(session)
-    }
-
-    private fun reloadFavorites(session: CacheSession) {
-        fetchScope.launch {
-            fetchDeduplicated(type = FlagType.FAVORITE, session = session, onlyIfMissing = true) {
-                publishRefresh(FlagType.FAVORITE, session, it)
+        // A destination kept STARTED under another navigation pane may still be collecting the old
+        // list. Refresh it authoritatively; with no active collector, the purge above is sufficient
+        // and the next observe() performs the fetch without paying the 30-second Room TTL.
+        if (readCache(session) { activeFavoriteObservers > 0 } == true) {
+            fetchScope.launch {
+                publishRefresh(FlagType.FAVORITE, session, FlagsResult.Loading)
+                fetchDeduplicated(type = FlagType.FAVORITE, session = session) {
+                    publishRefresh(FlagType.FAVORITE, session, it)
+                }
             }
         }
+        generationMutex.withLock { cancelSupersededFetches() }
     }
 
     /** Must be called under [cachedSuccesses]' monitor. */
@@ -1094,7 +1069,6 @@ class DefaultFlagRepository @Inject constructor(
         type: FlagType,
         session: CacheSession,
         resolutionCat: Int? = null,
-        onlyIfMissing: Boolean = false,
         publish: (suspend (FlagsResult) -> Unit)? = null,
     ): FlagsResult {
         policyOwner.synchronize()
@@ -1109,40 +1083,28 @@ class DefaultFlagRepository @Inject constructor(
                     val key = readCache(session) {
                         fetchKey(type).copy(resolutionCat = resolutionCat)
                     } ?: throw SupersededFetchException()
-                    // A pull can start or finish while the add's replacement waits for admission.
-                    // Check under the same barrier as joinOrStartFetch, before publishing Loading.
-                    if (onlyIfMissing) {
-                        val covered = readCache(session) {
-                            type in cachedSuccesses || activeRefreshes[type]?.key == key
-                        }
-                        if (covered != false) return@withLock null
-                        publish?.invoke(FlagsResult.Loading)
-                    }
                     val observed = joinOrStartFetch(key, caller, admission)
                     key to observed
                 }
-            } ?: return cachedOrLoading(type, session)
+            }
             if (observed.session.remainingNanos() <= admission.remainingNanos()) admission = observed.session
-            val ownedResult = try {
+            try {
                 val result = awaitFetchResult(observed, session, admission)
-                cacheWriteMutexes.getValue(type).withLock {
+                val ownedResult = cacheWriteMutexes.getValue(type).withLock {
                     acceptFetchedResult(key, result, observed.trace, caller, publish)
                 }
+                if (ownedResult != null) return ownedResult
             } catch (_: FetchWaitDeadlineException) {
                 // Another caller still owns the replacement: keep existing content without
                 // publishing over its in-flight result, or leave a cold observer waiting for it.
                 if (!isCurrentSession(session)) break
-                cachedOrLoading(type, session)
+                return readCache(session) { cachedSuccesses[type] } ?: FlagsResult.Loading
             } finally {
                 releaseFetch(key, observed)
             }
-            if (ownedResult != null) return ownedResult
         }
         throw SupersededFetchException()
     }
-
-    private fun cachedOrLoading(type: FlagType, session: CacheSession): FlagsResult =
-        readCache(session) { cachedSuccesses[type] } ?: FlagsResult.Loading
 
     private suspend fun awaitFetchResult(
         observed: ObservedFetch,
