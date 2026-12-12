@@ -152,6 +152,14 @@ data class TopicUiState(
      */
     val canGoPrevious: Boolean get() = request.page > 1
 
+    /**
+     * Page the pager controls and the swipe step from. A search occurrence is displayed on its
+     * own page while the canonical page stays put. Elsewhere the selected page leads, including
+     * while a switch still shows the departed page.
+     */
+    val pagerPage: Int
+        get() = (mode as? Mode.Loaded)?.takeIf { it.fromSearch }?.topic?.page ?: request.page
+
     val canGoNext: Boolean
         get() = when (mode) {
             is Mode.Loaded -> request.page < mode.topic.totalPages
@@ -227,11 +235,7 @@ data class TopicUiState(
              * only falls when a canonical page actually replaces it.
              */
             val fromSearch: Boolean = false,
-            /** A terminal RAM snapshot can still be clamped by the new owner's first GET. */
-            val revalidatingSnapshot: Boolean = false,
-        ) : Mode {
-            val awaitingConfirmation: Boolean get() = provisional || revalidatingSnapshot
-        }
+        ) : Mode
 
         data class Error(
             val message: String,

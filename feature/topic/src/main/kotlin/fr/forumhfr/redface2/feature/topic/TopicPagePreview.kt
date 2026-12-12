@@ -65,7 +65,7 @@ internal fun resolveTopicPreview(
     geometry: TopicPageGeometry? = null,
 ): TopicPagePreview? {
     val topic = loaded.topic
-    if (loaded.fromSearch || loaded.awaitingConfirmation || topic.page != landing.page) return null
+    if (loaded.fromSearch || loaded.provisional || topic.page != landing.page) return null
     val position = landing.position(topic.posts.size) ?: TopicScrollAnchor(0, 0)
     // At the top there is no scroll offset to reproduce, even if the cards have different heights.
     val matching = geometry?.takeIf {

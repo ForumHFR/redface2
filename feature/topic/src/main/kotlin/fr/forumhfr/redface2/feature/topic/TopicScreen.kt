@@ -1331,7 +1331,7 @@ internal fun TopicContent(
         Triple(state.request.cat to state.request.post, state.connectedPseudo, state.previewEpoch),
     )
     val changePage: (Int) -> Unit = { target ->
-        motion.commit(state.request.page, target, 0f, onOpenPage)
+        motion.commit(state.pagerPage, target, 0f, onOpenPage)
     }
     // #285 — the topic title and #284 — the page counter live in a persistent top app bar so they
     // stay visible while the user scrolls (the in-card title/caption scrolls away). While loading,
@@ -1978,7 +1978,7 @@ internal fun TopicTopBar(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 PageNavigation(
-                    currentPage = state.request.page,
+                    currentPage = state.pagerPage,
                     availablePages = state.availablePages,
                     canGoPrevious = state.canGoPrevious,
                     canGoNext = state.canGoNext,
@@ -4022,7 +4022,7 @@ private fun ImmersiveNavBarScrollReporter(
  */
 @Composable
 @Suppress("LongParameterList") // hoisted Scaffold-slot host, mirrors the other hosts in this file.
-private fun TopicBottomActionsHost(
+internal fun TopicBottomActionsHost(
     state: TopicUiState,
     loaded: TopicUiState.Mode.Loaded?,
     bottomActionsVisible: Boolean,
@@ -4054,8 +4054,8 @@ private fun TopicBottomActionsHost(
             multiQuoteCount = readable?.let {
                 effectiveMultiQuoteCount(it.topic, state.isAuthenticated, multiQuoteSelection)
             } ?: 0,
-            onPreviousPage = { onOpenPage((state.request.page - 1).coerceAtLeast(1)) },
-            onNextPage = { onOpenPage((state.request.page + 1).coerceAtMost(lastPage)) },
+            onPreviousPage = { onOpenPage((state.pagerPage - 1).coerceAtLeast(1)) },
+            onNextPage = { onOpenPage((state.pagerPage + 1).coerceAtMost(lastPage)) },
             onFirstPage = { onOpenPage(1) },
             onLastPage = { onOpenPage(lastPage) },
             onReply = { readable?.let { onReply(it.topic.subcat, it.topic.page) } },

@@ -67,11 +67,7 @@ internal class TopicListAlignment {
     }
 
     /** The VM can emit a RAM hit at UP while the only real list still draws the departure page. */
-    suspend fun awaitPage(
-        model: TopicViewModel,
-        page: Int,
-        confirmed: Boolean = false,
-    ): TopicUiState.Mode.Loaded? {
+    suspend fun awaitPage(model: TopicViewModel, page: Int): TopicUiState.Mode.Loaded? {
         // A producer can publish again while first() tears down its collectors. Always use
         // the exact state that passed the placement check, including after waking up.
         val updates = model.state.combine(snapshotFlow { placed }) { state, marker -> state to marker }
@@ -79,15 +75,15 @@ internal class TopicListAlignment {
             val state = model.state.value
             val marker = placed
             if (state.request.page != page || state.mode is TopicUiState.Mode.Error) return null
-            val loaded = (state.mode as? TopicUiState.Mode.Loaded)
-                ?.takeUnless { confirmed && it.awaitingConfirmation }
+            val loaded = state.mode as? TopicUiState.Mode.Loaded
             if (loaded != null && state.placement() == marker) return loaded
             updates.first { (next, placement) -> next != state || placement != marker }
         }
     }
 
+    /** Land on the first measured content, cache included, as every landing did before the swipe. */
     suspend fun applyPosition(model: TopicViewModel, list: LazyListState, effect: TopicEffect.PagePosition) {
-        val loaded = awaitPage(model, effect.page, confirmed = true) ?: return
+        val loaded = awaitPage(model, effect.page) ?: return
         if (!model.ownsLanding(effect)) return
         effect.position(loaded.topic.posts.size)?.let { list.scrollToItem(it.index, it.offset) }
         if (model.ownsLanding(effect)) {

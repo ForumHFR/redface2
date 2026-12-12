@@ -5590,7 +5590,7 @@ class TopicViewModelTest {
     }
 
     @Test
-    fun `a RAM revisit stays covered until even an empty revalidation settles the retained page`() = runTest {
+    fun `a RAM revisit is readable at once and an empty revalidation keeps the retained page`() = runTest {
         val terminal = CompletableDeferred<Unit>()
         val repository = FakeTopicRepository(
             listOf(flowOf(fakeTopic(2, 4)), flowOf(fakeTopic(3, 4)), flow { terminal.await() }),
@@ -5602,7 +5602,8 @@ class TopicViewModelTest {
             model.switchToPage(2)
             model.onLandingApplied(awaitItem())
             val transient = model.state.value
-            assertFalse(canRevealTarget(transient, transient.placement()))
+            assertEquals(2, assertMode<TopicUiState.Mode.Loaded>(transient).topic.page)
+            assertTrue(canRevealTarget(transient, transient.placement()))
             terminal.complete(Unit)
             val settled = model.state.value
             assertEquals(2, assertMode<TopicUiState.Mode.Loaded>(settled).topic.page)

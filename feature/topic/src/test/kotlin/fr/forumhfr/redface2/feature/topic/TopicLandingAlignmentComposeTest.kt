@@ -161,7 +161,7 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
-    fun `immediate cache cannot scroll the outgoing list and revalidation does not replay the landing`() {
+    fun `a stale cache is uncovered before the network answers and revalidation does not replay the landing`() {
         val repo = SwipeTopicRepository().apply { first.complete(Unit) }
         val reader = mountReader(repo)
         assertEquals(listOf(2), repo.visits)
@@ -174,14 +174,20 @@ class TopicLandingAlignmentComposeTest {
             assertEquals(1200, reader.list.firstVisibleItemScrollOffset)
             assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Pending)
         }
-        compose.mainClock.advanceTimeBy(900)
+        compose.mainClock.advanceTimeBy(1200)
         compose.runOnIdle {
+            // The network has not answered. The cached page is readable, placed and uncovered.
+            val loaded = reader.model.state.value.mode as TopicUiState.Mode.Loaded
+            assertTrue(loaded.provisional)
             assertEquals(3, reader.rendered)
-            assertTrue(reader.motion.flight?.arrived == true)
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+            assertEquals(3, reader.alignment.alignedPage)
+            assertNull(reader.motion.flight)
             repo.terminal.complete(Unit)
         }
         compose.mainClock.advanceTimeBy(300)
         compose.runOnIdle {
+            assertFalse((reader.model.state.value.mode as TopicUiState.Mode.Loaded).provisional)
             assertEquals(0, reader.list.firstVisibleItemIndex)
             assertEquals(3, reader.alignment.alignedPage)
             assertEquals(listOf(TopicEffect.ScrollToTop(3)), reader.effects)
@@ -218,7 +224,7 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
-    fun `a late HFR correction keeps the cover through the provisional page and the new landing`() {
+    fun `a late HFR correction after the cache was uncovered lands again on the effective page`() {
         val repo = SwipeTopicRepository(correctedPage = 2).apply { first.complete(Unit) }
         val reader = mountReader(repo)
         compose.mainClock.autoAdvance = false
@@ -226,8 +232,8 @@ class TopicLandingAlignmentComposeTest {
         compose.mainClock.advanceTimeBy(1200)
         compose.runOnIdle {
             assertEquals(3, reader.rendered)
-            assertTrue(reader.motion.flight?.arrived == true)
-            assertEquals(1f, reader.motion.alpha, 0f)
+            assertEquals(3, reader.alignment.alignedPage)
+            assertNull(reader.motion.flight)
             repo.terminal.complete(Unit)
             assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Pending)
         }
@@ -236,7 +242,43 @@ class TopicLandingAlignmentComposeTest {
             assertEquals(2, reader.rendered)
             assertEquals(2, reader.alignment.alignedPage)
             assertEquals(1200, reader.list.firstVisibleItemScrollOffset)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
             assertNull(reader.motion.flight)
+        }
+    }
+
+    @Test
+    fun `a jump return to a stale RAM page lands at once and never overrides a later scroll`() {
+        val repo = SwipeTopicRepository(staleRevisit = true).apply {
+            first.complete(Unit)
+            terminal.complete(Unit)
+        }
+        val reader = mountReader(repo)
+        val departure = TopicScrollAnchor(1, 600)
+        compose.runOnIdle { reader.model.goToPost(3, 31, departure) }
+        compose.runOnIdle {
+            assertEquals(3, reader.rendered)
+            assertEquals(2, reader.list.firstVisibleItemIndex)
+            assertTrue(reader.model.returnFromJump())
+        }
+        compose.runOnIdle {
+            // Page 2 comes from RAM, its stale Room row is on screen and the GET is still out.
+            val state = reader.model.state.value
+            assertEquals(listOf(2, 3, 2), repo.visits)
+            assertTrue((state.mode as TopicUiState.Mode.Loaded).provisional)
+            assertEquals(2, reader.rendered)
+            assertEquals(1, reader.list.firstVisibleItemIndex)
+            assertEquals(600, reader.list.firstVisibleItemScrollOffset)
+            assertTrue(state.landing is TopicUiState.Landing.Applied)
+            // The reader moves on before the network answers.
+            runBlocking { reader.list.scrollToItem(3, 40) }
+        }
+        compose.runOnIdle { repo.revisit.complete(Unit) }
+        compose.runOnIdle {
+            assertFalse((reader.model.state.value.mode as TopicUiState.Mode.Loaded).provisional)
+            assertEquals(3, reader.list.firstVisibleItemIndex)
+            assertEquals(40, reader.list.firstVisibleItemScrollOffset)
+            assertEquals(listOf(TopicEffect.ScrollToAnchor(departure, 2)), reader.effects)
         }
     }
 
@@ -401,6 +443,40 @@ class TopicLandingAlignmentComposeTest {
             assertEquals(TopicSearchStatus.Done, reader.model.state.value.search.status)
             assertNull(reader.motion.flight)
             assertNull(reader.model.state.value.returnPage)
+        }
+    }
+
+    @Test
+    fun `a swipe from a search occurrence steps from the displayed page`() {
+        val form = TopicSearchForm("token", 84_540, 13, firstnum = 21)
+        val post = Post(21, "Author", Instant.EPOCH, PostContent(emptyList()), null, false, false, emptyList(), null)
+        val source = fakeTopic(2, 4, posts = listOf(post), searchForm = form)
+        val occurrence = fakeTopic(
+            3, 4, posts = listOf(post.copy(numreponse = 31)), searchForm = form.copy(currentNum = 31),
+        )
+        val repo = SwipeTopicRepository(source = source)
+        val reader = mountReader(repo, searchResult = occurrence)
+        compose.runOnIdle {
+            reader.model.send(TopicIntent.OpenSearch)
+            reader.model.send(TopicIntent.SearchWordChanged("query"))
+            reader.model.send(TopicIntent.SearchOnlyMatchesChanged(false))
+            reader.model.send(TopicIntent.SubmitSearch)
+        }
+        compose.runOnIdle {
+            val state = reader.model.state.value
+            assertTrue((state.mode as TopicUiState.Mode.Loaded).fromSearch)
+            assertEquals(2, state.request.page)
+            assertEquals(3, reader.rendered)
+        }
+        compose.mainClock.autoAdvance = false
+        turn()
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle {
+            // Page 3 is on screen. Its next page is 4, not the canonical page plus one.
+            assertEquals(listOf(2, 4), repo.visits)
+            assertEquals(4, reader.model.state.value.request.page)
+            assertEquals(4, reader.rendered)
+            assertNull(reader.motion.flight)
         }
     }
 
@@ -738,10 +814,12 @@ private class SwipeTopicRepository(
     private val appendPost: Boolean = false,
     private val source: Topic? = null,
     private val warm: Boolean = false,
+    private val staleRevisit: Boolean = false,
 ) : TopicRepository {
     val visits = mutableListOf<Int>()
     val first = CompletableDeferred<Unit>()
     val terminal = CompletableDeferred<Unit>()
+    val revisit = CompletableDeferred<Unit>()
 
     override fun observeTopicPage(cat: Int, post: Int, page: Int, forceRefresh: Boolean) = flow {
         visits += page
@@ -767,6 +845,11 @@ private class SwipeTopicRepository(
             val fresh = if (appendPost) posts + posts.first().copy(numreponse = 39) else topic.posts
             emit(TopicPageEmission(topic.copy(page = correctedPage, posts = fresh), provisional = false))
         } else {
+            if (staleRevisit && visits.count { it == page } > 1) {
+                // The Room row is past its TTL: cache first, then a slow GET.
+                emit(TopicPageEmission(topic, provisional = true))
+                revisit.await()
+            }
             emit(TopicPageEmission(topic, provisional = false))
         }
     }

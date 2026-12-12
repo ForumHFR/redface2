@@ -246,16 +246,17 @@ internal fun canRevealTarget(state: TopicUiState, placed: TopicPlacement?): Bool
     return when (val mode = state.mode) {
         is TopicUiState.Mode.Error -> true
         TopicUiState.Mode.Loading -> false
-        is TopicUiState.Mode.Loaded -> aligned && !mode.awaitingConfirmation &&
-            (mode.fromSearch || mode.topic.page == state.request.page)
+        // Readable content is uncovered at once, stale cache included. A later HFR correction
+        // of the page arms its own landing, as it does after a button or the picker.
+        is TopicUiState.Mode.Loaded -> aligned && (mode.fromSearch || mode.topic.page == state.request.page)
     }
 }
 
-private fun TopicUiState.swipeEnabled(page: Int, lifecycle: Lifecycle, zoom: TopicZoomState): Boolean {
+private fun TopicUiState.swipeEnabled(source: Int, lifecycle: Lifecycle, zoom: TopicZoomState): Boolean {
     val loaded = mode as? TopicUiState.Mode.Loaded ?: return false
     return lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         !zoom.zoomed && !zoom.isListPositionMutationInProgress &&
-        !loaded.fromSearch && loaded.topic.page == page && request.page == page &&
+        loaded.topic.page == source && pagerPage == source &&
         landing !is TopicUiState.Landing.Pending
 }
 
@@ -326,6 +327,7 @@ internal fun TopicSwipeHost(
     }
     val loaded = active.mode as? TopicUiState.Mode.Loaded
     val page = active.request.page
+    val source = active.pagerPage
     val zoom = rememberTopicZoomState(Triple(active.request.cat, active.request.post, page), rememberCoroutineScope())
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val total = (state.mode as? TopicUiState.Mode.Loaded)?.topic?.totalPages ?: 0
@@ -333,8 +335,8 @@ internal fun TopicSwipeHost(
     Box(Modifier.fillMaxSize()) {
         SwipePanes(
             modifier = Modifier.topicPageSwipe(
-                motion, page, total,
-                enabled = { state.swipeEnabled(page, lifecycle, zoom) },
+                motion, source, total,
+                enabled = { state.swipeEnabled(source, lifecycle, zoom) },
                 onOpenPage = select,
             ),
             offsetPx = { motion.drawOffset(journey) },

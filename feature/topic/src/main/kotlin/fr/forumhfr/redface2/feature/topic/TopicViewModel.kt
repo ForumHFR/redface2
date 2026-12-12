@@ -1609,9 +1609,7 @@ class TopicViewModel @AssistedInject constructor(
         val loaded = (_state.value.mode as? TopicUiState.Mode.Loaded)
             ?.takeIf { it.topic.page == request.page }
             ?: return
-        _state.update {
-            it.copy(mode = loaded.copy(provisional = false, revalidatingSnapshot = false), returnPage = null)
-        }
+        _state.update { it.copy(mode = loaded.copy(provisional = false), returnPage = null) }
         dispatchPendingLanding(loaded.topic, terminal = true)
     }
 
@@ -1704,7 +1702,6 @@ class TopicViewModel @AssistedInject constructor(
      */
     private fun relocalizedMode(loaded: TopicUiState.Mode.Loaded): TopicUiState.Mode.Loaded =
         loadedMode(loaded.topic, provisional = loaded.provisional, fromSearch = loaded.fromSearch)
-            .copy(revalidatingSnapshot = loaded.revalidatingSnapshot)
 
     /** #1296 — results change counters, not the identity of the page's single HFR poll. */
     private fun isSamePollPage(previous: Topic, current: Topic): Boolean {
@@ -1942,7 +1939,7 @@ class TopicViewModel @AssistedInject constructor(
         val page = displayed.topic.page
         val snapshot = peekPageSnapshot(page)
         val sameContent = snapshot?.posts === displayed.topic.posts && snapshot.poll == displayed.topic.poll
-        if (!displayed.fromSearch && !displayed.awaitingConfirmation && sameContent) {
+        if (!displayed.fromSearch && sameContent) {
             pageGeometry[page] = geometry
         }
     }
@@ -2295,7 +2292,7 @@ class TopicViewModel @AssistedInject constructor(
             snapshot != null -> {
                 _state.update {
                     it.copy(
-                        mode = loadedMode(snapshot).copy(revalidatingSnapshot = true),
+                        mode = loadedMode(snapshot),
                         returnPage = null,
                         availablePages = (1..snapshot.totalPages).toList(),
                         search = it.search.capturingAnchor(snapshot),
@@ -3050,7 +3047,7 @@ class TopicViewModel @AssistedInject constructor(
         // re-emission drops `provisional` and a re-open of the bar or the submit failure path
         // retries from here) ; or a fetch is already running.
         val shouldFetch = loaded.topic.searchForm?.canSearch != true &&
-            !loaded.awaitingConfirmation &&
+            !loaded.provisional &&
             searchFormJob?.isActive != true
         if (!shouldFetch) return
         // Snapshot the request AND the generation token : `request` is a var (page changes mutate
@@ -3318,12 +3315,7 @@ class TopicViewModel @AssistedInject constructor(
         val interruptedTarget = request.page.takeIf { state.returnPage != null }
         state.returnPage?.let(::updateCanonicalPage)
         armLanding(null)
-        _state.update {
-            it.copy(
-                mode = loaded.copy(provisional = false, revalidatingSnapshot = false),
-                returnPage = null,
-            )
-        }
+        _state.update { it.copy(mode = loaded.copy(provisional = false), returnPage = null) }
         return interruptedTarget
     }
 
