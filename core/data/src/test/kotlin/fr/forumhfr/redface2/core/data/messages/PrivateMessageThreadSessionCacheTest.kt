@@ -3,8 +3,8 @@ package fr.forumhfr.redface2.core.data.messages
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
-import fr.forumhfr.redface2.core.parser.PostContentParser
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,8 +87,10 @@ class PrivateMessageThreadSessionCacheTest {
         assertEquals(updated, fresh.thread)
         assertEquals(updated, cache.read(stamp, 42, 1))
 
-        // A missing body can also leave the same numreponse with the parser's deleted placeholder.
-        val deleted = updated.messages.single().copy(content = PostContentParser().parse(null).ast)
+        // A missing body can also leave the same numreponse with the parser's deleted placeholder
+        // (PostContentParser's fallback AST; core:data tests do not see jsoup, so it is built here).
+        val placeholder = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text("[Message supprimé]")))))
+        val deleted = updated.messages.single().copy(content = placeholder)
         cache.write(stamp, 42, 1, updated.copy(messages = listOf(deleted)))
         assertFalse(fresh.isCurrent.value)
     }
