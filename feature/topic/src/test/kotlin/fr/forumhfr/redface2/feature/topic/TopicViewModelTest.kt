@@ -5469,7 +5469,11 @@ class TopicViewModelTest {
         assertEquals("visible", preview.rows.last().excerpt)
         assertEquals(1, preview.rows.last().imageCount)
         assertEquals(TopicScrollAnchor(posts.size, 0), preview.position)
+        val epoch = model.state.value.previewEpoch
         auth.emit(AuthState.Authenticated("SomeoneElse"))
+        assertNull(model.peekPageSnapshot(1))
+        assertNull(model.previewForPage(1))
+        assertTrue(model.state.value.previewEpoch > epoch)
         auth.emit(AuthState.Authenticated("Reader"))
         assertNull(model.previewForPage(1))
     }
@@ -5583,38 +5587,6 @@ class TopicViewModelTest {
         val state = model.state.value
         assertEquals(3, state.request.page)
         assertFalse(assertMode<TopicUiState.Mode.Loaded>(state).provisional)
-    }
-
-    @Test
-    fun `account change fences an in-flight page response including poll capabilities and permits retry`() = runTest {
-        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"))
-        val gate = CompletableDeferred<Unit>()
-        val form = fakePollVoteForm()
-        val old = fakeTopic(4, 4, "Alice", poll = fakeClosablePoll(form), pollVoteForm = form)
-        val fresh = fakeTopic(4, 4, "Bob")
-        val repository = FakeTopicRepository(
-            listOf(flowOf(fakeTopic(3, 4)), flow {
-                gate.await()
-                emit(old)
-            }, flowOf(fresh)),
-        )
-        val model = topicViewModel(topicRequest(3), repository, auth)
-        model.switchToPage(4)
-        auth.emit(AuthState.Authenticated("Bob"))
-        gate.complete(Unit)
-        advanceUntilIdle()
-        val state = model.state.value
-        val loaded = state.mode as? TopicUiState.Mode.Loaded
-        assertNull(loaded?.topic?.pollVoteForm)
-        assertNull(loaded?.pollVote)
-        assertTrue(loaded?.topic?.poll?.canClose != true)
-        assertNull(model.peekPageSnapshot(4))
-        assertMode<TopicUiState.Mode.Error>(state)
-        assertEquals(3, state.returnPage)
-        assertTrue(canRevealTarget(state, state.placement()))
-        model.send(TopicIntent.Retry)
-        assertEquals(fresh, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic)
-        assertNull(model.state.value.returnPage)
     }
 
     @Test

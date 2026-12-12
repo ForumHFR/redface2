@@ -67,7 +67,10 @@ internal fun resolveTopicPreview(
     val topic = loaded.topic
     if (loaded.fromSearch || loaded.awaitingConfirmation || topic.page != landing.page) return null
     val position = landing.position(topic.posts.size) ?: TopicScrollAnchor(0, 0)
-    val matching = geometry?.takeIf { it.anchor == position && position.index in it.heights }
+    // At the top there is no scroll offset to reproduce, even if the cards have different heights.
+    val matching = geometry?.takeIf {
+        position != TopicScrollAnchor(0, 0) && it.anchor == position && position.index in it.heights
+    }
     return TopicPagePreview(
         page = topic.page,
         lastPage = topic.page == topic.totalPages,
@@ -116,10 +119,8 @@ private fun MutableList<PostInline>.appendPreviewInlines(inlines: List<PostInlin
 }
 
 internal fun TopicPagePreview.fits(width: Int, fullWidth: Boolean): Boolean {
-    val measured = geometry ?: return false
-    // A question alone cannot reproduce an expanded poll. Its expansion is owned by the reader.
-    val visiblePoll = question != null && 0 in measured.heights
-    return !visiblePoll && measured.width == width && measured.fullWidth == fullWidth
+    val measured = geometry ?: return true
+    return measured.width == width && measured.fullWidth == fullWidth
 }
 
 /** No rememberSaveable, scrollbar, gestures or active cards. The leading slot is always present. */
@@ -130,14 +131,14 @@ internal fun TopicPreviewPane(
     onMeasured: (Boolean) -> Unit = {},
 ) {
     val list = remember(preview) { LazyListState(preview.position.index, preview.position.offset) }
+    if (preview.geometry == null) return PreviewList(preview, fullWidth, list, Modifier)
     var matches by remember(preview, fullWidth) { mutableStateOf<Boolean?>(null) }
     // Never draw an unverified list, even when the gesture beats the first measurement.
     if (matches != false) {
         val measure = Modifier
             .graphicsLayer { alpha = if (matches == true) 1f else 0f }
             .onGloballyPositioned {
-                val measured = list.pageGeometry(fullWidth)
-                val compatible = preview.fits(measured.width, fullWidth) && preview.geometry == measured
+                val compatible = preview.geometry == list.pageGeometry(fullWidth)
                 matches = compatible
                 onMeasured(compatible)
             }

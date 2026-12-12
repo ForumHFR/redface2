@@ -198,9 +198,9 @@ internal class TopicSwipeTransition(
     }
 }
 
-/** Only a measured neighbour may enter a frozen frame. */
+/** Only a saved viewport needs a matching measurement before the frame freezes. */
 private class PreparedPreview(val candidate: TopicPagePreview) {
-    var matched by mutableStateOf(false)
+    var matched by mutableStateOf(candidate.geometry == null)
     val ready: TopicPagePreview? get() = candidate.takeIf { matched }
 }
 

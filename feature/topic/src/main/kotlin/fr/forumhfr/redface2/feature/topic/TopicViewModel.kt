@@ -310,6 +310,7 @@ class TopicViewModel @AssistedInject constructor(
      */
     private val pageAnchors = mutableMapOf<Int, TopicScrollAnchor>()
     private val pageGeometry = mutableMapOf<Int, TopicPageGeometry>()
+    private var invalidSnapshotOwner: Int? = null
 
     /**
      * #782 — quote-jump return stack, now owned by the ViewModel (F1) : each [goToPost] pushes the
@@ -493,8 +494,8 @@ class TopicViewModel @AssistedInject constructor(
                     // The detached POST is deliberately not cancelled; its late result is fenced by
                     // the account snapshot, while the next account must fetch its own fresh form.
                     pollVoteMutationGeneration = null
-                    // Invalidate the writer too. Cancellation alone cannot fence a late GET.
-                    becomePageOwner()
+                    // A late terminal emission from the previous account cannot refill the LRU.
+                    invalidSnapshotOwner = ownerGeneration
                     invalidatePageSnapshots()
                     if (_closePollState.value is ClosePollState.Confirming) {
                         _closePollState.value = ClosePollState.Idle
@@ -519,7 +520,6 @@ class TopicViewModel @AssistedInject constructor(
                                 topic = loaded.topic.copy(
                                     poll = loaded.topic.poll?.copy(canClose = false),
                                     pollVoteForm = null,
-                                    searchForm = null,
                                 ),
                                 pollVote = null,
                                 pollJustVoted = false,
@@ -535,14 +535,6 @@ class TopicViewModel @AssistedInject constructor(
                         // with affichoutils=0 get no toolbar : isEditable/isOwnPost are blind).
                         connectedPseudo = connectedPseudo,
                     )
-                }
-                if (pollVoteAccountChanged) {
-                    // Keep a sanitized page if one landed. A cold switch still offers retry/return.
-                    val retained = _state.value.mode as? TopicUiState.Mode.Loaded
-                    if (retained?.fromSearch != true) {
-                        terminalizeEmptyCompletion()
-                        settleRetainedPageLanding(ownerGeneration)
-                    }
                 }
                 initialAuthObserved.complete(Unit)
             }
@@ -1925,7 +1917,7 @@ class TopicViewModel @AssistedInject constructor(
      * call this (a search view is not a canonical page).
      */
     private fun recordSnapshot(topic: Topic) {
-        if (topic.page != request.page) return
+        if (topic.page != request.page || ownerGeneration == invalidSnapshotOwner) return
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
         pageSnapshots[topic.page] = topic.copy(pollVoteForm = null)

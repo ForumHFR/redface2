@@ -16,8 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -239,6 +241,25 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
+    fun `a RAM page without departure measurements still enters the swipe frame`() {
+        val repo = SwipeTopicRepository(warm = true).apply {
+            first.complete(Unit)
+            terminal.complete(Unit)
+        }
+        val reader = mountReader(repo)
+        compose.runOnIdle { reader.model.switchToPage(3) }
+        val anchor = TopicScrollAnchor(1, 60)
+        compose.runOnIdle { reader.model.switchToPage(2, anchor) }
+        compose.mainClock.advanceTimeBy(120)
+        compose.runOnIdle {
+            val neighbour = requireNotNull(reader.motion.presented?.right)
+            assertNull(neighbour.geometry)
+            assertEquals(anchor, neighbour.position)
+            assertEquals(listOf(2, 3, 2), repo.visits)
+        }
+    }
+
+    @Test
     fun `a picker takeover keeps the warm pane visible during the remaining travel`() {
         val repo = SwipeTopicRepository(warm = true).apply {
             first.complete(Unit)
@@ -279,7 +300,7 @@ class TopicLandingAlignmentComposeTest {
             listOf(PostBlock.Paragraph(listOf(PostInline.Text("Short excerpt")))) +
                 List(16) { PostBlock.Quote("Quoted", it + 1, 1, PostContent(listOf(paragraph))) },
         )
-        val list = measurePageAndPreview(content, poll = null, offset = 1200)
+        val list = measurePageAndPreview(content, poll = null, anchor = TopicScrollAnchor(1, 1200))
         assertEquals(1, list.firstVisibleItemIndex)
         assertEquals(1200, list.firstVisibleItemScrollOffset)
         assertTrue(list.layoutInfo.visibleItemsInfo.first { it.index == 1 }.size > 1200)
@@ -288,10 +309,21 @@ class TopicLandingAlignmentComposeTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a collapsed poll at the top keeps the real preview despite different card heights`() {
+        val poll = Poll("Question", List(3) { PollOption("Option $it", 1, 33f) }, false, 3, true)
+        val list = measurePageAndPreview(PostContent(emptyList()), poll, TopicScrollAnchor(0, 0), revealed = false)
+        assertEquals(0, list.firstVisibleItemIndex)
+        assertEquals(0, list.firstVisibleItemScrollOffset)
+        compose.onAllNodesWithText("Question").assertCountEquals(2)
+        compose.onNodeWithText("Page 2").assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `an expanded poll changes the bottom clamp on a short page`() {
         val options = List(3) { PollOption("Option $it", 1, 33f) }
         val poll = Poll("Question", options, false, 3, true)
-        val list = measurePageAndPreview(PostContent(emptyList()), poll, offset = 0)
+        val list = measurePageAndPreview(PostContent(emptyList()), poll, TopicScrollAnchor(1, 0))
         assertEquals(0, list.firstVisibleItemIndex)
         assertTrue(list.firstVisibleItemScrollOffset > 0)
         assertTrue(list.layoutInfo.visibleItemsInfo.any { it.index == 2 })
@@ -299,12 +331,17 @@ class TopicLandingAlignmentComposeTest {
     }
 
     /** Measure the real cards, capture their departure geometry and mount the actual passive list. */
-    private fun measurePageAndPreview(content: PostContent, poll: Poll?, offset: Int): LazyListState {
+    private fun measurePageAndPreview(
+        content: PostContent,
+        poll: Poll?,
+        anchor: TopicScrollAnchor,
+        revealed: Boolean = true,
+    ): LazyListState {
         val post = Post(21, "Author", Instant.EPOCH, content, null, false, false, emptyList(), null)
         val topic = fakeTopic(2, 4, posts = listOf(post), poll = poll)
         val repo = SwipeTopicRepository(source = topic)
         val model = submitFeedbackTestViewModel(repo).also { models += it }
-        val list = LazyListState(1, offset)
+        val list = LazyListState(anchor.index, anchor.offset)
         val preview = mutableStateOf<TopicPagePreview?>(null)
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
@@ -315,7 +352,7 @@ class TopicLandingAlignmentComposeTest {
                         verticalArrangement = topicListArrangement(false),
                         showScrollbar = false,
                     ) {
-                        item { poll?.let { TopicPollCard(it, revealed = true, onExpansionChanged = {}) } }
+                        item { poll?.let { TopicPollCard(it, revealed = revealed, onExpansionChanged = {}) } }
                         item { TopicPostCard(post, citedCount = 0, onQuote = null, onEdit = null) }
                         item { PageBoundaryCard(2, {}) }
                     }
@@ -331,7 +368,9 @@ class TopicLandingAlignmentComposeTest {
             val candidate = requireNotNull(model.previewForPage(2))
             assertEquals(list.firstVisibleItemIndex, candidate.position.index)
             assertEquals(list.firstVisibleItemScrollOffset, candidate.position.offset)
-            assertTrue(candidate.geometry != null)
+            if (candidate.position != TopicScrollAnchor(0, 0)) {
+                assertEquals(list.pageGeometry(false), candidate.geometry)
+            }
             preview.value = candidate
         }
         compose.waitForIdle()

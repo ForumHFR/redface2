@@ -25,7 +25,7 @@ class TopicPagePreviewTest {
         val preview = requireNotNull(resolveTopicPreview(loaded, previous))
         assertEquals(TopicScrollAnchor(3, 0), previous.position(3))
         assertEquals(previous.position(3), preview.position)
-        assertFalse(preview.fits(1080, false))
+        assertTrue(preview.fits(1080, false))
         assertEquals(TopicScrollAnchor(1, 0), previous.position(1))
         assertNull(previous.position(0))
         assertFalse(preview.lastPage)
@@ -39,7 +39,7 @@ class TopicPagePreviewTest {
         assertEquals(next, resolveSwipeLanding(4, 2, null))
         val candidate = requireNotNull(resolveTopicPreview(loaded, next))
         assertEquals(next.position(3), candidate.position)
-        assertFalse(candidate.fits(1080, false))
+        assertTrue(candidate.fits(1080, false))
         val empty = TopicUiState.Mode.Loaded(fakeTopic(2, 2))
         val preview = requireNotNull(resolveTopicPreview(empty, next))
         assertTrue(preview.lastPage)
@@ -48,7 +48,7 @@ class TopicPagePreviewTest {
     }
 
     @Test
-    fun `either direction restores a deep offset only with matching measured geometry in the pane`() {
+    fun `either direction allows a deep offset unless a known viewport differs`() {
         val anchor = TopicScrollAnchor(1, 1200)
         val landing = resolveSwipeLanding(3, 2, anchor)
         assertEquals(landing, resolveSwipeLanding(1, 2, anchor))
@@ -59,9 +59,18 @@ class TopicPagePreviewTest {
         assertTrue(preview.fits(1080, false))
         assertFalse(preview.fits(1080, true))
         assertFalse(preview.fits(720, false))
-        assertFalse(requireNotNull(resolveTopicPreview(loaded, landing)).fits(1080, false))
+        assertTrue(requireNotNull(resolveTopicPreview(loaded, landing)).fits(1080, false))
         val otherRow = geometry.copy(heights = mapOf(2 to 3600))
-        assertFalse(requireNotNull(resolveTopicPreview(loaded, landing, otherRow)).fits(1080, false))
+        assertTrue(requireNotNull(resolveTopicPreview(loaded, landing, otherRow)).fits(1080, false))
+    }
+
+    @Test
+    fun `a visible poll does not rule out a matching viewport`() {
+        val anchor = TopicScrollAnchor(0, 60)
+        val geometry = TopicPageGeometry(anchor, 1080, false, mapOf(0 to 240), 900, mapOf(0 to -60))
+        val preview = requireNotNull(resolveTopicPreview(loaded, resolveSwipeLanding(1, 2, anchor), geometry))
+        assertEquals(geometry, preview.geometry)
+        assertTrue(preview.fits(1080, false))
     }
 
     @Test
