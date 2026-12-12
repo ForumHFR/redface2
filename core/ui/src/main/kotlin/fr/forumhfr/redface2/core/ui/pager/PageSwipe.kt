@@ -47,7 +47,8 @@ fun swipeTargetPage(currentPage: Int, totalPages: Int, forward: Boolean): Int? =
  * without a gesture clock. Edge clamping is the caller's job (via [swipeTargetPage]).
  *
  * Commit when the drag crossed EITHER the distance ([commitDistancePx]) or the fling velocity
- * ([flingThresholdPx]) threshold. Direction priority is **distance first, then velocity**: once the
+ * ([flingThresholdPx]) threshold with sufficient raw travel ([flingEligible], before slop).
+ * Direction priority is **distance first, then velocity**: once the
  * drag has travelled past [commitDistancePx], a reverse flick must not flip the selected page.
  * Velocity decides ONLY for a short gesture that never crossed the distance threshold (a quick flick
  * that lifts on the wrong side of its start still goes the way it was thrown). A near-zero orientation
@@ -59,9 +60,10 @@ fun swipeCommitDirection(
     velocityX: Float,
     commitDistancePx: Float,
     flingThresholdPx: Float,
+    flingEligible: Boolean = true,
 ): Boolean? {
     val committedByDistance = abs(totalDx) >= commitDistancePx
-    val committedByFling = abs(velocityX) >= flingThresholdPx
+    val committedByFling = flingEligible && abs(velocityX) >= flingThresholdPx
     val orientation = when {
         committedByDistance -> totalDx
         committedByFling -> velocityX
@@ -78,4 +80,5 @@ fun swipeCommitDistancePx(widthPx: Float, minCommitPx: Float): Float =
 // Public because each consumer's gesture resolves them against its own layout/density.
 private const val COMMIT_FRACTION = 0.20f
 val MIN_COMMIT_DISTANCE = 72.dp
-val FLING_VELOCITY_THRESHOLD = 900.dp
+val FLING_VELOCITY_THRESHOLD = 400.dp
+val MIN_FLING_DISTANCE = 24.dp

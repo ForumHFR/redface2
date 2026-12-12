@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.feature.topic
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
+import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.Post
@@ -34,6 +35,8 @@ data class TopicUiState(
      * pseudo to recognise the user's own posts by author instead.
      */
     val connectedPseudo: String? = null,
+    /** Changes even on a conflated A -> B -> A round trip. */
+    val sessionGeneration: Int = 0,
     /**
      * #874 Q4 — mirrors `UserPreferencesRepository.observeTopicEgoQuoteEnabled()`. When enabled,
      * direct citations of the authenticated reader receive the EgoQuote container. Default `true`
@@ -144,6 +147,8 @@ data class TopicUiState(
     val returnPage: Int? = null,
     /** Invalidates even frozen panes on an account, visibility or post mutation. */
     val previewEpoch: Long = 0,
+    /** Passive Room slots for this page only. These carry neither visit history nor anchors. */
+    val cachedNeighbours: Map<Int, TopicPageEmission> = emptyMap(),
 ) {
     /**
      * Helper used by the screen / ViewModel : `true` when the user has navigated to a
@@ -181,7 +186,12 @@ data class TopicUiState(
         data object None : Landing
 
         /** Landing [id] for [page] was emitted or is waiting for a terminal page representation. */
-        data class Pending(val id: Long, val page: Int) : Landing
+        data class Pending(
+            val id: Long,
+            val page: Int,
+            /** Only a pager step can land on the rows captured by the swipe. */
+            val pageStep: Boolean = false,
+        ) : Landing
 
         /** The screen applied landing [id] for [page], including an explicit no-scroll decision. */
         data class Applied(val id: Long, val page: Int) : Landing
@@ -241,6 +251,8 @@ data class TopicUiState(
              * only falls when a canonical page actually replaces it.
              */
             val fromSearch: Boolean = false,
+            /** Display only. The actual page and its write capabilities remain in [topic]. */
+            val cachedLayout: TopicPageLayout? = null,
         ) : Mode
 
         data class Error(

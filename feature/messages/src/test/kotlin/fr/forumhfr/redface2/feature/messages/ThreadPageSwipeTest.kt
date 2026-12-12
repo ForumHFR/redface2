@@ -7,7 +7,10 @@ import android.view.View
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +51,37 @@ class ThreadPageSwipeTest {
     private lateinit var motion: ThreadSwipeTransition
     private lateinit var view: View
     private var taps = 0
+
+    @Test
+    fun `a 30 dp flick at 500 dp per second selects the next neighbour`() {
+        val pages = mutableListOf<Int>()
+        setSwipeContent(onSelectPage = pages::add)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            repeat(3) { moveBy(Offset(-10.dp.toPx(), 0f), delayMillis = 20) }
+            up()
+        }
+        assertEquals(listOf(3), pages)
+    }
+
+    @Test
+    fun `a diagonal hook followed by a vertical fling does not select a page`() {
+        val pages = mutableListOf<Int>()
+        val list = LazyListState()
+        setSwipeContent(onSelectPage = pages::add, list = list)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-9.dp.toPx(), -10.dp.toPx()), delayMillis = 16)
+            repeat(4) { moveBy(Offset(-8.dp.toPx(), -48.dp.toPx()), delayMillis = 16) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        assertEquals(0f, motion.offset, 0f)
+        assertNull(motion.flight)
+        assertTrue(list.canScrollBackward)
+        assertEquals(0, taps)
+    }
 
     @Test
     fun `UP alone may select but a short jump preserves the child tap`() {
@@ -325,6 +359,7 @@ class ThreadPageSwipeTest {
         gestureBlocked: State<Boolean> = mutableStateOf(false),
         leftGestureInsetPx: Int = 0,
         animated: Boolean = true,
+        list: LazyListState? = null,
     ) {
         compose.setContent {
             view = LocalView.current
@@ -337,7 +372,13 @@ class ThreadPageSwipeTest {
                         insets = WindowInsets(left = leftGestureInsetPx),
                     )
                     .clickable { taps++ },
-            )
+            ) {
+                if (list != null) {
+                    LazyColumn(Modifier.fillMaxSize(), state = list) {
+                        items(30) { Box(Modifier.height(100.dp)) }
+                    }
+                }
+            }
         }
     }
 

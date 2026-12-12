@@ -740,17 +740,10 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         PrivateMessageThreadUiState.Mode.Content(
             thread = thread,
             source = source,
-            hiddenNumreponses = computeHiddenNumreponses(thread.messages),
+            hiddenNumreponses = hiddenMessageIds(thread.messages, blockedCanonicals),
             blockedQuoteAuthors = blockedCanonicals,
             staffByPseudo = staffByPseudo,
         )
-
-    private fun computeHiddenNumreponses(messages: List<Post>): Set<Int> {
-        if (blockedCanonicals.isEmpty()) return emptySet()
-        return messages.asSequence()
-            .filter { message -> canonicalizePseudo(message.author) in blockedCanonicals }
-            .mapTo(mutableSetOf()) { message -> message.numreponse }
-    }
 
     private suspend fun fetchPage(owner: PageLandingOwner) {
         // Snapshot of the session that issued this fetch — savePosition is sealed to it (#462).
@@ -1083,3 +1076,11 @@ internal fun adjacentPages(page: Int, totalPages: Int): List<Int> = buildList {
  */
 internal fun buildDesktopUri(threadId: Int, page: Int, numreponse: Int): String =
     "/forum2.php?config=hfr.inc&cat=prive&post=$threadId&page=$page#t$numreponse"
+
+/** Use a single blacklist snapshot for both top-level messages and nested quotes on either pane. */
+internal fun hiddenMessageIds(messages: List<Post>, blocked: Set<String>): Set<Int> {
+    if (blocked.isEmpty()) return emptySet()
+    return messages.asSequence()
+        .filter { message -> canonicalizePseudo(message.author) in blocked }
+        .mapTo(mutableSetOf()) { message -> message.numreponse }
+}

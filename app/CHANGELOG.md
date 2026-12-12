@@ -16,6 +16,22 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.75.1` — `internal` (dev) — 2026-12-12
+
+Swipe à volets jointifs, deuxième lot ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), après les retours des testeurs sur 0.75.0 :
+- Le volet entrant montre la vraie page, rendue comme la page lue (cartes, citations, smileys, avatars), au lieu d'un aperçu simplifié. Il reste inerte pendant le geste.
+- Sujet : les pages voisines (précédente et suivante) sont préchargées sans session, ce qui ne marque pas le drapeau comme lu ; une page du cache Room sert aussi d'aperçu. Une page préchargée garde la présentation de la session (Répondre, Citer, crayon) ; ses commandes d'écriture restent inactives jusqu'à son rechargement avec la session. Une page déjà lue avec la session garde ses commandes actives pendant sa revalidation.
+- Les avatars des auteurs déjà vus dans le sujet (200 au plus) sont repris sur les pages préchargées. Les smileys et avatars des pages voisines sont préchargés (16 adresses par page, 3 téléchargements à la fois) ; les images des messages ne le sont pas. En MP, rien n'est écrit sur disque.
+- Les spoilers et citations dépliés le restent au retour sur une page.
+- Le crayon ne disparaît plus pendant le swipe.
+- Geste plus facile à accrocher, sur les trois écrans : un lancer change de page dès 400 dp/s et 24 dp (contre 900 dp/s), une diagonale est acceptée jusqu'à 51° environ, et un bloc large défilable garde son défilement horizontal. Un geste parti en diagonale qui devient vertical rend la main à la liste, sans changer de page.
+
+Défauts connus :
+- Après un long glissement horizontal qui tourne à la verticale, la liste peut faire un bond en reprenant le défilement.
+- Deux swipes très rapprochés n'avancent que d'une page.
+- Après un changement de compte, une page de sujet en cache garde les droits de l'ancien compte jusqu'à son rechargement ([#1716](https://github.com/ForumHFR/redface2/issues/1716)) ; ce lot étend le cas aux pages voisines.
+- Les défauts connus de 0.75.0 n'ont pas été repris par ce lot.
+
 ## `0.75.0` — `internal` (dev) — 2026-12-12
 
 Swipe « Astra C/D » à volets jointifs, premier lot du chantier ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), à essayer avant d'arbitrer avec la variante « Fable B » :

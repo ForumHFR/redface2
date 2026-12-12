@@ -23,9 +23,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 @Singleton
@@ -39,6 +45,22 @@ class TopicRepositoryImpl @Inject constructor(
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val flagRefreshCadence: FlagRefreshCadence,
 ) : TopicRepository {
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<TopicPageEmission?> =
+        userPreferencesRepository.observeIgnoreTopicCache().distinctUntilChanged().flatMapLatest { ignore ->
+            if (ignore) {
+                flowOf(null)
+            } else {
+                topicDao.observeTopicPage(cat, post, page).distinctUntilChanged().map { row ->
+                    row?.let {
+                        TopicPageEmission(
+                            readTopic(it), provisional = true, anonymousCache = it.authMode == FetchMode.ANONYMOUS,
+                        )
+                    }
+                }
+            }
+        }.flowOn(ioDispatcher)
 
     /**
      * Cache-first read with TTL-driven refresh.
@@ -99,7 +121,10 @@ class TopicRepositoryImpl @Inject constructor(
             // #877 — the cache page is provisional ONLY when a refresh follows on this very
             // flow. On the TTL-skip path it IS the settled page: flagging it provisional
             // would strand the pill on « Chargement… » with nothing left to confirm it.
-            emit(TopicPageEmission(cached.topic, provisional = !canSkipRefresh))
+            val cachedPage = TopicPageEmission(
+                cached.topic, provisional = !canSkipRefresh, anonymousCache = cached.authMode == FetchMode.ANONYMOUS,
+            )
+            emit(cachedPage)
             if (canSkipRefresh) {
                 return@flow
             }
@@ -117,7 +142,7 @@ class TopicRepositoryImpl @Inject constructor(
                 // #877 — terminal re-emission: the refresh is not coming, so the cache page is
                 // now the settled one. Without this, a provisional-gated pill would show
                 // « Chargement… » forever on an offline back-nav to a stale page.
-                emit(TopicPageEmission(cached.topic, provisional = false))
+                emit(cachedPage.copy(provisional = false))
             }
         } else {
             emit(TopicPageEmission(fetchAndPersist(cat, post, page, FetchMode.AUTHENTICATED), provisional = false))
@@ -265,13 +290,15 @@ class TopicRepositoryImpl @Inject constructor(
         // `traceAsync` from `androidx.tracing` handles begin/end across suspend boundaries.
         traceAsync(ROOM_READ_SECTION, asyncCookie.incrementAndGet()) {
             val topicEntity = topicDao.getTopicPage(cat, post, page) ?: return@traceAsync null
-            val postEntities = topicDao.getPostsByNumreponse(cat, topicEntity.numreponses)
             CachedTopic(
-                topic = TopicMappers.toDomain(topicEntity, postEntities),
+                topic = readTopic(topicEntity),
                 fetchedAt = topicEntity.fetchedAt,
                 authMode = topicEntity.authMode,
             )
         }
+
+    private suspend fun readTopic(row: TopicEntity): Topic =
+        TopicMappers.toDomain(row, topicDao.getPostsByNumreponse(row.cat, row.numreponses))
 
     private data class CachedTopic(
         val topic: Topic,

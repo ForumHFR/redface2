@@ -42,6 +42,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -343,13 +344,27 @@ class TopicRepositoryImplTest {
         // prefetched page would silently shortcut the read into a stale anon view.
         server.enqueue(MockResponse().setBody(fixtureHtml("topic_page_single.html")))
         val repo = repository(now = Instant.parse("2026-04-26T18:00:00Z"))
+        assertNull(server.takeRequest().getHeader("Cookie"))
+        val preview = requireNotNull(repo.observeCachedTopicPage(1, 999_395, 1).first())
+        assertTrue(preview.anonymousCache)
+        assertNull(repo.observeCachedTopicPage(1, 999_395, 2).first())
+        assertEquals(1, server.requestCount)
+        FlagType.entries.forEach { assertNull(flagRefreshCadence.pendingTopicRead("xat test", it)) }
         repo.observeTopicPage(1, 999_395, 1).test {
-            // #877 — anon cache emission = provisional (auth refresh always follows).
-            assertTrue(awaitItem().provisional)
-            assertFalse(awaitItem().provisional)
+            val first = awaitItem()
+            assertTrue(first.provisional)
+            assertEquals(preview, first)
+            assertTrue(first.anonymousCache)
+            val fresh = awaitItem()
+            assertFalse(fresh.provisional)
+            assertFalse(fresh.anonymousCache)
             awaitComplete()
         }
         assertEquals("anon cache must trigger an auth refresh regardless of TTL", 2, server.requestCount)
+        assertNotNull(server.takeRequest().getHeader("Cookie"))
+        val member = requireNotNull(repo.observeCachedTopicPage(1, 999_395, 1).first())
+        assertFalse(member.anonymousCache)
+        assertEquals(2, server.requestCount)
         assertEquals(
             "the cache must have been upgraded to AUTHENTICATED",
             FetchMode.AUTHENTICATED,

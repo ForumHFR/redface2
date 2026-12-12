@@ -1,5 +1,6 @@
-Redface 2 v0.75.0 — dev.
-- New joined-pane swipe on the Flags tabs, topic pages and private message pages: the next page slides in attached to the current one.
-- The page changes when you lift your finger, past 20% of the width or after a quick flick; otherwise everything slides back.
-- A page you already saw shows as a preview during the gesture and keeps its position.
-- Topic: an unseen previous page opens on its last post; in private messages, at the top.
+Redface 2 v0.75.1 — dev.
+- The swipe shows the real neighbouring page, fully rendered, with avatars and smileys.
+- Topic: neighbouring pages are preloaded without marking the flag as read.
+- Opened spoilers and quotes stay open when you come back to a page.
+- The gesture is easier to catch; if it turns vertical, the list scrolls without changing page.
+- The pencil no longer disappears during the swipe.

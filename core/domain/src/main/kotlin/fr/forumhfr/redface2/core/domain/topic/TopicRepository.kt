@@ -3,8 +3,15 @@ package fr.forumhfr.redface2.core.domain.topic
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.Topic
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 interface TopicRepository {
+    /**
+     * Observe the Room row with its original fetch mode. A passive slot is provisional until
+     * foreground observation settles it. This read never refreshes or marks a page as read.
+     */
+    fun observeCachedTopicPage(cat: Int, post: Int, page: Int): Flow<TopicPageEmission?> = flowOf(null)
+
     /**
      * Emits the cached page first if available. A fresh network refresh follows
      * only when the cached row is stale relative to the implementation's TTL
@@ -73,9 +80,9 @@ interface TopicRepository {
 }
 
 /**
- * #877 — one emission of [TopicRepository.observeTopicPage], tagged with its provenance.
+ * #877 — a topic page with independent freshness and authentication provenance.
  *
- * [provisional] is `true` only when this page comes from the cache AND a network refresh is
+ * For [TopicRepository.observeTopicPage], [provisional] is true when a network refresh is
  * still expected to follow on the same flow. It is `false` for network pages, for cache pages
  * the TTL skip settles on (no refresh coming), and for the terminal re-emission after a failed
  * refresh — so `provisional` always terminates: the UI can safely hold back derived affordances
@@ -84,4 +91,6 @@ interface TopicRepository {
 data class TopicPageEmission(
     val topic: Topic,
     val provisional: Boolean,
+    /** Remains true if an offline fallback settles a prefetched guest row without revalidation. */
+    val anonymousCache: Boolean = false,
 )

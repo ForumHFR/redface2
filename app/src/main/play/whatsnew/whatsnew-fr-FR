@@ -1,5 +1,6 @@
-Redface 2 v0.75.0 — dev.
-- Nouveau swipe à volets jointifs sur les onglets des Drapeaux, les pages d'un sujet et celles d'un MP : la page voisine glisse collée à la page courante.
-- La page change au lever du doigt, après 20 % de la largeur ou un geste rapide ; sinon tout revient en place.
-- Une page déjà vue s'affiche en aperçu pendant le geste et reprend sa position.
-- Sujet : la page précédente jamais vue s'ouvre sur son dernier message ; en MP, en haut.
+Redface 2 v0.75.1 — dev.
+- Le swipe montre la vraie page voisine, mise en forme, avec avatars et smileys.
+- Sujet : pages voisines préchargées sans marquer le drapeau comme lu.
+- Spoilers et citations restent dépliés au retour sur une page.
+- Geste plus facile à accrocher ; s'il devient vertical, la liste défile sans changer de page.
+- Le crayon ne disparaît plus pendant le swipe.

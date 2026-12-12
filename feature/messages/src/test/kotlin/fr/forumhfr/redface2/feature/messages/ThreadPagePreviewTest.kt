@@ -1,6 +1,5 @@
 package fr.forumhfr.redface2.feature.messages
 
-import androidx.compose.ui.unit.IntSize
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
 import fr.forumhfr.redface2.core.model.Post
@@ -46,36 +45,32 @@ class ThreadPagePreviewTest {
     private val landing = resolveThreadLanding(1, "reader", 1, null)
 
     @Test
-    fun `unseen previous starts at zero and the rows drop blocked bodies quotes spoilers and media sources`() {
+    fun `unseen previous starts at zero and preserves markup with both blacklist masks`() {
         assertTrue(landing is PrivateMessagePageLanding.Top)
         val source = ThreadPreviewSource(snapshot, landing)
-        val preview = requireNotNull(source.project(state, 1, null))
-        assertNull(preview.geometry)
-        assertEquals("Hi▧", preview.rows.first().excerpt)
-        assertEquals(1, preview.rows.first().imageCount)
-        assertNull(preview.rows.last().excerpt)
-        assertEquals(0, preview.rows.last().imageCount)
+        val preview = requireNotNull(source.project(state, 1))
+        assertEquals(PrivateMessageScrollAnchor(0, 0), preview.position)
+        assertEquals(body, preview.content.thread.messages.first().content)
+        assertEquals(setOf(2), preview.content.hiddenNumreponses)
+        assertEquals(setOf("bob"), preview.content.blockedQuoteAuthors)
     }
 
     @Test
     fun `stale owners wrong pages and revoked slots always return a miss`() {
         val source = ThreadPreviewSource(snapshot, landing)
-        assertNull(source.project(state.copy(connectedPseudo = "other"), 1, null))
-        assertNull(source.project(state.copy(request = PrivateMessageThreadRequest(7)), 1, null))
-        assertNull(source.project(state, 3, null))
+        assertNull(source.project(state.copy(connectedPseudo = "other"), 1))
+        assertNull(source.project(state.copy(request = PrivateMessageThreadRequest(7)), 1))
+        assertNull(source.project(state, 3))
         valid.value = false
-        assertNull(source.project(state, 1, null))
+        assertNull(source.project(state, 1))
     }
 
     @Test
-    fun `a long message needs the exact saved viewport to project its anchor`() {
+    fun `a long message restores its anchor even without departure measurements`() {
         val anchor = PrivateMessageScrollAnchor(0, 1300)
-        val geometry = ThreadGeometry(anchor, IntSize(900, 1080), false, mapOf(0 to 4000), mapOf(0 to -1300))
         val source = ThreadPreviewSource(snapshot, resolveThreadLanding(7, "reader", 1, anchor))
-        assertEquals(geometry, source.project(state, 1, geometry)?.geometry)
-        assertNull(source.project(state, 1, null))
-        assertNull(source.project(state, 1, geometry.copy(anchor = anchor.copy(offset = 13))))
-        assertNull(source.project(state.copy(fullWidthPosts = true), 1, geometry))
+        assertEquals(anchor, source.project(state, 1)?.position)
+        assertEquals(anchor, source.project(state.copy(fullWidthPosts = true), 1)?.position)
     }
 
     @Test

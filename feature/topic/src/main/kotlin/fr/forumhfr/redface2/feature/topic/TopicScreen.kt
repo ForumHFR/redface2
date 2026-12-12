@@ -1349,7 +1349,7 @@ internal fun TopicContent(
         onIntent(TopicIntent.Refresh)
     }
     // #411 — bottom action cluster hides on scroll-down, re-appears on scroll-up (RF1 parity).
-    val bottomActionsVisible = rememberBottomActionsVisible(listState)
+    val bottomActionsVisible = rememberBottomActionsVisible(listState, motion)
     val fallbackTitle = stringResource(R.string.topic_topbar_fallback_title)
     // Honour TopicRequest.titleHint's contract: the cached hint is a LOADING-only stand-in. Once the
     // page is Loaded, the live Topic.title wins (or the generic fallback if it is somehow blank) — we
@@ -1405,6 +1405,7 @@ internal fun TopicContent(
                 state = state,
                 loaded = loaded,
                 bottomActionsVisible = bottomActionsVisible,
+                held = motion.frozen?.state?.mode as? TopicUiState.Mode.Loaded,
                 multiQuoteSelection = multiQuoteNumreponses,
                 onOpenPage = changePage,
                 // #806 — the surface is decided AT TAP TIME from the preset (never re-evaluated
@@ -1465,7 +1466,11 @@ internal fun TopicContent(
                 .padding(innerPadding),
             color = MaterialTheme.colorScheme.surface,
         ) {
-            TopicSwipeHost(motion, state, listState, alignment, peekPage, onOpenPage) { active, zoomState ->
+            TopicSwipeHost(
+                motion, state, listState, alignment, peekPage, onOpenPage,
+                pollManualExpanded = pollManualExpanded,
+                multiQuoteSelection = multiQuoteNumreponses,
+            ) { active, zoomState ->
                 when (val mode = active.mode) {
                     TopicUiState.Mode.Loading -> {
                         // #604 — skeleton loading (mockup « Chargement A ») : loader centré + cartes
@@ -1541,7 +1546,6 @@ internal fun TopicContent(
                                     state = active,
                                     topic = mode.topic,
                                     hiddenNumreponses = mode.hiddenNumreponses,
-                                    staffByPseudo = mode.staffByPseudo,
                                     zoomState = zoomState,
                                     // #604 lot 2 / #806 — « Citer » opens the quick-reply sheet with the
                                     // card pre-armed (1-citation session), unless the preset routes any
@@ -2148,8 +2152,7 @@ private fun TopicSearchResultNav(
 
 @Composable
 // LongParameterList : state-hoisted Composable, each param has a distinct call-site.
-// CyclomaticComplexMethod : dense list builder (header + per-post action gates + #509 hidden branch);
-// splitting it would scatter one visual unit across helpers (same stance as TopicPostCard).
+// CyclomaticComplexMethod: the interactive effects and menu gates stay outside the shared list.
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 private fun TopicLoadedContent(
     state: TopicUiState,
@@ -2157,8 +2160,6 @@ private fun TopicLoadedContent(
     // #509 — `numreponse` of posts whose author is blacklisted; rendered as a collapsed
     // "post masqué" placeholder instead of the full card (the post stays in the list).
     hiddenNumreponses: Set<Int> = emptySet(),
-    // #221 — global staff snapshot, independent from the loaded topic page.
-    staffByPseudo: Map<String, AuthorRole> = emptyMap(),
     // Vague 3 (#604) — onReply dropped: the dissolved header card was its only consumer here
     // (the bottom FAB cluster replies from TopicContent's own callback).
     onQuoteRequested: (selection: QuoteSelection) -> Unit,
@@ -2208,41 +2209,6 @@ private fun TopicLoadedContent(
     // #1137 — reports the « Dernier message lu » separator's measured height (px) — cf. its mount.
     onLastReadMarkerMeasured: (heightPx: Int) -> Unit = {},
 ) {
-    // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
-    // Marked by tinting ONLY its identity band with tertiaryContainer (XaTriX: the left-rail attempt was
-    // ugly; the old card+band double tint stays removed) — one subtle band, no layout shift.
-    val highlight = state.request.scrollTo
-    // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
-    // page's post authors once while building the set below. Lazy cards only consume the resulting
-    // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
-    // sessions collapse to the safe null/empty values.
-    val egoCanonicalPseudo = remember(
-        state.egoQuoteEnabled,
-        state.egoPostEnabled,
-        state.isAuthenticated,
-        state.connectedPseudo,
-    ) {
-        deriveEgoCanonicalPseudo(
-            enabled = state.egoQuoteEnabled || state.egoPostEnabled,
-            isAuthenticated = state.isAuthenticated,
-            connectedPseudo = state.connectedPseudo,
-        )
-    }
-    val egoQuoteCanonicalPseudo = egoCanonicalPseudo.takeIf { state.egoQuoteEnabled }
-    val egoPostNumreponses = remember(
-        state.egoPostEnabled,
-        egoCanonicalPseudo,
-        topic.posts,
-    ) {
-        if (!state.egoPostEnabled || egoCanonicalPseudo == null) {
-            emptySet()
-        } else {
-            topic.posts
-                .asSequence()
-                .filter { post -> isEgoPost(post, egoCanonicalPseudo) }
-                .mapTo(mutableSetOf()) { post -> post.numreponse }
-        }
-    }
     // #362 — post whose contextual menu is open (null = closed). Plain local UI state at the
     // Loaded level: the menu carries no async data, so no ViewModel/hoisting is needed — the
     // sheet lives in :feature:topic (unlike ProfilePreviewSheet, hoisted in :app only because
@@ -2298,11 +2264,6 @@ private fun TopicLoadedContent(
             ).show()
         }
     }
-    // #509 — posts the reader chose to reveal despite the author being blacklisted. Temporary and
-    // re-keyed on `topic.page`, not persisted: re-hiding on a page change is the intended "masqué by
-    // default" behaviour (decision #6). This composable instance is bound to one (cat, post), so the
-    // page is the only key dimension that matters here.
-    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
     // #509 — a post hidden (author blacklisted) while it sat in the multi-quote basket is dropped from
     // the selection: the placeholder exposes no deselect affordance (decision #1), so leaving it
     // selected would silently quote a masqué post. The basket is hoisted in :app; reuse its toggle.
@@ -2340,18 +2301,33 @@ private fun TopicLoadedContent(
             }
         }
     }
-    // #884 (vague 3) — list geometry switched by the « posts en pleine largeur » preference. The
-    // historical values (#283 bottom clearance, #398 local side gutter, #287 8 dp rhythm) moved to
-    // TopicListLayout.kt and stay byte-identical in card mode; full-width drops the side gutters
-    // and the inter-item gap (posts touch, the shell hairline separates them) while every NON-post
-    // island below re-inserts its own 8/4 dp inset via this shared modifier.
-    val islandModifier = Modifier.islandPadding(state.fullWidthPosts)
-    PostListScaffold(
+    TopicPostList(
+        state = state,
         listState = listState,
-        showScrollbar = false, // The stationary host owns the only scrollbar.
         userScrollEnabled = !zoomSuspendsScroll,
-        contentPadding = topicListContentPadding(state.fullWidthPosts),
-        verticalArrangement = topicListArrangement(state.fullWidthPosts),
+        selectionEpoch = selectionEpoch,
+        multiQuoteSelection = multiQuoteSelection,
+        pollManualExpanded = pollManualExpanded,
+        onQuoteRequested = onQuoteRequested,
+        onQuoteFullEditorRequested = onQuoteFullEditorRequested,
+        onToggleMultiQuote = onToggleMultiQuote,
+        onEdit = onEdit,
+        onOpenPage = onOpenPage,
+        onGoToPost = onGoToPost,
+        onOpenProfile = onOpenProfile,
+        onCitedBadgeClick = onCitedBadgeClick,
+        onSearchNextResults = onSearchNextResults,
+        onOpenMenu = { post ->
+            menuPost = post
+            if (state.isAuthenticated && (post.quoteRef ?: 0) >= 1) onFavoriteMenuOpened()
+        },
+        postImageActions = postImageActions,
+        onPollSelectionChanged = onPollSelectionChanged,
+        onPollVoteSubmit = onPollVoteSubmit,
+        onPollBlankVoteSubmit = onPollBlankVoteSubmit,
+        onPollExpansionChanged = onPollExpansionChanged,
+        onClosePoll = onClosePoll,
+        onLastReadMarkerMeasured = onLastReadMarkerMeasured,
         listModifier = Modifier
             // POC #182 (#935) — the magnifier gesture listens FIRST (Initial pass) so that, once
             // pinching, consuming the moves starves the sibling swipe / child scrollers below. It
@@ -2388,251 +2364,7 @@ private fun TopicLoadedContent(
             // layer (identity while zoomed — the swipe is suspended) composes OUTSIDE this scale.
             // Top-left origin and draw-phase state reads now live in the promoted modifier.
             .topicZoomTransform(zoomState),
-    ) {
-        item {
-            // Vague 3 (#604, mockup « Lecture A ») — the header card is DISSOLVED: title and page
-            // indicator live in the top app bar (tappable page pill → picker sheet), « Répondre »
-            // in the bottom FAB cluster (#283), « Modifier le premier message » in the first
-            // post's « … » menu (Phase 2D #148 gates unchanged), and the scrollTo indicator is
-            // gone (the amber highlight on arrival is the affordance). This LEAD slot must keep
-            // occupying index 0 unconditionally: every index-based scroll computation
-            // (ScrollToPost's `index + 1`, end-of-page `posts.size`, saved anchors #307, the
-            // re-anchor steps #412) assumes exactly one item before the posts — a poll-less topic
-            // renders it zero-size instead of dropping it.
-            topic.poll?.let { poll ->
-                TopicPollCard(
-                    poll = poll,
-                    pollVote = (state.mode as? TopicUiState.Mode.Loaded)?.pollVote?.let { slice ->
-                        TopicPollVoteUi(
-                            state = slice,
-                            onSelectionChanged = onPollSelectionChanged,
-                            onVote = onPollVoteSubmit,
-                            onBlankVote = onPollBlankVoteSubmit,
-                        )
-                    },
-                    revealed = resolvePollRevealed(
-                        PollRevealInputs(
-                            manualExpanded = pollManualExpanded,
-                            pollsExpandedDefault = state.pollsExpandedDefault,
-                            expandUnansweredPolls = state.expandUnansweredPolls,
-                            pollVoteForm = topic.pollVoteForm,
-                            pollClosed = poll.closed,
-                            justVoted = (state.mode as? TopicUiState.Mode.Loaded)?.pollJustVoted == true,
-                        ),
-                    ),
-                    onExpansionChanged = onPollExpansionChanged,
-                    // #1206 — HFR's native close link is rendered for the owner of an open poll on
-                    // every page. A non-null callback opts the button in; no page-dependent FP
-                    // ownership proxy is involved.
-                    onClosePoll = onClosePoll.takeIf { poll.canClose },
-                    // #884 — island: keeps its inset when the posts go full-width.
-                    modifier = islandModifier,
-                )
-            }
-        }
-        // #983 — indexed so a post can tell what FOLLOWS it (cf. TopicFollowingKind below). The key
-        // is unchanged (numreponse), so Lazy's item identity — and every #307/#412 anchor that
-        // depends on it — is untouched.
-        itemsIndexed(
-            items = topic.posts,
-            key = { _, post -> post.numreponse },
-        ) { index, post ->
-            // « Citer » is enabled whenever the topic is postable — the `bddpost`
-            // reply form was present (#213, same gate as Reply). It does NOT depend
-            // on parsing a per-post quote link: HFR identifies the cited post by
-            // `numrep={numreponse}` alone (proven via hfr-mcp FetchQuote, which omits
-            // `ref` entirely), so an unparseable/obfuscated quote link (cat IA &
-            // pinned topics ship them as `md_noclass_cryptlink`, cf. #227) no longer
-            // hides Citer. `quoteRef` is retained in the typed selection locator when known and
-            // may be null; the topic materialiser deliberately keeps its proven numrep-only
-            // network contract.
-            // « Citer » and the « + » multi-quote affordance share ONE gate (multi-quote is a
-            // flavour of quoting : a topic the user cannot reply to has nothing to quote). Deriving
-            // both inside the same branch keeps them in lock-step — they can never drift apart — and
-            // avoids a second decision point in this already-dense list builder.
-            val quoteAction: (() -> Unit)?
-            // #823 — the « Citer » long press (full-editor override) is derived INSIDE the same
-            // branch as the tap, so the gesture can never outlive or outreach « Citer » itself
-            // (a non-postable topic exposes neither).
-            val quoteLongPressAction: (() -> Unit)?
-            val multiQuoteToggle: (() -> Unit)?
-            if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                quoteAction = { onQuoteRequested(post.toQuoteSelection(topic.page)) }
-                quoteLongPressAction = { onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
-                multiQuoteToggle = { onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
-            } else {
-                quoteAction = null
-                quoteLongPressAction = null
-                multiQuoteToggle = null
-            }
-            // Phase 2D (#147) — « Modifier » is exposed by HFR only on the
-            // user's own posts of an unlocked topic. Same canReply gate as
-            // Citer (#213) to refuse a read-only topic (no reply form).
-            val editAction: (() -> Unit)? = if (
-                shouldShowEditAction(topic, post, state.isAuthenticated, state.connectedPseudo)
-            ) {
-                { onEdit(topic.subcat, topic.page, post.numreponse) }
-            } else {
-                null
-            }
-            // Phase 2 finish (#208) — profile tap is enabled only when HFR exposed
-            // a profile link for this post (Post.profileId != null). Posts without a
-            // profile link (Publicité rows, anonymous reads) keep the tap hidden.
-            val profileAction: (() -> Unit)? = post.profileId?.let { profileId ->
-                { onOpenProfile(profileId, post.author, post.avatarUrl) }
-            }
-            // #509 — a blacklisted author's post is replaced by a collapsed placeholder (the post is
-            // kept in the list to preserve index/anchor/numreponse invariants), until the reader taps
-            // « Afficher ». The placeholder exposes no quote/edit/menu action by design (decision #1).
-            // Vague 3 (#600) — traversing « Dernier message lu » separator BELOW the last-read post
-            // (mockup « Lecture A »). Rendered INSIDE this post's item (a Column, not an extra list
-            // item) so every index-based scroll computation stays untouched (lead item + posts.size
-            // invariants). Gated on forceRefresh: #231 sets it ONLY on a drapeau/flag tap — the one
-            // navigation whose scrollTo semantically IS « last read ». A quote jump / deep link
-            // (forceRefresh=false) keeps the #104 band tint alone; the amber arrival flash (#200)
-            // is a third, independent layer.
-            val showLastReadMarker = shouldShowLastReadMarker(state.request, post.numreponse)
-            // #983 — the flat shell's closing hairline is drawn only at an ordinary post → ordinary
-            // post boundary: everywhere else the NEXT element brings its own boundary (the separator's
-            // 2.dp rules, a placeholder's card border, a closing island's border) and the two traits
-            // stacked a few dp apart were the reported defect. What follows this post is not always
-            // the next list item — the separator lives inside this very item, and the closing island
-            // (poll / page boundary / end-of-topic / search footer) is a further one, which is why a
-            // trailing post declares NONE rather than guessing which island will close the list.
-            val nextPost = topic.posts.getOrNull(index + 1)
-            val followingKind = when {
-                showLastReadMarker -> TopicFollowingKind.NON_POST
-                nextPost == null -> TopicFollowingKind.NONE
-                isHiddenPost(nextPost, hiddenNumreponses, revealedHiddenPosts) ->
-                    TopicFollowingKind.NON_POST
-                else -> TopicFollowingKind.POST
-            }
-            val flatBottomEdge = if (
-                topicPostRequestsBottomHairline(state.fullWidthPosts, followingKind)
-            ) {
-                PostCardShellFlatBottomEdge.HAIRLINE
-            } else {
-                PostCardShellFlatBottomEdge.NONE
-            }
-            Column(verticalArrangement = topicPostChildrenArrangement(state.fullWidthPosts)) {
-                if (isHiddenPost(post, hiddenNumreponses, revealedHiddenPosts)) {
-                    HiddenPostCard(
-                        author = post.author,
-                        onReveal = { revealedHiddenPosts = revealedHiddenPosts + post.numreponse },
-                        // #884 — the placeholder is an island too: it stays an inset card
-                        // (revealing swaps in the full-width post).
-                        modifier = islandModifier,
-                    )
-                } else {
-                    TopicPostCard(
-                        post = post,
-                        selectionEpoch = selectionEpoch,
-                        staffByPseudo = staffByPseudo,
-                        highlighted = highlight == post.numreponse,
-                        // #863 — the SERVER count (« Message cité N fois », cross-page), parsed
-                        // from div.edited ; null = never cited. The page-scoped client scan is gone.
-                        citedCount = post.citedCount ?: 0,
-                        onCitedBadgeClick = onCitedBadgeClick,
-                        // #699 — makes sourced quote headers tappable (jump to the cited post).
-                        onGoToCitedPost = onGoToPost,
-                        // #330 — render the author signature beneath the body when the reading preference
-                        // is on (the signature is always parsed/cached on the Post; this is render-only).
-                        showSignature = state.showSignatures,
-                        onQuote = quoteAction,
-                        // #823 — full-editor long-press override, same gate as « Citer »
-                        // (derived together above).
-                        onQuoteLongPress = quoteLongPressAction,
-                        onEdit = editAction,
-                        onOpenProfile = profileAction,
-                        onOpenMenu = {
-                            menuPost = post
-                            if (state.isAuthenticated && (post.quoteRef ?: 0) >= 1) {
-                                onFavoriteMenuOpened()
-                            }
-                        },
-                        // #436 — same membership source as the menu entry (PostMenuSheet).
-                        multiQuoteSelected = post.numreponse in multiQuoteSelection,
-                        // #436 — per-post add/remove affordance (RF1 quote+/quote- parity), reachable
-                        // without opening the « … » menu. Null/non-null under the SAME gate as « Citer »
-                        // (derived together above), so the « + » and « Citer » always appear as a pair.
-                        onToggleMultiQuote = multiQuoteToggle,
-                        // #831 — long-press on a post image opens the image contextual menu.
-                        onImageLongPress = postImageActions.onLongPress,
-                        onOpenImageViewer = postImageActions.onOpenViewer,
-                        // #884 — « posts en pleine largeur »: boundary-less card, full bleed.
-                        flat = state.fullWidthPosts,
-                        postHeaderEmphasis = state.postHeaderEmphasis,
-                        // #983 — who closes this post's bottom edge (derived above).
-                        flatBottomEdge = flatBottomEdge,
-                        // #874 — Q4 and P1 are independent: an own post carrying an auto-citation
-                        // receives both nested containers. Hidden posts never enter this branch.
-                        egoQuoteCanonicalPseudo = egoQuoteCanonicalPseudo,
-                        egoPostHighlighted = post.numreponse in egoPostNumreponses,
-                    )
-                }
-                if (showLastReadMarker) {
-                    // #983 — the separator owns its own symmetric vertical rhythm in full-width
-                    // (no container adds a gap there), and stays edge to edge like the posts it cuts
-                    // through — it is a rule, not an island card.
-                    // #1137 — measured where it is composed, OUTSIDE the separator padding (the
-                    // outer modifier sees the padded size) : the flag landing puts the marker's top
-                    // edge on the landing line, i.e. keeps exactly this many px of the item on
-                    // screen.
-                    LastReadMarker(
-                        modifier = Modifier
-                            .onSizeChanged { onLastReadMarkerMeasured(it.height) }
-                            .separatorPadding(state.fullWidthPosts),
-                    )
-                }
-            }
-        }
-        // #379 — explicit end-of-topic marker after the last post of the LAST page. The
-        // « page X/Y » counter (#284) lets the reader deduce it; this says it. Reflects the
-        // LOADED page (same contract as the counter): replies posted since the fetch surface
-        // on the next refresh. Intermediate pages keep their natural « more below » flow.
-        // NO explicit key (Codex review): a stable key would make Lazy track the footer
-        // across an insertion — a reader parked on the marker would keep it in view while a
-        // freshly fetched post lands above the viewport, unseen. Positional identity is
-        // correct for a stateless sentinel.
-        if (state.search.showingFilteredResults) {
-            // #879 — the page on screen is a FILTERED result list : its pager belongs to the
-            // search. The canonical boundary cards are suppressed (their onOpenPage would leave
-            // the search silently) ; instead the footer offers the next RESULT page, or states
-            // the end of the results.
-            // Gate finding 3 — the footer tells Loading, retry and true end apart : hidden while a
-            // fetch is in flight ; after a FAILED next-page fetch the pager is untouched, so the
-            // « more » card stays and doubles as the retry affordance ; the end marker is only
-            // truthful once Done with no page left.
-            if (state.search.status != TopicSearchStatus.Loading) {
-                item {
-                    if (state.search.hasMoreFilteredResults) {
-                        SearchMoreResultsCard(onNext = onSearchNextResults, modifier = islandModifier)
-                    } else if (state.search.status == TopicSearchStatus.Done) {
-                        EndOfSearchResultsCard(modifier = islandModifier)
-                    }
-                }
-            }
-        } else if (topic.page == topic.totalPages) {
-            item {
-                EndOfTopicCard(modifier = islandModifier)
-            }
-        } else if (topic.page < topic.totalPages) {
-            // Vague 3 (#604) — the #110 hairline marker becomes an actionable boundary card
-            // (beta feedback by thibw & styx42 : the divider read too weak, and an intermediate
-            // page's end was indistinguishable from the topic's). Tapping opens the next page
-            // through the SAME onOpenPage as the › FAB / swipe (#282) — a strict « page + 1 »
-            // step never arms the #412 bottom landing, so the reader lands at the top of the
-            // next page, which is the natural continuation. Same no-key sentinel rationale.
-            item {
-                PageBoundaryCard(
-                    donePage = topic.page,
-                    onNextPage = { onOpenPage(topic.page + 1) },
-                    // #884 — island: keeps its inset when the posts go full-width.
-                    modifier = islandModifier,
-                )
-            }
-        }
-    }
+    )
     // #362 — per-post contextual menu. The permalink is rebuilt from the LOADED topic's
     // (cat, post, page) — not the request — so it always reflects the page HFR actually
     // served (HFR clamps out-of-range pages). citedCount = the server counter (#863).
@@ -2739,6 +2471,340 @@ private fun TopicLoadedContent(
             },
             onDismiss = { imageMenuTarget = null },
         )
+    }
+}
+
+/** Shared by the screen and its inert neighbour. Only the screen supplies gesture and action owners. */
+@Composable
+@Suppress("LongParameterList", "CyclomaticComplexMethod") // One list definition, including every item gate.
+internal fun TopicPostList(
+    state: TopicUiState,
+    listState: LazyListState,
+    pollManualExpanded: Boolean?,
+    multiQuoteSelection: List<Int>,
+    listModifier: Modifier = Modifier,
+    userScrollEnabled: Boolean = false,
+    selectionEpoch: Int = 0,
+    onQuoteRequested: (QuoteSelection) -> Unit = {},
+    onQuoteFullEditorRequested: (QuoteSelection) -> Unit = {},
+    onToggleMultiQuote: (QuoteSelection) -> Unit = {},
+    onEdit: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onOpenPage: (Int) -> Unit = {},
+    onGoToPost: (Int, Int) -> Unit = { _, _ -> },
+    onOpenProfile: (Int, String, String?) -> Unit = { _, _, _ -> },
+    onCitedBadgeClick: (Post) -> Unit = {},
+    onSearchNextResults: () -> Unit = {},
+    onOpenMenu: (Post) -> Unit = {},
+    postImageActions: PostImageActions = PostImageActions(onLongPress = {}, onOpenViewer = {}),
+    onPollSelectionChanged: (PollVoteChoice, Boolean) -> Unit = { _, _ -> },
+    onPollVoteSubmit: () -> Unit = {},
+    onPollBlankVoteSubmit: () -> Unit = {},
+    onPollExpansionChanged: (Boolean) -> Unit = {},
+    onClosePoll: () -> Unit = {},
+    onLastReadMarkerMeasured: (Int) -> Unit = {},
+) {
+    val loaded = state.mode as TopicUiState.Mode.Loaded
+    val topic = remember(loaded) { loaded.displayTopic }
+    // Guest cards borrow the layout only. The menu gates its own actions against the actual topic.
+    val projected = loaded.cachedLayout != null
+    val hiddenNumreponses = loaded.hiddenNumreponses
+    val staffByPseudo = loaded.staffByPseudo
+    // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
+    // Marked by tinting ONLY its identity band with tertiaryContainer (XaTriX: the left-rail attempt was
+    // ugly; the old card+band double tint stays removed) — one subtle band, no layout shift.
+    val highlight = state.request.scrollTo
+    // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
+    // page's post authors once while building the set below. Lazy cards only consume the resulting
+    // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
+    // sessions collapse to the safe null/empty values.
+    val egoCanonicalPseudo = remember(
+        state.egoQuoteEnabled,
+        state.egoPostEnabled,
+        state.isAuthenticated,
+        state.connectedPseudo,
+    ) {
+        deriveEgoCanonicalPseudo(
+            enabled = state.egoQuoteEnabled || state.egoPostEnabled,
+            isAuthenticated = state.isAuthenticated,
+            connectedPseudo = state.connectedPseudo,
+        )
+    }
+    val egoQuoteCanonicalPseudo = egoCanonicalPseudo.takeIf { state.egoQuoteEnabled }
+    val egoPostNumreponses = remember(
+        state.egoPostEnabled,
+        egoCanonicalPseudo,
+        topic.posts,
+    ) {
+        if (!state.egoPostEnabled || egoCanonicalPseudo == null) {
+            emptySet()
+        } else {
+            topic.posts
+                .asSequence()
+                .filter { post -> isEgoPost(post, egoCanonicalPseudo) }
+                .mapTo(mutableSetOf()) { post -> post.numreponse }
+        }
+    }
+    // #509 — posts the reader chose to reveal despite the author being blacklisted. Temporary and
+    // re-keyed on `topic.page`, not persisted: re-hiding on a page change is the intended "masqué by
+    // default" behaviour (decision #6). This composable instance is bound to one (cat, post), so the
+    // page is the only key dimension that matters here.
+    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
+    // #884 (vague 3) — list geometry switched by the « posts en pleine largeur » preference. The
+    // historical values (#283 bottom clearance, #398 local side gutter, #287 8 dp rhythm) moved to
+    // TopicListLayout.kt and stay byte-identical in card mode; full-width drops the side gutters
+    // and the inter-item gap (posts touch, the shell hairline separates them) while every NON-post
+    // island below re-inserts its own 8/4 dp inset via this shared modifier.
+    val islandModifier = Modifier.islandPadding(state.fullWidthPosts)
+    PostListScaffold(
+        listState = listState,
+        page = topic.page,
+        showScrollbar = false, // The stationary host owns the only scrollbar.
+        userScrollEnabled = userScrollEnabled,
+        contentPadding = topicListContentPadding(state.fullWidthPosts),
+        verticalArrangement = topicListArrangement(state.fullWidthPosts),
+        listModifier = listModifier,
+    ) {
+        item {
+            // Vague 3 (#604, mockup « Lecture A ») — the header card is DISSOLVED: title and page
+            // indicator live in the top app bar (tappable page pill → picker sheet), « Répondre »
+            // in the bottom FAB cluster (#283), « Modifier le premier message » in the first
+            // post's « … » menu (Phase 2D #148 gates unchanged), and the scrollTo indicator is
+            // gone (the amber highlight on arrival is the affordance). This LEAD slot must keep
+            // occupying index 0 unconditionally: every index-based scroll computation
+            // (ScrollToPost's `index + 1`, end-of-page `posts.size`, saved anchors #307, the
+            // re-anchor steps #412) assumes exactly one item before the posts — a poll-less topic
+            // renders it zero-size instead of dropping it.
+            topic.poll?.let { poll ->
+                TopicPollCard(
+                    poll = poll,
+                    pollVote = loaded.cachedLayout?.vote?.let {
+                        TopicPollVoteUi(PollVoteUiState(it), projected = true)
+                    } ?: loaded.pollVote?.takeUnless { projected }?.let { slice ->
+                        TopicPollVoteUi(
+                            state = slice,
+                            onSelectionChanged = onPollSelectionChanged,
+                            onVote = onPollVoteSubmit,
+                            onBlankVote = onPollBlankVoteSubmit,
+                        )
+                    },
+                    revealed = resolvePollRevealed(
+                        PollRevealInputs(
+                            manualExpanded = pollManualExpanded,
+                            pollsExpandedDefault = state.pollsExpandedDefault,
+                            expandUnansweredPolls = state.expandUnansweredPolls,
+                            pollVoteForm = topic.pollVoteForm,
+                            pollClosed = poll.closed,
+                            projectedVote = loaded.cachedLayout?.vote != null,
+                            justVoted = loaded.pollJustVoted,
+                        ),
+                    ),
+                    onExpansionChanged = onPollExpansionChanged,
+                    // #1206 — HFR's native close link is rendered for the owner of an open poll on
+                    // every page. A non-null callback opts the button in; no page-dependent FP
+                    // ownership proxy is involved.
+                    onClosePoll = if (poll.canClose) ({ if (!projected) onClosePoll() }) else null,
+                    // #884 — island: keeps its inset when the posts go full-width.
+                    modifier = islandModifier,
+                )
+            }
+        }
+        // #983 — indexed so a post can tell what FOLLOWS it (cf. TopicFollowingKind below). The key
+        // is unchanged (numreponse), so Lazy's item identity — and every #307/#412 anchor that
+        // depends on it — is untouched.
+        itemsIndexed(
+            items = topic.posts,
+            key = { _, post -> post.numreponse },
+        ) { index, post ->
+            // « Citer » is enabled whenever the topic is postable — the `bddpost`
+            // reply form was present (#213, same gate as Reply). It does NOT depend
+            // on parsing a per-post quote link: HFR identifies the cited post by
+            // `numrep={numreponse}` alone (proven via hfr-mcp FetchQuote, which omits
+            // `ref` entirely), so an unparseable/obfuscated quote link (cat IA &
+            // pinned topics ship them as `md_noclass_cryptlink`, cf. #227) no longer
+            // hides Citer. `quoteRef` is retained in the typed selection locator when known and
+            // may be null; the topic materialiser deliberately keeps its proven numrep-only
+            // network contract.
+            // « Citer » and the « + » multi-quote affordance share ONE gate (multi-quote is a
+            // flavour of quoting : a topic the user cannot reply to has nothing to quote). Deriving
+            // both inside the same branch keeps them in lock-step — they can never drift apart — and
+            // avoids a second decision point in this already-dense list builder.
+            val quoteAction: (() -> Unit)?
+            // #823 — the « Citer » long press (full-editor override) is derived INSIDE the same
+            // branch as the tap, so the gesture can never outlive or outreach « Citer » itself
+            // (a non-postable topic exposes neither).
+            val quoteLongPressAction: (() -> Unit)?
+            val multiQuoteToggle: (() -> Unit)?
+            if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
+                quoteAction = { if (!projected) onQuoteRequested(post.toQuoteSelection(topic.page)) }
+                quoteLongPressAction = { if (!projected) onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
+                multiQuoteToggle = { if (!projected) onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
+            } else {
+                quoteAction = null
+                quoteLongPressAction = null
+                multiQuoteToggle = null
+            }
+            // Phase 2D (#147) — « Modifier » is exposed by HFR only on the
+            // user's own posts of an unlocked topic. Same canReply gate as
+            // Citer (#213) to refuse a read-only topic (no reply form).
+            val editAction: (() -> Unit)? = if (
+                shouldShowEditAction(topic, post, state.isAuthenticated, state.connectedPseudo)
+            ) {
+                { if (!projected) onEdit(topic.subcat, topic.page, post.numreponse) }
+            } else {
+                null
+            }
+            // Phase 2 finish (#208) — profile tap is enabled only when HFR exposed
+            // a profile link for this post (Post.profileId != null). Posts without a
+            // profile link (Publicité rows, anonymous reads) keep the tap hidden.
+            val profileAction: (() -> Unit)? = post.profileId?.let { profileId ->
+                { onOpenProfile(profileId, post.author, post.avatarUrl) }
+            }
+            // #509 — a blacklisted author's post is replaced by a collapsed placeholder (the post is
+            // kept in the list to preserve index/anchor/numreponse invariants), until the reader taps
+            // « Afficher ». The placeholder exposes no quote/edit/menu action by design (decision #1).
+            // Vague 3 (#600) — traversing « Dernier message lu » separator BELOW the last-read post
+            // (mockup « Lecture A »). Rendered INSIDE this post's item (a Column, not an extra list
+            // item) so every index-based scroll computation stays untouched (lead item + posts.size
+            // invariants). Gated on forceRefresh: #231 sets it ONLY on a drapeau/flag tap — the one
+            // navigation whose scrollTo semantically IS « last read ». A quote jump / deep link
+            // (forceRefresh=false) keeps the #104 band tint alone; the amber arrival flash (#200)
+            // is a third, independent layer.
+            val showLastReadMarker = shouldShowLastReadMarker(state.request, post.numreponse)
+            // #983 — the flat shell's closing hairline is drawn only at an ordinary post → ordinary
+            // post boundary: everywhere else the NEXT element brings its own boundary (the separator's
+            // 2.dp rules, a placeholder's card border, a closing island's border) and the two traits
+            // stacked a few dp apart were the reported defect. What follows this post is not always
+            // the next list item — the separator lives inside this very item, and the closing island
+            // (poll / page boundary / end-of-topic / search footer) is a further one, which is why a
+            // trailing post declares NONE rather than guessing which island will close the list.
+            val nextPost = topic.posts.getOrNull(index + 1)
+            val followingKind = when {
+                showLastReadMarker -> TopicFollowingKind.NON_POST
+                nextPost == null -> TopicFollowingKind.NONE
+                isHiddenPost(nextPost, hiddenNumreponses, revealedHiddenPosts) ->
+                    TopicFollowingKind.NON_POST
+                else -> TopicFollowingKind.POST
+            }
+            val flatBottomEdge = if (
+                topicPostRequestsBottomHairline(state.fullWidthPosts, followingKind)
+            ) {
+                PostCardShellFlatBottomEdge.HAIRLINE
+            } else {
+                PostCardShellFlatBottomEdge.NONE
+            }
+            Column(verticalArrangement = topicPostChildrenArrangement(state.fullWidthPosts)) {
+                if (isHiddenPost(post, hiddenNumreponses, revealedHiddenPosts)) {
+                    HiddenPostCard(
+                        author = post.author,
+                        onReveal = { revealedHiddenPosts = revealedHiddenPosts + post.numreponse },
+                        // #884 — the placeholder is an island too: it stays an inset card
+                        // (revealing swaps in the full-width post).
+                        modifier = islandModifier,
+                    )
+                } else {
+                    TopicPostCard(
+                        post = post,
+                        selectionEpoch = selectionEpoch,
+                        staffByPseudo = staffByPseudo,
+                        highlighted = highlight == post.numreponse,
+                        // #863 — the SERVER count (« Message cité N fois », cross-page), parsed
+                        // from div.edited ; null = never cited. The page-scoped client scan is gone.
+                        citedCount = post.citedCount ?: 0,
+                        onCitedBadgeClick = onCitedBadgeClick,
+                        // #699 — makes sourced quote headers tappable (jump to the cited post).
+                        onGoToCitedPost = onGoToPost,
+                        // #330 — render the author signature beneath the body when the reading preference
+                        // is on (the signature is always parsed/cached on the Post; this is render-only).
+                        showSignature = state.showSignatures,
+                        onQuote = quoteAction,
+                        // #823 — full-editor long-press override, same gate as « Citer »
+                        // (derived together above).
+                        onQuoteLongPress = quoteLongPressAction,
+                        onEdit = editAction,
+                        onOpenProfile = profileAction,
+                        onOpenMenu = { onOpenMenu(post) },
+                        // #436 — same membership source as the menu entry (PostMenuSheet).
+                        multiQuoteSelected = post.numreponse in multiQuoteSelection,
+                        // #436 — per-post add/remove affordance (RF1 quote+/quote- parity), reachable
+                        // without opening the « … » menu. Null/non-null under the SAME gate as « Citer »
+                        // (derived together above), so the « + » and « Citer » always appear as a pair.
+                        onToggleMultiQuote = multiQuoteToggle,
+                        // #831 — long-press on a post image opens the image contextual menu.
+                        onImageLongPress = postImageActions.onLongPress,
+                        onOpenImageViewer = postImageActions.onOpenViewer,
+                        // #884 — « posts en pleine largeur »: boundary-less card, full bleed.
+                        flat = state.fullWidthPosts,
+                        postHeaderEmphasis = state.postHeaderEmphasis,
+                        // #983 — who closes this post's bottom edge (derived above).
+                        flatBottomEdge = flatBottomEdge,
+                        // #874 — Q4 and P1 are independent: an own post carrying an auto-citation
+                        // receives both nested containers. Hidden posts never enter this branch.
+                        egoQuoteCanonicalPseudo = egoQuoteCanonicalPseudo,
+                        egoPostHighlighted = post.numreponse in egoPostNumreponses,
+                    )
+                }
+                if (showLastReadMarker) {
+                    // #983 — the separator owns its own symmetric vertical rhythm in full-width
+                    // (no container adds a gap there), and stays edge to edge like the posts it cuts
+                    // through — it is a rule, not an island card.
+                    // #1137 — measured where it is composed, OUTSIDE the separator padding (the
+                    // outer modifier sees the padded size) : the flag landing puts the marker's top
+                    // edge on the landing line, i.e. keeps exactly this many px of the item on
+                    // screen.
+                    LastReadMarker(
+                        modifier = Modifier
+                            .onSizeChanged { onLastReadMarkerMeasured(it.height) }
+                            .separatorPadding(state.fullWidthPosts),
+                    )
+                }
+            }
+        }
+        // #379 — explicit end-of-topic marker after the last post of the LAST page. The
+        // « page X/Y » counter (#284) lets the reader deduce it; this says it. Reflects the
+        // LOADED page (same contract as the counter): replies posted since the fetch surface
+        // on the next refresh. Intermediate pages keep their natural « more below » flow.
+        // NO explicit key (Codex review): a stable key would make Lazy track the footer
+        // across an insertion — a reader parked on the marker would keep it in view while a
+        // freshly fetched post lands above the viewport, unseen. Positional identity is
+        // correct for a stateless sentinel.
+        if (state.search.showingFilteredResults) {
+            // #879 — the page on screen is a FILTERED result list : its pager belongs to the
+            // search. The canonical boundary cards are suppressed (their onOpenPage would leave
+            // the search silently) ; instead the footer offers the next RESULT page, or states
+            // the end of the results.
+            // Gate finding 3 — the footer tells Loading, retry and true end apart : hidden while a
+            // fetch is in flight ; after a FAILED next-page fetch the pager is untouched, so the
+            // « more » card stays and doubles as the retry affordance ; the end marker is only
+            // truthful once Done with no page left.
+            if (state.search.status != TopicSearchStatus.Loading) {
+                item {
+                    if (state.search.hasMoreFilteredResults) {
+                        SearchMoreResultsCard(onNext = onSearchNextResults, modifier = islandModifier)
+                    } else if (state.search.status == TopicSearchStatus.Done) {
+                        EndOfSearchResultsCard(modifier = islandModifier)
+                    }
+                }
+            }
+        } else if (topic.page == topic.totalPages) {
+            item {
+                EndOfTopicCard(modifier = islandModifier)
+            }
+        } else if (topic.page < topic.totalPages) {
+            // Vague 3 (#604) — the #110 hairline marker becomes an actionable boundary card
+            // (beta feedback by thibw & styx42 : the divider read too weak, and an intermediate
+            // page's end was indistinguishable from the topic's). Tapping opens the next page
+            // through the SAME onOpenPage as the › FAB / swipe (#282) — a strict « page + 1 »
+            // step never arms the #412 bottom landing, so the reader lands at the top of the
+            // next page, which is the natural continuation. Same no-key sentinel rationale.
+            item {
+                PageBoundaryCard(
+                    donePage = topic.page,
+                    onNextPage = { onOpenPage(topic.page + 1) },
+                    // #884 — island: keeps its inset when the posts go full-width.
+                    modifier = islandModifier,
+                )
+            }
+        }
     }
 }
 
@@ -2942,6 +3008,7 @@ internal data class TopicPollVoteUi(
     val onSelectionChanged: (PollVoteChoice, Boolean) -> Unit = { _, _ -> },
     val onVote: () -> Unit = {},
     val onBlankVote: () -> Unit = {},
+    val projected: Boolean = false,
 )
 
 /**
@@ -2958,10 +3025,11 @@ internal data class PollRevealInputs(
     val pollVoteForm: PollVoteForm?,
     val pollClosed: Boolean,
     val justVoted: Boolean,
+    val projectedVote: Boolean = false,
 )
 
 internal fun resolvePollRevealed(inputs: PollRevealInputs): Boolean = with(inputs) {
-    val canVote = pollVoteForm?.hashCheck?.isNotBlank() == true && !pollClosed
+    val canVote = (projectedVote || pollVoteForm?.hashCheck?.isNotBlank() == true) && !pollClosed
     manualExpanded ?: (pollsExpandedDefault || (expandUnansweredPolls && (canVote || justVoted)))
 }
 
@@ -3066,6 +3134,7 @@ internal fun TopicPollCard(
                 if (!poll.closed && !poll.resultsAvailable && pollVote != null) {
                     TopicPollVoteForm(
                         pollVote = pollVote.state,
+                        projected = pollVote.projected,
                         onSelectionChanged = pollVote.onSelectionChanged,
                         onVote = pollVote.onVote,
                         onBlankVote = pollVote.onBlankVote,
@@ -3133,12 +3202,13 @@ private fun TopicPollReadOnlyResults(poll: Poll) {
 @Composable
 private fun TopicPollVoteForm(
     pollVote: PollVoteUiState,
+    projected: Boolean,
     onSelectionChanged: (PollVoteChoice, Boolean) -> Unit,
     onVote: () -> Unit,
     onBlankVote: () -> Unit,
 ) {
     val form = pollVote.form
-    val canInteract = form.hashCheck.isNotBlank() && pollVote.phase == PollVotePhase.Idle
+    val canInteract = projected || (form.hashCheck.isNotBlank() && pollVote.phase == PollVotePhase.Idle)
 
     form.choices.forEach { choice ->
         PollVoteChoiceRow(
@@ -3179,7 +3249,8 @@ private fun TopicPollVoteForm(
 
     PollVotePhaseNotice(phase = pollVote.phase)
 
-    if (form.hashCheck.isBlank() && pollVote.phase == PollVotePhase.Idle && pollVote.error == null) {
+    val unavailable = !projected && form.hashCheck.isBlank()
+    if (unavailable && pollVote.phase == PollVotePhase.Idle && pollVote.error == null) {
         Text(
             text = stringResource(R.string.topic_poll_unavailable),
             style = MaterialTheme.typography.labelMedium,
@@ -3876,9 +3947,9 @@ private fun DeletePostConfirmDialog(
  * must be there without scrolling back up (#411 beta feedback).
  */
 @Composable
-private fun rememberBottomActionsVisible(listState: LazyListState): Boolean {
+internal fun rememberBottomActionsVisible(listState: LazyListState, motion: TopicSwipeTransition): Boolean {
     var visible by remember(listState) { mutableStateOf(true) }
-    LaunchedEffect(listState) {
+    LaunchedEffect(listState, motion) {
         var prevIndex = listState.firstVisibleItemIndex
         var prevOffset = listState.firstVisibleItemScrollOffset
         // snapshotFlow keys on the first-visible item+offset AND canScrollForward, so a recomposition /
@@ -3901,6 +3972,8 @@ private fun rememberBottomActionsVisible(listState: LazyListState): Boolean {
                     // on the last post and most likely wants to reply, so they should not have to scroll
                     // up to reveal the cluster (#411 beta feedback, tinc t2788220).
                     !canScrollForward -> true
+                    // A covered scrollToItem (including a deep return anchor) is not a downward drag.
+                    motion.frozen != null -> visible
                     index != prevIndex -> index < prevIndex
                     offset != prevOffset -> offset < prevOffset
                     // No real movement (incl. snapshotFlow's initial emission): hold the last decision
@@ -4032,10 +4105,13 @@ internal fun TopicBottomActionsHost(
     onMultiQuote: (subcat: Int, page: Int) -> Unit,
     // #436 — empties the whole basket (« Tout vider », long-press on the « Citer N » FAB).
     onClearMultiQuote: () -> Unit,
+    held: TopicUiState.Mode.Loaded? = null,
 ) {
     // During the grace period the VM still holds the old body. Navigation already addresses
     // the selected page, and writing actions must wait for that page’s own capabilities.
-    val readable = loaded?.takeIf { state.returnPage == null }
+    val readable = loaded?.takeIf { state.returnPage == null && it.cachedLayout == null }
+    // Keep the pencil in its slot through a cold skeleton too. Never act on the held page.
+    val display = remember(loaded, held) { (loaded ?: held)?.displayTopic }
     val canNavigate = state.canPickPage(loaded)
     val lastPage = state.pagerLastPage
     // #411 — tuck the cluster away while reading down, reveal it on the first upward scroll.
@@ -4047,12 +4123,12 @@ internal fun TopicBottomActionsHost(
         exit = fadeOut() + slideOutVertically { it },
     ) {
         TopicBottomActions(
-            showReply = readable != null && shouldEnableReply(readable.topic, state.isAuthenticated),
+            showReply = display != null && shouldEnableReply(display, state.isAuthenticated),
             showPageFabs = state.showPageFabs,
             canGoPrevious = canNavigate && state.canGoPrevious,
             canGoNext = canNavigate && state.canGoNext,
-            multiQuoteCount = readable?.let {
-                effectiveMultiQuoteCount(it.topic, state.isAuthenticated, multiQuoteSelection)
+            multiQuoteCount = display?.let {
+                effectiveMultiQuoteCount(it, state.isAuthenticated, multiQuoteSelection)
             } ?: 0,
             onPreviousPage = { onOpenPage((state.pagerPage - 1).coerceAtLeast(1)) },
             onNextPage = { onOpenPage((state.pagerPage + 1).coerceAtMost(lastPage)) },

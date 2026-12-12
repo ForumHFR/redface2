@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -36,14 +37,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.list.LazyListScrollbar
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
+import fr.forumhfr.redface2.core.ui.pager.HorizontalScrollClaim
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
+import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
 import fr.forumhfr.redface2.core.ui.pager.animatePaneOffset
 import fr.forumhfr.redface2.core.ui.pager.paneOffset
+import fr.forumhfr.redface2.core.ui.pager.rememberSwipeArrival
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
 import fr.forumhfr.redface2.core.ui.pager.swipeTargetPage
+import fr.forumhfr.redface2.core.ui.post.NeighbourMediaPage
+import fr.forumhfr.redface2.core.ui.post.PostFoldSession
+import fr.forumhfr.redface2.core.ui.post.PostMediaDiskCachePolicy
+import fr.forumhfr.redface2.core.ui.post.WarmNeighbourMedia
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +89,7 @@ internal class ThreadSwipeTransition(
     private val density: Float,
     private val scope: CoroutineScope,
 ) {
+    val horizontalChild = HorizontalScrollClaim()
     var presented: PrivateMessageThreadUiState? = null
     var frozen by mutableStateOf<PrivateMessageThreadUiState?>(null)
         private set
@@ -208,7 +218,7 @@ private fun ThreadHandoff(
 ) {
     val journey = motion.flight ?: return
     val source = motion.frozen ?: return
-    val skeleton = incoming?.measured != true || journey.coverPage != source.neighbour(journey.forward)
+    val skeleton = incoming == null || journey.coverPage != source.neighbour(journey.forward)
     val result = resolveThreadReleaseResult(journey, source, state, alignment)
     LaunchedEffect(motion, journey, result) {
         when (result) {
@@ -226,6 +236,30 @@ private fun ThreadHandoff(
     }
 }
 
+@Composable
+private fun threadArrival(
+    motion: ThreadSwipeTransition,
+    destination: PrivateMessageThreadUiState,
+    incoming: ThreadPagePreview?,
+): PrivateMessageThreadUiState {
+    val journey = motion.flight
+    // A full-width release may still show the departure page until the first cache emission.
+    val covered = journey?.arrived == true && destination.page == journey.target
+    val first = rememberSwipeArrival(
+        motion, destination.placement(), covered,
+        incoming?.takeIf { it.content.thread.page == destination.page },
+    )
+    // Keep checking the slot during the first uncovered frame as well, even after the host
+    // starts observing the next pair of neighbours.
+    // An account or session change also recreates `motion`, which drops `first`; any other
+    // revocation (eviction, revalidation) is collected on the next frame.
+    return if (first != null && first.isCurrent.collectAsState().value) {
+        destination.copy(mode = first.content)
+    } else {
+        destination
+    }
+}
+
 @Suppress("LongParameterList") // The one reader, its producers and screen-owned coordination.
 @Composable
 internal fun ThreadSwipeHost(
@@ -235,62 +269,63 @@ internal fun ThreadSwipeHost(
     session: PrivateMessageReaderSession,
     zoom: PinchZoomState,
     select: (Int) -> Unit,
+    multiQuoteSelections: List<QuoteSelection>,
     content: @Composable (PrivateMessageThreadUiState) -> Unit,
 ) {
     val source = motion.frozen ?: state
     val journey = motion.flight
     val covered = journey?.arrived == true
-    val active = if (covered) state else source
+    val destination = if (covered) state else source
     val alignment = session.alignment
-    SideEffect { motion.presented = active }
-    val left = prepareThreadPreview(motion, source, false, alignment, callbacks.observePagePreview)
-    val right = prepareThreadPreview(motion, source, true, alignment, callbacks.observePagePreview)
+    SideEffect { motion.presented = destination }
+    val left = prepareThreadPreview(motion, source, false, callbacks.observePagePreview)
+    val right = prepareThreadPreview(motion, source, true, callbacks.observePagePreview)
+    WarmThreadMedia(state, source, left, right)
     val incoming = if (journey?.forward == true) right else left
+    val active = threadArrival(motion, destination, incoming)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     ThreadHandoff(motion, state, alignment, callbacks, incoming)
-    Box(Modifier.fillMaxSize()) {
-        SwipePanes(
-            modifier = Modifier.threadPageSwipe(
-                motion, state,
-                enabled = {
-                    val live = callbacks.liveState?.invoke() ?: state
-                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                        live.acceptsPageInputFrom(state) && !hasCompetingThreadListProducer(live, session, zoom)
+    PostFoldSession(Triple(state.request.threadId, state.connectedPseudo, state.sessionGeneration)) {
+        Box(Modifier.fillMaxSize()) {
+            SwipePanes(
+                horizontalChild = motion.horizontalChild,
+                modifier = Modifier.threadPageSwipe(
+                    motion, state,
+                    enabled = {
+                        val live = callbacks.liveState?.invoke() ?: state
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            live.acceptsPageInputFrom(state) && !hasCompetingThreadListProducer(live, session, zoom)
+                    },
+                    onOpenPage = select,
+                ),
+                offsetPx = { motion.drawOffset(journey) },
+                locked = journey != null,
+                covered = covered,
+                previewAlpha = { motion.alpha },
+                preview = { forward ->
+                    SwipeReadingPreview(forward, { motion.drawOffset(journey) }) {
+                        val adjacent = source.neighbour(forward)
+                        val page = journey?.takeIf { it.forward == forward }?.coverPage ?: adjacent
+                        if (page != null) {
+                            ThreadPreviewPane(
+                                page, source, (if (forward) right else left)?.takeIf { page == adjacent },
+                                multiQuoteSelections, callbacks.onQuote != null, callbacks.onGoToCitedPost != null,
+                            )
+                        }
+                    }
                 },
-                onOpenPage = select,
-            ),
-            offsetPx = { motion.drawOffset(journey) },
-            locked = journey != null,
-            covered = covered,
-            previewAlpha = { motion.alpha },
-            preview = { forward ->
-                ThreadNeighbour(source, motion, forward, if (forward) right else left)
-            },
-        ) {
-            content(active)
-            PlacementMarker(active.placement(), alignment)
+            ) {
+                content(active)
+                PlacementMarker(active.placement(), alignment)
+            }
+            if (motion.frozen == null) {
+                LazyListScrollbar(
+                    session.listState, Modifier.align(Alignment.CenterEnd), session.onScrollbarDragStateChanged,
+                )
+            }
+            motion.hint?.let { ReducedSwipeLabel(it, source) }
         }
-        if (journey == null) {
-            LazyListScrollbar(
-                session.listState, Modifier.align(Alignment.CenterEnd), session.onScrollbarDragStateChanged,
-            )
-        }
-        motion.hint?.let { ReducedSwipeLabel(it, source) }
     }
-}
-
-@Composable
-private fun ThreadNeighbour(
-    source: PrivateMessageThreadUiState,
-    motion: ThreadSwipeTransition,
-    forward: Boolean,
-    preview: ThreadPagePreview?,
-) {
-    val incoming = motion.flight?.takeIf { it.forward == forward }
-    if (!motion.animated && incoming == null) return
-    val adjacent = source.neighbour(forward)
-    val page = incoming?.coverPage ?: adjacent ?: return
-    ThreadPreviewPane(page, source, preview?.takeIf { page == adjacent }, motion)
 }
 
 /** A sibling placed in the same layout pass as this generation of the real LazyColumn. */
@@ -317,6 +352,26 @@ private fun BoxScope.ReducedSwipeLabel(hint: ThreadSwipeHint, state: PrivateMess
         Text(
             if (hint.page > state.page) "$label ›" else "‹ $label",
             Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun WarmThreadMedia(
+    state: PrivateMessageThreadUiState,
+    source: PrivateMessageThreadUiState,
+    left: ThreadPagePreview?,
+    right: ThreadPagePreview?,
+) {
+    val sameAccount = state.connectedPseudo != null && source.connectedPseudo == state.connectedPseudo
+    val current = sameAccount && source.sessionGeneration == state.sessionGeneration
+    if (current && source.page == state.page && state.pendingPage == null) {
+        WarmNeighbourMedia(
+            owner = Triple(state.request.threadId, state.sessionGeneration, state.page),
+            previous = left?.let { NeighbourMediaPage(it.content.thread.messages, it.isCurrent) },
+            next = right?.let { NeighbourMediaPage(it.content.thread.messages, it.isCurrent) },
+            showSignatures = state.showSignatures,
+            policy = PostMediaDiskCachePolicy.DISABLED,
         )
     }
 }

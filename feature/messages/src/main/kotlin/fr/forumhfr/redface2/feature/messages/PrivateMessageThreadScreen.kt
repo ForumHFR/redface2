@@ -767,6 +767,7 @@ internal fun PrivateMessageThreadContent(
 
                 is PrivateMessageThreadUiState.Mode.Content -> ThreadSwipeHost(
                     motion, state, callbacks, readerSession, zoomState, pageInteraction.selectFromSwipe,
+                    multiQuoteSelections,
                 ) { active ->
                     PrivateMessageThreadReader(
                         state = active,
@@ -887,9 +888,10 @@ private fun rememberPrivateMessagePageInteraction(
                 isZoomPositionMutationInProgress = zoomState.isListPositionMutationInProgress,
             )
         if (aligned) {
-            val geometry = session.listState.threadGeometry(current.fullWidthPosts)
-            session.alignment.geometry[current.page] = geometry
-            geometry.anchor
+            PrivateMessageScrollAnchor(
+                session.listState.firstVisibleItemIndex,
+                session.listState.firstVisibleItemScrollOffset,
+            )
         } else {
             null
         }
@@ -1037,16 +1039,27 @@ private fun PrivateMessageThreadReader(
                 if (canPersist) latestCallbacks.onAnchorSettled(currentAnchor())
             }
     }
+    // Temporary reveals must never allow a hidden message to survive in the quote basket.
+    // Only the active reader owns this effect, even when both lists are composed.
+    PruneHiddenMultiQuotesEffect(
+        hiddenNumreponses = mode.hiddenNumreponses,
+        blockedQuoteAuthors = mode.blockedQuoteAuthors,
+        selections = presentation.multiQuoteSelections,
+        onRemoveMultiQuotes = callbacks.onRemoveMultiQuotes,
+    )
     // #335/#351/#1040 — PullToRefreshBox cannot disable its gesture. The low-level modifier prevents
     // nested-scroll pull consumption and indicator arming while zoomed; gating only
     // callbacks.onRefresh would be too late.
     val pullToRefreshState = rememberPullToRefreshState()
+    // Start the pull indicator only when the reader is uncovered. Its animation must not
+    // advance behind the incoming list and appear half-way through on the first frame.
+    val showRefresh = state.isRefreshing && runtime.motion.frozen == null
     Box(
         modifier = Modifier
             .fillMaxSize()
             .testTag(PRIVATE_MESSAGE_THREAD_READER_TAG)
             .pullToRefresh(
-                isRefreshing = state.isRefreshing,
+                isRefreshing = showRefresh,
                 state = pullToRefreshState,
                 enabled = !isZoomed,
                 onRefresh = callbacks.onRefresh,
@@ -1059,24 +1072,14 @@ private fun PrivateMessageThreadReader(
             LocalBlockedQuoteAuthors provides mode.blockedQuoteAuthors,
         ) {
             ThreadMessages(
-                messages = mode.thread.messages,
-                hiddenNumreponses = mode.hiddenNumreponses,
-                blockedQuoteAuthors = mode.blockedQuoteAuthors,
-                staffByPseudo = mode.staffByPseudo,
-                page = state.page,
-                fullWidthPosts = state.fullWidthPosts,
-                showSignatures = state.showSignatures,
-                postHeaderEmphasis = state.postHeaderEmphasis,
-                egoQuoteEnabled = state.egoQuoteEnabled,
-                egoPostEnabled = state.egoPostEnabled,
-                connectedPseudo = state.connectedPseudo,
-                canReply = mode.thread.canReply,
+                state = state,
+                mode = mode,
+                listState = session.listState,
                 multiQuoteSelections = presentation.multiQuoteSelections,
                 quoteCallbacks = MessageQuoteCallbacks(
                     onQuote = callbacks.onQuote,
                     onToggleMultiQuote = callbacks.onToggleMultiQuote,
                 ),
-                onRemoveMultiQuotes = callbacks.onRemoveMultiQuotes,
                 onGoToCitedPost = callbacks.onGoToCitedPost?.let { onGoToCitedPost ->
                     { page, numreponse ->
                         onGoToCitedPost(page, numreponse, pageInteraction.alignedDepartureAnchor())
@@ -1086,16 +1089,13 @@ private fun PrivateMessageThreadReader(
                 onOpenMessageMenu = presentation.onOpenMessageMenu,
                 onImageLongPress = presentation.onImageLongPress,
                 onOpenImageViewer = presentation.onOpenImageViewer,
-                scrollSession = ThreadScrollSession(
-                    listState = session.listState,
-                    zoomState = zoomState,
-                    onDoubleTapRefresh = onDoubleTapRefresh,
-                ),
+                zoomState = zoomState,
+                onDoubleTapRefresh = onDoubleTapRefresh,
             )
         }
         PullToRefreshDefaults.Indicator(
             state = pullToRefreshState,
-            isRefreshing = state.isRefreshing,
+            isRefreshing = showRefresh,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .testTag(PRIVATE_MESSAGE_THREAD_REFRESH_INDICATOR_TAG),
@@ -1571,13 +1571,6 @@ private fun ThreadReplyFab(onReply: () -> Unit) {
     )
 }
 
-/** Scroll-position producers grouped so the already-large list host keeps one coherent input. */
-private data class ThreadScrollSession(
-    val listState: LazyListState,
-    val zoomState: PinchZoomState,
-    val onDoubleTapRefresh: () -> Unit,
-)
-
 /**
  * #382/#1103 — the topic detector reused as the single MP double-tap arbiter on the LazyColumn.
  * Since #1117 removed the card-wide long press, free card surfaces and list interstices reach this
@@ -1593,7 +1586,7 @@ private fun Modifier.privateMessageDoubleTapRefresh(
 }
 
 /** Quote callbacks travel together so the hot list cannot grow a third independent capability. */
-private data class MessageQuoteCallbacks(
+internal data class MessageQuoteCallbacks(
     val onQuote: ((Post) -> Unit)?,
     val onToggleMultiQuote: (QuoteSelection) -> Unit,
 )
@@ -1606,42 +1599,31 @@ internal data class MessageQuoteAffordances(
 
 @Composable
 @Suppress("LongParameterList") // List host: message presentation/actions remain independent inputs.
-private fun ThreadMessages(
-    messages: List<Post>,
-    hiddenNumreponses: Set<Int>,
-    blockedQuoteAuthors: Set<String>,
-    staffByPseudo: Map<String, AuthorRole>,
-    page: Int,
-    fullWidthPosts: Boolean,
-    showSignatures: Boolean,
-    postHeaderEmphasis: PostHeaderEmphasis,
-    egoQuoteEnabled: Boolean,
-    egoPostEnabled: Boolean,
-    connectedPseudo: String?,
-    canReply: Boolean,
+internal fun ThreadMessages(
+    state: PrivateMessageThreadUiState,
+    mode: PrivateMessageThreadUiState.Mode.Content,
+    listState: LazyListState,
     multiQuoteSelections: List<QuoteSelection>,
     quoteCallbacks: MessageQuoteCallbacks,
-    onRemoveMultiQuotes: (Set<Int>) -> Unit,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)?,
-    onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit,
-    onOpenMessageMenu: (message: Post, contentRevealed: Boolean) -> Unit,
-    onImageLongPress: (PostImageTarget) -> Unit,
-    onOpenImageViewer: (PostImageTarget) -> Unit,
-    scrollSession: ThreadScrollSession,
+    onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
+    onOpenMessageMenu: (message: Post, contentRevealed: Boolean) -> Unit = { _, _ -> },
+    onImageLongPress: (PostImageTarget) -> Unit = {},
+    onOpenImageViewer: (PostImageTarget) -> Unit = {},
+    zoomState: PinchZoomState? = null,
+    onDoubleTapRefresh: () -> Unit = {},
 ) {
+    val page = mode.thread.page
+    val messages = mode.thread.messages
+    val hiddenNumreponses = mode.hiddenNumreponses
+    val fullWidthPosts = state.fullWidthPosts
+    val egoQuoteEnabled = state.egoQuoteEnabled
+    val egoPostEnabled = state.egoPostEnabled
+    val connectedPseudo = state.connectedPseudo
     // #509/#1050 — reveal is deliberately page-local and non-saveable. In-place pagination keeps
     // this composition alive, so keying on the landed page is what re-collapses every placeholder.
     var revealedHiddenMessages by remember(page) { mutableStateOf(emptySet<Int>()) }
     // #1074 — :feature:messages observes the live blacklist while :app owns the scoped basket.
-    // Remove any selected message that becomes hidden, including after a settings-side change.
-    // revealedHiddenMessages deliberately does not weaken this rule: « Afficher » is temporary,
-    // while the basket could otherwise survive the next page change that hides the message again.
-    PruneHiddenMultiQuotesEffect(
-        hiddenNumreponses = hiddenNumreponses,
-        blockedQuoteAuthors = blockedQuoteAuthors,
-        selections = multiQuoteSelections,
-        onRemoveMultiQuotes = onRemoveMultiQuotes,
-    )
     // #1050 — the MP mirror of the topic list's #874 derivation: canonicalize the live session
     // pseudo ONCE for the rendered page, then match the page's message authors once while building
     // the set below. Lazy cards only consume the resulting pseudo/set. `Post.isOwnPost` is
@@ -1674,8 +1656,8 @@ private fun ThreadMessages(
     // as the topic, whose list gutters/insets live in TopicListLayout.kt; DisplayMetrics deliberately
     // scopes out absolute chrome dimensions.
     // ThreadSwipeHost keeps the single scrollbar outside the moving panes.
-    val zoomSuspendsScroll by remember(scrollSession.zoomState) {
-        derivedStateOf { scrollSession.zoomState.zoomed }
+    val zoomSuspendsScroll by remember(zoomState) {
+        derivedStateOf { zoomState?.zoomed == true }
     }
     // #1391 — same bounded release owner as Topic: a long press only makes selection plausible;
     // the next plain tap re-keys visible message SelectionContainers once, then disarms the flag.
@@ -1691,13 +1673,14 @@ private fun ThreadMessages(
         }
     }
     PostListScaffold(
-        listState = scrollSession.listState,
-        userScrollEnabled = !zoomSuspendsScroll,
+        listState = listState,
+        page = page,
+        userScrollEnabled = zoomState != null && !zoomSuspendsScroll,
         contentPadding = threadListContentPadding(fullWidthPosts),
         verticalArrangement = threadListArrangement(fullWidthPosts),
         showScrollbar = false,
-        listModifier = Modifier
-            .pinchZoom(scrollSession.zoomState, scrollSession.listState)
+        listModifier = if (zoomState == null) Modifier else Modifier
+            .pinchZoom(zoomState, listState)
             .releasePostSelectionOnTap(
                 onSelectionPlausible = markPostSelectionPossible,
                 onTap = releasePostSelection,
@@ -1705,9 +1688,9 @@ private fun ThreadMessages(
             // One owner covers free card surfaces and interstices; child clickables consume their up.
             .privateMessageDoubleTapRefresh(
                 enabled = !zoomSuspendsScroll,
-                onDoubleTapRefresh = scrollSession.onDoubleTapRefresh,
+                onDoubleTapRefresh = onDoubleTapRefresh,
             )
-            .pinchZoomTransform(scrollSession.zoomState),
+            .pinchZoomTransform(zoomState),
     ) {
         itemsIndexed(
             items = messages,
@@ -1741,7 +1724,7 @@ private fun ThreadMessages(
                 // writable + unblocked + positive-ref + quote-callback gate. Keeping both callbacks
                 // in one nullable value makes a future #1110 relaxation a one-site change.
                 val quoteAffordances = messageQuoteAffordances(
-                    canReply = canReply,
+                    canReply = mode.thread.canReply,
                     authorBlocked = message.numreponse in hiddenNumreponses,
                     message = message,
                     page = page,
@@ -1750,12 +1733,12 @@ private fun ThreadMessages(
                 MessageCard(
                     message = message,
                     selectionEpoch = selectionEpoch,
-                    staffByPseudo = staffByPseudo,
+                    staffByPseudo = mode.staffByPseudo,
                     multiQuoteSelected = multiQuoteSelections.any { selection ->
                         selection.numreponse == message.numreponse
                     },
                     presentation = ReadingPostCardPresentation(
-                        showSignature = showSignatures,
+                        showSignature = state.showSignatures,
                         flat = fullWidthPosts,
                         flatBottomEdge = threadMessageFlatBottomEdge(
                             fullWidthPosts = fullWidthPosts,
@@ -1764,7 +1747,7 @@ private fun ThreadMessages(
                         egoQuoteCanonicalPseudo = egoQuoteCanonicalPseudo,
                         egoPostHighlighted = message.numreponse in egoPostNumreponses,
                     ),
-                    postHeaderEmphasis = postHeaderEmphasis,
+                    postHeaderEmphasis = state.postHeaderEmphasis,
                     // #1042 — same gate as the topic card (#208): a message whose page row carried no
                     // profile link ([Post.profileId] null) keeps its identity line inert.
                     onOpenProfile = message.profileId?.let { profileId ->

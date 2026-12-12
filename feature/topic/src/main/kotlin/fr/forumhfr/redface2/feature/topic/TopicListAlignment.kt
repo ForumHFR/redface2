@@ -11,6 +11,15 @@ import kotlinx.coroutines.flow.first
 /** The same landing id may span a cache miss for the cited post and a different network list. */
 internal data class TopicPlacement(val page: Int, val landingId: Long?, val mode: TopicUiState.Mode)
 
+/** A step can use the measured rows of the exact same landing even if revalidation overtook
+ * the spring. Post jumps still require the exact content in which the post was found.
+ */
+private fun TopicPlacement.matches(expected: TopicPlacement, pageStep: Boolean): Boolean {
+    if (this == expected) return true
+    val sameStep = pageStep && landingId != null && landingId == expected.landingId
+    return sameStep && page == expected.page && (mode as? TopicUiState.Mode.Loaded)?.topic?.page == page
+}
+
 internal fun TopicUiState.placement(): TopicPlacement {
     val id = when (val phase = landing) {
         is TopicUiState.Landing.Pending -> phase.id
@@ -60,14 +69,11 @@ internal class TopicListAlignment {
         } else {
             null
         }
-        if (anchor != null && loaded != null) {
-            model.recordPageGeometry(loaded, list.pageGeometry(frame.fullWidthPosts))
-        }
         model.switchToPage(target, anchor)
     }
 
     /** The VM can emit a RAM hit at UP while the only real list still draws the departure page. */
-    suspend fun awaitPage(model: TopicViewModel, page: Int): TopicUiState.Mode.Loaded? {
+    suspend fun awaitPage(model: TopicViewModel, page: Int, pageStep: Boolean = false): TopicUiState.Mode.Loaded? {
         // A producer can publish again while first() tears down its collectors. Always use
         // the exact state that passed the placement check, including after waking up.
         val updates = model.state.combine(snapshotFlow { placed }) { state, marker -> state to marker }
@@ -75,15 +81,16 @@ internal class TopicListAlignment {
             val state = model.state.value
             val marker = placed
             if (state.request.page != page || state.mode is TopicUiState.Mode.Error) return null
-            val loaded = state.mode as? TopicUiState.Mode.Loaded
-            if (loaded != null && state.placement() == marker) return loaded
+            if (state.mode is TopicUiState.Mode.Loaded && marker?.matches(state.placement(), pageStep) == true) {
+                return marker.mode as? TopicUiState.Mode.Loaded
+            }
             updates.first { (next, placement) -> next != state || placement != marker }
         }
     }
 
     /** Land on the first measured content, cache included, as every landing did before the swipe. */
     suspend fun applyPosition(model: TopicViewModel, list: LazyListState, effect: TopicEffect.PagePosition) {
-        val loaded = awaitPage(model, effect.page) ?: return
+        val loaded = awaitPage(model, effect.page, pageStep = true) ?: return
         if (!model.ownsLanding(effect)) return
         effect.position(loaded.topic.posts.size)?.let { list.scrollToItem(it.index, it.offset) }
         if (model.ownsLanding(effect)) {

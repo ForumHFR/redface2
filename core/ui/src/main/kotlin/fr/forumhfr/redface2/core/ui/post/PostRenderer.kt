@@ -37,7 +37,6 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +104,7 @@ import coil3.size.Precision
 import coil3.size.Scale
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
+import fr.forumhfr.redface2.core.ui.pager.reserveHorizontalScroll
 import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalEgoQuotePseudo
@@ -366,11 +366,19 @@ private fun PostBlocksRenderer(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { index, block ->
             when (block) {
                 is PostBlock.Paragraph -> ParagraphBlock(block.inlines)
-                is PostBlock.Quote -> QuoteBlock(block, quoteDepth, onGoToCitedPost)
-                is PostBlock.Spoiler -> SpoilerBlock(block, quoteDepth, onGoToCitedPost)
+                is PostBlock.Quote -> CompositionLocalProvider(
+                    LocalFoldPath provides "${LocalFoldPath.current}/q$index",
+                ) {
+                    QuoteBlock(block, quoteDepth, onGoToCitedPost)
+                }
+                is PostBlock.Spoiler -> CompositionLocalProvider(
+                    LocalFoldPath provides "${LocalFoldPath.current}/s$index",
+                ) {
+                    SpoilerBlock(block, quoteDepth, onGoToCitedPost)
+                }
                 is PostBlock.Image -> ImageBlock(block)
                 is PostBlock.Fixed -> FixedBlock(block)
                 is PostBlock.CodeBlock -> CodeBlockBlock(block)
@@ -695,7 +703,7 @@ private fun FoldableQuoteBlock(
     quoteDepth: Int,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
 ) {
-    var expanded by rememberSaveable(block) { mutableStateOf(false) }
+    val (expanded, toggle) = postFold(block, "long")
     val readingColors = readingContentColors()
     QuoteFrame(
         author = block.author,
@@ -705,7 +713,8 @@ private fun FoldableQuoteBlock(
             onClickLabel = stringResource(
                 if (expanded) R.string.post_quote_collapse_label else R.string.post_quote_expand_label,
             ),
-        ) { expanded = !expanded },
+            onClick = toggle,
+        ),
     ) { containerColor ->
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -927,13 +936,13 @@ private fun CollapsedQuoteBlock(
     // must be able to ask for the deeper sub-tree on demand. We reset quoteDepth to 0 once
     // revealed so the user gets another N levels before the next collapse, instead of an
     // unbounded recursion that would defeat the depth guard entirely.
-    var revealed by rememberSaveable(block) { mutableStateOf(false) }
+    val (revealed, toggle) = postFold(block, "depth")
     val readingColors = readingContentColors()
     QuoteFrame(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable { revealed = !revealed },
+        modifier = Modifier.clickable(onClick = toggle),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -976,7 +985,7 @@ private fun CollapsedQuoteBlock(
  * #785 — placeholder for a quote whose author is black-listed, mirroring the [CollapsedQuoteBlock]
  * interaction (one-line label + « Afficher »/« Masquer », the whole frame toggles) and the shared
  * [HiddenPostCard] (the pseudo stays visible, consistent with the post-level mask).
- * The reveal is per-quote and transient (`rememberSaveable`, same lifetime as the other folds).
+ * The reveal is per-quote, with a separate key from ordinary folds.
  * Unlike [CollapsedQuoteBlock] the reveal keeps the REAL depth (`quoteDepth + 1`, like the expanded
  * render): revealing a blocked quote must not grant extra nesting levels, and a blocked citation
  * nested inside the revealed body stays masked through the recursion.
@@ -987,13 +996,13 @@ private fun BlockedQuoteBlock(
     quoteDepth: Int,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
 ) {
-    var revealed by rememberSaveable(block) { mutableStateOf(false) }
+    val (revealed, toggle) = postFold(block, "blocked")
     val readingColors = readingContentColors()
     QuoteFrame(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable { revealed = !revealed },
+        modifier = Modifier.clickable(onClick = toggle),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1033,7 +1042,7 @@ private fun SpoilerBlock(
     quoteDepth: Int,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
 ) {
-    var revealed by rememberSaveable(block) { mutableStateOf(false) }
+    val (revealed, toggle) = postFold(block, "spoiler")
     val readingColors = readingContentColors()
     val containerColor = LocalModerationHighlightColors.current?.subSurfaceContainer
         ?: spoilerContainerColor(MaterialTheme.colorScheme)
@@ -1044,7 +1053,7 @@ private fun SpoilerBlock(
         modifier = Modifier
             .testTag(POST_RENDERER_SPOILER_CONTAINER_TAG)
             .semantics { this[PostRendererContainerColorKey] = containerColor }
-            .clickable { revealed = !revealed },
+            .clickable(onClick = toggle),
     ) {
         Column(
             modifier = Modifier
@@ -1552,7 +1561,11 @@ private fun MonospaceContainer(scrollHorizontally: Boolean, content: @Composable
             modifier = Modifier
                 .padding(12.dp)
                 .let { base ->
-                    if (scrollHorizontally) base.horizontalScroll(scrollState) else base.fillMaxWidth()
+                    if (scrollHorizontally) {
+                        base.reserveHorizontalScroll(scrollState).horizontalScroll(scrollState)
+                    } else {
+                        base.fillMaxWidth()
+                    }
                 },
         ) {
             content()

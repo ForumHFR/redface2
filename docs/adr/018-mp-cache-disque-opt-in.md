@@ -90,11 +90,11 @@ Ce qui reste est donc étroit et bien identifié — et c'est là que se joue l'
 
 ### 1. Partage topic↔MP à deux niveaux dans `:core:ui` — amendé le 12 décembre 2026 (#1712)
 
-Le sujet et les MP partagent les fonctions de décision de `PageSwipe.kt`, la mesure de vitesse,
-les ressorts, les volets `SwipePanes` et les lignes passives `ReadingPostPreview`. Ces primitives
+Le sujet et les MP partagent la capture du geste (`trackPageDrag`), les seuils, la mesure de vitesse,
+les ressorts, les volets `SwipePanes` et l’isolation de l’aperçu `SwipeReadingPreview`. Ces primitives
 rejoignent l'ascenseur, la carte de lecture `ReadingPostCard`, la machine de zoom `PinchZoomState`
 et les commandes `PageFab` et `PageNavigation` dans `:core:ui`. Chaque lecteur garde son
-`pointerInput` (`Modifier.topicPageSwipe` ou `Modifier.threadPageSwipe`), la capture du geste,
+`pointerInput` (`Modifier.topicPageSwipe` ou `Modifier.threadPageSwipe`), ses conditions de départ,
 le choix de la cible, la sélection et le relais vers sa liste réelle. La
 [matrice de parité]({{ site.baseurl }}/specs/reading-parity) suit cette frontière.
 
@@ -105,10 +105,29 @@ La voisine couvre la liste réelle jusqu'au placement de la première page reçu
 l'application de son ancre. Les [règles de navigation]({{ site.baseurl }}/specs/navigation#messages)
 décrivent les arrivées et les échecs.
 
-Seule la **RAM de session** alimente l'aperçu. Sa consultation ne promeut aucune entrée du LRU.
+Après affichage, les lecteurs préparent dans Coil les avatars et smileys des deux voisines déjà
+disponibles, hors recherche. Cette préparation se limite à 16 URL par côté et trois chargements
+simultanés au total. Elle utilise le client sans cookies, exclut les images des messages et
+s’arrête au changement de page ou de session. En MP, elle exige une entrée RAM encore valide et
+désactive le cache disque aussi pour les avatars.
+
+Dès que le glissement horizontal révèle une voisine, son volet compose les cartes visibles
+à l’ancre d’arrivée. Il lit sans le modifier l’état des spoilers et citations. Seules les
+positions structurelles des blocs ouverts par page et par message sont sauvegardées, sans
+texte, auteur ni URL. Une nouvelle session repart de l’état initial.
+Le volet est inerte et inaccessible aux actions
+d’accessibilité. Les avatars, smileys, images et GIF suivent le même traitement Coil que dans
+la liste active. Pour les médias des messages et signatures, le cache disque est activé dans
+les sujets et désactivé dans les MP (#1096). Le passage à la liste placée se fait sans fondu.
+Si la revalidation termine pendant le mouvement, la première image conserve les cartes du volet
+avant de présenter les mises à jour en place. Si une autre commande remplace l’arrivée en cours,
+le lecteur aligne directement le contenu de cette nouvelle destination, même sur la même page.
+
+Seule la **RAM de session** alimente l'aperçu MP. Sa consultation ne promeut aucune entrée du LRU.
 L'éviction, la purge, la déconnexion et le changement de compte révoquent aussi une projection
 déjà visible, même si le même compte ou la même clé revient aussitôt. En l'absence de projection
-valide, un squelette prend sa place. L'aperçu ne lit jamais Room et ne lance aucune requête.
+valide, un squelette prend sa place. L’aperçu MP ne lit jamais Room, ne demande aucune page HFR
+et n’enregistre ni lecture ni position.
 Les règles de sélection et de cache de la décision 4 et le préchargement de la décision 7
 restent inchangés.
 
