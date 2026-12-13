@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -205,6 +206,51 @@ class TopicSwipeRoborazziTest {
             TopicSwipeHost(motion, state, list, alignment, model::previewForPage, {}) { _, _ -> }
         }
         compose.waitUntil(5_000) { requests.isNotEmpty() }
+        assertEquals(listOf(AVATAR to CachePolicy.ENABLED), requests.toList())
+    }
+
+    @Test
+    fun `travel projects a neighbour once and defers its avatar until unlock`() {
+        val list = LazyListState()
+        val alignment = TopicListAlignment()
+        val source = model.state.value
+        val state = mutableStateOf(source.copy(availablePages = (1..4).toList()))
+        val post = Post(4, "Author", Instant.EPOCH, PostContent(emptyList()), AVATAR, false, false, emptyList(), null)
+        val mode = TopicUiState.Mode.Loaded(fakeTopic(4, 4, posts = listOf(post)))
+        var projections = 0
+        val peek: (Int) -> TopicPagePreview? = { page ->
+            if (page == 4) {
+                projections++
+                TopicPagePreview(mode, TopicScrollAnchor(0, 0))
+            } else {
+                null
+            }
+        }
+        compose.setContent {
+            motion = rememberTopicSwipeTransition(animated = true)
+            TopicSwipeHost(motion, state.value, list, alignment, peek, {}) { _, _ -> }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle {
+            motion.commit(2, 3, 0f) {
+                state.value = state.value.copy(
+                    request = source.request.copy(page = 3),
+                    mode = TopicUiState.Mode.Loaded(fakeTopic(3, 4)),
+                    landing = TopicUiState.Landing.None,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(96)
+        compose.runOnIdle { state.value = state.value.copy(showPageFabs = !source.showPageFabs) }
+        compose.mainClock.advanceTimeBy(48)
+        compose.runOnIdle {
+            assertTrue(motion.locked)
+            assertEquals(1 to 0, projections to requests.size)
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.waitUntil(5_000) { requests.isNotEmpty() }
+        assertFalse(motion.locked)
         assertEquals(listOf(AVATAR to CachePolicy.ENABLED), requests.toList())
     }
 

@@ -108,7 +108,7 @@ class ThreadSwipeRoborazziTest {
         ).project(source, 3)
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                SwipeReadingPreview(forward = true, offsetPx = { -500f }) {
+                SwipeReadingPreview {
                     ThreadPreviewPane(3, source, preview, emptyList(), showQuote = false, linkQuotes = false)
                 }
             }
@@ -141,7 +141,7 @@ class ThreadSwipeRoborazziTest {
                 CompositionLocalProvider(LocalFoldLongQuotes provides true) {
                     PostFoldSession(generation) {
                         if (preview) {
-                            SwipeReadingPreview(forward = true, offsetPx = { -500f }) {
+                            SwipeReadingPreview {
                                 ThreadPreviewPane(2, source, slot, emptyList(), showQuote = false, linkQuotes = false)
                             }
                         } else {

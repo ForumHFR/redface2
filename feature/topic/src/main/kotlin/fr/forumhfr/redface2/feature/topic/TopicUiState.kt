@@ -145,8 +145,13 @@ data class TopicUiState(
     val landing: Landing = Landing.None,
     /** Last readable page while a switch has no destination content, including retry. */
     val returnPage: Int? = null,
-    /** Invalidates even frozen panes on an account, visibility or post mutation. */
+    /**
+     * Invalidates even frozen panes on an account, visibility or post mutation. A new epoch
+     * recreates the screen's swipe transition and abandons any gesture in progress.
+     */
     val previewEpoch: Long = 0,
+    /** Recompute idle projections without cancelling the pane already under the finger. */
+    val previewRevision: Long = 0,
     /** Passive Room slots for this page only. These carry neither visit history nor anchors. */
     val cachedNeighbours: Map<Int, TopicPageEmission> = emptyMap(),
 ) {

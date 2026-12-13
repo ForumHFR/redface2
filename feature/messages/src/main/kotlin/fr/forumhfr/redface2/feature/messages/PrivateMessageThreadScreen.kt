@@ -623,11 +623,7 @@ internal fun PrivateMessageThreadContent(
         }
     }
     val zoomAnimationScope = rememberCoroutineScope()
-    val zoomState = rememberPinchZoomState(
-        // Keep both fingers attached across the first emission of an already selected page.
-        pageKey = alignment to (state.pendingPage ?: content?.thread?.page ?: state.page),
-        animationScope = zoomAnimationScope,
-    )
+    val zoomState = rememberPinchZoomState(alignment, zoomAnimationScope)
     val readerSession = PrivateMessageReaderSession(
         listState = listState,
         alignment = alignment,

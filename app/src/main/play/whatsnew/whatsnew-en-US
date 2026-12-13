@@ -1,5 +1,4 @@
-Redface 2 v0.75.2 — dev.
-- Chained swipes: a swipe can be caught even while the previous page is still sliding or loading.
-- Pinch to zoom starts on the first try.
-- Smileys no longer show up enlarged after a swipe.
-- New setting (Display): preload images of neighbouring pages, Never / Wi-Fi only / Always.
+Redface 2 v0.75.3 — dev.
+- Catching a swipe in flight stutters much less: the page is no longer rebuilt during the gesture.
+- Zoom returns to 100% when the page changes and stays put on refresh.
+- In topics, animated images of neighbouring pages are no longer decoded in advance.

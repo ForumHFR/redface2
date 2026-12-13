@@ -85,7 +85,7 @@ class SwipePanesTest {
                 locked = false,
                 covered = false,
                 preview = { forward ->
-                    SwipeReadingPreview(forward, { x.floatValue }) {
+                    SwipePreview(forward) {
                         val registry = requireNotNull(LocalSaveableStateRegistry.current)
                         DisposableEffect(Unit) {
                             assertNotSame(parent, registry)
@@ -126,44 +126,57 @@ class SwipePanesTest {
     }
 
     @Test
-    fun `drag and reversal neither compose nor measure the parked panes again`() {
+    fun `the exposed preview keeps its composition and measurement through capture and return`() {
         val x = mutableFloatStateOf(0f)
+        val caught = mutableStateOf(false)
         var compositions = 0
         var measures = 0
+        val incoming = SwipePreview(3) {
+            SideEffect { compositions++ }
+            Box(
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    measures++
+                    val child = measurable.measure(constraints)
+                    layout(child.width, child.height) { child.place(0, 0) }
+                },
+            ) {
+                Text("Incoming")
+            }
+        }
         compose.setContent {
             SwipePanes(
                 offsetPx = { x.floatValue },
-                locked = false,
+                locked = true,
                 covered = false,
-                preview = { forward ->
-                    SideEffect { compositions++ }
-                    Box(
-                        Modifier.fillMaxSize().layout { measurable, constraints ->
-                            measures++
-                            val child = measurable.measure(constraints)
-                            layout(child.width, child.height) { child.place(0, 0) }
-                        },
-                    ) {
-                        Text(if (forward) "Right" else "Left")
-                    }
-                },
+                preview = { incoming },
+                caught = incoming.takeIf { caught.value },
+                departure = SwipeDeparture(false, null),
             ) {
                 Text("Active")
             }
         }
-        compose.waitForIdle()
-        val initialCompositions = compositions
-        val initialMeasures = measures
-        assertTrue(initialCompositions >= 2)
-        assertTrue(initialMeasures >= 2)
-        for (offset in listOf(-150f, 250f, 0f)) {
-            compose.runOnIdle { x.floatValue = offset }
-            compose.waitForIdle()
-            compose.onNodeWithText("Active").assertExists()
-            compose.onNodeWithText("Right").assertDoesNotExist()
-            compose.onNodeWithText("Left").assertDoesNotExist()
-            assertEquals(initialCompositions, compositions)
-            assertEquals(initialMeasures, measures)
+        compose.runOnIdle {
+            assertEquals(0, compositions)
+            x.floatValue = -150f
+        }
+        compose.runOnIdle {
+            assertEquals(1, compositions)
+            assertEquals(1, measures)
+            x.floatValue = -300f
+        }
+        compose.runOnIdle {
+            caught.value = true
+            x.floatValue = 100f
+        }
+        compose.onNodeWithText("Incoming", useUnmergedTree = true).assertExists()
+        compose.runOnIdle { x.floatValue = 50f }
+        compose.runOnIdle {
+            caught.value = false
+            x.floatValue = -1080f
+        }
+        compose.runOnIdle {
+            assertEquals(1, compositions)
+            assertEquals(1, measures)
         }
     }
 }

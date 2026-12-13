@@ -198,7 +198,7 @@ class TopicSwipeMultiTouchTest {
                     locked = false,
                     covered = false,
                     horizontalChild = motion.horizontalChild,
-                    preview = {},
+                    preview = { null },
                 ) {
                     val code = PostContent(listOf(PostBlock.Fixed("0123456789".repeat(30))))
                     PostRenderer(code, Modifier.testTag("code"))

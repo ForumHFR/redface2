@@ -59,9 +59,8 @@ private const val FLING_BLOCKED_FRAMES = 2
 /**
  * #182/#1040 — shared magnifier state. Scale and panX are [mutableFloatStateOf] so the draw phase reads
  * them per frame without recomposition (same pattern as the swipe's dragOffset). The state lives in
- * the loaded host composition keyed on its route identity: a page or reader change resets to 1× by
- * construction (ephemeral contract — no rememberSaveable, process restore lands at 1×). The key,
- * refresh wiring, page swipe and reset chrome deliberately remain feature-owned.
+ * the reader composition. Hosts reuse it across page selections and call [cancelJobs] when the
+ * displayed page changes. Replacing the reader or restoring the process also starts at 1×.
  */
 class PinchZoomState(private val animationScope: CoroutineScope) {
     val scale = mutableFloatStateOf(1f)
@@ -125,12 +124,8 @@ class PinchZoomState(private val animationScope: CoroutineScope) {
     }
 
     /**
-     * #937 framing (Sol) — the previous page's state must not keep mutating the SHARED LazyList
-     * after `remember(pageKey)` replaced it : a 200 ms settle outliving its composition would
-     * scroll the NEW page. Called from a DisposableEffect in [rememberPinchZoomState]. The floats
-     * are also parked at rest (validation 5.5) : a cancelled mid-settle state must never be left
-     * partially animated — every other cancellation path hands control to a new pilot (engage),
-     * this one has none.
+     * Stop the old page's mutations before a 200 ms settle can scroll the new page. A cancelled
+     * settle also needs to drop any partial transform, even when the reader keeps this instance.
      */
     fun cancelJobs() {
         releaseJob?.cancel()

@@ -1829,6 +1829,76 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
+    fun `revocation replaces the caught private pane immediately and survives a cancelled drag`() {
+        val page = mutableStateOf(swipeState(2))
+        val valid = MutableStateFlow(true)
+        val slot = preview("Private preview", valid)
+        mountSwipe(
+            page,
+            NO_OP_CALLBACKS.copy(
+                observePagePreview = { number -> flowOf(slot.takeIf { number == 3 }) },
+                onSelectPage = { number, _ -> page.value = swipeState(number) },
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(-300f, 0f))
+        }
+        compose.mainClock.advanceTimeBy(64)
+        val privatePane = compose.onNodeWithText("Private preview", useUnmergedTree = true)
+        privatePane.assertExists()
+        compose.onNodeWithText("Body 3", useUnmergedTree = true).assertDoesNotExist()
+        compose.runOnIdle { valid.value = false }
+        compose.mainClock.advanceTimeBy(64)
+        privatePane.assertDoesNotExist()
+        compose.onNode(hasText("Page 3 / 4") and !hasClickAction(), useUnmergedTree = true).assertExists()
+        compose.onRoot().performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(1200)
+        privatePane.assertDoesNotExist()
+        compose.onNodeWithText("Body 3").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a cancelled catch falls back to fresh private rows after revocation`() {
+        val page = mutableStateOf(swipeState(2))
+        val valid = MutableStateFlow(true)
+        val slot = MutableStateFlow(preview("Revoked", valid))
+        mountSwipe(
+            page,
+            NO_OP_CALLBACKS.copy(
+                observePagePreview = { number -> if (number == 3) slot else flowOf(null) },
+                onSelectPage = { number, _ -> page.value = page.value.copy(pendingPage = number) },
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(-300f, 0f))
+        }
+        compose.mainClock.advanceTimeBy(64)
+        val old = compose.onNodeWithText("Revoked", useUnmergedTree = true)
+        old.assertExists()
+        compose.runOnIdle {
+            valid.value = false
+            slot.value = preview("Refilled", MutableStateFlow(true))
+        }
+        compose.mainClock.advanceTimeBy(64)
+        old.assertDoesNotExist()
+        compose.onRoot().performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(1200)
+        old.assertDoesNotExist()
+        compose.onNodeWithText("Refilled", useUnmergedTree = true).assertIsDisplayed()
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle { page.value = swipeState(3) }
+        compose.onNodeWithText("Body 3").assertIsDisplayed()
+    }
+
+    @Test
     fun `an unvisited neighbour arriving during the drag fills the missing pane without selection`() {
         val neighbour = MutableStateFlow<ThreadPreviewSource?>(null)
         mountSwipe(

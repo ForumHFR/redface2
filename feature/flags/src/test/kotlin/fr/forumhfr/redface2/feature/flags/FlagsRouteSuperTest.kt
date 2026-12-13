@@ -5,7 +5,10 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -49,6 +52,203 @@ class FlagsRouteSuperTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
+
+    @Test
+    fun `composition budget for one warm swipe`() = checkCompositions(Catch.NONE)
+
+    @Test
+    fun `composition budget when catching and advancing`() = checkCompositions(Catch.ADVANCE)
+
+    @Test
+    fun `composition budget when cancelling a catch`() = checkCompositions(Catch.CANCEL)
+
+    @Test
+    fun `composition budget for a third gesture over two previews`() = checkCompositions(Catch.THIRD)
+
+    @Test
+    fun `composition budget for a reverse catch and cancellation`() = checkCompositions(Catch.REVERSE)
+
+    @Test
+    fun `composition budget for a short catch and reverse fling`() = checkCompositions(Catch.FLING)
+
+    @Test
+    fun `composition budget for a reverse catch and commit back to the reader`() = checkCompositions(Catch.BACK)
+
+    @Test
+    fun `composition budget when catching a reverse fling`() = checkCompositions(Catch.RECATCH)
+
+    @Test
+    fun `composition budget when cancelling a catch during the landing fade`() = checkCompositions(Catch.FADE)
+
+    @Test
+    fun `composition budget at full width before selection is collected`() = checkCompositions(Catch.FULL)
+
+    @Test
+    fun `composition budget at zero scale before selection is collected`() = checkCompositions(Catch.REDUCED)
+
+    private enum class Catch { NONE, ADVANCE, CANCEL, THIRD, REVERSE, BACK, FLING, RECATCH, FADE, FULL, REDUCED }
+
+    // Count executions of the real composable bodies, including remounts at a different call site.
+    @OptIn(InternalComposeTracingApi::class)
+    private fun checkCompositions(scenario: Catch) {
+        val reduced = scenario == Catch.REDUCED
+        val late = reduced || scenario == Catch.FULL
+        val compose = composeTestRule
+        val host = mountSwipe(animated = !reduced) { _, tab ->
+            flowOf(if (scenario == Catch.FADE) FlagTabPreview(tab) else resolveFlagPreview(tab, loaded("Preview")))
+        }
+        val original = host.current.value
+        val motion = host.motion
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        var previews = 0
+        var lists = 0
+        val phases = mutableListOf<Pair<Int, Int>>()
+        fun sample() {
+            compose.waitForIdle()
+            phases += previews to lists
+        }
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventEnd() = Unit
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                if (info.contains(".FlagPreviewPane (")) previews++
+                if (info.contains(".FlagListBody (")) lists++
+            }
+        })
+        try {
+            compose.runOnIdle {
+                motion.captureTab(FlagTab.Super)
+                motion.follow(-400f, motion.width.toFloat())
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(32)
+            compose.runOnIdle { motion.commit(FlagTab.Cyan, true, 0f, host::select) }
+            captureDuringSelection(scenario, motion, ::sample)
+            if (scenario in listOf(Catch.ADVANCE, Catch.CANCEL, Catch.THIRD)) {
+                compose.runOnIdle { motion.follow(-700f, motion.width.toFloat()) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle {
+                    if (scenario == Catch.CANCEL) motion.cancelDrag()
+                    else motion.commit(FlagTab.Red, true, 0f, host::select)
+                }
+            }
+            if (late) {
+                // UP wins the race against the collector by exactly one composition.
+                var pending: FlagTab? = null
+                compose.runOnIdle { motion.commit(FlagTab.Red, true, 0f) { pending = it } }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeByFrame()
+                sample()
+                compose.runOnIdle { host.select(requireNotNull(pending)) }
+            } else if (scenario in listOf(Catch.BACK, Catch.FLING, Catch.RECATCH)) {
+                host.next = requireNotNull(original.flagsState)
+                checkReturn(scenario, host, ::sample)
+            } else if (scenario in listOf(Catch.REVERSE, Catch.FADE)) {
+                compose.runOnIdle { motion.cancelDrag() }
+            }
+            if (scenario == Catch.THIRD) {
+                compose.mainClock.advanceTimeBy(64)
+                compose.runOnIdle {
+                    motion.captureTab(FlagTab.Red)
+                    motion.follow(-1f, motion.width.toFloat())
+                    assertTrue(motion.offset > 0f)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle { motion.cancelDrag() }
+            }
+            compose.mainClock.advanceTimeBy(1200)
+            sample()
+        } finally {
+            Composer.setTracer(null)
+        }
+        assertEquals(scenario.target(), host.current.value.selectedTab)
+        assertFalse(motion.locked)
+        assertEquals(scenario.expectedCompositions(), phases)
+    }
+
+    private fun checkReturn(
+        scenario: Catch,
+        host: SwipeHost,
+        sample: () -> Unit,
+    ) {
+        val compose = composeTestRule
+        val motion = host.motion
+        val velocity = if (scenario == Catch.BACK) 0f else 1500f
+        compose.runOnIdle { motion.commit(FlagTab.Super, false, velocity, host::select) }
+        if (scenario == Catch.FLING) return
+        compose.mainClock.advanceTimeBy(64)
+        assertTrue(motion.offset > 0f && motion.offset < motion.width)
+        sample()
+        if (scenario == Catch.RECATCH) {
+            compose.runOnIdle {
+                motion.captureTab(FlagTab.Super)
+                motion.follow(-1f, motion.width.toFloat())
+                assertTrue(motion.offset < 0f)
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(80)
+            sample()
+            compose.runOnIdle { motion.cancelDrag() }
+        }
+    }
+
+    private fun captureDuringSelection(scenario: Catch, motion: FlagsSwipeTransition, sample: () -> Unit) {
+        val compose = composeTestRule
+        if (scenario == Catch.FADE) {
+            repeat(60) { if (motion.alpha == 1f) compose.mainClock.advanceTimeByFrame() }
+            assertTrue(motion.alpha in 0.01f..0.99f)
+        } else if (scenario != Catch.REDUCED) {
+            compose.mainClock.advanceTimeBy(64)
+        }
+        sample()
+        if (scenario != Catch.NONE) {
+            compose.runOnIdle {
+                motion.captureTab(FlagTab.Cyan)
+                val dx = when (scenario) {
+                    Catch.REVERSE -> 100f
+                    Catch.BACK -> motion.width * 0.25f
+                    Catch.FLING, Catch.RECATCH -> -80f
+                    Catch.FULL, Catch.REDUCED -> -2f * motion.width
+                    else -> -1f
+                }
+                motion.follow(dx, motion.width.toFloat())
+                if (scenario !in listOf(Catch.FULL, Catch.REDUCED, Catch.FADE)) {
+                    assertTrue(motion.offset > 0f)
+                }
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(80)
+            sample()
+        }
+    }
+
+    private fun Catch.target() = when (this) {
+        Catch.BACK, Catch.FLING, Catch.RECATCH -> FlagTab.Super
+        Catch.ADVANCE, Catch.THIRD, Catch.FULL, Catch.REDUCED -> FlagTab.Red
+        else -> FlagTab.Cyan
+    }
+
+    private fun Catch.expectedCompositions(): List<Pair<Int, Int>> {
+        val source = 0
+        val landed = 1
+        return when (this) {
+            Catch.NONE -> listOf(1 to source, 1 to landed)
+            Catch.ADVANCE, Catch.CANCEL -> listOf(1 to source, 1 to source, 2 to source, 2 to landed)
+            Catch.THIRD -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
+            Catch.REVERSE -> listOf(1 to source, 1 to source, 1 to landed)
+            Catch.BACK -> List(4) { 1 to source }
+            Catch.RECATCH -> List(5) { 1 to source }
+            Catch.FLING -> listOf(1 to source, 1 to source, 1 to source)
+            Catch.FADE -> listOf(1 to landed, 2 to landed, 2 to landed)
+            Catch.FULL -> listOf(1 to source, 2 to source, 2 to source, 2 to landed)
+            Catch.REDUCED -> listOf(0 to source, 1 to source, 1 to source, 1 to landed)
+        }
+    }
 
     @Test
     fun `a 30 dp flick at 500 dp per second selects the next neighbour`() {

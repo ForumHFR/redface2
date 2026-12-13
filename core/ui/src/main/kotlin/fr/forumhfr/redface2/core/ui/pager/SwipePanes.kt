@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -20,6 +21,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
@@ -28,55 +30,79 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import fr.forumhfr.redface2.core.ui.post.LocalReadOnlyFolds
 
+/** Identity is a page number or tab, independent of where the pane currently sits. */
+class SwipePreview(val id: Any, val content: @Composable () -> Unit)
+
+/** A null preview means that the reader itself is still visible on this side. */
+class SwipeDeparture(val forward: Boolean, val preview: SwipePreview?)
+
 /**
- * Three fixed full-viewport slots. Only the layers read [offsetPx] (positive towards the right).
- * [preview] receives the physical side (true for right) and must supply passive, non-scrolling
- * content, including any fallback. Readers mount [SwipeReadingPreview] only on the visible side.
+ * Attach the detector to [modifier] in stationary viewport coordinates. [offsetPx] is positive
+ * to the right. Set [locked] while changing readers to block input, focus and accessibility.
+ * [preview] supplies passive, non-scrolling content (including a fallback) for the exposed side,
+ * true for right, or null at a wall. [previewAlpha] lets a static placeholder fade at rest
+ * once the list is aligned.
  *
- * Attach the detector to [modifier] in stationary coordinates. Set [locked] while changing the
- * active content. At full travel, [covered] centres the new [current] behind the incoming pane
- * until the host can release it. [previewAlpha] allows a static placeholder to fade at rest.
+ * [caught] keeps its keyed subtree, registry and list when it moves to the centre. [departure]
+ * keeps the outgoing strip until it leaves the screen. A return can replace a passive strip
+ * with a fresh projection, or land directly on the mounted reader. Catching that reader again
+ * leaves [caught] null and moves [current] with the finger.
+ * At [covered] the host has accepted the destination and [current]
+ * can be placed behind the incoming pane. [readerId] uses the same page or tab keys as previews
+ * so catching a fade can retain a reader that was already composed under its cover.
  */
 @Composable
-@Suppress("LongParameterList") // Independent layer inputs and the two composable slots.
+@Suppress("LongParameterList") // Independent layer inputs and the two content slots.
 fun SwipePanes(
     offsetPx: () -> Float,
     locked: Boolean,
     covered: Boolean,
-    preview: @Composable (forward: Boolean) -> Unit,
+    preview: (forward: Boolean) -> SwipePreview?,
     modifier: Modifier = Modifier,
     previewAlpha: () -> Float = { 1f },
     horizontalChild: HorizontalScrollClaim? = null,
+    readerId: Any? = null,
+    caught: SwipePreview? = null,
+    departure: SwipeDeparture? = null,
     current: @Composable () -> Unit,
 ) {
-    val surface = MaterialTheme.colorScheme.surface
+    val offset by rememberUpdatedState(offsetPx)
+    val exposed by remember { derivedStateOf { exposedSide(offset()) } }
     Box(modifier.fillMaxSize().clipToBounds()) {
-        Box(
-            Modifier.fillMaxSize()
-                .graphicsLayer {
-                    translationX = if (covered) 0f else offsetPx()
-                    clip = true
-                }
-                .then(if (locked) Modifier.passivePane() else Modifier),
-        ) {
-            CompositionLocalProvider(LocalHorizontalScrollClaim provides horizontalChild, content = current)
+        val centre = caught.takeUnless { covered }
+        val readerSide = departure?.forward?.takeIf { departure.preview == null }
+        val mountedReader = remember { mutableStateOf<Any?>(null) }
+        val showReader = centre == null || readerSide != null || centre.retains(readerId, mountedReader.value)
+        SideEffect { mountedReader.value = readerId.takeIf { showReader } }
+        if (showReader) {
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        translationX = if (covered) 0f else paneX(offset(), readerSide)
+                        clip = true
+                    }
+                    .then(if (locked) Modifier.passivePane() else Modifier),
+            ) {
+                CompositionLocalProvider(LocalHorizontalScrollClaim provides horizontalChild, content = current)
+            }
         }
-        for (forward in listOf(false, true)) {
-            key(forward) {
+        val side = exposed?.let { forward ->
+            departure.sidePane(forward, covered, preview, readerId, mountedReader)
+        }
+        for (pane in listOfNotNull(centre, side)) {
+            key(pane.id) {
+                val direction = if (pane === centre) null else exposed
                 Box(
                     Modifier.fillMaxSize()
                         .graphicsLayer {
-                            val x = offsetPx()
-                            val panes = paneTranslations(x, size.width, SwipePaneGap.toPx())
-                            translationX = if (forward) panes.right else panes.left
-                            val visible = if (forward) x < 0f else x > 0f
-                            alpha = if (visible) previewAlpha() else 0f
+                            translationX = paneX(offset(), direction)
+                            alpha = if (direction == null) 1f else previewAlpha()
                             clip = true
                         }
-                        .background(surface)
+                        .background(MaterialTheme.colorScheme.surface)
                         .passivePane(),
                 ) {
-                    preview(forward)
+                    SwipeReadingPreview(pane.content)
                 }
             }
         }
@@ -87,6 +113,38 @@ fun SwipePanes(
     }
 }
 
+@Composable
+private fun SwipeDeparture?.sidePane(
+    forward: Boolean,
+    covered: Boolean,
+    neighbour: (Boolean) -> SwipePreview?,
+    readerId: Any?,
+    mountedReader: State<Any?>,
+): SwipePreview? = when {
+    this?.forward != forward -> neighbour(forward)
+    !covered -> preview
+    else -> {
+        // A return can land directly on the strip. Only a reader that was already
+        // mounted before this cover can replace the return pane.
+        val previous = remember { mountedReader.value }
+        neighbour(forward)?.takeUnless { preview == null && it.retains(readerId, previous) }
+    }
+}
+
+private fun exposedSide(offset: Float): Boolean? = when {
+    offset < 0f -> true
+    offset > 0f -> false
+    else -> null
+}
+
+private fun SwipePreview.retains(readerId: Any?, mounted: Any?): Boolean = id == readerId && id == mounted
+
+private fun GraphicsLayerScope.paneX(x: Float, forward: Boolean?): Float {
+    if (forward == null) return x
+    val panes = paneTranslations(x, size.width, SwipePaneGap.toPx())
+    return if (forward) panes.right else panes.left
+}
+
 private fun Modifier.blockPaneInput(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent() }
 }
@@ -94,35 +152,9 @@ private fun Modifier.blockPaneInput(): Modifier = pointerInput(Unit) {
 private fun Modifier.passivePane(): Modifier =
     focusProperties { canFocus = false }.clearAndSetSemantics { hideFromAccessibility() }
 
-/**
- * Keep the slot, but compose its list only after motion exposes this side. Pixel changes within
- * the same side stay in the graphics layer. The registry dies with the pane, including on reversal.
- */
+/** Isolate passive rows from the reader's saved state, links, input and fold writes. */
 @Composable
-fun SwipeReadingPreview(forward: Boolean, offsetPx: () -> Float, content: @Composable () -> Unit) {
-    val offset by rememberUpdatedState(offsetPx)
-    val visible by remember(forward) {
-        derivedStateOf { if (forward) offset() < 0f else offset() > 0f }
-    }
-    if (!visible) return
-
-    PassivePreview(content)
-}
-
-/** Reuse the incoming presentation at the centre, with its own registry and inert links. */
-@Composable
-fun CaughtSwipePane(content: @Composable () -> Unit) {
-    Box(
-        Modifier.fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .passivePane(),
-    ) {
-        PassivePreview(content)
-    }
-}
-
-@Composable
-private fun PassivePreview(content: @Composable () -> Unit) {
+fun SwipeReadingPreview(content: @Composable () -> Unit) {
     val registry = remember { SaveableStateRegistry(restoredValues = null, canBeSaved = { true }) }
     val inertLinks = remember {
         object : UriHandler {

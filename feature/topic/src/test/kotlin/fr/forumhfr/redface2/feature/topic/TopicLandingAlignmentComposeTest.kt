@@ -8,7 +8,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +52,7 @@ import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.model.TopicSearchForm
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.PostListScaffold
+import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +81,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowSystemClock
 
 /** #1300 — lifecycle regression around the real composition-local [TopicListAlignment] gate. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -189,6 +196,250 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
+    fun `composition budget for one warm swipe`() = checkCompositions(Catch.NONE)
+
+    @Test
+    fun `composition budget when catching and advancing`() = checkCompositions(Catch.ADVANCE)
+
+    @Test
+    fun `composition budget when cancelling a catch`() = checkCompositions(Catch.CANCEL)
+
+    @Test
+    fun `composition budget for a third gesture over two previews`() = checkCompositions(Catch.THIRD)
+
+    @Test
+    fun `composition budget for a reverse catch and cancellation`() = checkCompositions(Catch.REVERSE)
+
+    @Test
+    fun `composition budget for a short catch and reverse fling`() = checkCompositions(Catch.FLING)
+
+    @Test
+    fun `composition budget for a reverse catch and commit back to the reader`() = checkCompositions(Catch.BACK)
+
+    @Test
+    fun `composition budget when catching a reverse fling`() = checkCompositions(Catch.RECATCH)
+
+    @Test
+    fun `composition budget when cancelling a catch during the landing fade`() = checkCompositions(Catch.FADE)
+
+    @Test
+    fun `composition budget at full width before selection is collected`() = checkCompositions(Catch.FULL)
+
+    @Test
+    fun `composition budget at zero scale before selection is collected`() = checkCompositions(Catch.REDUCED)
+
+    @Test
+    fun `composition budget for a reverse catch over a cold skeleton`() = checkCompositions(Catch.COLD)
+
+    private enum class Catch { NONE, ADVANCE, CANCEL, THIRD, REVERSE, BACK, FLING, RECATCH, FADE, FULL, REDUCED, COLD }
+
+    // Count executions of the real composable body, including remounts at a different call site.
+    @OptIn(InternalComposeTracingApi::class)
+    private fun countCompositions(name: String, block: (() -> Int) -> Unit) {
+        var count = 0
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventEnd() = Unit
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                if (info.contains(".$name (") ||
+                    (name == "TopicPreviewPane" && info.contains(".TopicLoadingSkeleton ("))
+                ) count++
+            }
+        })
+        try {
+            block { count }
+        } finally {
+            Composer.setTracer(null)
+        }
+    }
+
+    private fun checkCompositions(scenario: Catch) {
+        val reduced = scenario == Catch.REDUCED
+        val late = reduced || scenario == Catch.FULL
+        val lists = mutableListOf<Int>()
+        val list = LazyListState()
+        val alignment = TopicListAlignment()
+        val pages = (1..5).associateWith { page ->
+            val post = Post(
+                page, "Author", Instant.EPOCH, PostContent(emptyList()), null, false, false, emptyList(), null,
+            )
+            val mode = TopicUiState.Mode.Loaded(fakeTopic(page, 5, posts = listOf(post)))
+            TopicPagePreview(mode, TopicScrollAnchor(0, 0))
+        }
+        fun loaded(page: Int) = TopicUiState(
+            TopicRequest(13, 84_540, page, null), pages.getValue(page).loaded, (1..5).toList(),
+        )
+        val state = mutableStateOf(loaded(2))
+        val previewsByPage = if (scenario == Catch.FADE || scenario == Catch.COLD) pages - 3 else pages
+        val select = { page: Int ->
+            val next = loaded(page)
+            state.value = if (scenario == Catch.COLD) {
+                next.copy(mode = TopicUiState.Mode.Loading, returnPage = 2)
+            } else {
+                next
+            }
+        }
+        lateinit var motion: TopicSwipeTransition
+        compose.setContent {
+            motion = rememberTopicSwipeTransition(animated = !reduced)
+            RedfaceTheme {
+                TopicSwipeHost(motion, state.value, list, alignment, previewsByPage::get, select) { active, _ ->
+                    DisposableEffect(active.request.page) {
+                        lists += active.request.page
+                        onDispose {}
+                    }
+                    TopicPostList(active, list, null, emptyList(), userScrollEnabled = true)
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        val phases = mutableListOf<Pair<Int, List<Int>>>()
+        countCompositions("TopicPreviewPane") { previews ->
+            fun sample() {
+                compose.waitForIdle()
+                phases += previews() to lists.toList()
+            }
+            compose.runOnIdle {
+                motion.capturePage(2)
+                motion.follow(-400f, 3)
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(32)
+            compose.runOnIdle { motion.commit(2, 3, 0f, select) }
+            captureDuringSelection(scenario, motion, ::sample)
+            if (scenario in listOf(Catch.ADVANCE, Catch.CANCEL, Catch.THIRD)) {
+                compose.runOnIdle { motion.follow(-700f, 4) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle {
+                    if (scenario == Catch.CANCEL) motion.cancelDrag() else motion.commit(3, 4, 0f, select)
+                }
+            }
+            if (late) {
+                // UP wins the race against the collector by exactly one composition.
+                var pending: Int? = null
+                compose.runOnIdle { motion.commit(3, 4, 0f) { pending = it } }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeByFrame()
+                sample()
+                compose.runOnIdle { select(requireNotNull(pending)) }
+            } else if (scenario in listOf(Catch.BACK, Catch.FLING, Catch.RECATCH)) {
+                checkReturn(scenario, motion, select, ::sample)
+            } else if (scenario in listOf(Catch.REVERSE, Catch.FADE, Catch.COLD)) {
+                compose.runOnIdle {
+                    // In the cold case the first rows arrive only after the second capture.
+                    if (scenario == Catch.COLD) state.value = loaded(3)
+                    motion.cancelDrag()
+                }
+            }
+            if (scenario == Catch.THIRD) {
+                compose.mainClock.advanceTimeBy(64)
+                compose.runOnIdle {
+                    motion.capturePage(4)
+                    motion.follow(-1f, 5)
+                    assertTrue(motion.offset > 0f)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle { motion.cancelDrag() }
+            }
+            compose.mainClock.advanceTimeBy(1200)
+            sample()
+        }
+        assertEquals(scenario.target(), state.value.request.page)
+        assertFalse(motion.locked)
+        assertEquals(scenario.expectedCompositions(), phases)
+    }
+
+    private fun checkReturn(
+        scenario: Catch,
+        motion: TopicSwipeTransition,
+        select: (Int) -> Unit,
+        sample: () -> Unit,
+    ) {
+        val velocity = if (scenario == Catch.BACK) 0f else 1500f
+        compose.runOnIdle { motion.commit(3, 2, velocity, select) }
+        if (scenario == Catch.FLING) return
+        compose.mainClock.advanceTimeBy(64)
+        assertTrue(motion.offset > 0f && motion.offset < motion.width)
+        sample()
+        if (scenario == Catch.RECATCH) {
+            compose.runOnIdle {
+                motion.capturePage(2)
+                motion.follow(-1f, 3)
+                assertTrue(motion.offset < 0f)
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(80)
+            sample()
+            compose.runOnIdle { motion.cancelDrag() }
+        }
+    }
+
+    private fun captureDuringSelection(scenario: Catch, motion: TopicSwipeTransition, sample: () -> Unit) {
+        if (scenario == Catch.REDUCED) {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue(motion.locked)
+        }
+        if (scenario == Catch.FADE) {
+            repeat(60) { if (motion.alpha == 1f) compose.mainClock.advanceTimeByFrame() }
+            assertTrue(motion.alpha in 0.01f..0.99f)
+        } else if (scenario != Catch.REDUCED) {
+            compose.mainClock.advanceTimeBy(64)
+        }
+        sample()
+        if (scenario != Catch.NONE) {
+            compose.runOnIdle {
+                motion.capturePage(3)
+                val dx = when (scenario) {
+                    Catch.REVERSE, Catch.COLD -> 100f
+                    Catch.BACK -> motion.width * 0.25f
+                    Catch.FLING, Catch.RECATCH -> -80f
+                    Catch.FULL, Catch.REDUCED -> -2f * motion.width
+                    else -> -1f
+                }
+                motion.follow(dx, if (dx > 0) 2 else 4)
+                if (scenario !in listOf(Catch.FULL, Catch.REDUCED, Catch.FADE)) {
+                    assertTrue(motion.offset > 0f)
+                }
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(80)
+            sample()
+        }
+    }
+
+    private fun Catch.target() = when (this) {
+        Catch.BACK, Catch.FLING, Catch.RECATCH -> 2
+        Catch.ADVANCE, Catch.THIRD, Catch.FULL, Catch.REDUCED -> 4
+        else -> 3
+    }
+
+    private fun Catch.expectedCompositions(): List<Pair<Int, List<Int>>> {
+        val source = listOf(2)
+        val landed = source + target()
+        return when (this) {
+            Catch.NONE -> listOf(1 to source, 1 to landed)
+            Catch.ADVANCE, Catch.CANCEL -> listOf(1 to source, 1 to source, 2 to source, 2 to landed)
+            Catch.THIRD -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
+            Catch.REVERSE, Catch.COLD -> listOf(1 to source, 1 to source, 1 to landed)
+            Catch.BACK -> List(4) { 1 to source }
+            Catch.RECATCH -> List(5) { 1 to source }
+            Catch.FLING -> listOf(1 to source, 1 to source, 1 to source)
+            Catch.FADE -> listOf(1 to landed, 2 to landed, 2 to landed)
+            Catch.FULL -> listOf(1 to source, 2 to source, 2 to source, 2 to landed)
+            Catch.REDUCED -> {
+                val first = source + 3
+                listOf(1 to first, 1 to first, 2 to first, 2 to first + 4)
+            }
+        }
+    }
+
+    @Test
     @Config(shadows = [ImageMenuFactory::class])
     fun `pinch after 5 dp and 50 ms`() = replayPinch(5, 50)
 
@@ -220,12 +471,40 @@ class TopicLandingAlignmentComposeTest {
     @Config(shadows = [ImageMenuFactory::class])
     fun `pinch after a captured drag with both fingers on the same pane`() = replayPinch(30, 150, inset = 50)
 
-    private fun replayPinch(drift: Int, delay: Long, reverse: Boolean = false, inset: Int = 2) {
+    @Test
+    @Config(shadows = [ImageMenuFactory::class])
+    fun `the outgoing reader skips both selection and unrelated updates during travel`() {
         val pages = mutableListOf<Int>()
+        val state = mountTopicContent(pages)
+        val node = compose.onRoot()
+        countCompositions("TopicLoadedContent") { count ->
+            node.performTouchInput {
+                val step = width * -0.1f
+                down(center - Offset(3 * step, 0f))
+                repeat(6) { moveBy(Offset(step, 0f), delayMillis = 16) }
+            }
+            compose.mainClock.advanceTimeBy(48)
+            node.performTouchInput { up() }
+            compose.mainClock.advanceTimeBy(64)
+            compose.runOnIdle { state.value = state.value.copy(showPageFabs = !state.value.showPageFabs) }
+            compose.mainClock.advanceTimeBy(64)
+            compose.runOnIdle {
+                assertEquals(listOf(3), pages)
+                assertEquals(0, count())
+            }
+            compose.mainClock.advanceTimeBy(1200)
+            compose.runOnIdle { assertEquals(1, count()) }
+        }
+    }
+
+    private fun mountTopicContent(pages: MutableList<Int>): MutableState<TopicUiState> {
         val topic = fakeTopic(page = 2, totalPages = 4)
-        val state = TopicUiState(
-            TopicRequest(topic.cat, topic.post, 2, null), TopicUiState.Mode.Loaded(topic), (1..4).toList(),
+        fun loaded(page: Int) = TopicUiState(
+            TopicRequest(topic.cat, topic.post, page, null),
+            TopicUiState.Mode.Loaded(topic.copy(page = page)),
+            (1..4).toList(),
         )
+        val state = mutableStateOf(loaded(2))
         compose.setContent {
             viewModel {
                 PostImageActionsViewModel(object : PostImageSaver {
@@ -234,14 +513,24 @@ class TopicLandingAlignmentComposeTest {
             }
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 TopicContent(
-                    state, rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
+                    state.value, rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
                     onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> },
-                    onOpenPage = pages::add, onCitingPostClick = {},
+                    onOpenPage = {
+                        pages += it
+                        state.value = loaded(it)
+                    },
+                    onCitingPostClick = {},
                 )
             }
         }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
+        return state
+    }
+
+    private fun replayPinch(drift: Int, delay: Long, reverse: Boolean = false, inset: Int = 2) {
+        val pages = mutableListOf<Int>()
+        mountTopicContent(pages)
         val node = compose.onRoot()
         val side = if (reverse) -1 else 1
         node.performTouchInput {
@@ -308,6 +597,65 @@ class TopicLandingAlignmentComposeTest {
             assertEquals(target, reader.alignment.alignedPage)
             assertNull(reader.motion.flight)
             if (back) assertEquals(1200, reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
+    fun `a reverse fling lands on the original reader at its exact reading position`() {
+        val repo = SwipeTopicRepository().apply { first.complete(Unit) }
+        val reader = mountReader(repo)
+        val index = reader.list.firstVisibleItemIndex
+        val offset = reader.list.firstVisibleItemScrollOffset
+        assertTrue(offset > 0)
+        flingBack(reader)
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle {
+            assertAtRest(reader)
+            assertEquals(listOf(2, 3, 2), repo.visits)
+            assertEquals(2, reader.rendered)
+            assertEquals(2, reader.alignment.alignedPage)
+            assertEquals(index, reader.list.firstVisibleItemIndex)
+            assertEquals(offset, reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
+    fun `a picker superseding a reverse fling keeps the reader strip until arrival`() {
+        val repo = SwipeTopicRepository().apply { first.complete(Unit) }
+        val reader = mountReader(repo)
+        flingBack(reader)
+        compose.mainClock.advanceTimeBy(112)
+        compose.runOnIdle {
+            val motion = reader.motion
+            val x = motion.offset
+            assertTrue(x > 0f && x < motion.width)
+            motion.commit(2, 4, 0f, reader::select)
+            assertEquals(x, motion.offset, 0f)
+            assertNull(requireNotNull(motion.departure { error("Expected the reader") }).preview)
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle {
+            assertAtRest(reader)
+            assertEquals(listOf(2, 3, 2, 4), repo.visits)
+            assertEquals(4, reader.rendered)
+        }
+    }
+
+    private fun flingBack(reader: Reader) {
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithTag("reader").performTouchInput {
+            down(center)
+            moveBy(Offset(-50.dp.toPx(), 0f), delayMillis = 1)
+            // End 30 dp left of DOWN but throw right at 625 dp/s over the last 100 ms.
+            moveBy(Offset(-10.dp.toPx(), 0f), delayMillis = 110)
+            moveBy(Offset(30.dp.toPx(), 0f), delayMillis = 48)
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(2, reader.motion.flight?.target)
+            assertTrue(reader.motion.offset > 0f)
         }
     }
 
@@ -491,6 +839,48 @@ class TopicLandingAlignmentComposeTest {
         assertEquals(1, reader.list.firstVisibleItemIndex)
         val header = with(compose.density) { 24.dp.roundToPx() }
         assertEquals(distance / 2 - header, reader.list.firstVisibleItemScrollOffset)
+        assertFalse(reader.list.isScrollInProgress)
+    }
+
+    @Test
+    fun `a stationary release still lets the nested app bar settle`() = checkCoveredRelease(cancel = true)
+
+    @Test
+    fun `a late reveal keeps the distance but drops stale velocity`() = checkCoveredRelease(cancel = false)
+
+    private fun checkCoveredRelease(cancel: Boolean) {
+        val pre = mutableListOf<Float>()
+        val post = mutableListOf<Float>()
+        val parent = object : NestedScrollConnection {
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                pre += available.y
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                post += consumed.y + available.y
+                return Velocity.Zero
+            }
+        }
+        val repo = SwipeTopicRepository()
+        val reader = mountReader(repo, modifier = Modifier.nestedScroll(parent))
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(900)
+        compose.onNodeWithTag("reader").performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(0f, -60f), delayMillis = 16) }
+            if (cancel) cancel() else up()
+        }
+        if (!cancel) ShadowSystemClock.advanceBy(Duration.ofMillis(350))
+        compose.runOnIdle { repo.first.complete(Unit) }
+        compose.mainClock.advanceTimeBy(600)
+        assertAtRest(reader)
+        assertEquals(300 - with(compose.density) { 32.dp.roundToPx() }, reader.list.firstVisibleItemScrollOffset)
+        assertEquals(1, pre.size)
+        assertEquals(1, post.size)
+        assertEquals(0f, pre.single(), 0f)
+        assertEquals(0f, post.single(), 0f)
         assertFalse(reader.list.isScrollInProgress)
     }
 
@@ -932,6 +1322,38 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
+    fun `selection resets the same zoom before the outgoing reader moves`() {
+        val reader = mountReader(SwipeTopicRepository())
+        compose.mainClock.autoAdvance = false
+        val zoom = compose.runOnIdle {
+            val initial = requireNotNull(reader.zoom)
+            initial.scale.floatValue = 2f
+            initial.panX.floatValue = -50f
+            reader.motion.commit(2, 3, 0f, reader::select)
+            assertFalse(initial.zoomed)
+            assertEquals(0f, initial.panX.floatValue, 0f)
+            initial
+        }
+        compose.mainClock.advanceTimeBy(64)
+        assertEquals(2, reader.rendered)
+        assertSame(zoom, reader.zoom)
+    }
+
+    @Test
+    fun `zoom survives a refresh on the same topic page`() {
+        val repo = SwipeTopicRepository().apply { refresh = fakeTopic(2, 4, title = "Updated") }
+        val reader = mountReader(repo)
+        val zoom = compose.runOnIdle { requireNotNull(reader.zoom).apply { scale.floatValue = 2f } }
+        compose.runOnIdle { reader.model.send(TopicIntent.Refresh) }
+        compose.runOnIdle {
+            val mode = reader.model.state.value.mode as TopicUiState.Mode.Loaded
+            assertEquals("Updated", mode.topic.title)
+            assertSame(zoom, reader.zoom)
+            assertTrue(zoom.zoomed)
+        }
+    }
+
+    @Test
     fun `a swipe from a search occurrence steps from the displayed page`() {
         val (reader, repo) = mountSearchOccurrence()
         turn()
@@ -979,7 +1401,7 @@ class TopicLandingAlignmentComposeTest {
         )
         val repo = SwipeTopicRepository(source = source)
         val reader = mountReader(repo, searchResult = occurrence)
-        val sourceZoom = compose.runOnIdle { requireNotNull(reader.zoom) }
+        val sourceZoom = compose.runOnIdle { requireNotNull(reader.zoom).apply { scale.floatValue = 2f } }
         compose.runOnIdle {
             reader.model.send(TopicIntent.OpenSearch)
             reader.model.send(TopicIntent.SearchWordChanged("query"))
@@ -992,7 +1414,8 @@ class TopicLandingAlignmentComposeTest {
             assertEquals(2, state.request.page)
             assertEquals(3, reader.rendered)
             // The occurrence is another page: a zoom held on the source must not carry over.
-            assertNotSame(sourceZoom, reader.zoom)
+            assertSame(sourceZoom, reader.zoom)
+            assertFalse(sourceZoom.zoomed)
         }
         compose.mainClock.autoAdvance = false
         return reader to repo
@@ -1387,6 +1810,7 @@ private class SwipeTopicRepository(
     private val warm: Boolean = false,
     private val staleRevisit: Boolean = false,
 ) : TopicRepository {
+    var refresh: Topic? = null
     val visits = mutableListOf<Int>()
     val first = CompletableDeferred<Unit>()
     val terminal = CompletableDeferred<Unit>()
@@ -1424,7 +1848,7 @@ private class SwipeTopicRepository(
         }
     }
 
-    override suspend fun refreshTopicPage(cat: Int, post: Int, page: Int): Topic = error("Unexpected refresh")
+    override suspend fun refreshTopicPage(cat: Int, post: Int, page: Int): Topic = refresh ?: error("No refresh")
     override suspend fun getCitingPosts(cat: Int, post: Int, numreponse: Int): Result<List<Post>> =
         error("Unexpected citing post request")
 

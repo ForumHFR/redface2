@@ -54,11 +54,13 @@ internal suspend fun measureIntrinsicMediaSize(
             .build(),
     )
     val image = (result as? SuccessResult)?.image ?: return null
-    val trusted = !requireHeader || image is ProbeMetadataImage
+    val header = image as? ProbeMetadataImage
+    val trusted = !requireHeader || header != null
     return if (trusted && image.width > 0 && image.height > 0) {
         IntrinsicMediaMetadata(
             size = IntSize(image.width, image.height),
-            mimeType = (image as? ProbeMetadataImage)?.mimeType,
+            mimeType = header?.mimeType,
+            animation = header?.animation ?: ProbeAnimation.UNKNOWN,
         )
     } else {
         null
