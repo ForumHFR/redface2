@@ -25,6 +25,7 @@ import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -1838,6 +1839,18 @@ class DataStoreUserPreferencesRepositoryTest {
             assertEquals(stored, dataStore.data.first()[key])
             repository.setPostImageMaxWidth(PostImageMaxWidth.DEFAULT)
         }
+    }
+
+    @Test
+    fun `neighbour images default to unmetered and round trip every mode`() = runTest(dispatcher) {
+        assertEquals(NeighbourImagePreload.UNMETERED, repository.observeNeighbourImagePreload().first())
+        for (mode in NeighbourImagePreload.entries) {
+            repository.setNeighbourImagePreload(mode)
+            assertEquals(mode.name, dataStore.data.first()[stringPreferencesKey("neighbour_image_preload")])
+            assertEquals(mode, repository.observeNeighbourImagePreload().first())
+        }
+        dataStore.edit { it[stringPreferencesKey("neighbour_image_preload")] = "unknown" }
+        assertEquals(NeighbourImagePreload.UNMETERED, repository.observeNeighbourImagePreload().first())
     }
 
     @Test

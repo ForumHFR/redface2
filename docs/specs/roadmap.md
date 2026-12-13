@@ -106,6 +106,9 @@ Les dépôts en cylindre (`MPStorage2`, `hfr-redflag`) sont des **dépendances e
   historique `0,95 × conteneur`; la valeur passe par `RedfaceTheme` / `LocalPostImageMaxWidth` et
   gouverne ensemble les trois chemins d'image de contenu (`ParagraphProse`, `BlockImage` mesuré,
   `coldBlockSlotDp`) sans toucher le cap smiley `0,9` ni le mode pleine largeur.
+- [x] **Précharger les images des pages voisines** — Réglages → Affichage mémorise le choix
+  « Jamais », « Wi-Fi seulement » (défaut) ou « Toujours » pour les sujets et les MP.
+  Voir les [conditions et limites du préchargement]({{ site.baseurl }}/specs/images#préchargement-des-pages-voisines).
 - [x] **Blocs monospace `[fixed]` / `[code]` (#79)** — `PostBlock.Fixed(text)` et `PostBlock.CodeBlock(text, language?)` parsés depuis `<table class="fixed">` / `<table class="code">` ; `PostRenderer` rend chaque bloc dans une `Card surfaceContainerHighest` à police monospace avec scroll horizontal sur overflow. Coloration syntaxique aplatie en texte brut (Phase 2).
 
 **Livrable :** une app utilisable pour **lire** le forum au quotidien. Pas encore de possibilité d'écrire.

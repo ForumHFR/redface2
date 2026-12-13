@@ -98,10 +98,6 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import coil3.size.Precision
-import coil3.size.Scale
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
 import fr.forumhfr.redface2.core.ui.pager.reserveHorizontalScroll
@@ -558,14 +554,9 @@ private fun ParagraphProse(
         // so the padded inline node still fits the column, and the 200 sp inline height cap at the
         // current density × fontScale. Converted once here — the only place density is known.
         val postImageMaxWidth = LocalPostImageMaxWidth.current
-        val inlineImageHorizontalPaddingPx = with(density) {
-            INLINE_IMAGE_HORIZONTAL_PADDING.roundToPx() * 2
-        }
-        val maxImageWidthPx = with(density) {
-            inlineImageMaxWidthPx(maxWidth.toPx(), postImageMaxWidth, inlineImageHorizontalPaddingPx)
-        }
-        // Keep fractional caps through G2's ceil256 (512.2px must select 768px, not 512px).
-        val maxImageHeightPx = with(density) { INLINE_IMAGE_MAX_HEIGHT_SP.sp.toPx() }
+        val constraints = with(density) { inlineMediaConstraints(maxWidth.toPx(), postImageMaxWidth) }
+        val maxImageWidthPx = constraints.maxWidthPx
+        val maxImageHeightPx = constraints.maxHeightPx
         val inlineContent = remember(
             inlines, smileySizes, imageSizes, deadSmileyUrls,
             maxMediaWidthSp, maxImageWidthPx, maxImageHeightPx, density,
@@ -900,7 +891,7 @@ private fun QuoteFrame(
                         ),
                     )
                 }
-                .padding(start = QUOTE_ACCENT_WIDTH + 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
+                .padding(start = QUOTE_START_PADDING, top = 12.dp, end = QUOTE_END_PADDING, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             content = { content(containerColor) },
         )
@@ -908,6 +899,8 @@ private fun QuoteFrame(
 }
 
 private val QUOTE_ACCENT_WIDTH: Dp = 4.dp
+internal val QUOTE_START_PADDING = QUOTE_ACCENT_WIDTH + 12.dp
+internal val QUOTE_END_PADDING = 12.dp
 
 internal const val LONG_QUOTE_PREVIEW_TAG = "LongQuotePreview"
 
@@ -1159,7 +1152,6 @@ private fun BlockImage(url: String, description: String?, linkUrl: String? = nul
     val blockDensity = LocalDensity.current
     // §3 v1.6-1 — the first measured box already uses the content ceiling. The cold slot
     // below is unchanged; neither MIME nor a wrapping link can trigger a second correction.
-    val contentCeiling = contentUpscaleCeiling(blockDensity.density)
     val postImageMaxWidth = LocalPostImageMaxWidth.current
     val imageCornerShape = cornerShapeFor(LocalPostImageCorners.current)
     // contentAlignment centres the (usually narrower-than-column, #610) exact box on its own line —
@@ -1170,9 +1162,7 @@ private fun BlockImage(url: String, description: String?, linkUrl: String? = nul
         // here and the result converted back to dp at this Compose boundary; anti-CLS: it is also
         // the reserved loading slot. Cold falls back to the deterministic §6 slot below.
         val mediaConstraints = with(blockDensity) {
-            ContentMediaConstraints(
-                imageMaxWidthPx(maxWidth.toPx(), postImageMaxWidth), capBlocDp.dp.toPx(), contentCeiling,
-            )
+            blockMediaConstraints(maxWidth.toPx(), postImageMaxWidth, capBlocDp)
         }
         val displayPx = measured?.let {
             imageDisplaySizePx(
@@ -1269,14 +1259,7 @@ private fun BlockImage(url: String, description: String?, linkUrl: String? = nul
         val decodeSize = plan.decodeSize
         val request = remember(plan, platformContext, decodeSize, animationsEnabled, mediaDiskCachePolicy) {
             decodeSize?.let {
-                ImageRequest.Builder(platformContext)
-                    .data(url)
-                    .diskCachePolicy(mediaDiskCachePolicy.coilPolicy)
-                    .crossfade(animationsEnabled)
-                    .size(it.width, it.height)
-                    .scale(Scale.FIT)
-                    .precision(Precision.INEXACT)
-                    .build()
+                contentImageRequest(platformContext, url, mediaDiskCachePolicy, it, animationsEnabled)
             }
         }
         val attempt = rememberPainterAttempt(
@@ -2165,13 +2148,7 @@ internal fun imageInlineContent(
         val decodeSize = if (isCcImage) IntSize(DECODE_BUCKET_PX, DECODE_BUCKET_PX) else plan?.decodeSize
         val request = remember(image.url, context, plan, decodeSize, mediaDiskCachePolicy) {
             decodeSize?.let {
-                ImageRequest.Builder(context)
-                    .data(image.url)
-                    .diskCachePolicy(mediaDiskCachePolicy.coilPolicy)
-                    .size(it.width, it.height)
-                    .scale(Scale.FIT)
-                    .precision(Precision.INEXACT)
-                    .build()
+                contentImageRequest(context, image.url, mediaDiskCachePolicy, it)
             }
         }
         // #831/#958 (Lot 2, §5) — the lambda of an InlineTextContent is @Composable, so the
@@ -2431,10 +2408,7 @@ internal fun smileyInlineContent(
         val context = LocalPlatformContext.current
         val mediaDiskCachePolicy = LocalPostMediaDiskCachePolicy.current
         val request = remember(url, context, mediaDiskCachePolicy) {
-            ImageRequest.Builder(context)
-                .data(url)
-                .diskCachePolicy(mediaDiskCachePolicy.coilPolicy)
-                .build()
+            smileyRequest(context, url, mediaDiskCachePolicy)
         }
         // #960 (§6, Sol P1 blocker 2) — the smiley painter obeys V2 like every media: ONE painter
         // attempt per (url, generation), the concurrent occurrences of a sprite hold an empty

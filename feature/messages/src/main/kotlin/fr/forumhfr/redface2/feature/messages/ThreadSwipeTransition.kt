@@ -347,9 +347,20 @@ private fun WarmThreadMedia(
     val current = sameAccount && source.sessionGeneration == state.sessionGeneration
     if (current && source.page == state.page && state.pendingPage == null) {
         WarmNeighbourMedia(
-            owner = Triple(state.request.threadId, state.sessionGeneration, state.page),
-            previous = left?.let { NeighbourMediaPage(it.content.thread.messages, it.isCurrent) },
-            next = right?.let { NeighbourMediaPage(it.content.thread.messages, it.isCurrent) },
+            owner = Triple(state.request.threadId, state.connectedPseudo to state.sessionGeneration, state.page),
+            previous = left?.let {
+                NeighbourMediaPage(
+                    it.content.thread.messages, it.isCurrent, it.position.index,
+                    it.content.hiddenNumreponses, it.content.blockedQuoteAuthors,
+                )
+            },
+            next = right?.let {
+                NeighbourMediaPage(
+                    it.content.thread.messages, it.isCurrent, it.position.index,
+                    it.content.hiddenNumreponses, it.content.blockedQuoteAuthors,
+                )
+            },
+            listPadding = threadListContentPadding(state.fullWidthPosts),
             showSignatures = state.showSignatures,
             policy = PostMediaDiskCachePolicy.DISABLED,
         )

@@ -36,7 +36,7 @@ enum class NetworkTransport(val label: String) {
  */
 class NetworkDiagnosticsContext(
     transports: Set<NetworkTransport>? = null,
-    private val metered: Boolean? = null,
+    val metered: Boolean? = null,
     private val validated: Boolean? = null,
     private val privateDns: Boolean? = null,
 ) {

@@ -10,6 +10,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -857,7 +858,14 @@ class TopicRepositoryImplTest {
 
         override suspend fun setAppLauncherIcon(icon: AppLauncherIcon) = Unit
 
-        // #973 — the block-GIF display profile is irrelevant to TopicRepository; stubbed at the M default.
+        private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
+
+        override fun observeNeighbourImagePreload() = neighbourImagePreload
+
+        override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+            neighbourImagePreload.value = mode
+        }
+
         override fun observePostImageMaxWidth(): Flow<PostImageMaxWidth> =
             MutableStateFlow(PostImageMaxWidth.DEFAULT)
 

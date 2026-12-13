@@ -61,8 +61,8 @@ Trois verdicts possibles :
   2026-08-25 ([#1107](https://github.com/ForumHFR/redface2/issues/1107)) ont tranché **trois** des
   quatre dernières lignes qui le portaient ; la quatrième attend une seconde sonde sur citation
   ancienne et un contrôle positif d'âge connu, la latence de tracking n'étant pas exclue. Décompte
-  de la matrice à ce jour : **37 « oui, livré » + 2 « non par nature » + 1 « oui mais absent » +
-  1 « hors périmètre » (lecture du ton du message) = 41 lignes**.
+  de la matrice à ce jour : **38 « oui, livré » + 2 « non par nature » + 1 « oui mais absent » +
+  1 « hors périmètre » (lecture du ton du message) = 42 lignes**.
 
 Contexte d'architecture : le partage se fait au niveau de la **primitive sans politique** dans
 `:core:ui` — `ReadingPostCard` au lot 1, puis la machine de zoom, `PageFab` et `PageNavigation` au
@@ -80,7 +80,7 @@ MP (D, #1712) partagent `trackPageDrag`, `SwipePaneTransition`, `SwipePanes`, `a
 Les trois écrans rendent la main à la liste si le geste devient nettement vertical après capture
 et vérifient son angle au lâcher, même pour un lancer court.
 Les deux lecteurs partagent aussi le rendu des cartes, la mémorisation des spoilers et citations
-et le préchargement borné des avatars et smileys. Chaque écran garde les conditions de départ
+et le préchargement borné des avatars, smileys et images de contenu. Chaque écran garde les conditions de départ
 du geste, ses sources d’aperçu et son protocole de sélection.
 
 Trois contrats de test décrivaient l'écart comme un design et **gelaient** autant de lignes « oui
@@ -126,6 +126,7 @@ références sont des symboles, pas des numéros de ligne.
 | Agrandissement des images de contenu par densité | #876 v1.6-1, `contentUpscaleCeiling` + `PostRenderer` | **oui, livré** | Plafond commun aux images bloc et inline, en Topic comme en MP. Le profil GIF S/M/L est retiré ; sa préférence persistée est ignorée. Smileys, cc-images et slots froids inchangés. |
 | Séquençage probe/painter et autorité géométrique des images de contenu | #876 v1.6-10 (#1338 #1339 #1344), `MediaAttemptLedger.acceptGeometry` + `ContentMediaPlan` + `rememberContentMediaPlan` | **oui, livré — avec une différence voulue en MP** | Topic (disque Coil actif) : le painter attend la sonde d'en-tête (budget de timeout 30 000 ms, hors terminaison du nettoyage) puis décode une fois ; un seul transfert par image. MP (disque désactivé, ADR-018) : **aucune sonde de contenu**, décodage immédiat à la cible G2 figée, la géométrie vient du painter — un seul transfert aussi, mais une correction de boîte possible au premier rendu au lieu d'une réservation exacte. Autorité géométrique portée par le ledger pour les deux hôtes ; smileys et cc-images inchangés. |
 | Largeur maximale des images | #991, `LocalPostImageMaxWidth` | **oui, livré** | Voir note #991 ci-dessous. |
+| Préchargement des images de contenu | `WarmNeighbourMedia` | **oui, livré** | Réglages → Affichage → « Précharger les images des pages voisines » s’applique aux sujets et aux MP. « Jamais » désactive ce préchargement, « Wi-Fi seulement » (défaut) accepte tout réseau actif déclaré non limité par Android et « Toujours » accepte aussi les réseaux limités, avec consommation possible de données mobiles. Les smileys et avatars restent indépendants de ce choix. Voir [le contrat images]({{ site.baseurl }}/specs/images#préchargement-des-pages-voisines). |
 | Coins des images | #985, `LocalPostImageCorners` | **oui, livré** | Fourni par `RedfaceTheme`, puis appliqué par le `PostRenderer` partagé aux conteneurs d'image de contenu, y compris leur état d'erreur ; la miniature hero du menu image reste hors de cette préférence. |
 | Tons de surfaces de lecture et spoiler AMOLED | #883/#978, `ThemeColorPreferences`, `RedfaceTheme`, `POST_RENDERER_SPOILER_CONTAINER_TAG` | **oui, livré** | Les surfaces configurables sont résolues à la racine par `RedfaceTheme` et donc reçues identiquement par Topic et MP/DT via le renderer partagé. En AMOLED, `PostRenderer` remonte le spoiler fermé sur un container visible au lieu du near-black historique ; même token, même test de rendu sémantique sur les deux surfaces. |
 | Retry unitaire d'un média en erreur | `PainterAttempt` (`PostRenderer`) | **oui, livré** | Le slot d'erreur + retry par image vit dans le renderer partagé. Le **retry en masse au refresh explicite** (#813/#960) est, lui, câblé côté topic seulement → « oui mais absent ». |

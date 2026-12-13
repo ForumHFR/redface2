@@ -106,6 +106,22 @@ class AndroidNetworkDiagnosticsMonitorTest {
     }
 
     @Test
+    fun `metering alone notifies observers once without a transport change`() {
+        val events = mutableListOf<String>()
+        val subscription = provider.observe { events += it.line() }
+        val capabilities = mockk<NetworkCapabilities>(relaxed = true)
+        every { capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns true
+        every { capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns true
+        callback.captured.onAvailable(network)
+        callback.captured.onCapabilitiesChanged(network, capabilities)
+        events.clear()
+        every { capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns false
+        repeat(2) { callback.captured.onCapabilitiesChanged(network, capabilities) }
+        assertEquals(listOf("metered transport=wifi validated=0"), events)
+        subscription.close()
+    }
+
+    @Test
     fun `capability events are deduplicated and a late loss keeps the current capabilities`() {
         val events = mutableListOf<String>()
         val subscription = provider.observe { events += it.line() }

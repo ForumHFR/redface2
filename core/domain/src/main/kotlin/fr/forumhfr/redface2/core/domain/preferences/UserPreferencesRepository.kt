@@ -539,6 +539,11 @@ interface UserPreferencesRepository {
     /** Persists [observePostImageMaxWidth]. Default [PostImageMaxWidth.P95] until the first call. */
     suspend fun setPostImageMaxWidth(width: PostImageMaxWidth)
 
+    /** Adjacent topic and private message images. Smileys and avatars are independent. */
+    fun observeNeighbourImagePreload(): Flow<NeighbourImagePreload>
+
+    suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload)
+
     /**
      * Content-image corner preset (#985): [PostImageCorners.ROUNDED] (default) preserves the
      * historical 8 dp radius; SOFT and SQUARE let the user reduce or remove it.

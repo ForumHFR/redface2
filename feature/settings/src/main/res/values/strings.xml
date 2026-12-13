@@ -371,6 +371,13 @@
     <string name="settings_display_font_scale_medium">Moyenne</string>
     <string name="settings_display_font_scale_large">Grande</string>
     <string name="settings_display_font_scale_persist_failed">Impossible de mémoriser la taille de police. Réessayez.</string>
+    <string name="settings_neighbour_images_title">Précharger les images des pages voisines</string>
+    <string name="settings_neighbour_images_hint">« Wi-Fi seulement » accepte les réseaux non limités. « Toujours » peut consommer des données mobiles.</string>
+    <string name="settings_neighbour_images_never">Jamais</string>
+    <string name="settings_neighbour_images_wifi">Wi-Fi seulement</string>
+    <string name="settings_neighbour_images_always">Toujours</string>
+    <string name="settings_neighbour_images_persist_failed">Impossible de mémoriser le choix de préchargement. Réessayez.</string>
+
     <!-- #991 — largeur maximale fImage des images de contenu. -->
     <string name="settings_display_post_image_max_width_title">Largeur maximale des images</string>
     <string name="settings_img_width_intro_start">Limite la largeur des images affichées dans les messages.</string>

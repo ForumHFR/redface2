@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkAction
 import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
@@ -1441,6 +1442,14 @@ class CategoryViewModelTest {
         val menusGate: CompletableDeferred<Unit>? = null,
         val stickyGate: CompletableDeferred<Unit>? = null,
     ) : UserPreferencesRepository by mockk(relaxed = true) {
+        private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
+
+        override fun observeNeighbourImagePreload() = neighbourImagePreload
+
+        override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+            neighbourImagePreload.value = mode
+        }
+
         // #1128 — explicit defaults also cover fakes that delegate the other preferences to MockK.
         override fun observeImagePickerMode() = MutableStateFlow(ImagePickerMode.DEFAULT)
         override suspend fun setImagePickerMode(mode: ImagePickerMode) = Unit

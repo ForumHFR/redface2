@@ -404,8 +404,27 @@ private fun WarmTopicMedia(live: TopicSwipeFrame) {
     if (!state.search.isActive && (state.mode as? TopicUiState.Mode.Loaded)?.fromSearch == false) {
         WarmNeighbourMedia(
             owner = Triple(state.request, state.sessionGeneration, state.previewEpoch),
-            previous = remember(live.left) { live.left?.let { NeighbourMediaPage(it.loaded.displayTopic.posts) } },
-            next = remember(live.right) { live.right?.let { NeighbourMediaPage(it.loaded.displayTopic.posts) } },
+            previous = remember(live.left) {
+                live.left?.let {
+                    NeighbourMediaPage(
+                        it.loaded.displayTopic.posts,
+                        firstPostIndex = it.position.index - 1,
+                        hiddenNumreponses = it.loaded.hiddenNumreponses,
+                        blockedQuoteAuthors = it.loaded.blockedQuoteAuthors,
+                    )
+                }
+            },
+            next = remember(live.right) {
+                live.right?.let {
+                    NeighbourMediaPage(
+                        it.loaded.displayTopic.posts,
+                        firstPostIndex = it.position.index - 1,
+                        hiddenNumreponses = it.loaded.hiddenNumreponses,
+                        blockedQuoteAuthors = it.loaded.blockedQuoteAuthors,
+                    )
+                }
+            },
+            listPadding = topicListContentPadding(state.fullWidthPosts),
             showSignatures = state.showSignatures,
             policy = PostMediaDiskCachePolicy.ENABLED,
         )
