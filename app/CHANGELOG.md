@@ -16,6 +16,21 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.75.2` — `internal` (dev) — 2026-12-13
+
+Swipe à volets jointifs, troisième lot ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), après les retours sur 0.75.1 :
+- Swipes enchaînés : un swipe s'attrape à tout moment, y compris pendant le glissement ou le chargement de la page précédente (sujet, MP, onglets des Drapeaux). Le volet repart de sa position sous le doigt ; dans le même sens on avance encore d'une page, en sens inverse on revient.
+- Un défilement vertical commencé pendant la transition s'applique à la page d'arrivée sans saut et garde son élan au lâcher.
+- Pincement pour zoomer : il démarre du premier coup, même si le premier doigt a un peu glissé de côté ; un second doigt posé pendant un swipe annule le swipe et lance le zoom. Le zoom n'est possible que sur une page affichée.
+- MP : revenir aussitôt sur une page pendant que la suivante charge relance son rechargement.
+- Smileys des pages voisines : ils ne s'affichent plus agrandis et flous après un swipe.
+- Nouveau réglage : Réglages → Affichage → « Précharger les images des pages voisines » : Jamais, Wi-Fi seulement (par défaut, réseau non limité) ou Toujours. Deux images par page voisine, à partir de l'endroit où la page s'ouvre ; en MP, en mémoire seulement.
+
+Défauts connus :
+- Attraper un swipe encore en vol peut provoquer un bref à-coup : la reprise reconstruit plusieurs pages d'un coup (correction prévue).
+- Après un défilement lent commencé pendant la transition et lâché à l'arrêt, la barre du haut peut rester à moitié repliée ; ce défilement ne déclenche pas le tirer-pour-rafraîchir.
+- Supprimer un message pendant un zoom ramène le zoom à 100 %.
+
 ## `0.75.1` — `internal` (dev) — 2026-12-12
 
 Swipe à volets jointifs, deuxième lot ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), après les retours des testeurs sur 0.75.0 :

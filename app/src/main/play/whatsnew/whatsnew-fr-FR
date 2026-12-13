@@ -1,6 +1,5 @@
-Redface 2 v0.75.1 — dev.
-- Le swipe montre la vraie page voisine, mise en forme, avec avatars et smileys.
-- Sujet : pages voisines préchargées sans marquer le drapeau comme lu.
-- Spoilers et citations restent dépliés au retour sur une page.
-- Geste plus facile à accrocher ; s'il devient vertical, la liste défile sans changer de page.
-- Le crayon ne disparaît plus pendant le swipe.
+Redface 2 v0.75.2 — dev.
+- Swipes enchaînés : un swipe s'attrape même pendant le glissement ou le chargement de la page précédente.
+- Le pincement pour zoomer démarre du premier coup.
+- Les smileys ne s'affichent plus agrandis après un swipe.
+- Nouveau réglage (Affichage) : précharger les images des pages voisines, Jamais / Wi-Fi seulement / Toujours.
