@@ -3,37 +3,43 @@ package fr.forumhfr.redface2.core.ui.pager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** The incoming pane of the last selection becomes the centre of the next drag. */
-class CaughtPane<F, J>(val frame: F, val landing: J, val alpha: Float)
+class CaughtPane<F, J>(val frame: F, val landing: J)
 
 /**
  * The selection belongs to the reader. Here we only transfer the visible pane between gestures.
  * Keep one interrupted landing until the new gesture commits or returns to rest. No queue of
  * commands, and no completion callback can select a page.
  */
-abstract class SwipePaneTransition<F : Any, J : Any, H : Any>(
+open class SwipePaneTransition<F : Any, J : Any, H : Any>(
     val animated: Boolean,
     protected val density: Float,
     private val scope: CoroutineScope,
 ) {
     var presented: F? = null
-    var landingList: LazyListState? = null
+    internal var landingList: LazyListState? = null
+    internal var fling: FlingBehavior? = null
+    internal val dispatcher = NestedScrollDispatcher()
     var frozen by mutableStateOf<F?>(null)
         protected set
     var flight by mutableStateOf<J?>(null)
         private set
     var caught by mutableStateOf<CaughtPane<F, J>?>(null)
         private set
+    /** The input shield covers both the travelling pane and an interrupted handoff. */
+    val locked: Boolean get() = flight != null || caught != null
     var hint by mutableStateOf<H?>(null)
         protected set
     var width by mutableIntStateOf(0)
@@ -46,7 +52,7 @@ abstract class SwipePaneTransition<F : Any, J : Any, H : Any>(
     private var landing: J? = null
     private var exit = 0f
     private var origin = 0f
-    private var scroll = 0f
+    private var scroll: CoveredListScroll? = null
 
     fun resize(px: Int) {
         if (width != px) {
@@ -58,10 +64,11 @@ abstract class SwipePaneTransition<F : Any, J : Any, H : Any>(
     /** Called only on horizontal capture. DOWN, taps and vertical gestures leave travel alone. */
     fun capture() {
         spring?.cancel()
+        scroll?.detach()
         if (flight != null) {
-            // The old incoming layer is at x - exit, including while its skeleton is fading.
-            // Rebase the drawing only. The new gesture's distance and velocity start from scratch.
-            caught = CaughtPane(checkNotNull(frozen), checkNotNull(landing), alpha)
+            // The old incoming layer is at x - exit. Restore its opaque cover on capture:
+            // a translucent skeleton would expose a different list as the new drag progresses.
+            caught = CaughtPane(checkNotNull(frozen), checkNotNull(landing))
             frozen = presented
             flight = null
             alpha = 1f
@@ -84,7 +91,8 @@ abstract class SwipePaneTransition<F : Any, J : Any, H : Any>(
         if (frozen == null) frozen = presented
         hint = null
         alpha = 1f
-        scroll = 0f
+        scroll?.detach()
+        scroll = CoveredListScroll(scope, dispatcher)
         exit = destination
         landing = arrival
         val arrived = !animated || offset == exit
@@ -106,7 +114,7 @@ abstract class SwipePaneTransition<F : Any, J : Any, H : Any>(
             val previous = caught
             frozen = previous?.frame
             flight = previous?.landing
-            alpha = previous?.alpha ?: 1f
+            alpha = 1f
             offset = if (previous != null && animated) exit else 0f
             caught = null
         }
@@ -118,32 +126,38 @@ abstract class SwipePaneTransition<F : Any, J : Any, H : Any>(
         if (caught != null) frozen = presented
         caught = null
         flight = null
-        scroll = 0f
+        scroll?.detach()
+        scroll = null
         cancelDrag()
     }
 
-    /** The input shield protects links during travel. Replay vertical travel after alignment. */
-    fun coveredScroll(): ((Float) -> Unit)? = if (flight == null && caught == null) null else { delta ->
-        if (flight != null || caught != null) scroll += delta else landingList?.dispatchRawDelta(delta)
-    }
+    /** A pointer that hit the shield keeps its destination even after reveal. */
+    fun coveredScroll(): CoveredListScroll? = scroll.takeIf { locked }
 
     suspend fun reveal(journey: J, fade: Boolean) {
+        if (flight !== journey) return
+        scroll?.align(landingList, fling)
         if (animated && fade) {
             Animatable(alpha).animateTo(0f, tween(90, easing = LinearEasing)) {
                 if (flight === journey) alpha = value
             }
         }
         if (flight === journey) {
-            if (scroll != 0f) landingList?.dispatchRawDelta(scroll)
-            reset()
+            clearPanes()
+            scroll?.uncover()
         }
     }
 
     fun reset() {
+        scroll?.detach()
+        scroll = null
+        clearPanes()
+    }
+
+    private fun clearPanes() {
         spring?.cancel()
         offset = 0f
         alpha = 1f
-        scroll = 0f
         hint = null
         frozen = null
         flight = null

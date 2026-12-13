@@ -268,9 +268,13 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     fun selectPage(page: Int, departureAnchor: PrivateMessageScrollAnchor? = null) {
         val current = _state.value
         if (page !in 1..current.totalPages || page == (current.pendingPage ?: current.page)) return
-        if (page == current.page) {
-            // A -> B -> A before B emitted. A is still mounted at its own coordinates.
-            // Revoke B synchronously, including any late emission from a cancelled collector.
+        val content = current.mode as? PrivateMessageThreadUiState.Mode.Content
+        if (page == current.page && content != null && content.source != PrivateMessageThreadPage.Source.NETWORK) {
+            // B cancelled A's mandatory revalidation. Resume it without arming another scroll:
+            // A may still be waiting for placement, or its landing may already be acknowledged.
+            load(page, LandingRequest.None, pageStep = true)
+        } else if (page == current.page) {
+            // A -> B -> A before B emitted. A is already validated. Revoke B synchronously.
             landingGeneration++
             activeLoadOwner = null
             pendingPageLanding = null
@@ -649,7 +653,12 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         }
     }
 
-    private fun load(page: Int, landingRequest: LandingRequest, editEventId: Long? = null) {
+    private fun load(
+        page: Int,
+        landingRequest: LandingRequest,
+        editEventId: Long? = null,
+        pageStep: Boolean = landingRequest == LandingRequest.RestoreOrTop && editEventId == null,
+    ) {
         val account = authenticatedPseudo
         if (account == null) {
             clearPrivateState()
@@ -673,9 +682,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         _state.update { current ->
             current.copy(
                 pendingPage = page.takeUnless { it == current.page },
-                stepGeneration = owner.generation.takeIf {
-                    landingRequest == LandingRequest.RestoreOrTop && editEventId == null
-                },
+                stepGeneration = owner.generation.takeIf { pageStep },
                 pageLanding = current.pageLanding?.takeUnless {
                     page != current.page && it is PrivateMessagePageLanding.CitedMessage
                 },

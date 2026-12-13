@@ -111,10 +111,9 @@ fun SwipeReadingPreview(forward: Boolean, offsetPx: () -> Float, content: @Compo
 
 /** Reuse the incoming presentation at the centre, with its own registry and inert links. */
 @Composable
-fun CaughtSwipePane(alpha: Float, content: @Composable () -> Unit) {
+fun CaughtSwipePane(content: @Composable () -> Unit) {
     Box(
         Modifier.fillMaxSize()
-            .graphicsLayer { this.alpha = alpha }
             .background(MaterialTheme.colorScheme.surface)
             .passivePane(),
     ) {

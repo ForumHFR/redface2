@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
@@ -26,6 +27,7 @@ import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
+import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -112,6 +114,44 @@ class ThreadPageSwipeTest {
     }
 
     @Test
+    fun `cancelling the second drag releases both private panes after handoff`() {
+        val page = mutableStateOf(loadedState(false))
+        val alignment = PrivateMessageListAlignment().apply { onLandingApplied(PAGE) }
+        val session = PrivateMessageReaderSession(LazyListState(), alignment, { false }, {})
+        val selected = mutableListOf<Int>()
+        val select = { target: Int ->
+            selected += target
+            val content = page.value.mode as PrivateMessageThreadUiState.Mode.Content
+            val updated = content.copy(thread = content.thread.copy(page = target))
+            page.value = page.value.copy(page = target, mode = updated)
+            alignment.onLandingApplied(target)
+        }
+        compose.setContent {
+            motion = rememberThreadSwipeTransition(Unit, animated = true)
+            val state = page.value
+            val zoom = rememberPinchZoomState(state.page, rememberCoroutineScope())
+            Box(Modifier.size(360.dp, 600.dp).testTag(PAGE_TAG)) {
+                ThreadSwipeHost(motion, state, swipeCallbacks(select), session, zoom, select, emptyList()) {
+                    LazyColumn(state = session.listState) { item { Box(Modifier.height(100.dp)) } }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        swipeLeft()
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(-400f, 0f))
+        }
+        assertTrue(motion.caught != null)
+        compose.onNodeWithTag(PAGE_TAG).performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(3), selected)
+        assertAtRest()
+    }
+
+    @Test
     fun `cancel and refresh both return the captured pane to rest`() {
         val refreshing = mutableStateOf(false)
         val pages = mutableListOf<Int>()
@@ -122,7 +162,7 @@ class ThreadPageSwipeTest {
             cancel()
         }
         compose.waitForIdle()
-        assertEquals(0f, motion.offset, 0.1f)
+        assertAtRest()
         compose.onNodeWithTag(PAGE_TAG).performTouchInput {
             down(center)
             moveBy(Offset(-400f, 0f))
@@ -132,7 +172,7 @@ class ThreadPageSwipeTest {
             refreshing.value = true
         }
         compose.waitForIdle()
-        assertEquals(0f, motion.offset, 0.1f)
+        assertAtRest()
         compose.onNodeWithTag(PAGE_TAG).performTouchInput { up() }
         assertTrue(pages.isEmpty())
     }
@@ -221,7 +261,7 @@ class ThreadPageSwipeTest {
         compose.waitForIdle()
 
         assertNull(selected)
-        assertEquals(0f, motion.offset, GEOMETRY_TOLERANCE_PX)
+        assertAtRest()
     }
 
     @Test
@@ -250,7 +290,7 @@ class ThreadPageSwipeTest {
         compose.waitForIdle()
 
         assertNull(selected)
-        assertEquals(0f, motion.offset, GEOMETRY_TOLERANCE_PX)
+        assertAtRest()
     }
 
     @Test
@@ -477,6 +517,13 @@ class ThreadPageSwipeTest {
         }
     }
 
+    private fun assertAtRest() {
+        assertNull(motion.flight)
+        assertNull(motion.caught)
+        assertNull(motion.frozen)
+        assertEquals(0f, motion.offset, 0f)
+    }
+
     private fun swipeLeft() {
         compose.onNodeWithTag(PAGE_TAG).performTouchInput {
             down(0, center)
@@ -508,7 +555,6 @@ class ThreadPageSwipeTest {
         const val PAGE_TAG = "private_thread_page_swipe"
         const val THREAD_ID = 42
         const val PAGE = 2
-        const val GEOMETRY_TOLERANCE_PX = 0.5f
     }
 
     private data class ProducerScenario(

@@ -49,6 +49,7 @@ import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
 import fr.forumhfr.redface2.core.ui.pager.SwipePaneTransition
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
+import fr.forumhfr.redface2.core.ui.pager.swipeLanding
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -111,6 +112,21 @@ internal class FlagsSwipeTransition(
                 FlagTabPreview(checkNotNull(tabs.neighbour(tab, true))),
             )
         }
+        // The entire reverse gesture can precede composition of the selected tab. The last
+        // displayed body is already filtered and belongs to this account and tab topology.
+        val previous = caught?.frame?.body ?: return
+        val preview = resolveFlagPreview(previous.selectedTab, previous.flagsState, previous.dtListState)
+        fillMissing(preview.copy(hideReadActive = previous.hideReadActive))
+    }
+
+    /** A late projection can fill an empty neighbour once, never replace visible rows. */
+    fun fillMissing(preview: FlagTabPreview) {
+        val frame = frozen ?: return
+        if (flight != null || caught == null || preview.skeleton) return
+        when {
+            frame.left.tab == preview.tab && frame.left.skeleton -> frozen = frame.copy(left = preview)
+            frame.right.tab == preview.tab && frame.right.skeleton -> frozen = frame.copy(right = preview)
+        }
     }
 
     fun follow(dx: Float, widthPx: Float) {
@@ -163,10 +179,14 @@ private fun preparedPreview(
     LaunchedEffect(motion, target, owner) {
         if (!motion.animated || target == source) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val idle = snapshotFlow { motion.frozen == null || motion.flight != null }
-            idle.first { it }
+            val available = snapshotFlow {
+                val slot = motion.frozen?.side(forward)
+                slot == null || motion.flight != null ||
+                    (motion.caught != null && slot.tab == target && slot.skeleton)
+            }
+            available.first { it }
             repeat(if (forward) 1 else 2) { withFrameNanos { } }
-            idle.first { it }
+            available.first { it }
             // Keep the subscription across cancelled swipes. Reopening it could reread Room on
             // every return. Conflate ordinary updates while the previously drawn pair is frozen.
             flow { emitAll(latest.observePreview(motion.account, target)) }.catch { cause ->
@@ -174,8 +194,9 @@ private fun preparedPreview(
                 if (cause is CancellationException || cause !is Exception) throw cause
                 emit(FlagTabPreview(target))
             }.collectLatest { result ->
-                idle.first { it }
+                available.first { it }
                 preview = result
+                motion.fillMissing(result)
             }
         }
     }
@@ -205,7 +226,6 @@ internal fun FlagsSwipeHost(
     // Keep the latest selected body available to the picker even while a swipe draws its frozen pair.
     SideEffect {
         motion.presented = live.value
-        motion.landingList = listStates.forTab(state.selectedTab)
     }
     val flight = motion.flight
     val covered = flight?.arrived == true && state.selectedTab == flight.preview.tab
@@ -221,10 +241,10 @@ internal fun FlagsSwipeHost(
         }
     }
     SwipePanes(
-        modifier = Modifier.onSizeChanged { motion.resize(it.width) }
+        modifier = Modifier.swipeLanding(motion, list).onSizeChanged { motion.resize(it.width) }
             .flagsTabSwipe(motion, state.selectedTab, actions),
         offsetPx = { motion.offset },
-        locked = flight != null || motion.caught != null,
+        locked = motion.locked,
         covered = covered,
         previewAlpha = { motion.alpha },
         preview = { forward ->
@@ -238,7 +258,7 @@ internal fun FlagsSwipeHost(
             FlagLanding(motion, active, list, flight?.takeIf { covered }) {
                 content(active)
                 if (!covered) motion.caught?.let { pane ->
-                    CaughtSwipePane(pane.alpha) {
+                    CaughtSwipePane {
                         FlagPreviewPane(pane.landing.preview, active.categoryBandStyle, active.funnyEmptyState)
                     }
                 }
@@ -318,6 +338,9 @@ private fun DelayedFlagPreview(motion: FlagsSwipeTransition, body: FlagsBodyStat
                     if (idle) {
                         opacity.animateTo(0f, tween(90, easing = LinearEasing))
                         pending = null
+                    } else {
+                        // A catch of this delayed cover follows the same opaque rule as travel.
+                        opacity.snapTo(1f)
                     }
                 }
             } else {

@@ -39,6 +39,7 @@ import fr.forumhfr.redface2.core.ui.pager.SwipePanes
 import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
 import fr.forumhfr.redface2.core.ui.pager.rememberSwipeArrival
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
+import fr.forumhfr.redface2.core.ui.pager.swipeLanding
 import fr.forumhfr.redface2.core.ui.pager.swipeTargetPage
 import fr.forumhfr.redface2.core.ui.post.NeighbourMediaPage
 import fr.forumhfr.redface2.core.ui.post.PostFoldSession
@@ -122,6 +123,7 @@ internal class TopicSwipeTransition(
 
     fun fillMissing(frame: TopicSwipeFrame) {
         val captured = frozen ?: return
+        if (flight != null || captured.state.request != frame.state.request) return
         frozen = captured.copy(left = captured.left ?: frame.left, right = captured.right ?: frame.right)
     }
 
@@ -134,10 +136,19 @@ internal class TopicSwipeTransition(
         }
     }
 
+    /** switchToPage ignores the canonical page even when a search occurrence shows another page.
+     * Never create a flight for that no-op. After an accepted step the collector may still show
+     * the old occurrence, but the selected page already owns both neighbours.
+     */
+    fun canSelect(source: Int, target: Int): Boolean {
+        val state = presented?.state ?: return true
+        val occurrence = (state.mode as? TopicUiState.Mode.Loaded)?.fromSearch == true
+        return !occurrence || state.pagerPage != source || target != state.request.page
+    }
+
     fun commit(source: Int, target: Int, velocity: Float, select: (Int) -> Unit) {
-        if (target < 1) return
-        // No pane to slide onto the page already on screen. A search view still leaves for its
-        // normal page; the ViewModel ignores a command aimed at the canonical page.
+        if (target < 1 || !canSelect(source, target)) return
+        // No pane to slide onto the page already on screen. A search view can still leave for its normal page.
         if (source == target) return select(target)
         // A picker/FAB can supersede an accepted swipe. Continue from the exact current x,
         // including a partially returned or already centred pane. Never flash the outgoing list.
@@ -287,21 +298,17 @@ internal fun TopicSwipeHost(
     val frame = motion.frozen ?: live
     // A cold slot can become available while the pointer is down. Keep an already visible page
     // stable, including across UP when the ViewModel immediately moves on to the next pair.
-    SideEffect {
-        if (motion.frozen != null && motion.flight == null && frame.state.request == state.request) {
-            motion.fillMissing(live)
-        }
-    }
+    SideEffect { motion.fillMissing(live) }
     val journey = motion.flight
     val covered = journey?.arrived == true
     val active = topicArrival(motion, frame, state)
     SideEffect {
         motion.presented = live
-        motion.landingList = list
         alignment.displayed = active
     }
     val loaded = active.mode as? TopicUiState.Mode.Loaded
     val page = active.request.page
+    val grace = loaded != null && active.returnPage != null && loaded.topic.page != page
     // A new selection resets zoom once. Catching it or laying it out must keep the same observer.
     val zoom = rememberTopicZoomState(
         Triple(state.request.cat, state.request.post, state.pagerPage), rememberCoroutineScope(),
@@ -312,13 +319,17 @@ internal fun TopicSwipeHost(
         Box(Modifier.fillMaxSize()) {
             SwipePanes(
                 horizontalChild = motion.horizontalChild,
-                modifier = Modifier.topicMagnifier(zoom, list).topicPageSwipe(
+                modifier = Modifier.swipeLanding(motion, list.takeIf { loaded != null }).topicMagnifier(
+                    zoom, list,
+                    enabled = { loaded != null && !grace && !motion.locked },
+                    paneOffset = { motion.offset },
+                ).topicPageSwipe(
                     motion, state.pagerPage, state.pagerLastPage,
                     enabled = { state.swipeEnabled(motion, lifecycle, zoom) },
                     onOpenPage = select,
                 ),
                 offsetPx = { motion.drawOffset(journey) },
-                locked = journey != null || motion.caught != null,
+                locked = motion.locked,
                 covered = covered,
                 previewAlpha = { motion.alpha },
                 preview = { forward ->
@@ -328,7 +339,7 @@ internal fun TopicSwipeHost(
                 },
             ) {
                 // The grace hold is still the outgoing page. It must never become the destination.
-                if (loaded != null && active.returnPage != null && loaded.topic.page != page) {
+                if (grace) {
                     TopicLoadingSkeleton(page = page)
                 } else {
                     content(active, zoom)
@@ -351,7 +362,7 @@ private fun CaughtTopicPage(
     multiQuoteSelection: List<Int>,
 ) {
     val pane = motion.caught ?: return
-    CaughtSwipePane(pane.alpha) {
+    CaughtSwipePane {
         val preview = pane.frame.side(pane.landing.forward)
         if (preview?.page == pane.landing.target) {
             TopicPreviewPane(preview, pane.frame.state, pollManualExpanded, multiQuoteSelection)

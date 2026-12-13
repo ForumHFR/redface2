@@ -9,6 +9,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.sign
@@ -49,7 +51,7 @@ suspend fun AwaitPointerEventScope.trackPageDrag(
     cancel: () -> Unit,
     commit: (forward: Boolean, speed: Float) -> Boolean,
     child: HorizontalScrollClaim? = null,
-    scrollCoveredList: ((Float) -> Unit)? = null,
+    scrollCoveredList: CoveredListScroll? = null,
 ) {
     if (child?.pointer == down.id || currentEvent.primary(down.id) == null) return
     val drag = PageDrag(down, 8.dp.toPx())
@@ -118,18 +120,32 @@ private suspend fun AwaitPointerEventScope.trackMovement(
 // Only this path needs a bridge. At rest leave native scrolling, nested scroll and fling alone.
 private suspend fun AwaitPointerEventScope.scrollCovered(
     drag: PageDrag,
-    scroll: ((Float) -> Unit)?,
+    scroll: CoveredListScroll?,
 ) {
     val first = drag.vertical ?: return
     if (scroll == null) return
     val start = drag.down.position.y
     var previous = start + (first.position.y - start).sign * drag.slop
+    val tracker = VelocityTracker().apply { addPointerInputChange(drag.down) }
     var change = first
-    while (change.pressed && !change.isConsumed) {
-        scroll(previous - change.position.y)
-        previous = change.position.y
-        change.consume()
-        change = awaitPointerEvent(PointerEventPass.Initial).primary(first.id) ?: break
+    var speed = 0f
+    try {
+        while (change.pressed && !change.isConsumed) {
+            tracker.addPointerInputChange(change)
+            scroll.drag(previous - change.position.y)
+            previous = change.position.y
+            change.consume()
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            change = event.primary(first.id) ?: break
+            if (change.changedToUpIgnoreConsumed() && event.realRelease(change)) {
+                tracker.addPointerInputChange(change)
+                val limit = viewConfiguration.maximumFlingVelocity
+                speed = -tracker.calculateVelocity().y.coerceIn(-limit, limit)
+            }
+        }
+    } finally {
+        // Cancellation, transfer to a second finger and disposal must never launch a fling.
+        scroll.end(speed)
     }
 }
 

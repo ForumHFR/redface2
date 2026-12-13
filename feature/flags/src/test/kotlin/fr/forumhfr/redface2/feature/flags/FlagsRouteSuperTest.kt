@@ -74,8 +74,7 @@ class FlagsRouteSuperTest {
         settle()
         assertTrue(host.selected.isEmpty())
         assertTrue(host.haptics.isEmpty())
-        assertEquals(0f, host.motion.offset, 0f)
-        assertNull(host.motion.frozen)
+        assertAtRest(host)
         assertTrue(host.lists.superFavorite.canScrollBackward)
     }
 
@@ -205,8 +204,7 @@ class FlagsRouteSuperTest {
         val rowY = composeTestRule.onNodeWithText("Alice private title").fetchSemanticsNode().boundsInRoot.center.y
         composeTestRule.mainClock.autoAdvance = false
         composeTestRule.runOnIdle { host.releaseAfterSmallMove(distanceDp = 40f, y = rowY) }
-        assertEquals(0f, host.motion.offset, 0f)
-        assertNull(host.motion.frozen)
+        assertAtRest(host)
         settle()
         assertEquals(listOf("Alice private title"), host.opened)
         assertTrue(host.selected.isEmpty())
@@ -236,7 +234,7 @@ class FlagsRouteSuperTest {
             up(1)
         }
         settle()
-        assertEquals(0f, host.motion.offset, 0f)
+        assertAtRest(host)
         assertTrue(host.selected.isEmpty())
         assertTrue(host.haptics.isEmpty())
         assertEquals(0, host.refreshes)
@@ -270,7 +268,7 @@ class FlagsRouteSuperTest {
         composeTestRule.onNodeWithText("Deferred").assertDoesNotExist()
         composeTestRule.onRoot().performTouchInput { cancel() }
         settle()
-        assertNull(host.motion.frozen)
+        assertAtRest(host)
         composeTestRule.onNodeWithText("Deferred").assertExists()
     }
 
@@ -281,8 +279,7 @@ class FlagsRouteSuperTest {
         assertTrue(host.motion.offset < -100f)
         composeTestRule.onRoot().performTouchInput { cancel() }
         settle()
-        assertEquals(0f, host.motion.offset, 0f)
-        assertNull(host.motion.frozen)
+        assertAtRest(host)
         assertTrue(host.selected.isEmpty())
         assertTrue(host.haptics.isEmpty())
 
@@ -479,7 +476,7 @@ class FlagsRouteSuperTest {
         settle()
         assertTrue(host.selected.isEmpty())
         assertTrue(host.haptics.isEmpty())
-        assertEquals(0f, host.motion.offset, 0f)
+        assertAtRest(host)
     }
 
     @Test
@@ -572,7 +569,7 @@ class FlagsRouteSuperTest {
         composeTestRule.onNodeWithText("‹ Favoris").assertDoesNotExist()
         assertTrue(host.selected.isEmpty())
         assertTrue(host.haptics.isEmpty())
-        assertEquals(0f, host.motion.offset, 0f)
+        assertAtRest(host)
     }
 
     private fun swipePane(back: Boolean = false) {
@@ -619,6 +616,49 @@ class FlagsRouteSuperTest {
     }
 
     @Test
+    fun `catch before composition reuses the departed tab and fills only the missing neighbour`() {
+        val host = mountSwipe()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle {
+            host.motion.commit(FlagTab.Cyan, true, 0f, host::select)
+            host.motion.captureTab(FlagTab.Cyan)
+            val frame = requireNotNull(host.motion.frozen)
+            assertEquals(FlagTab.Super, frame.left.tab)
+            assertEquals(loaded("Alice private title").content, frame.left.flags)
+            assertTrue(frame.right.skeleton)
+        }
+        composeTestRule.mainClock.advanceTimeBy(150)
+        val frame = requireNotNull(host.motion.frozen)
+        assertEquals(loaded("Alice private title").content, frame.left.flags)
+        assertEquals(FlagTab.Red, frame.right.tab)
+        assertEquals(loaded("Preview").content, frame.right.flags)
+        composeTestRule.runOnIdle { host.motion.cancelDrag() }
+        settle()
+        assertAtRest(host)
+    }
+
+    @Test
+    fun `a second swipe refuses a tab the live owner no longer accepts`() {
+        val host = mountSwipe()
+        composeTestRule.mainClock.autoAdvance = false
+        swipePane()
+        composeTestRule.mainClock.advanceTimeBy(64)
+        host.currentTab = false
+        swipePane()
+        settle()
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+        assertEquals(listOf(HapticFeedbackType.Confirm), host.haptics)
+        assertAtRest(host)
+    }
+
+    private fun assertAtRest(host: SwipeHost) {
+        assertNull(host.motion.flight)
+        assertNull(host.motion.caught)
+        assertNull(host.motion.frozen)
+        assertEquals(0f, host.motion.offset, 0f)
+    }
+
+    @Test
     fun `second swipe can cancel without losing the first selection or repeating haptics`() {
         val host = mountSwipe()
         host.next = loaded("Selected")
@@ -631,7 +671,7 @@ class FlagsRouteSuperTest {
         settle()
         assertEquals(listOf(FlagTab.Cyan), host.selected)
         assertEquals(listOf(HapticFeedbackType.Confirm), host.haptics)
-        assertNull(host.motion.flight)
+        assertAtRest(host)
         composeTestRule.onNodeWithText("Selected").assertIsDisplayed()
     }
 
@@ -727,6 +767,7 @@ class FlagsRouteSuperTest {
         val opened = mutableListOf<String>()
         val haptics = mutableListOf<HapticFeedbackType>()
         var refreshes = 0
+        var currentTab = true
         var next: FlagsListUiState = loaded("Destination")
 
         override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
@@ -785,6 +826,7 @@ class FlagsRouteSuperTest {
         val host = SwipeHost(withDt)
         val callbacks = actions { host.refreshes++ }.copy(
             onSelectTab = host::select,
+            isCurrentTab = { _, _, _ -> host.currentTab },
             onOpenFlag = { host.opened += it.title },
             observePreview = { account, tab ->
                 host.observed += tab

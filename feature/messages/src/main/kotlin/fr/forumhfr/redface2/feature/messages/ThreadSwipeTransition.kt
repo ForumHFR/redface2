@@ -40,6 +40,7 @@ import fr.forumhfr.redface2.core.ui.pager.SwipePanes
 import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
 import fr.forumhfr.redface2.core.ui.pager.rememberSwipeArrival
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
+import fr.forumhfr.redface2.core.ui.pager.swipeLanding
 import fr.forumhfr.redface2.core.ui.pager.swipeTargetPage
 import fr.forumhfr.redface2.core.ui.post.NeighbourMediaPage
 import fr.forumhfr.redface2.core.ui.post.PostFoldSession
@@ -235,7 +236,6 @@ internal fun ThreadSwipeHost(
     val incoming = journey?.let { if (it.forward) right else left }
     SideEffect {
         motion.presented = state
-        motion.landingList = session.listState
         motion.incoming = incoming
     }
     val active = threadArrival(motion, destination, incoming)
@@ -245,7 +245,11 @@ internal fun ThreadSwipeHost(
         Box(Modifier.fillMaxSize()) {
             SwipePanes(
                 horizontalChild = motion.horizontalChild,
-                modifier = Modifier.pinchZoom(zoom, session.listState).threadPageSwipe(
+                modifier = Modifier.swipeLanding(motion, session.listState).pinchZoom(
+                    zoom, session.listState,
+                    enabled = { !motion.locked },
+                    paneOffset = { motion.offset },
+                ).threadPageSwipe(
                     motion, state,
                     enabled = {
                         val live = callbacks.liveState?.invoke() ?: state
@@ -256,7 +260,7 @@ internal fun ThreadSwipeHost(
                     liveState = callbacks.liveState,
                 ),
                 offsetPx = { motion.drawOffset(journey) },
-                locked = journey != null || motion.caught != null,
+                locked = motion.locked,
                 covered = covered,
                 previewAlpha = { motion.alpha },
                 preview = { forward ->
@@ -296,7 +300,7 @@ private fun CaughtThreadPage(
     val page = pane.landing.target
     val preview = pane.landing.heldPreview?.takeIf { it.content.thread.page == page }
     val current = preview?.isCurrent?.collectAsState()?.value == true
-    CaughtSwipePane(pane.alpha) {
+    CaughtSwipePane {
         ThreadPreviewPane(
             page, pane.frame, preview?.takeIf { current }, multiQuoteSelections,
             callbacks.onQuote != null, callbacks.onGoToCitedPost != null,
