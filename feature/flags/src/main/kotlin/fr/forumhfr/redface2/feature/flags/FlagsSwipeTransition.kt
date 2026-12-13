@@ -44,10 +44,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
-import fr.forumhfr.redface2.core.ui.pager.CaughtSwipePane
+import fr.forumhfr.redface2.core.ui.pager.CaughtPane
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
 import fr.forumhfr.redface2.core.ui.pager.SwipePaneTransition
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
+import fr.forumhfr.redface2.core.ui.pager.SwipePreview
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
 import fr.forumhfr.redface2.core.ui.pager.swipeLanding
 import kotlin.math.abs
@@ -229,7 +230,8 @@ internal fun FlagsSwipeHost(
     }
     val flight = motion.flight
     val covered = flight?.arrived == true && state.selectedTab == flight.preview.tab
-    val active = if (covered) state else frame.body
+    val held = { pane: CaughtPane<FlagSwipeFrame, FlagFlight> -> pane.frame.body.preview(pane.landing.preview) }
+    val active = if (covered) state else motion.readerFrame(frame).body
     val list = listStates.forTab(active.selectedTab)
     key(motion) { KeepFlagLandingAtTop(active, list) }
     LaunchedEffect(motion, state.selectedTab, flight) {
@@ -240,31 +242,31 @@ internal fun FlagsSwipeHost(
             motion.reset()
         }
     }
-    SwipePanes(
-        modifier = Modifier.swipeLanding(motion, list).onSizeChanged { motion.resize(it.width) }
-            .flagsTabSwipe(motion, state.selectedTab, actions),
-        offsetPx = { motion.offset },
-        locked = motion.locked,
-        covered = covered,
-        previewAlpha = { motion.alpha },
-        preview = { forward ->
-            if (motion.animated) {
+    Box(Modifier.fillMaxSize()) {
+        SwipePanes(
+            modifier = Modifier.swipeLanding(motion, list).onSizeChanged { motion.resize(it.width) }
+                .flagsTabSwipe(motion, state.selectedTab, actions),
+            offsetPx = { motion.offset },
+            locked = motion.locked,
+            covered = covered,
+            previewAlpha = { motion.alpha },
+            departure = motion.departure(held),
+            caught = motion.caught?.let(held),
+            preview = { forward ->
                 val preview = flight?.takeIf { it.forward == forward }?.preview ?: frame.side(forward)
-                FlagPreviewPane(preview, frame.body.categoryBandStyle, frame.body.funnyEmptyState)
-            }
-        },
-    ) {
-        key(active.selectedTab) {
-            FlagLanding(motion, active, list, flight?.takeIf { covered }) {
-                content(active)
-                if (!covered) motion.caught?.let { pane ->
-                    CaughtSwipePane {
-                        FlagPreviewPane(pane.landing.preview, active.categoryBandStyle, active.funnyEmptyState)
-                    }
-                }
+                frame.body.preview(preview)
+            },
+        ) {
+            key(active.selectedTab) {
+                FlagLanding(motion, active, list, flight?.takeIf { covered }) { content(active) }
             }
         }
+        motion.hint?.let { ReducedSwipeLabel(it) }
     }
+}
+
+private fun FlagsBodyState.preview(preview: FlagTabPreview): SwipePreview = SwipePreview(preview.tab) {
+    FlagPreviewPane(preview, categoryBandStyle, funnyEmptyState)
 }
 
 /** A fresh placed node acknowledges this tab, including listless states. Never wait for network. */
@@ -280,7 +282,6 @@ private fun FlagLanding(
     Box(Modifier.fillMaxSize().onGloballyPositioned { placed = true }) {
         content()
         DelayedFlagPreview(motion, active, landing)
-        motion.hint?.let { ReducedSwipeLabel(it) }
     }
     if (landing == null) return
     val hasList = if (active.selectedTab == FlagTab.Dt) {

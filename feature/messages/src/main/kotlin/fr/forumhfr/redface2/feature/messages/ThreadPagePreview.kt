@@ -111,14 +111,15 @@ internal fun ThreadPreviewPane(
     showQuote: Boolean,
     linkQuotes: Boolean,
 ) {
-    if (preview != null) {
+    // A captured projection can outlive its neighbour subscription.
+    val current = preview?.let { key(it.isCurrent) { it.isCurrent.collectAsState().value } }
+    if (preview != null && current == true) {
         val list = remember(preview) { LazyListState(preview.position.index, preview.position.offset) }
         val mode = preview.content
         // The validity bit may flip between composition and draw (including A → B → A).
-        val current by preview.isCurrent.collectAsState()
         CompositionLocalProvider(LocalBlockedQuoteAuthors provides mode.blockedQuoteAuthors) {
             Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = if (current && preview.isCurrent.value) 1f else 0f },
+                Modifier.fillMaxSize().graphicsLayer { alpha = if (preview.isCurrent.value) 1f else 0f },
             ) {
                 ThreadMessages(
                     state = source,

@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.ui.pager
 
+import android.os.SystemClock
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
@@ -18,6 +19,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+private const val MAX_RELEASE_AGE_MS = 300L
 
 /** Route only gestures that started on the shield through the viewport's nested scroll parents. */
 @Composable
@@ -46,6 +49,7 @@ class CoveredListScroll internal constructor(
     private var job: Job? = null
     private var pending = 0f
     private var release: Float? = null
+    private var releasedAt = 0L
     private var uncovered = false
 
     internal fun drag(delta: Float) {
@@ -55,6 +59,7 @@ class CoveredListScroll internal constructor(
     }
 
     internal fun end(velocity: Float) {
+        releasedAt = SystemClock.uptimeMillis()
         release = velocity
     }
 
@@ -65,6 +70,8 @@ class CoveredListScroll internal constructor(
     }
 
     internal fun uncover() {
+        // Preserve the distance on a cold landing, but never replay a long-finished throw.
+        if (release != null && SystemClock.uptimeMillis() - releasedAt > MAX_RELEASE_AGE_MS) release = 0f
         uncovered = true
     }
 
@@ -86,7 +93,7 @@ class CoveredListScroll internal constructor(
                     withFrameNanos { drain() }
                 } while (!uncovered || release == null)
                 val velocity = release ?: return@scroll
-                if (velocity != 0f) fling?.let { flingList(it, velocity) }
+                flingList(velocity)
             }
         }
     }
@@ -97,14 +104,19 @@ class CoveredListScroll internal constructor(
         if (delta != 0f) scrollNested(delta, NestedScrollSource.UserInput)
     }
 
-    private suspend fun ScrollScope.flingList(behavior: FlingBehavior, velocity: Float) {
+    private suspend fun ScrollScope.flingList(velocity: Float) {
         val available = Velocity(0f, -velocity)
         val remaining = available - dispatcher.dispatchPreFling(available)
         val nested = object : ScrollScope {
             override fun scrollBy(pixels: Float) = this@flingList.scrollNested(pixels, NestedScrollSource.SideEffect)
         }
-        val left = with(behavior) { nested.performFling(-remaining.y) }
-        val unused = Velocity(0f, -left)
+        // Even a stationary release must let enterAlways finish snapping its app bar.
+        val behavior = fling
+        val unused = if (behavior == null || remaining.y == 0f) {
+            remaining
+        } else {
+            Velocity(0f, -with(behavior) { nested.performFling(-remaining.y) })
+        }
         dispatcher.dispatchPostFling(remaining - unused, unused)
     }
 

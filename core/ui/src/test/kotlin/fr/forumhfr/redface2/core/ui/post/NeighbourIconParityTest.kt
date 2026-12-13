@@ -122,7 +122,11 @@ class NeighbourIconParityTest {
                 }
             }
         }
-        compose.waitUntil(10_000) { results.size == 3 }
+        // The public animated sprite stops after its header. Its first decode belongs to the reader.
+        val warmDecodes = if (animated && stamp == null) 2 else 3
+        compose.waitUntil(10_000) {
+            results.size == warmDecodes && (stamp != null || cache.get(url("warm", "perso")) != null)
+        }
         assertNull(cache.get(url("warm", "builtin")))
         assertNull(cache.get(url("warm", "avatar")))
         val preloaded = cache.get(url("warm", "perso"))
@@ -130,7 +134,8 @@ class NeighbourIconParityTest {
         val mime = if (animated) "image/gif" else "image/png"
         assertEquals(if (stamp == null) IntrinsicMediaMetadata(IntSize(16, 16), mime) else null, preloaded)
         compose.waitUntil(10_000) {
-            results.size >= 9 && cache.get(url("cold", "perso")) != null && cache.get(url("warm", "perso")) != null
+            results.size >= warmDecodes + 6 && cache.get(url("cold", "perso")) != null &&
+                cache.get(url("warm", "perso")) != null
         }
         compose.waitForIdle()
         assertEquals(IntSize(16, 16), cache.get(url("cold", "perso"))?.size)
@@ -139,8 +144,13 @@ class NeighbourIconParityTest {
         assertEquals(IntSize(16, 16), cache.get(url("warm", "perso"))?.size)
         assertEquals(bounds(":o"), bounds(":D"))
         assertEquals(bounds("cold"), bounds("warm"))
+        checkDecodes(animated, privatePage = stamp != null)
+    }
+
+    private fun checkDecodes(animated: Boolean, privatePage: Boolean) {
         for (role in listOf("perso", "builtin", "avatar")) {
             val warmed = results.filter { it.request.data == url("warm", role) }
+            if (role == "perso" && animated && !privatePage) assertEquals(1, warmed.size)
             val normal = results.last { it.request.data == url("cold", role) }
             assertEquals(16, normal.image.width)
             assertEquals(16, normal.image.height)
@@ -151,7 +161,7 @@ class NeighbourIconParityTest {
             assertEquals(normal.request.precision, warmed.first().request.precision)
             assertEquals(normal.request.scale, warmed.first().request.scale)
             assertEquals(warmed.first().memoryCacheKey, warmed.last().memoryCacheKey)
-            if (!animated || stamp != null) {
+            if (!animated || privatePage) {
                 val expected = if (animated) DataSource.MEMORY else DataSource.MEMORY_CACHE
                 assertEquals(expected, warmed.last().dataSource)
                 assertSame(warmed.first().image, warmed.last().image)

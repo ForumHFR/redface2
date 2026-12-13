@@ -5,7 +5,10 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -49,6 +52,98 @@ class FlagsRouteSuperTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
+
+    @Test
+    fun `composition budget for one warm swipe`() = checkCompositions(gestures = 1)
+
+    @Test
+    fun `composition budget when catching and advancing`() = checkCompositions(gestures = 2)
+
+    @Test
+    fun `composition budget when cancelling a catch`() = checkCompositions(gestures = 2, cancel = true)
+
+    @Test
+    fun `composition budget for a third gesture over two previews`() = checkCompositions(gestures = 3)
+
+    // Count executions of the real composable bodies, including remounts at a different call site.
+    @OptIn(InternalComposeTracingApi::class)
+    private fun checkCompositions(gestures: Int, cancel: Boolean = false) {
+        val again = gestures >= 2
+        val compose = composeTestRule
+        val host = mountSwipe()
+        val motion = host.motion
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        var previews = 0
+        var lists = 0
+        val phases = mutableListOf<Pair<Int, Int>>()
+        fun sample() {
+            compose.waitForIdle()
+            phases += previews to lists
+        }
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventEnd() = Unit
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                if (info.contains(".FlagPreviewPane (")) previews++
+                if (info.contains(".FlagListBody (")) lists++
+            }
+        })
+        try {
+            compose.runOnIdle {
+                motion.captureTab(FlagTab.Super)
+                motion.follow(-400f, motion.width.toFloat())
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(32)
+            compose.runOnIdle { motion.commit(FlagTab.Cyan, true, 0f, host::select) }
+            compose.mainClock.advanceTimeBy(64)
+            sample()
+            if (again) {
+                // Some of the departure page is still visible. Capture without crossing the centre.
+                compose.runOnIdle {
+                    motion.captureTab(FlagTab.Cyan)
+                    motion.follow(-1f, motion.width.toFloat())
+                    assertTrue(motion.offset > 0f)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle { motion.follow(-700f, motion.width.toFloat()) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle {
+                    if (cancel) motion.cancelDrag() else motion.commit(FlagTab.Red, true, 0f, host::select)
+                }
+            }
+            if (gestures == 3) {
+                compose.mainClock.advanceTimeBy(64)
+                compose.runOnIdle {
+                    motion.captureTab(FlagTab.Red)
+                    motion.follow(-1f, motion.width.toFloat())
+                    assertTrue(motion.offset > 0f)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle { motion.cancelDrag() }
+            }
+            compose.mainClock.advanceTimeBy(1200)
+            sample()
+        } finally {
+            Composer.setTracer(null)
+        }
+        assertEquals(if (again && !cancel) FlagTab.Red else FlagTab.Cyan, host.current.value.selectedTab)
+        assertFalse(motion.locked)
+        // The real list changes only at landing. A return keeps the already composed cover.
+        val expected = when (gestures) {
+            1 -> listOf(1 to 0, 1 to 1)
+            2 -> listOf(1 to 0, 1 to 0, 2 to 0, 2 to 1)
+            else -> listOf(1 to 0, 1 to 0, 2 to 0, 2 to 0, 2 to 1)
+        }
+        assertEquals(expected, phases)
+    }
 
     @Test
     fun `a 30 dp flick at 500 dp per second selects the next neighbour`() {

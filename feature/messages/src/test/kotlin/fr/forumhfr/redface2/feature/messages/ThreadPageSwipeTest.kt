@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -24,12 +28,18 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
+import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
+import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
 import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import io.mockk.every
 import io.mockk.mockk
+import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,6 +63,134 @@ class ThreadPageSwipeTest {
     private lateinit var motion: ThreadSwipeTransition
     private lateinit var view: View
     private var taps = 0
+
+    @Test
+    fun `composition budget for one warm swipe`() = checkCompositions(gestures = 1)
+
+    @Test
+    fun `composition budget when catching and advancing`() = checkCompositions(gestures = 2)
+
+    @Test
+    fun `composition budget when cancelling a catch`() = checkCompositions(gestures = 2, cancel = true)
+
+    @Test
+    fun `composition budget for a third gesture over two previews`() = checkCompositions(gestures = 3)
+
+    // Count executions of the real composable bodies, including remounts at a different call site.
+    @OptIn(InternalComposeTracingApi::class)
+    private fun checkCompositions(gestures: Int, cancel: Boolean = false) {
+        val again = gestures >= 2
+        val lists = mutableListOf<Int>()
+        val initial = loadedState(false).copy(connectedPseudo = "Alice")
+        val content = initial.mode as PrivateMessageThreadUiState.Mode.Content
+        fun thread(page: Int) = content.thread.copy(
+            page = page,
+            messages = listOf(
+                Post(page, "Author", Instant.EPOCH, PostContent(emptyList()), null, false, false, emptyList(), null),
+            ),
+        )
+        val state = mutableStateOf(initial.copy(mode = content.copy(thread = thread(PAGE))))
+        val alignment = PrivateMessageListAlignment().apply { onLandingApplied(PAGE) }
+        val session = PrivateMessageReaderSession(LazyListState(), alignment, { false }, {})
+        val select = { page: Int ->
+            state.value = initial.copy(page = page, mode = content.copy(thread = thread(page)))
+            alignment.onLandingApplied(page)
+        }
+        val callbacks = swipeCallbacks(select).copy(
+            observePagePreview = { page ->
+                val snapshot = PrivateMessageThreadPreview(thread(page), MutableStateFlow(true))
+                flowOf(ThreadPreviewSource(snapshot, resolveThreadLanding(page, "Alice", page, null)))
+            },
+        )
+        val quotes = MessageQuoteCallbacks(null, {})
+        compose.setContent {
+            motion = rememberThreadSwipeTransition(Unit, animated = true)
+            val zoom = rememberPinchZoomState(alignment, rememberCoroutineScope())
+            RedfaceTheme {
+                ThreadSwipeHost(motion, state.value, callbacks, session, zoom, select, emptyList()) { active ->
+                    DisposableEffect(active.page) {
+                        lists += active.page
+                        onDispose {}
+                    }
+                    ThreadMessages(
+                        active, active.mode as PrivateMessageThreadUiState.Mode.Content, session.listState,
+                        emptyList(), quotes, null, zoomState = zoom,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        var previews = 0
+        val phases = mutableListOf<Pair<Int, List<Int>>>()
+        fun sample() {
+            compose.waitForIdle()
+            phases += previews to lists.toList()
+        }
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventEnd() = Unit
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                if (info.contains(".ThreadPreviewPane (")) previews++
+            }
+        })
+        try {
+            compose.runOnIdle {
+                motion.capturePage(state.value)
+                motion.follow(-400f, 3)
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(32)
+            compose.runOnIdle { motion.commit(3, true, 0f, select) }
+            compose.mainClock.advanceTimeBy(64)
+            sample()
+            if (again) {
+                // Some of the departure page is still visible. Capture without crossing the centre.
+                compose.runOnIdle {
+                    motion.capturePage(state.value)
+                    motion.follow(-1f, 4)
+                    assertTrue(motion.offset > 0f)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle { motion.follow(-700f, 4) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle {
+                    if (cancel) motion.cancelDrag() else motion.commit(4, true, 0f, select)
+                }
+            }
+            if (gestures == 3) {
+                compose.mainClock.advanceTimeBy(64)
+                compose.runOnIdle {
+                    motion.capturePage(state.value)
+                    motion.follow(-1f, 5)
+                    assertTrue(motion.offset > 0f)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(80)
+                sample()
+                compose.runOnIdle { motion.cancelDrag() }
+            }
+            compose.mainClock.advanceTimeBy(1200)
+            sample()
+        } finally {
+            Composer.setTracer(null)
+        }
+        assertEquals(if (again && !cancel) 4 else 3, state.value.page)
+        assertFalse(motion.locked)
+        // The real list changes only at landing. A return keeps the already composed cover.
+        val source = listOf(2)
+        val landed = source + if (again && !cancel) 4 else 3
+        val expected = when (gestures) {
+            1 -> listOf(1 to source, 1 to landed)
+            2 -> listOf(1 to source, 1 to source, 2 to source, 2 to landed)
+            else -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
+        }
+        assertEquals(expected, phases)
+    }
 
     @Test
     fun `a 30 dp flick at 500 dp per second selects the next neighbour`() {

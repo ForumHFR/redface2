@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -192,6 +193,34 @@ class NeighbourMediaTest {
         compose.waitForIdle()
         // The inline image inside the closed spoiler is still hidden.
         assertEquals(icons + "https://example.invalid/block.png", requests.map { it.first }.toSet())
+    }
+
+    @Test
+    fun `animation capable public headers leave the decoder to the foreground`() {
+        installLoader()
+        val cache = DefaultIntrinsicMediaSizeCache()
+        val ledger = MediaAttemptLedger()
+        val types = listOf("image/webp", "image/heif", "image/heic", "image/gif", "image/png")
+        for ((index, type) in types.withIndex()) {
+            val header = IntrinsicMediaMetadata(IntSize(160, 120), type)
+            ledger.acceptGeometry(imageUrl(index), 0, header, MediaAttemptKind.PROBE)
+        }
+        cache.putSuccess(SPRITE, IntrinsicMediaMetadata(IntSize(16, 16), "image/webp"))
+        val page = NeighbourMediaPage(listOf(post("avatar")) + types.indices.map(::imagePost))
+        val settings = NeighbourImagePolicy(flowOf(NeighbourImagePreload.ALWAYS), Dispatchers.IO) {
+            NetworkDiagnosticsContext(metered = false)
+        }
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalIntrinsicMediaSizeCache provides cache,
+                LocalMediaAttemptLedger provides ledger,
+                LocalNeighbourImagePolicy provides settings,
+            ) {
+                WarmNeighbourMedia(1, page, null, false, PostMediaDiskCachePolicy.ENABLED)
+            }
+        }
+        compose.waitUntil(5_000) { requests.any { it.first == imageUrl(4) || it.first == imageUrl(0) } }
+        assertEquals(listOf("avatar", "https://example.invalid/block.png", imageUrl(4)), requests.map { it.first })
     }
 
     @Test

@@ -48,11 +48,28 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         private set
     var alpha by mutableFloatStateOf(1f)
         private set
+    private var departureSide by mutableStateOf<Boolean?>(null)
+    private var departingPane by mutableStateOf<CaughtPane<F, J>?>(null)
     private var spring: Job? = null
     private var landing: J? = null
     private var exit = 0f
     private var origin = 0f
     private var scroll: CoveredListScroll? = null
+
+    /**
+     * Until the seam leaves the viewport, keep the same reader or the preceding caught pane.
+     * Only the last two visible panes survive, even after several successive interruptions.
+     */
+    fun departure(preview: (CaughtPane<F, J>) -> SwipePreview): SwipeDeparture? =
+        departureSide?.let { SwipeDeparture(it, departingPane?.let(preview)) }
+
+    fun readerFrame(source: F): F =
+        if (departureSide != null && departingPane == null) checkNotNull(caught).frame else source
+
+    private fun dropDeparture() {
+        departureSide = null
+        departingPane = null
+    }
 
     fun resize(px: Int) {
         if (width != px) {
@@ -68,6 +85,9 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         if (flight != null) {
             // The old incoming layer is at x - exit. Restore its opaque cover on capture:
             // a translucent skeleton would expose a different list as the new drag progresses.
+            // A catch during a fade no longer has an outgoing strip.
+            departureSide = (exit > 0f).takeIf { animated && flight !== landing }
+            departingPane = caught.takeIf { departureSide != null }
             caught = CaughtPane(checkNotNull(frozen), checkNotNull(landing))
             frozen = presented
             flight = null
@@ -83,6 +103,9 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         // At an end page the leftover travel still belongs to the previous neighbour.
         // Apply wall resistance only once the finger actually crosses the centre.
         val x = origin + dx
+        // A reversal exposing more than the remaining strip needs the proper return preview
+        // (its own anchor, filters and validity). Never bring the departed reader back.
+        if (departureSide != null && (x * origin <= 0f || dx * origin > 0f)) dropDeparture()
         offset = paneOffset(x, width.toFloat(), density, hasTarget || x * dx <= 0f)
     }
 
@@ -116,6 +139,7 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
             flight = previous?.landing
             alpha = 1f
             offset = if (previous != null && animated) exit else 0f
+            dropDeparture()
             caught = null
         }
     }
@@ -124,6 +148,7 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
     fun returnToSource(journey: J) {
         if (flight !== journey) return
         if (caught != null) frozen = presented
+        dropDeparture()
         caught = null
         flight = null
         scroll?.detach()
@@ -136,15 +161,22 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
 
     suspend fun reveal(journey: J, fade: Boolean) {
         if (flight !== journey) return
-        scroll?.align(landingList, fling)
-        if (animated && fade) {
-            Animatable(alpha).animateTo(0f, tween(90, easing = LinearEasing)) {
-                if (flight === journey) alpha = value
+        val bridge = scroll
+        try {
+            bridge?.align(landingList, fling)
+            if (animated && fade) {
+                Animatable(alpha).animateTo(0f, tween(90, easing = LinearEasing)) {
+                    if (flight === journey) alpha = value
+                }
             }
-        }
-        if (flight === journey) {
-            clearPanes()
-            scroll?.uncover()
+            if (flight === journey) {
+                clearPanes()
+                bridge?.uncover()
+            }
+        } finally {
+            // The handoff effect can restart for a different placement of the same journey.
+            // Its scroll runs in the reader scope and must not wait forever for uncover().
+            if (flight === journey) bridge?.detach()
         }
     }
 
@@ -162,6 +194,7 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         frozen = null
         flight = null
         landing = null
+        dropDeparture()
         caught = null
     }
 }

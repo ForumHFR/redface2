@@ -163,6 +163,7 @@ private class MediaBudget(
                 icon.url, sizes, ledger, context, loader, policy, isContentMedia = false, speculative = true,
             )
             currentCoroutineContext().ensureActive()
+            if (sizes.get(icon.url)?.mimeType.mayAnimate()) return
         }
         val request = if (icon.kind == MediaIconKind.AVATAR) {
             avatarRequest(context, icon.url, policy, avatarPx)
@@ -199,9 +200,7 @@ private class MediaBudget(
 
     private fun imageRequest(entry: NeighbourImage): ImageRequest? {
         val geometry = ledger.geometryOf(entry.url)
-        // A GIF needs its own playback state. Its bytes are on disk, so leave the single
-        // animated decoder permit (#1411) to the live painter. Never infer MIME from the URL.
-        if (policy == PostMediaDiskCachePolicy.ENABLED && geometry?.mimeType == "image/gif") return null
+        if (policy == PostMediaDiskCachePolicy.ENABLED && geometry?.mimeType.mayAnimate()) return null
         val target = contentMediaDecodeTarget(
             geometry?.size,
             ledger.isSettled(entry.url, MediaAttemptKind.PROBE),
@@ -225,6 +224,13 @@ private class MediaBudget(
             result.dataSource != DataSource.MEMORY_CACHE
         }
     }
+}
+
+// A bounds probe identifies the container, not its frame count. With the bytes already on
+// disk, leave the single animated decoder permit (#1411) to the visible painter.
+private fun String?.mayAnimate(): Boolean = when (this) {
+    "image/gif", "image/webp", "image/heif", "image/heic", "image/heif-sequence", "image/heic-sequence" -> true
+    else -> false
 }
 
 /** Reserve after the network check. A load returning false gives its slot back to the same side. */

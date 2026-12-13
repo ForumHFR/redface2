@@ -32,12 +32,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.list.LazyListScrollbar
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
-import fr.forumhfr.redface2.core.ui.pager.CaughtSwipePane
+import fr.forumhfr.redface2.core.ui.pager.CaughtPane
 import fr.forumhfr.redface2.core.ui.pager.HorizontalScrollClaim
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
 import fr.forumhfr.redface2.core.ui.pager.SwipePaneTransition
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
-import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
+import fr.forumhfr.redface2.core.ui.pager.SwipePreview
 import fr.forumhfr.redface2.core.ui.pager.rememberSwipeArrival
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
 import fr.forumhfr.redface2.core.ui.pager.swipeLanding
@@ -84,13 +84,23 @@ internal class ThreadSwipeTransition(
 ) : SwipePaneTransition<PrivateMessageThreadUiState, ThreadFlight, ThreadSwipeHint>(animated, density, scope) {
     val horizontalChild = HorizontalScrollClaim()
 
-    var incoming: ThreadPagePreview? = null
+    // A second capture can precede the first composition after UP. Keep both drawn slots.
+    private var leftPreview: ThreadPagePreview? = null
+    private var rightPreview: ThreadPagePreview? = null
+
+    fun present(state: PrivateMessageThreadUiState, left: ThreadPagePreview?, right: ThreadPagePreview?) {
+        presented = state
+        leftPreview = left
+        rightPreview = right
+    }
 
     fun capturePage(current: PrivateMessageThreadUiState) {
-        val interrupted = flight != null
-        if (interrupted) presented = current
+        val interrupted = flight
+        if (interrupted != null) presented = current
         capture()
-        if (interrupted) caught?.landing?.heldPreview = incoming
+        if (interrupted != null) {
+            caught?.landing?.heldPreview = if (interrupted.forward) rightPreview else leftPreview
+        }
     }
 
     fun follow(dx: Float, target: Int?) {
@@ -228,17 +238,22 @@ internal fun ThreadSwipeHost(
     val source = motion.frozen ?: state
     val journey = motion.flight
     val covered = journey?.arrived == true
-    val destination = if (covered) state else source
+    val destination = if (covered) state else motion.readerFrame(source)
     val alignment = session.alignment
     val left = prepareThreadPreview(motion, source, false, callbacks.observePagePreview)
     val right = prepareThreadPreview(motion, source, true, callbacks.observePagePreview)
-    WarmThreadMedia(state, source, left, right)
-    val incoming = journey?.let { if (it.forward) right else left }
-    SideEffect {
-        motion.presented = state
-        motion.incoming = incoming
+    if (!motion.locked) WarmThreadMedia(state, source, left, right)
+    val held = { pane: CaughtPane<PrivateMessageThreadUiState, ThreadFlight> ->
+        threadPreview(pane.landing.target, pane.frame, pane.landing.heldPreview, multiQuoteSelections, callbacks)
     }
+    val incoming = journey?.incomingPreview(left, right)
+    val visibleLeft = if (journey?.forward == false) incoming else left
+    val visibleRight = if (journey?.forward == true) incoming else right
+    SideEffect { motion.present(state, visibleLeft, visibleRight) }
     val active = threadArrival(motion, destination, incoming)
+    DisposableEffect(zoom, active.page) {
+        onDispose { zoom.cancelJobs() }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     ThreadHandoff(motion, state, alignment, callbacks, incoming)
     PostFoldSession(Triple(state.request.threadId, state.connectedPseudo, state.sessionGeneration)) {
@@ -263,22 +278,17 @@ internal fun ThreadSwipeHost(
                 locked = motion.locked,
                 covered = covered,
                 previewAlpha = { motion.alpha },
+                departure = motion.departure(held),
+                caught = motion.caught?.let(held),
                 preview = { forward ->
-                    SwipeReadingPreview(forward, { motion.drawOffset(journey) }) {
-                        val adjacent = source.neighbour(forward)
-                        val page = journey?.takeIf { it.forward == forward }?.coverPage ?: adjacent
-                        if (page != null) {
-                            ThreadPreviewPane(
-                                page, source, (if (forward) right else left)?.takeIf { page == adjacent },
-                                multiQuoteSelections, callbacks.onQuote != null, callbacks.onGoToCitedPost != null,
-                            )
-                        }
-                    }
+                    val flight = journey?.takeIf { it.forward == forward }
+                    val page = flight?.coverPage ?: source.neighbour(forward)
+                    val slot = if (forward) visibleRight else visibleLeft
+                    page?.let { threadPreview(it, source, slot, multiQuoteSelections, callbacks) }
                 },
             ) {
                 content(active)
                 PlacementMarker(active.placement(), alignment)
-                if (!covered) CaughtThreadPage(motion, multiQuoteSelections, callbacks)
             }
             if (motion.frozen == null) {
                 LazyListScrollbar(
@@ -290,22 +300,26 @@ internal fun ThreadSwipeHost(
     }
 }
 
+// A cancelled drag restores the previous journey while the neighbour subscriptions restart.
+// Retain its exact RAM projection only as long as that slot is still valid.
 @Composable
-private fun CaughtThreadPage(
-    motion: ThreadSwipeTransition,
+private fun ThreadFlight.incomingPreview(left: ThreadPagePreview?, right: ThreadPagePreview?): ThreadPagePreview? {
+    val held = heldPreview ?: return if (forward) right else left
+    val current = key(held.isCurrent) { held.isCurrent.collectAsState().value }
+    return held.takeIf { current }
+}
+
+private fun threadPreview(
+    page: Int,
+    source: PrivateMessageThreadUiState,
+    preview: ThreadPagePreview?,
     multiQuoteSelections: List<QuoteSelection>,
     callbacks: PrivateMessageThreadCallbacks,
-) {
-    val pane = motion.caught ?: return
-    val page = pane.landing.target
-    val preview = pane.landing.heldPreview?.takeIf { it.content.thread.page == page }
-    val current = preview?.isCurrent?.collectAsState()?.value == true
-    CaughtSwipePane {
-        ThreadPreviewPane(
-            page, pane.frame, preview?.takeIf { current }, multiQuoteSelections,
-            callbacks.onQuote != null, callbacks.onGoToCitedPost != null,
-        )
-    }
+): SwipePreview = SwipePreview(page) {
+    ThreadPreviewPane(
+        page, source, preview?.takeIf { it.content.thread.page == page }, multiQuoteSelections,
+        callbacks.onQuote != null, callbacks.onGoToCitedPost != null,
+    )
 }
 
 /** A sibling placed in the same layout pass as this generation of the real LazyColumn. */

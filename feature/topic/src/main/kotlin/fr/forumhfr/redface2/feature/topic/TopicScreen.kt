@@ -1330,8 +1330,10 @@ internal fun TopicContent(
     val motion = rememberTopicSwipeTransition(
         Triple(state.request.cat to state.request.post, state.connectedPseudo, state.previewEpoch),
     )
-    val changePage: (Int) -> Unit = { target ->
-        motion.commit(state.pagerPage, target, 0f, onOpenPage)
+    val currentPage by rememberUpdatedState(state.pagerPage)
+    val openPage by rememberUpdatedState(onOpenPage)
+    val changePage = remember<(Int) -> Unit>(motion) {
+        { target -> motion.commit(currentPage, target, 0f, openPage) }
     }
     // #285 — the topic title and #284 — the page counter live in a persistent top app bar so they
     // stay visible while the user scrolls (the in-card title/caption scrolls away). While loading,
@@ -1342,8 +1344,9 @@ internal fun TopicContent(
     // FAILED among the displayed posts' urls, strictly scoped (Sol r3, lock #1): the ledger bumps
     // only the failed urls' generations, so healthy images are never re-probed nor re-decoded.
     // Replaces the pre-#960 process-wide clear + screen-owned refresh-generation bump.
+    val refreshContent by rememberUpdatedState(loaded)
     val refreshWithMediaRetry = {
-        loaded?.let { mode ->
+        refreshContent?.let { mode ->
             retryFailedPostMedia(mode.topic.posts.flatMapTo(HashSet()) { collectPostMediaUrls(it.content) })
         }
         onIntent(TopicIntent.Refresh)
@@ -1377,7 +1380,7 @@ internal fun TopicContent(
     // plus the card « Citer » pre-arms (null from the FAB).
     var quickReplyFor by rememberQuickReplyLaunch()
     // #291 — the per-post toggle checkmarks and the « ❝N » count only need the numreponses.
-    val multiQuoteNumreponses = multiQuoteSelections.map { it.numreponse }
+    val multiQuoteNumreponses = remember(multiQuoteSelections) { multiQuoteSelections.map { it.numreponse } }
     Scaffold(
         modifier = if (scrollBehavior != null) {
             Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
