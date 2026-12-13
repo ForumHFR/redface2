@@ -25,29 +25,47 @@ internal fun PrivateMessageThreadUiState.acceptsPageInputFrom(displayed: Private
 
 private class SwipeInput(
     val motion: ThreadSwipeTransition,
-    val source: Int,
-    val totalPages: Int,
+    val state: PrivateMessageThreadUiState,
+    val current: () -> PrivateMessageThreadUiState,
     val enabled: () -> Boolean,
     val onOpenPage: (Int) -> Unit,
     val excluded: Density.(Float, Int) -> Boolean,
 ) {
-    fun valid(): Boolean = enabled() && motion.flight == null
+    fun canStart(start: PrivateMessageThreadUiState): Boolean {
+        // A rejected command leaves the outgoing page selected. Never dispatch it twice.
+        val target = motion.flight?.target
+        return (target == null || target == (start.pendingPage ?: start.page)) && valid(start)
+    }
+
+    fun valid(start: PrivateMessageThreadUiState): Boolean {
+        val now = current()
+        val sameSession = now.connectedPseudo == state.connectedPseudo &&
+            now.sessionGeneration == state.sessionGeneration && now.sessionGeneration == start.sessionGeneration
+        val source = start.pendingPage ?: start.page
+        val samePage = (now.pendingPage ?: now.page) == source
+        val sameOwner = (start.stepGeneration ?: start.pageGeneration) == (now.stepGeneration ?: now.pageGeneration)
+        return sameSession && samePage && sameOwner && enabled()
+    }
 }
 
 /** The stationary viewport owns input. A detector restart must never cancel an accepted selection. */
 @Composable
+@Suppress("LongParameterList") // The live selection can lead the displayed state by one frame.
 internal fun Modifier.threadPageSwipe(
     motion: ThreadSwipeTransition,
     state: PrivateMessageThreadUiState,
     enabled: () -> Boolean,
     onOpenPage: (Int) -> Unit,
     insets: WindowInsets = WindowInsets.systemGestures,
+    liveState: (() -> PrivateMessageThreadUiState)? = null,
 ): Modifier {
     val layout = LocalLayoutDirection.current
     val haptics = LocalHapticFeedback.current
+    val refreshing = state.isRefreshing && state.pendingPage == null && state.stepGeneration == null
+    val blocked = refreshing && motion.flight == null && motion.caught == null
     val live = rememberUpdatedState(
         SwipeInput(
-            motion, state.page, state.totalPages, { !state.isRefreshing && enabled() },
+            motion, state, liveState ?: { state }, { !blocked && enabled() },
             onOpenPage = { page ->
                 onOpenPage(page)
                 haptics.confirmPageSwipe()
@@ -57,27 +75,30 @@ internal fun Modifier.threadPageSwipe(
             },
         ),
     )
-    return onSizeChanged { motion.resize(it.width) }.pointerInput(motion, state.placement(), state.isRefreshing) {
+    return onSizeChanged { motion.resize(it.width) }.pointerInput(motion, blocked) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val input = live.value
             val width = size.width
             if (width <= 0 || input.excluded(this, down.position.x, width)) return@awaitEachGesture
-            if (!input.valid()) return@awaitEachGesture
+            val start = input.current()
+            val source = start.pendingPage ?: start.page
+            if (!input.canStart(start)) return@awaitEachGesture
             trackPageDrag(
                 down = down,
+                scrollCoveredList = motion.coveredScroll(),
                 valid = {
                     val latest = live.value
-                    latest.motion === input.motion && latest.source == input.source && latest.valid()
+                    latest.motion === input.motion && latest.valid(start)
                 },
-                capture = input.motion::capture,
+                capture = { motion.capturePage(live.value.current()) },
                 cancel = input.motion::cancelDrag,
                 child = input.motion.horizontalChild,
                 follow = { dx ->
-                    input.motion.follow(dx, swipeTargetPage(input.source, live.value.totalPages, dx < 0f))
+                    input.motion.follow(dx, swipeTargetPage(source, live.value.current().totalPages, dx < 0f))
                 },
                 commit = { forward, speed ->
-                    val target = swipeTargetPage(input.source, live.value.totalPages, forward)
+                    val target = swipeTargetPage(source, live.value.current().totalPages, forward)
                         ?: return@trackPageDrag false
                     input.motion.commit(target, forward, speed, live.value.onOpenPage)
                     true

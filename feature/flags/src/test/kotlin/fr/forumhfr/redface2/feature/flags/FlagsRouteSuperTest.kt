@@ -13,6 +13,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -446,7 +447,7 @@ class FlagsRouteSuperTest {
     }
 
     @Test
-    fun `only the first UP commits through a fast cache response and another pointer sequence`() {
+    fun `each UP commits once when a second swipe follows a cache hit by one frame`() {
         val host = mountSwipe()
         composeTestRule.mainClock.autoAdvance = false
         beginSwipe()
@@ -454,13 +455,15 @@ class FlagsRouteSuperTest {
         assertEquals(listOf(FlagTab.Cyan), host.selected)
         composeTestRule.mainClock.advanceTimeByFrame()
         assertEquals(FlagTab.Super, host.motion.frozen?.body?.selectedTab)
+        host.next = loaded("Second destination")
         beginSwipe()
+        assertEquals(FlagTab.Cyan, host.motion.frozen?.body?.selectedTab)
         composeTestRule.onRoot().performTouchInput { up(0) }
         settle()
-        assertEquals(listOf(FlagTab.Cyan), host.selected)
-        assertEquals(listOf(HapticFeedbackType.Confirm), host.haptics)
+        assertEquals(listOf(FlagTab.Cyan, FlagTab.Red), host.selected)
+        assertEquals(List(2) { HapticFeedbackType.Confirm }, host.haptics)
         assertNull(host.motion.flight)
-        composeTestRule.onNodeWithText("Destination").assertExists()
+        composeTestRule.onNodeWithText("Second destination").assertIsDisplayed()
     }
 
     @Test
@@ -570,6 +573,89 @@ class FlagsRouteSuperTest {
         assertTrue(host.selected.isEmpty())
         assertTrue(host.haptics.isEmpty())
         assertEquals(0f, host.motion.offset, 0f)
+    }
+
+    private fun swipePane(back: Boolean = false) {
+        composeTestRule.onRoot().performTouchInput {
+            val step = width * if (back) 0.1f else -0.1f
+            down(center - Offset(3 * step, 0f))
+            repeat(6) { moveBy(Offset(step, 0f), delayMillis = 16) }
+            up()
+        }
+    }
+
+    @Test
+    fun `second swipe forward after 150 ms`() = replayPair(150, back = false)
+
+    @Test
+    fun `second swipe back after 150 ms`() = replayPair(150, back = true)
+
+    @Test
+    fun `second swipe forward after 300 ms`() = replayPair(300, back = false)
+
+    @Test
+    fun `second swipe back after 300 ms`() = replayPair(300, back = true)
+
+    @Test
+    fun `second swipe forward after 500 ms`() = replayPair(500, back = false)
+
+    @Test
+    fun `second swipe back after 500 ms`() = replayPair(500, back = true)
+
+    private fun replayPair(interval: Long, back: Boolean) {
+        val host = mountSwipe()
+        host.next = FlagsListUiState.Loading
+        composeTestRule.mainClock.autoAdvance = false
+        swipePane()
+        composeTestRule.mainClock.advanceTimeBy(interval, ignoreFrameDuration = true)
+        host.next = loaded("Last")
+        swipePane(back)
+        settle()
+        val target = if (back) FlagTab.Super else FlagTab.Red
+        assertEquals(listOf(FlagTab.Cyan, target), host.selected)
+        assertEquals(List(2) { HapticFeedbackType.Confirm }, host.haptics)
+        assertNull(host.motion.flight)
+        composeTestRule.onNodeWithText("Last").assertIsDisplayed()
+    }
+
+    @Test
+    fun `second swipe can cancel without losing the first selection or repeating haptics`() {
+        val host = mountSwipe()
+        host.next = loaded("Selected")
+        composeTestRule.mainClock.autoAdvance = false
+        swipePane()
+        composeTestRule.mainClock.advanceTimeBy(80)
+        beginSwipe()
+        assertNull(host.motion.flight)
+        composeTestRule.onRoot().performTouchInput { cancel() }
+        settle()
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+        assertEquals(listOf(HapticFeedbackType.Confirm), host.haptics)
+        assertNull(host.motion.flight)
+        composeTestRule.onNodeWithText("Selected").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a tap leaves travel alone and a vertical drag scrolls the landing list`() {
+        val host = mountSwipe()
+        host.next = rowsFrom(1)
+        composeTestRule.mainClock.autoAdvance = false
+        swipePane()
+        composeTestRule.mainClock.advanceTimeBy(80)
+        composeTestRule.onRoot().performTouchInput {
+            down(center)
+            up()
+        }
+        assertTrue(host.motion.flight?.arrived == false)
+        composeTestRule.onRoot().performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(0f, -80f)) }
+            up()
+        }
+        settle()
+        assertTrue(host.opened.isEmpty())
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+        assertTrue(host.lists.cyan.canScrollBackward)
     }
 
     @Test

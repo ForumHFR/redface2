@@ -267,16 +267,27 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
 
     fun selectPage(page: Int, departureAnchor: PrivateMessageScrollAnchor? = null) {
         val current = _state.value
-        if (page !in 1..current.totalPages || page == current.page) return
-        departureAnchor?.let(::reportPageAnchor)
-        load(page, LandingRequest.RestoreOrTop)
+        if (page !in 1..current.totalPages || page == (current.pendingPage ?: current.page)) return
+        if (page == current.page) {
+            // A -> B -> A before B emitted. A is still mounted at its own coordinates.
+            // Revoke B synchronously, including any late emission from a cancelled collector.
+            landingGeneration++
+            activeLoadOwner = null
+            pendingPageLanding = null
+            loadJob?.cancel()
+            _state.update { it.copy(pendingPage = null, stepGeneration = null, isRefreshing = false) }
+        } else {
+            if (current.pendingPage == null) departureAnchor?.let(::reportPageAnchor)
+            load(page, LandingRequest.RestoreOrTop)
+        }
     }
 
     /** Only the two neighbouring slots are observed. No selection, landing or write is armed here. */
     internal fun observePagePreview(page: Int): Flow<ThreadPreviewSource?> {
         val current = _state.value
         val account = authenticatedPseudo
-        if (account == null || page !in adjacentPages(current.page, current.totalPages)) return flowOf(null)
+        val neighbours = adjacentPages(current.pendingPage ?: current.page, current.totalPages)
+        if (account == null || page !in neighbours) return flowOf(null)
         val session = current.sessionGeneration
         return repository.observePrivateMessageThreadPreview(account, request.threadId, page).map { snapshot ->
             val thread = snapshot?.thread
@@ -662,6 +673,9 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         _state.update { current ->
             current.copy(
                 pendingPage = page.takeUnless { it == current.page },
+                stepGeneration = owner.generation.takeIf {
+                    landingRequest == LandingRequest.RestoreOrTop && editEventId == null
+                },
                 pageLanding = current.pageLanding?.takeUnless {
                     page != current.page && it is PrivateMessagePageLanding.CitedMessage
                 },

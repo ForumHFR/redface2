@@ -1660,6 +1660,23 @@ class PrivateMessageThreadViewModelTest {
     }
 
     @Test
+    fun `reversing a cold step revokes the outstanding load even before the first emission`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        val gate = CompletableDeferred<PrivateMessageThread>()
+        coEvery { repository.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3))
+        coEvery { repository.getPrivateMessageThread(42, 2, null) } returns flow { emit(networkPage(gate.await())) }
+        val model = threadViewModel(repository)
+        model.selectPage(2, PrivateMessageScrollAnchor(4, 17))
+        assertEquals(2, model.state.value.pendingPage)
+        model.selectPage(1)
+        gate.complete(thread(2, 3))
+        advanceUntilIdle()
+        assertNull(model.state.value.pendingPage)
+        assertFalse(model.state.value.isRefreshing)
+        assertEquals(1, model.state.value.page)
+    }
+
+    @Test
     fun `selectPage keeps the displayed page on screen while the next one loads`() = runTest {
         // #351 — in-place pagination prerequisite for the MP swipe: no full-screen spinner on a
         // page change. The previous page stays in Content behind isRefreshing until the new page

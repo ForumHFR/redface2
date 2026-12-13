@@ -31,8 +31,8 @@ fun inStartGestureDeadZone(x: Float, widthPx: Int, leftInsetPx: Int, rightInsetP
  * [forward] = true → next page, false → previous page. Pure → unit-tested without Compose.
  *
  * Bounds the result to `1..totalPages` — the same range as the pager's `canGoNext`/`canGoPrevious`.
- * The page source is the *rendered* page (what the user is looking at), which matches the value the
- * Previous/Next buttons pass to the page-change callback.
+ * Step from the selected page, even while the preceding selection is still travelling or loading.
+ * A search occurrence uses the page of the displayed result.
  */
 fun swipeTargetPage(currentPage: Int, totalPages: Int, forward: Boolean): Int? =
     if (forward) {

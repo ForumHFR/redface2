@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.feature.topic
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,11 +21,16 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import fr.forumhfr.redface2.core.domain.media.PostImageSaver
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
 import fr.forumhfr.redface2.core.model.Poll
@@ -63,12 +69,28 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 /** #1300 — lifecycle regression around the real composition-local [TopicListAlignment] gate. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+@Config(
+    sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi",
+    shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class],
+)
 class TopicLandingAlignmentComposeTest {
+
+    // Use the pre-seeded image menu model in the plain Compose test activity.
+    @Implements(className = "androidx.hilt.lifecycle.viewmodel.HiltViewModelFactory", isInAndroidSdk = false)
+    class ImageMenuFactory private constructor() {
+        companion object {
+            @JvmStatic
+            @Implementation
+            @Suppress("UNUSED_PARAMETER")
+            fun create(context: Context, delegate: ViewModelProvider.Factory): ViewModelProvider.Factory = delegate
+        }
+    }
 
     private val mainDispatcher = UnconfinedTestDispatcher(TestCoroutineScheduler())
     private val models = mutableListOf<TopicViewModel>()
@@ -162,6 +184,213 @@ class TopicLandingAlignmentComposeTest {
             moveBy(Offset(dx, 0f))
             up()
         }
+    }
+
+    @Test
+    fun `pinch after 5 dp and 50 ms`() = replayPinch(5, 50)
+
+    @Test
+    fun `pinch after 12 dp and 100 ms`() = replayPinch(12, 100)
+
+    @Test
+    fun `pinch after 30 dp and 150 ms`() = replayPinch(30, 150)
+
+    @Test
+    fun `pinch after 0 dp and 0 ms`() = replayPinch(0, 0)
+
+    @Test
+    fun `pinch after 0 dp and 50 ms`() = replayPinch(0, 50)
+
+    @Test
+    fun `pinch after 0 dp and 120 ms`() = replayPinch(0, 120)
+
+    @Test
+    fun `pinch after a rightward drag exposes the previous page`() = replayPinch(30, 150, reverse = true)
+
+    @Test
+    fun `pinch after a captured drag with both fingers on the same pane`() = replayPinch(30, 150, inset = 50)
+
+    private fun replayPinch(drift: Int, delay: Long, reverse: Boolean = false, inset: Int = 2) {
+        val pages = mutableListOf<Int>()
+        val topic = fakeTopic(page = 2, totalPages = 4)
+        val state = TopicUiState(
+            TopicRequest(topic.cat, topic.post, 2, null), TopicUiState.Mode.Loaded(topic), (1..4).toList(),
+        )
+        compose.setContent {
+            viewModel {
+                PostImageActionsViewModel(object : PostImageSaver {
+                    override suspend fun save(url: String) = error("Unexpected image action")
+                })
+            }
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                TopicContent(
+                    state, rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
+                    onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> },
+                    onOpenPage = pages::add, onCitingPostClick = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        val node = compose.onRoot()
+        val side = if (reverse) -1 else 1
+        node.performTouchInput {
+            down(0, center + Offset(side * 70.dp.toPx(), 0f))
+            if (drift > 0) {
+                moveBy(0, Offset(-side * drift.dp.toPx(), 0f), delayMillis = delay)
+            } else if (delay > 0) {
+                advanceEventTime(delay)
+            }
+        }
+        // Allow real layout and hit testing. The second finger can land in the exposed neighbour.
+        if (drift > 0) compose.mainClock.advanceTimeBy(32)
+        node.performTouchInput {
+            down(1, Offset(if (reverse) inset.dp.toPx() else width - inset.dp.toPx(), center.y))
+            repeat(5) { moveBy(0, Offset(-side * 20.dp.toPx(), 0f)) }
+            up(1)
+            up(0)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        compose.onNodeWithContentDescription("Revenir au zoom normal").assertIsDisplayed()
+    }
+
+    private fun swipePane(back: Boolean = false) {
+        compose.onNodeWithTag("reader").performTouchInput {
+            val step = width * if (back) 0.1f else -0.1f
+            down(center - Offset(3 * step, 0f))
+            repeat(6) { moveBy(Offset(step, 0f), delayMillis = 16) }
+            up()
+        }
+    }
+
+    @Test
+    fun `second swipe forward after 150 ms`() = replayPair(150, back = false)
+
+    @Test
+    fun `second swipe back after 150 ms`() = replayPair(150, back = true)
+
+    @Test
+    fun `second swipe forward after 300 ms`() = replayPair(300, back = false)
+
+    @Test
+    fun `second swipe back after 300 ms`() = replayPair(300, back = true)
+
+    @Test
+    fun `second swipe forward after 500 ms`() = replayPair(500, back = false)
+
+    @Test
+    fun `second swipe back after 500 ms`() = replayPair(500, back = true)
+
+    private fun replayPair(interval: Long, back: Boolean) {
+        val repo = SwipeTopicRepository()
+        val reader = mountReader(repo)
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(interval, ignoreFrameDuration = true)
+        swipePane(back)
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle {
+            val target = if (back) 2 else 4
+            assertEquals(listOf(2, 3, target), repo.visits)
+            assertEquals(target, reader.rendered)
+            assertEquals(target, reader.alignment.alignedPage)
+            assertNull(reader.motion.flight)
+            if (back) assertEquals(1200, reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
+    fun `the cache landing between two moves keeps the same neighbour under the finger`() {
+        val repo = SwipeTopicRepository()
+        val reader = mountReader(repo)
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(150)
+        val node = compose.onNodeWithTag("reader")
+        node.performTouchInput {
+            down(center)
+            moveBy(Offset(-400f, 0f))
+        }
+        compose.mainClock.advanceTimeByFrame()
+        val x = reader.motion.offset
+        assertTrue(x < 0f)
+        compose.runOnIdle { repo.first.complete(Unit) }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(x, reader.motion.offset, 0.1f)
+        node.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(2, 3, 4), repo.visits)
+        assertEquals(4, reader.rendered)
+    }
+
+    @Test
+    fun `cancelling a catch keeps the incoming x and completes the first landing once`() {
+        val repo = SwipeTopicRepository().apply { first.complete(Unit) }
+        val reader = mountReader(repo)
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(64)
+        val node = compose.onNodeWithTag("reader")
+        node.performTouchInput { down(center) }
+        val incoming = reader.motion.width + reader.motion.offset
+        assertTrue(incoming > 0f)
+        // Capture within the same animation frame as the measurement.
+        node.performTouchInput { moveBy(Offset(-12.dp.toPx(), 0f), delayMillis = 1) }
+        // The 8 dp slop belongs only to the new gesture.
+        val distance = with(compose.density) { 4.dp.toPx() }
+        assertEquals(incoming - distance, reader.motion.offset, 0.1f)
+        node.performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(2, 3), repo.visits)
+        assertEquals(listOf(TopicEffect.ScrollToTop(3)), reader.effects)
+        assertEquals(3, reader.alignment.alignedPage)
+        assertNull(reader.motion.flight)
+    }
+
+    @Test
+    fun `second swipe can cross slop after the first page was uncovered`() {
+        val repo = SwipeTopicRepository().apply { first.complete(Unit) }
+        val reader = mountReader(repo)
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(250)
+        val node = compose.onNodeWithTag("reader")
+        node.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(400)
+        assertNull(reader.motion.flight)
+        node.performTouchInput {
+            moveBy(Offset(-400f, 0f))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(2, 3, 4), repo.visits)
+        assertEquals(4, reader.rendered)
+    }
+
+    @Test
+    fun `a tap leaves travel alone and a vertical drag scrolls the landing list`() {
+        val repo = SwipeTopicRepository().apply { first.complete(Unit) }
+        val reader = mountReader(repo)
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(80)
+        val node = compose.onNodeWithTag("reader")
+        node.performTouchInput {
+            down(center)
+            up()
+        }
+        assertTrue(reader.motion.flight?.arrived == false)
+        node.performTouchInput {
+            down(center)
+            repeat(4) { moveBy(Offset(0f, -80f)) }
+            up()
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(2, 3), repo.visits)
+        assertEquals(3, reader.rendered)
+        assertTrue(reader.list.canScrollBackward)
     }
 
     @Test
@@ -567,6 +796,28 @@ class TopicLandingAlignmentComposeTest {
             assertEquals(4, reader.alignment.alignedPage)
             assertNull(reader.motion.flight)
         }
+    }
+
+    @Test
+    fun `second swipe can cross slop after a cold failure releases the cover`() {
+        val repo = SwipeTopicRepository()
+        val reader = mountReader(repo)
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(800)
+        val node = compose.onNodeWithTag("reader")
+        node.performTouchInput { down(center) }
+        compose.runOnIdle { repo.first.completeExceptionally(IllegalStateException("offline")) }
+        compose.mainClock.advanceTimeBy(120)
+        assertNull(reader.motion.flight)
+        node.performTouchInput {
+            moveBy(Offset(400f, 0f))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(2, 3, 2), repo.visits)
+        assertEquals(2, reader.alignment.alignedPage)
+        assertEquals(1200, reader.list.firstVisibleItemScrollOffset)
     }
 
     @Test

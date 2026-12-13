@@ -1,8 +1,5 @@
 package fr.forumhfr.redface2.feature.messages
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -17,14 +14,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -40,12 +32,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.list.LazyListScrollbar
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
+import fr.forumhfr.redface2.core.ui.pager.CaughtSwipePane
 import fr.forumhfr.redface2.core.ui.pager.HorizontalScrollClaim
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
+import fr.forumhfr.redface2.core.ui.pager.SwipePaneTransition
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
 import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
-import fr.forumhfr.redface2.core.ui.pager.animatePaneOffset
-import fr.forumhfr.redface2.core.ui.pager.paneOffset
 import fr.forumhfr.redface2.core.ui.pager.rememberSwipeArrival
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
 import fr.forumhfr.redface2.core.ui.pager.swipeTargetPage
@@ -54,20 +46,21 @@ import fr.forumhfr.redface2.core.ui.post.PostFoldSession
 import fr.forumhfr.redface2.core.ui.post.PostMediaDiskCachePolicy
 import fr.forumhfr.redface2.core.ui.post.WarmNeighbourMedia
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
+import fr.forumhfr.redface2.core.ui.zoom.pinchZoom
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 internal class ThreadFlight(
     val target: Int,
     val forward: Boolean,
     val arrived: Boolean,
     val coverPage: Int = target,
-)
+) {
+    var heldPreview: ThreadPagePreview? = null
+}
 
 private fun PrivateMessageThreadUiState.neighbour(forward: Boolean) =
-    swipeTargetPage(page, totalPages, forward)
+    swipeTargetPage(pendingPage ?: page, totalPages, forward)
 
 internal data class ThreadSwipeHint(val page: Int, val armed: Boolean)
 
@@ -83,61 +76,33 @@ internal fun rememberThreadSwipeTransition(
     }
 }
 
-/** The screen owns both springs. A detector restart at UP cannot revoke the selection. */
 internal class ThreadSwipeTransition(
-    val animated: Boolean,
-    private val density: Float,
-    private val scope: CoroutineScope,
-) {
+    animated: Boolean,
+    density: Float,
+    scope: CoroutineScope,
+) : SwipePaneTransition<PrivateMessageThreadUiState, ThreadFlight, ThreadSwipeHint>(animated, density, scope) {
     val horizontalChild = HorizontalScrollClaim()
-    var presented: PrivateMessageThreadUiState? = null
-    var frozen by mutableStateOf<PrivateMessageThreadUiState?>(null)
-        private set
-    var flight by mutableStateOf<ThreadFlight?>(null)
-        private set
-    var hint by mutableStateOf<ThreadSwipeHint?>(null)
-        private set
-    var width by mutableIntStateOf(0)
-        private set
-    var offset by mutableFloatStateOf(0f)
-        private set
-    var alpha by mutableFloatStateOf(1f)
-        private set
-    private var spring: Job? = null
 
-    fun resize(px: Int) {
-        if (width != px) {
-            reset()
-            width = px
-        }
-    }
+    var incoming: ThreadPagePreview? = null
 
-    fun capture() {
-        spring?.cancel()
-        if (frozen == null) frozen = presented
+    fun capturePage(current: PrivateMessageThreadUiState) {
+        val interrupted = flight != null
+        if (interrupted) presented = current
+        capture()
+        if (interrupted) caught?.landing?.heldPreview = incoming
     }
 
     fun follow(dx: Float, target: Int?) {
         if (animated) {
-            offset = paneOffset(dx, width.toFloat(), density, target != null)
+            drag(dx, target != null)
         } else {
             val threshold = swipeCommitDistancePx(width.toFloat(), MIN_COMMIT_DISTANCE.value * density)
             hint = target?.takeIf { dx != 0f }?.let { ThreadSwipeHint(it, abs(dx) >= threshold) }
         }
     }
 
-    fun cancelDrag() {
-        if (flight != null) return
-        if (!animated) return reset()
-        spring = scope.launch {
-            animatePaneOffset(offset, 0f, density, 0f) { offset = it }
-            frozen = null
-        }
-    }
-
     /** Keep an already visible cover when a page button or the picker replaces the destination. */
     fun commit(target: Int, forward: Boolean, velocity: Float, select: (Int) -> Unit) {
-        capture()
         val side = flight?.forward ?: forward
         val exit = if (side) -width.toFloat() else width.toFloat()
         val arrived = !animated || offset == exit
@@ -145,15 +110,8 @@ internal class ThreadSwipeTransition(
         // replacement needs its own numbered skeleton, never another page's RAM projection.
         val visible = if (side) offset < 0f else offset > 0f
         val crossing = if (visible && !arrived) flight?.coverPage ?: frozen?.neighbour(side) else null
-        flight = ThreadFlight(target, side, arrived, crossing ?: target)
-        hint = null
-        select(target)
-        if (!arrived) {
-            spring = scope.launch {
-                animatePaneOffset(offset, exit, density, velocity) { offset = it }
-                flight = ThreadFlight(target, side, true)
-            }
-        }
+        val journey = ThreadFlight(target, side, false, crossing ?: target)
+        travel(journey, ThreadFlight(target, side, true), exit, velocity) { select(target) }
     }
 
     /** At scale zero place the static cover directly, without moving the active pane. */
@@ -161,30 +119,6 @@ internal class ThreadSwipeTransition(
         animated || journey == null -> offset
         journey.forward -> -width.toFloat()
         else -> width.toFloat()
-    }
-
-    suspend fun reveal(journey: ThreadFlight, skeleton: Boolean) {
-        if (animated && skeleton) {
-            Animatable(alpha).animateTo(0f, tween(90, easing = LinearEasing)) {
-                if (flight === journey) alpha = value
-            }
-        }
-        if (flight === journey) reset()
-    }
-
-    fun returnToSource(journey: ThreadFlight) {
-        if (flight !== journey) return
-        flight = null
-        cancelDrag()
-    }
-
-    private fun reset() {
-        spring?.cancel()
-        frozen = null
-        flight = null
-        hint = null
-        offset = 0f
-        alpha = 1f
     }
 }
 
@@ -199,7 +133,7 @@ internal fun resolveThreadReleaseResult(
 ): ThreadReleaseResult = when {
     !journey.arrived -> ThreadReleaseResult.WAIT
     state.pendingPage == journey.target -> ThreadReleaseResult.WAIT
-    state.page == source.page && state.pageGeneration == source.pageGeneration && state.pageLanding == null ->
+    state.page != journey.target && state.placement() == source.placement() && state.pageLanding == null ->
         ThreadReleaseResult.RETURN
     alignment.placed != state.placement() -> ThreadReleaseResult.WAIT
     // A cross-page quote missing in cache still owns its later scroll. Never obscure readable cache.
@@ -260,6 +194,24 @@ private fun threadArrival(
     }
 }
 
+private fun PrivateMessageThreadUiState.acceptsSwipe(
+    displayed: PrivateMessageThreadUiState,
+    motion: ThreadSwipeTransition,
+    session: PrivateMessageReaderSession,
+    zoom: PinchZoomState,
+): Boolean {
+    val revalidating = stepGeneration == pageGeneration && placement() == displayed.placement() && pendingPage == null
+    return when {
+        mode !is PrivateMessageThreadUiState.Mode.Content -> false
+        pageLanding is PrivateMessagePageLanding.CitedMessage -> false
+        // Placement and a restore/top scroll belong to the interrupted selection.
+        motion.flight != null || motion.caught != null ->
+            !zoom.zoomed && !zoom.isListPositionMutationInProgress && !session.isScrollbarDragging()
+        else -> (revalidating || acceptsPageInputFrom(displayed)) &&
+            !hasCompetingThreadListProducer(this, session, zoom)
+    }
+}
+
 @Suppress("LongParameterList") // The one reader, its producers and screen-owned coordination.
 @Composable
 internal fun ThreadSwipeHost(
@@ -277,11 +229,15 @@ internal fun ThreadSwipeHost(
     val covered = journey?.arrived == true
     val destination = if (covered) state else source
     val alignment = session.alignment
-    SideEffect { motion.presented = destination }
     val left = prepareThreadPreview(motion, source, false, callbacks.observePagePreview)
     val right = prepareThreadPreview(motion, source, true, callbacks.observePagePreview)
     WarmThreadMedia(state, source, left, right)
-    val incoming = if (journey?.forward == true) right else left
+    val incoming = journey?.let { if (it.forward) right else left }
+    SideEffect {
+        motion.presented = state
+        motion.landingList = session.listState
+        motion.incoming = incoming
+    }
     val active = threadArrival(motion, destination, incoming)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     ThreadHandoff(motion, state, alignment, callbacks, incoming)
@@ -289,17 +245,18 @@ internal fun ThreadSwipeHost(
         Box(Modifier.fillMaxSize()) {
             SwipePanes(
                 horizontalChild = motion.horizontalChild,
-                modifier = Modifier.threadPageSwipe(
+                modifier = Modifier.pinchZoom(zoom, session.listState).threadPageSwipe(
                     motion, state,
                     enabled = {
                         val live = callbacks.liveState?.invoke() ?: state
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            live.acceptsPageInputFrom(state) && !hasCompetingThreadListProducer(live, session, zoom)
+                            live.acceptsSwipe(state, motion, session, zoom)
                     },
                     onOpenPage = select,
+                    liveState = callbacks.liveState,
                 ),
                 offsetPx = { motion.drawOffset(journey) },
-                locked = journey != null,
+                locked = journey != null || motion.caught != null,
                 covered = covered,
                 previewAlpha = { motion.alpha },
                 preview = { forward ->
@@ -317,6 +274,7 @@ internal fun ThreadSwipeHost(
             ) {
                 content(active)
                 PlacementMarker(active.placement(), alignment)
+                if (!covered) CaughtThreadPage(motion, multiQuoteSelections, callbacks)
             }
             if (motion.frozen == null) {
                 LazyListScrollbar(
@@ -325,6 +283,24 @@ internal fun ThreadSwipeHost(
             }
             motion.hint?.let { ReducedSwipeLabel(it, source) }
         }
+    }
+}
+
+@Composable
+private fun CaughtThreadPage(
+    motion: ThreadSwipeTransition,
+    multiQuoteSelections: List<QuoteSelection>,
+    callbacks: PrivateMessageThreadCallbacks,
+) {
+    val pane = motion.caught ?: return
+    val page = pane.landing.target
+    val preview = pane.landing.heldPreview?.takeIf { it.content.thread.page == page }
+    val current = preview?.isCurrent?.collectAsState()?.value == true
+    CaughtSwipePane(pane.alpha) {
+        ThreadPreviewPane(
+            page, pane.frame, preview?.takeIf { current }, multiQuoteSelections,
+            callbacks.onQuote != null, callbacks.onGoToCitedPost != null,
+        )
     }
 }
 

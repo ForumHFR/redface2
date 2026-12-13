@@ -20,7 +20,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,21 +44,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
+import fr.forumhfr.redface2.core.ui.pager.CaughtSwipePane
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
+import fr.forumhfr.redface2.core.ui.pager.SwipePaneTransition
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
-import fr.forumhfr.redface2.core.ui.pager.animatePaneOffset
-import fr.forumhfr.redface2.core.ui.pager.paneOffset
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
 
 internal data class FlagSwipeFrame(
     val body: FlagsBodyState,
@@ -90,64 +87,41 @@ internal fun rememberFlagsSwipeTransition(
 internal class FlagsSwipeTransition(
     val account: String,
     val withDt: Boolean,
-    val animated: Boolean,
-    private val density: Float,
-    private val scope: CoroutineScope,
-) {
+    animated: Boolean,
+    density: Float,
+    scope: CoroutineScope,
+) : SwipePaneTransition<FlagSwipeFrame, FlagFlight, FlagSwipeHint>(animated, density, scope) {
     val tabs = flagTabs(withDt)
-    var presented: FlagSwipeFrame? = null
-    var frozen by mutableStateOf<FlagSwipeFrame?>(null)
-        private set
-    var flight by mutableStateOf<FlagFlight?>(null)
-        private set
-    var offset by mutableFloatStateOf(0f)
-        private set
-    var alpha by mutableFloatStateOf(1f)
-        private set
-    var hint by mutableStateOf<FlagSwipeHint?>(null)
-        private set
-    private var dragOrigin = 0f
-    private var width = 0
-    private var spring: Job? = null
-
-    fun resize(value: Int) {
-        if (width != value) {
-            reset()
-            width = value
-        }
-    }
 
     fun renderedTab(payload: FlagTab): FlagTab =
         if (flight?.arrived == false) checkNotNull(frozen).body.selectedTab else payload
 
     fun canStart(source: FlagTab): Boolean =
-        width > 0 && source in tabs && presented?.body?.selectedTab == source && flight == null
+        width > 0 && source in tabs && (presented?.body?.selectedTab == source ||
+            flight?.preview?.tab == source || caught?.landing?.preview?.tab == source)
 
-    fun capture() {
-        spring?.cancel()
-        // A second drag can interrupt the return spring before deferred data is safe to show.
-        dragOrigin = offset
-        if (frozen == null) frozen = presented
+    fun captureTab(tab: FlagTab) {
+        capture()
+        val frame = frozen ?: return
+        if (frame.body.selectedTab != tab) {
+            // The picker already owns this tab even if its first payload has not been composed.
+            frozen = FlagSwipeFrame(
+                frame.body.copy(selectedTab = tab, flagsState = null),
+                FlagTabPreview(checkNotNull(tabs.neighbour(tab, false))),
+                FlagTabPreview(checkNotNull(tabs.neighbour(tab, true))),
+            )
+        }
     }
 
     fun follow(dx: Float, widthPx: Float) {
         if (animated) {
-            offset = paneOffset(dragOrigin + dx, widthPx, density, hasTarget = true)
+            drag(dx, hasTarget = true)
         } else {
             val forward = dx < 0f
             val threshold = swipeCommitDistancePx(widthPx, MIN_COMMIT_DISTANCE.value * density)
             hint = frozen?.side(forward)?.takeIf { dx != 0f }?.let {
                 FlagSwipeHint(it.tab, forward, abs(dx) >= threshold)
             }
-        }
-    }
-
-    fun cancelDrag() {
-        if (flight != null) return
-        if (!animated) return reset()
-        spring = scope.launch {
-            animatePaneOffset(offset, 0f, density, 0f) { offset = it }
-            frozen = null
         }
     }
 
@@ -169,38 +143,12 @@ internal class FlagsSwipeTransition(
         val forward = flagsTabSlideForward(tabs.indexOf(frame.body.selectedTab), tabs.indexOf(target), swipeForward)
         val preview = frame.side(forward).takeIf { it.tab == target } ?: FlagTabPreview(target)
         val exit = if (forward) -width.toFloat() else width.toFloat()
-        val journey = FlagFlight(preview, forward, arrived = !animated || offset == exit)
-        hint = null
-        frozen = frame
-        flight = journey
-        select(target)
-        if (journey.arrived) return
-        spring = scope.launch {
-            animatePaneOffset(offset, exit, density, velocity) { offset = it }
-            flight = journey.copy(arrived = true)
-        }
-    }
-
-    suspend fun reveal(landing: FlagFlight, fade: Boolean) {
-        if (fade && animated) {
-            Animatable(1f).animateTo(0f, tween(90, easing = LinearEasing)) {
-                if (flight === landing) alpha = value
-            }
-        }
-        if (flight === landing) reset()
-    }
-
-    fun reset() {
-        spring?.cancel()
-        offset = 0f
-        alpha = 1f
-        hint = null
-        flight = null
-        frozen = null
+        val journey = FlagFlight(preview, forward)
+        travel(journey, journey.copy(arrived = true), exit, velocity) { select(target) }
     }
 }
 
-/** Observe each physical neighbour only at rest, starting on separate frames after the first layout. */
+/** Prepare the selected tab’s neighbours during travel. A drag retains its captured pair. */
 @Composable
 private fun preparedPreview(
     motion: FlagsSwipeTransition,
@@ -215,7 +163,7 @@ private fun preparedPreview(
     LaunchedEffect(motion, target, owner) {
         if (!motion.animated || target == source) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val idle = snapshotFlow { motion.frozen == null }
+            val idle = snapshotFlow { motion.frozen == null || motion.flight != null }
             idle.first { it }
             repeat(if (forward) 1 else 2) { withFrameNanos { } }
             idle.first { it }
@@ -255,7 +203,10 @@ internal fun FlagsSwipeHost(
         derivedStateOf(structuralEqualityPolicy()) { motion.frozen ?: live.value }
     }.value
     // Keep the latest selected body available to the picker even while a swipe draws its frozen pair.
-    SideEffect { motion.presented = live.value }
+    SideEffect {
+        motion.presented = live.value
+        motion.landingList = listStates.forTab(state.selectedTab)
+    }
     val flight = motion.flight
     val covered = flight?.arrived == true && state.selectedTab == flight.preview.tab
     val active = if (covered) state else frame.body
@@ -273,7 +224,7 @@ internal fun FlagsSwipeHost(
         modifier = Modifier.onSizeChanged { motion.resize(it.width) }
             .flagsTabSwipe(motion, state.selectedTab, actions),
         offsetPx = { motion.offset },
-        locked = flight != null,
+        locked = flight != null || motion.caught != null,
         covered = covered,
         previewAlpha = { motion.alpha },
         preview = { forward ->
@@ -286,6 +237,11 @@ internal fun FlagsSwipeHost(
         key(active.selectedTab) {
             FlagLanding(motion, active, list, flight?.takeIf { covered }) {
                 content(active)
+                if (!covered) motion.caught?.let { pane ->
+                    CaughtSwipePane(pane.alpha) {
+                        FlagPreviewPane(pane.landing.preview, active.categoryBandStyle, active.funnyEmptyState)
+                    }
+                }
             }
         }
     }

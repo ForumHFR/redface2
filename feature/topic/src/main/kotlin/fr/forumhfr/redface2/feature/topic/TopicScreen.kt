@@ -2187,8 +2187,8 @@ private fun TopicLoadedContent(
     /** #879 — filtered search : « résultats suivants » footer tap. */
     onSearchNextResults: () -> Unit = {},
     listState: LazyListState,
-    // POC #182 (#935) — magnifier state: the gesture + draw layer attach to the list here, and
-    // swipe/double-tap/list-scroll are suspended while zoomed.
+    // The stationary viewport tracks the pinch. This list owns the transform and suspends
+    // double-tap refresh and native scrolling while zoomed.
     zoomState: TopicZoomState,
     // #291 — selection state + toggle for the post menu's multi-quote entry.
     multiQuoteSelection: List<Int> = emptyList(),
@@ -2329,12 +2329,8 @@ private fun TopicLoadedContent(
         onClosePoll = onClosePoll,
         onLastReadMarkerMeasured = onLastReadMarkerMeasured,
         listModifier = Modifier
-            // POC #182 (#935) — the magnifier gesture listens FIRST (Initial pass) so that, once
-            // pinching, consuming the moves starves the sibling swipe / child scrollers below. It
-            // must also sit BEFORE the zoom graphicsLayer at the end of this chain: centroids are
-            // read in the untransformed local space that TopicZoomMath models (same coordinate
-            // rule as topicPageSwipe).
-            .topicMagnifier(zoomState, listState)
+            // TopicSwipeHost observes both fingers on the stationary viewport. Only the
+            // transform belongs to this moving list, so a finger can land on either pane.
             .releasePostSelectionOnTap(
                 onSelectionPlausible = markPostSelectionPossible,
                 onTap = releasePostSelection,
@@ -2358,11 +2354,7 @@ private fun TopicLoadedContent(
                     onDoubleTapRefresh()
                 }
             }
-            // #182/#1040 — the shared zoom draw layer, LAST in the chain (innermost): the
-            // magnifier and the
-            // swipe read their pointers in untransformed space, and the swipe's own translation
-            // layer (identity while zoomed — the swipe is suspended) composes OUTSIDE this scale.
-            // Top-left origin and draw-phase state reads now live in the promoted modifier.
+            // Keep the zoom layer inside the page translation and the tap detectors.
             .topicZoomTransform(zoomState),
     )
     // #362 — per-post contextual menu. The permalink is rebuilt from the LOADED topic's

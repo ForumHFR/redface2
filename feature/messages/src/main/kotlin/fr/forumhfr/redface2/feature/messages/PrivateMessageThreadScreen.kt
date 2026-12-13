@@ -121,7 +121,6 @@ import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
-import fr.forumhfr.redface2.core.ui.zoom.pinchZoom
 import fr.forumhfr.redface2.core.ui.zoom.pinchZoomTransform
 import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import java.time.Instant
@@ -625,7 +624,8 @@ internal fun PrivateMessageThreadContent(
     }
     val zoomAnimationScope = rememberCoroutineScope()
     val zoomState = rememberPinchZoomState(
-        pageKey = alignment to (content?.thread?.page ?: state.page),
+        // Keep both fingers attached across the first emission of an already selected page.
+        pageKey = alignment to (state.pendingPage ?: content?.thread?.page ?: state.page),
         animationScope = zoomAnimationScope,
     )
     val readerSession = PrivateMessageReaderSession(
@@ -878,7 +878,7 @@ private fun rememberPrivateMessagePageInteraction(
     val currentCallbacks by rememberUpdatedState(callbacks)
     val alignedDepartureAnchor = {
         val current = currentCallbacks.liveState?.invoke() ?: currentState
-        val aligned = current.sessionGeneration == currentState.sessionGeneration &&
+        val aligned = current.pendingPage == null && current.sessionGeneration == currentState.sessionGeneration &&
             current.placement() == session.alignment.placed && current.pageLanding == null &&
             shouldPersistPrivateMessageAnchor(
                 alignment = session.alignment,
@@ -1680,7 +1680,7 @@ internal fun ThreadMessages(
         verticalArrangement = threadListArrangement(fullWidthPosts),
         showScrollbar = false,
         listModifier = if (zoomState == null) Modifier else Modifier
-            .pinchZoom(zoomState, listState)
+            // ThreadSwipeHost observes the pinch outside both translated panes.
             .releasePostSelectionOnTap(
                 onSelectionPlausible = markPostSelectionPossible,
                 onTap = releasePostSelection,

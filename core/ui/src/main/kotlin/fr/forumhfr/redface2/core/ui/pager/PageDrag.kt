@@ -17,6 +17,7 @@ private const val VERTICAL_TOLERANCE = 1.25f
 
 private class PageDrag(val down: PointerInputChange, val slop: Float) {
     val velocity = SwipeReleaseVelocity().apply { add(down) }
+    var vertical: PointerInputChange? = null
     var signedSlop = 0f
     val captured get() = signedSlop != 0f
 
@@ -48,6 +49,7 @@ suspend fun AwaitPointerEventScope.trackPageDrag(
     cancel: () -> Unit,
     commit: (forward: Boolean, speed: Float) -> Boolean,
     child: HorizontalScrollClaim? = null,
+    scrollCoveredList: ((Float) -> Unit)? = null,
 ) {
     if (child?.pointer == down.id || currentEvent.primary(down.id) == null) return
     val drag = PageDrag(down, 8.dp.toPx())
@@ -73,6 +75,8 @@ suspend fun AwaitPointerEventScope.trackPageDrag(
     } finally {
         if (drag.captured && !committed) cancel()
     }
+    // A turn after capture also springs back before the list takes over.
+    scrollCovered(drag, scrollCoveredList)
 }
 
 @Suppress("ReturnCount") // A consumed event, a child claim and a vertical crossing independently end tracking.
@@ -84,7 +88,10 @@ private suspend fun AwaitPointerEventScope.trackMovement(
 ): Boolean {
     if (!change.pressed || change.isConsumed) return false
     val delta = change.position - drag.down.position
-    if (drag.captured && drag.turnedVertical(delta)) return false
+    if (drag.captured && drag.turnedVertical(delta)) {
+        drag.vertical = change
+        return false
+    }
     if (!drag.captured && abs(delta.y) <= drag.slop) {
         val final = awaitPointerEvent(PointerEventPass.Final).primary(change.id)
         if (final == null || final.isConsumed) return false
@@ -94,7 +101,10 @@ private suspend fun AwaitPointerEventScope.trackMovement(
         }
     }
     if (!drag.captured) {
-        if (!drag.horizontal(delta)) return false
+        if (!drag.horizontal(delta)) {
+            drag.vertical = change
+            return false
+        }
         drag.start(delta)
         capture()
     }
@@ -102,6 +112,25 @@ private suspend fun AwaitPointerEventScope.trackMovement(
     follow(delta.x - drag.signedSlop)
     change.consume()
     return true
+}
+
+// DOWN hit the input shield, so the real list cannot pick this pointer up even after reveal.
+// Only this path needs a bridge. At rest leave native scrolling, nested scroll and fling alone.
+private suspend fun AwaitPointerEventScope.scrollCovered(
+    drag: PageDrag,
+    scroll: ((Float) -> Unit)?,
+) {
+    val first = drag.vertical ?: return
+    if (scroll == null) return
+    val start = drag.down.position.y
+    var previous = start + (first.position.y - start).sign * drag.slop
+    var change = first
+    while (change.pressed && !change.isConsumed) {
+        scroll(previous - change.position.y)
+        previous = change.position.y
+        change.consume()
+        change = awaitPointerEvent(PointerEventPass.Initial).primary(first.id) ?: break
+    }
 }
 
 private fun AwaitPointerEventScope.releasePageDrag(

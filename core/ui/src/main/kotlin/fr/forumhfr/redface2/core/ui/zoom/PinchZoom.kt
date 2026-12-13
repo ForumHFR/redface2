@@ -293,10 +293,10 @@ fun rememberPinchZoomState(pageKey: Any, animationScope: CoroutineScope): PinchZ
 }
 
 /**
- * #182 — the magnifier gesture. Listens on the INITIAL pass so that, once a second pointer is
- * down, consuming the position changes starves every child/sibling detector in their Main pass:
- * the in-flight page swipe cancels into its spring-back (its own native multi-touch defense is
- * #936 — this consumption is defense in depth), the list stops scrolling, PTR never engages.
+ * #182 — attach to the stationary reader before the page detector. Both fingers must hit this
+ * observer even when the first one has already exposed the neighbouring pane. At 1x a consumed
+ * single-finger MOVE does not end observation. A second pointer cancels the drag and lets the
+ * magnifier consume movement on Initial before the list or pull-to-refresh can take it.
  * While ZOOMED, one-finger input stays transparent until movement crosses touch slop: down/up
  * pairs and long-presses keep reaching transformed child hit targets. Pan engagement is decided
  * on Main, after children: a consumed event reserves the remaining one-finger gesture for them.
@@ -346,8 +346,8 @@ fun Modifier.pinchZoom(
 }
 
 /**
- * Transform layer of the shared magnifier. Kept separate from [pinchZoom] so a feature-owned
- * page-swipe modifier can remain between the Initial-pass pointer observer and the scaled layer.
+ * Transform layer of the shared magnifier. Only the list moves and scales. The [pinchZoom]
+ * observer stays on the viewport, outside the page translation.
  * Reads only snapshot floats in the layer block: pinch frames do not recompose the post list.
  */
 fun Modifier.pinchZoomTransform(state: PinchZoomState): Modifier = graphicsLayer {

@@ -106,6 +106,24 @@ fun SwipeReadingPreview(forward: Boolean, offsetPx: () -> Float, content: @Compo
     }
     if (!visible) return
 
+    PassivePreview(content)
+}
+
+/** Reuse the incoming presentation at the centre, with its own registry and inert links. */
+@Composable
+fun CaughtSwipePane(alpha: Float, content: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer { this.alpha = alpha }
+            .background(MaterialTheme.colorScheme.surface)
+            .passivePane(),
+    ) {
+        PassivePreview(content)
+    }
+}
+
+@Composable
+private fun PassivePreview(content: @Composable () -> Unit) {
     val registry = remember { SaveableStateRegistry(restoredValues = null, canBeSaved = { true }) }
     val inertLinks = remember {
         object : UriHandler {
