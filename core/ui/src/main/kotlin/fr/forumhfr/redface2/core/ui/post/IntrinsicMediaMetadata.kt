@@ -13,6 +13,5 @@ import androidx.compose.ui.unit.IntSize
 internal data class IntrinsicMediaMetadata(
     val size: IntSize,
     val mimeType: String?,
-    /** Positive header evidence only. False also covers an inconclusive probe. */
-    val animated: Boolean = false,
+    val animation: ProbeAnimation = ProbeAnimation.UNKNOWN,
 )

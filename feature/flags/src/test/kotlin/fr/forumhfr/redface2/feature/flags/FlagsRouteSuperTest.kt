@@ -72,6 +72,12 @@ class FlagsRouteSuperTest {
     fun `composition budget for a short catch and reverse fling`() = checkCompositions(Catch.FLING)
 
     @Test
+    fun `composition budget for a reverse catch and commit back to the reader`() = checkCompositions(Catch.BACK)
+
+    @Test
+    fun `composition budget when catching a reverse fling`() = checkCompositions(Catch.RECATCH)
+
+    @Test
     fun `composition budget when cancelling a catch during the landing fade`() = checkCompositions(Catch.FADE)
 
     @Test
@@ -80,7 +86,7 @@ class FlagsRouteSuperTest {
     @Test
     fun `composition budget at zero scale before selection is collected`() = checkCompositions(Catch.REDUCED)
 
-    private enum class Catch { NONE, ADVANCE, CANCEL, THIRD, REVERSE, FLING, FADE, FULL, REDUCED }
+    private enum class Catch { NONE, ADVANCE, CANCEL, THIRD, REVERSE, BACK, FLING, RECATCH, FADE, FULL, REDUCED }
 
     // Count executions of the real composable bodies, including remounts at a different call site.
     @OptIn(InternalComposeTracingApi::class)
@@ -137,11 +143,9 @@ class FlagsRouteSuperTest {
                 compose.mainClock.advanceTimeByFrame()
                 sample()
                 compose.runOnIdle { host.select(requireNotNull(pending)) }
-            } else if (scenario == Catch.FLING) {
-                compose.runOnIdle {
-                    host.next = requireNotNull(original.flagsState)
-                    motion.commit(FlagTab.Super, false, 1500f, host::select)
-                }
+            } else if (scenario in listOf(Catch.BACK, Catch.FLING, Catch.RECATCH)) {
+                host.next = requireNotNull(original.flagsState)
+                checkReturn(scenario, host, ::sample)
             } else if (scenario in listOf(Catch.REVERSE, Catch.FADE)) {
                 compose.runOnIdle { motion.cancelDrag() }
             }
@@ -167,6 +171,32 @@ class FlagsRouteSuperTest {
         assertEquals(scenario.expectedCompositions(), phases)
     }
 
+    private fun checkReturn(
+        scenario: Catch,
+        host: SwipeHost,
+        sample: () -> Unit,
+    ) {
+        val compose = composeTestRule
+        val motion = host.motion
+        val velocity = if (scenario == Catch.BACK) 0f else 1500f
+        compose.runOnIdle { motion.commit(FlagTab.Super, false, velocity, host::select) }
+        if (scenario == Catch.FLING) return
+        compose.mainClock.advanceTimeBy(64)
+        assertTrue(motion.offset > 0f && motion.offset < motion.width)
+        sample()
+        if (scenario == Catch.RECATCH) {
+            compose.runOnIdle {
+                motion.captureTab(FlagTab.Super)
+                motion.follow(-1f, motion.width.toFloat())
+                assertTrue(motion.offset < 0f)
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(80)
+            sample()
+            compose.runOnIdle { motion.cancelDrag() }
+        }
+    }
+
     private fun captureDuringSelection(scenario: Catch, motion: FlagsSwipeTransition, sample: () -> Unit) {
         val compose = composeTestRule
         if (scenario == Catch.FADE) {
@@ -181,7 +211,8 @@ class FlagsRouteSuperTest {
                 motion.captureTab(FlagTab.Cyan)
                 val dx = when (scenario) {
                     Catch.REVERSE -> 100f
-                    Catch.FLING -> -80f
+                    Catch.BACK -> motion.width * 0.25f
+                    Catch.FLING, Catch.RECATCH -> -80f
                     Catch.FULL, Catch.REDUCED -> -2f * motion.width
                     else -> -1f
                 }
@@ -197,7 +228,7 @@ class FlagsRouteSuperTest {
     }
 
     private fun Catch.target() = when (this) {
-        Catch.FLING -> FlagTab.Super
+        Catch.BACK, Catch.FLING, Catch.RECATCH -> FlagTab.Super
         Catch.ADVANCE, Catch.THIRD, Catch.FULL, Catch.REDUCED -> FlagTab.Red
         else -> FlagTab.Cyan
     }
@@ -210,6 +241,8 @@ class FlagsRouteSuperTest {
             Catch.ADVANCE, Catch.CANCEL -> listOf(1 to source, 1 to source, 2 to source, 2 to landed)
             Catch.THIRD -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
             Catch.REVERSE -> listOf(1 to source, 1 to source, 1 to landed)
+            Catch.BACK -> List(4) { 1 to source }
+            Catch.RECATCH -> List(5) { 1 to source }
             Catch.FLING -> listOf(1 to source, 1 to source, 1 to source)
             Catch.FADE -> listOf(1 to landed, 2 to landed, 2 to landed)
             Catch.FULL -> listOf(1 to source, 2 to source, 2 to source, 2 to landed)

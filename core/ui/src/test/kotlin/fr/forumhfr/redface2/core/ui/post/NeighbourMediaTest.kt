@@ -196,22 +196,22 @@ class NeighbourMediaTest {
     }
 
     @Test
-    fun `only confirmed public animations leave the decoder to the foreground`() {
+    fun `public animations and inconclusive GIFs leave the decoder to the foreground`() {
         installLoader()
         val cache = DefaultIntrinsicMediaSizeCache()
         val ledger = MediaAttemptLedger()
-        val types = listOf("image/webp", "image/heif", "image/heic", "image/gif", "image/avif")
-        for ((index, type) in types.withIndex()) {
-            val header = IntrinsicMediaMetadata(IntSize(160, 120), type, animated = true)
+        val size = IntSize(160, 120)
+        val animated = listOf("image/webp", "image/heif", "image/heic", "image/gif", "image/avif")
+        val skipped = animated.map { IntrinsicMediaMetadata(size, it, ProbeAnimation.ANIMATED) } +
+            IntrinsicMediaMetadata(size, "image/gif")
+        val decoded = listOf("image/webp", "image/heif", "image/heic").map { IntrinsicMediaMetadata(size, it) } +
+            IntrinsicMediaMetadata(size, "image/gif", ProbeAnimation.STATIC)
+        for ((index, header) in (skipped + decoded).withIndex()) {
             ledger.acceptGeometry(imageUrl(index), 0, header, MediaAttemptKind.PROBE)
         }
-        val stills = listOf("image/webp", "image/heif", "image/gif", "image/heic")
-        for ((index, type) in stills.withIndex()) {
-            val header = IntrinsicMediaMetadata(IntSize(160, 120), type)
-            ledger.acceptGeometry(imageUrl(index + types.size), 0, header, MediaAttemptKind.PROBE)
-        }
-        val left = NeighbourMediaPage((0..6).map(::imagePost))
-        val right = NeighbourMediaPage((7..8).map(::imagePost))
+        // Each side has two decode slots. A speculative GIF would displace a required decode.
+        val left = NeighbourMediaPage((0..7).map(::imagePost))
+        val right = NeighbourMediaPage((8..9).map(::imagePost))
         val settings = NeighbourImagePolicy(flowOf(NeighbourImagePreload.ALWAYS), Dispatchers.IO) {
             NetworkDiagnosticsContext(metered = false)
         }
@@ -224,8 +224,23 @@ class NeighbourMediaTest {
                 WarmNeighbourMedia(1, left, right, false, PostMediaDiskCachePolicy.ENABLED)
             }
         }
-        compose.waitUntil(5_000) { requests.size >= stills.size }
-        assertEquals((5..8).map(::imageUrl).toSet(), requests.map { it.first }.toSet())
+        compose.waitUntil(5_000) { requests.size >= decoded.size }
+        assertEquals((6..9).map(::imageUrl).toSet(), requests.map { it.first }.toSet())
+    }
+
+    @Test
+    fun `an inconclusive perso GIF still decodes after the header probe`() {
+        installLoader()
+        val cache = DefaultIntrinsicMediaSizeCache()
+        cache.putSuccess(SPRITE, IntrinsicMediaMetadata(IntSize(16, 16), "image/gif"))
+        val page = NeighbourMediaPage(listOf(post("avatar").copy(avatarUrl = null)))
+        compose.setContent {
+            CompositionLocalProvider(LocalIntrinsicMediaSizeCache provides cache) {
+                WarmNeighbourMedia(1, page, null, false, PostMediaDiskCachePolicy.ENABLED)
+            }
+        }
+        compose.waitUntil(5_000) { requests.isNotEmpty() }
+        assertEquals(listOf(SPRITE to CachePolicy.ENABLED), requests.toList())
     }
 
     @Test

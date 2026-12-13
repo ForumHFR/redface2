@@ -69,7 +69,7 @@ internal class ProbeMetadataDecoder(private val source: ImageSource) : Decoder {
         // cannot identify the format (MIME absent/inconnu → pas de MIME).
         return DecodeResult(
             image = ProbeMetadataImage(
-                width, height, bounds.outMimeType, bytes.buffer.confirmsAnimation(bounds.outMimeType),
+                width, height, bounds.outMimeType, bytes.buffer.probeAnimation(bounds.outMimeType),
             ),
             isSampled = false,
         )
@@ -95,7 +95,7 @@ internal class ProbeMetadataImage(
     override val width: Int,
     override val height: Int,
     val mimeType: String?,
-    val animated: Boolean,
+    val animation: ProbeAnimation,
 ) : Image {
     override val size: Long get() = 0L
     override val shareable: Boolean get() = false

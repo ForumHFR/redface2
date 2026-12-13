@@ -1980,7 +1980,10 @@ class TopicViewModel @AssistedInject constructor(
         _state.update { it.copy(previewEpoch = it.previewEpoch + 1) }
     }
 
-    /** A dirty neighbour can still be in a frozen pane even if the current mode is unchanged. */
+    /**
+     * A dirty neighbour can still be frozen even when the current mode is unchanged. Removing
+     * it advances [TopicUiState.previewEpoch], recreating motion and cancelling the current drag.
+     */
     private fun removeSnapshot(page: Int) {
         if (pageSnapshots.remove(page) != null && page != request.page) invalidatePreviews()
     }

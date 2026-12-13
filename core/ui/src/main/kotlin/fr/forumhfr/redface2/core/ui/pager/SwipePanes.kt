@@ -44,8 +44,10 @@ class SwipeDeparture(val forward: Boolean, val preview: SwipePreview?)
  * once the list is aligned.
  *
  * [caught] keeps its keyed subtree, registry and list when it moves to the centre. [departure]
- * keeps the outgoing strip, either the reader or an earlier preview, until it leaves the screen
- * or a reverse drag commits. At [covered] the host has accepted the destination and [current]
+ * keeps the outgoing strip until it leaves the screen. A return can replace a passive strip
+ * with a fresh projection, or land directly on the mounted reader. Catching that reader again
+ * leaves [caught] null and moves [current] with the finger.
+ * At [covered] the host has accepted the destination and [current]
  * can be placed behind the incoming pane. [readerId] uses the same page or tab keys as previews
  * so catching a fade can retain a reader that was already composed under its cover.
  */
@@ -68,7 +70,7 @@ fun SwipePanes(
     val exposed by remember { derivedStateOf { exposedSide(offset()) } }
     Box(modifier.fillMaxSize().clipToBounds()) {
         val centre = caught.takeUnless { covered }
-        val readerSide = departure?.forward?.takeIf { centre != null && departure.preview == null }
+        val readerSide = departure?.forward?.takeIf { departure.preview == null }
         val mountedReader = remember { mutableStateOf<Any?>(null) }
         val showReader = centre == null || readerSide != null || centre.retains(readerId, mountedReader.value)
         SideEffect { mountedReader.value = readerId.takeIf { showReader } }
@@ -122,7 +124,7 @@ private fun SwipeDeparture?.sidePane(
     this?.forward != forward -> neighbour(forward)
     !covered -> preview
     else -> {
-        // A reverse fling can land directly on the strip. Only a reader that was already
+        // A return can land directly on the strip. Only a reader that was already
         // mounted before this cover can replace the return pane.
         val previous = remember { mountedReader.value }
         neighbour(forward)?.takeUnless { preview == null && it.retains(readerId, previous) }

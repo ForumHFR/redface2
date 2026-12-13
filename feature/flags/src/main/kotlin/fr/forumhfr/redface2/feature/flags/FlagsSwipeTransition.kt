@@ -231,7 +231,7 @@ internal fun FlagsSwipeHost(
     val flight = motion.flight
     val covered = flight?.arrived == true && state.selectedTab == flight.preview.tab
     val held = { pane: CaughtPane<FlagSwipeFrame, FlagFlight> -> pane.frame.body.preview(pane.landing.preview) }
-    // A reverse fling can return to the exact same rows in a newly collected state instance.
+    // A reversal can return to the exact same rows in a newly collected state instance.
     val body = if (covered) state else motion.readerFrame(frame).body
     val active = remember(body) { body }
     val list = listStates.forTab(active.selectedTab)
@@ -256,7 +256,7 @@ internal fun FlagsSwipeHost(
             previewAlpha = { motion.alpha },
             readerId = active.selectedTab,
             departure = motion.departure(held),
-            caught = motion.caught?.let(held),
+            caught = motion.centre(held),
             preview = { forward ->
                 val preview = flight?.takeIf { it.forward == forward }?.preview ?: frame.side(forward)
                 frame.body.preview(preview)
@@ -274,7 +274,11 @@ private fun FlagsBodyState.preview(preview: FlagTabPreview): SwipePreview = Swip
     FlagPreviewPane(preview, categoryBandStyle, funnyEmptyState)
 }
 
-/** A fresh placed node acknowledges this tab, including listless states. Never wait for network. */
+/**
+ * A fresh placed node acknowledges this tab, including listless states. Never wait for network.
+ * Known limitation: returning to a still mounted, scrolled tab also recalls the top (#106).
+ * Both this placement check and the route's [FlagScrollEffects] honour the tab switch.
+ */
 @Composable
 private fun FlagLanding(
     motion: FlagsSwipeTransition,

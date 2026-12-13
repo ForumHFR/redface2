@@ -330,7 +330,7 @@ internal fun ThreadSwipeHost(
                 previewAlpha = { motion.alpha },
                 readerId = active.page,
                 departure = motion.departure(held),
-                caught = motion.caught?.let(held),
+                caught = motion.centre(held),
                 preview = { forward ->
                     val flight = journey?.takeIf { it.forward == forward }
                     val page = flight?.coverPage ?: source.neighbour(forward)

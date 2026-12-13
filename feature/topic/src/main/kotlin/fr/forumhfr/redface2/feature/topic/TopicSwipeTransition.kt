@@ -343,7 +343,7 @@ internal fun TopicSwipeHost(
                 previewAlpha = { motion.alpha },
                 readerId = loaded?.topic?.page,
                 departure = motion.departure(held),
-                caught = motion.caught?.let(held),
+                caught = motion.centre(held),
                 preview = { forward ->
                     val target = journey?.takeIf { it.forward == forward }?.displayedPage(frame, state)
                         ?: swipeTargetPage(frame.state.pagerPage, frame.state.pagerLastPage, forward)

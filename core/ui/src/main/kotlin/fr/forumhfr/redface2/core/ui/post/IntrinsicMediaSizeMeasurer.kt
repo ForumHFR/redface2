@@ -60,7 +60,7 @@ internal suspend fun measureIntrinsicMediaSize(
         IntrinsicMediaMetadata(
             size = IntSize(image.width, image.height),
             mimeType = header?.mimeType,
-            animated = header?.animated == true,
+            animation = header?.animation ?: ProbeAnimation.UNKNOWN,
         )
     } else {
         null

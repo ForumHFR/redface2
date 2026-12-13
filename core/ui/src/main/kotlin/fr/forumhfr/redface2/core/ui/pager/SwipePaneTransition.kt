@@ -16,7 +16,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** The incoming pane of the last selection becomes the centre of the next drag. */
-class CaughtPane<F, J>(val frame: F, val landing: J)
+class CaughtPane<F, J>(val frame: F, val landing: J, internal val reader: F? = null)
+
+/** The visible strip is either the mounted reader or the preview caught one gesture earlier. */
+private class Departure<F, J>(val forward: Boolean, source: F, outgoing: CaughtPane<F, J>?) {
+    val reader = if (outgoing == null) source else outgoing.reader
+    val pane = outgoing?.takeIf { reader == null }
+}
 
 /**
  * The selection belongs to the reader. Here we only transfer the visible pane between gestures.
@@ -48,8 +54,7 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         private set
     var alpha by mutableFloatStateOf(1f)
         private set
-    private var departureSide by mutableStateOf<Boolean?>(null)
-    private var departingPane by mutableStateOf<CaughtPane<F, J>?>(null)
+    private var strip by mutableStateOf<Departure<F, J>?>(null)
     private var spring: Job? = null
     private var landing: J? = null
     private var exit = 0f
@@ -61,15 +66,13 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
      * Only the last two visible panes survive, even after several successive interruptions.
      */
     fun departure(preview: (CaughtPane<F, J>) -> SwipePreview): SwipeDeparture? =
-        departureSide?.let { SwipeDeparture(it, departingPane?.let(preview)) }
+        strip?.let { SwipeDeparture(it.forward, it.pane?.let(preview)) }
 
-    fun readerFrame(source: F): F =
-        if (departureSide != null && departingPane == null) checkNotNull(caught).frame else source
+    /** Catching a return moves the reader itself to the centre, with no projection over it. */
+    fun centre(preview: (CaughtPane<F, J>) -> SwipePreview): SwipePreview? =
+        caught?.takeIf { it.reader == null }?.let(preview)
 
-    private fun dropDeparture() {
-        departureSide = null
-        departingPane = null
-    }
+    fun readerFrame(source: F): F = strip?.reader ?: caught?.reader ?: source
 
     fun resize(px: Int) {
         if (width != px) {
@@ -86,9 +89,11 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
             // The old incoming layer is at x - exit. Restore its opaque cover on capture:
             // a translucent skeleton would expose a different list as the new drag progresses.
             // A catch during a fade no longer has an outgoing strip.
-            departureSide = (exit > 0f).takeIf { animated && flight !== landing }
-            departingPane = caught.takeIf { departureSide != null }
-            caught = CaughtPane(checkNotNull(frozen), checkNotNull(landing))
+            val source = checkNotNull(frozen)
+            val moving = animated && flight !== landing
+            val incoming = strip?.takeIf { moving && it.forward == (exit < 0f) }?.reader
+            strip = if (moving) Departure(exit > 0f, source, caught) else null
+            caught = CaughtPane(source, checkNotNull(landing), incoming)
             frozen = presented
             flight = null
             alpha = 1f
@@ -103,9 +108,8 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         // At an end page the leftover travel still belongs to the previous neighbour.
         // Apply wall resistance only once the finger actually crosses the centre.
         val x = origin + dx
-        // A reversal can widen the strip. Keep the mounted rows until the seam disappears
-        // or UP actually commits the return, even when capture and follow share one event.
-        if (departureSide != null && x * origin <= 0f) dropDeparture()
+        // A reversal can widen the strip. Keep the mounted rows until the seam disappears.
+        if (x * origin <= 0f) strip = null
         offset = paneOffset(x, width.toFloat(), density, hasTarget || x * dx <= 0f)
     }
 
@@ -116,9 +120,9 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         alpha = 1f
         scroll?.detach()
         scroll = CoveredListScroll(scope, dispatcher)
-        // A deliberate reverse drag needs the return projection (anchor, filters, validity).
-        // A short drag thrown back by velocity alone can land on the still visible reader.
-        if (destination * origin > 0f && (offset - origin) * origin > 0f) dropDeparture()
+        // A gesture returning to a passive pane needs its current projection. The reader
+        // already owns its rows and anchor. A superseding command has no new drag origin.
+        if (flight == null && strip?.pane != null && widenedStrip(destination)) strip = null
         exit = destination
         landing = arrival
         val arrived = !animated || offset == exit
@@ -132,6 +136,9 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         }
     }
 
+    private fun widenedStrip(destination: Float): Boolean =
+        destination * origin > 0f && (offset - origin) * origin > 0f
+
     fun cancelDrag() {
         if (flight != null) return
         hint = null
@@ -142,7 +149,9 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
             flight = previous?.landing
             alpha = 1f
             offset = if (previous != null && animated) exit else 0f
-            dropDeparture()
+            // Restore the interrupted landing in its original coordinates, including the
+            // reader that was crossing the viewport when the cancelled drag caught it.
+            strip = previous?.reader?.let { Departure(exit < 0f, it, null) }
             caught = null
         }
     }
@@ -151,7 +160,7 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
     fun returnToSource(journey: J) {
         if (flight !== journey) return
         if (caught != null) frozen = presented
-        dropDeparture()
+        strip = null
         caught = null
         flight = null
         scroll?.detach()
@@ -197,7 +206,7 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         frozen = null
         flight = null
         landing = null
-        dropDeparture()
+        strip = null
         caught = null
     }
 }

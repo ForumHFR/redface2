@@ -136,7 +136,7 @@ class NeighbourIconParityTest {
         val preloaded = cache.get(url("warm", "perso"))
         val firstBox = firstLayout(foreground, policy)
         val mime = if (animated || staticGif) "image/gif" else "image/png"
-        val expected = IntrinsicMediaMetadata(IntSize(16, 16), mime, animated)
+        val expected = IntrinsicMediaMetadata(IntSize(16, 16), mime, spriteAnimation(animated, staticGif))
         assertEquals(expected.takeIf { stamp == null }, preloaded)
         compose.waitUntil(10_000) {
             results.size >= warmDecodes + 6 && cache.get(url("cold", "perso")) != null &&
@@ -150,6 +150,12 @@ class NeighbourIconParityTest {
         assertEquals(bounds(":o"), bounds(":D"))
         assertEquals(bounds("cold"), bounds("warm"))
         checkDecodes(animated, privatePage = stamp != null)
+    }
+
+    private fun spriteAnimation(animated: Boolean, staticGif: Boolean) = when {
+        animated -> ProbeAnimation.ANIMATED
+        staticGif -> ProbeAnimation.STATIC
+        else -> ProbeAnimation.UNKNOWN
     }
 
     private fun checkDecodes(animated: Boolean, privatePage: Boolean) {

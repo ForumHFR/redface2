@@ -163,7 +163,7 @@ private class MediaBudget(
                 icon.url, sizes, ledger, context, loader, policy, isContentMedia = false, speculative = true,
             )
             currentCoroutineContext().ensureActive()
-            if (sizes.get(icon.url)?.animated == true) return
+            if (sizes.get(icon.url)?.animation == ProbeAnimation.ANIMATED) return
         }
         val request = if (icon.kind == MediaIconKind.AVATAR) {
             avatarRequest(context, icon.url, policy, avatarPx)
@@ -200,8 +200,12 @@ private class MediaBudget(
 
     private fun imageRequest(entry: NeighbourImage): ImageRequest? {
         val geometry = ledger.geometryOf(entry.url)
-        // Leave the single animated decoder permit (#1411) to the visible painter.
-        if (policy == PostMediaDiskCachePolicy.ENABLED && geometry?.animated == true) return null
+        // A large first GIF frame can hide later frames beyond the probe. Leave the only
+        // animated decoder permit (#1411) to the visible painter unless the GIF is complete.
+        val unknownGif = geometry?.mimeType == "image/gif" && geometry.animation == ProbeAnimation.UNKNOWN
+        if (policy == PostMediaDiskCachePolicy.ENABLED &&
+            (unknownGif || geometry?.animation == ProbeAnimation.ANIMATED)
+        ) return null
         val target = contentMediaDecodeTarget(
             geometry?.size,
             ledger.isSettled(entry.url, MediaAttemptKind.PROBE),

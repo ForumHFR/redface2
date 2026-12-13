@@ -11,17 +11,20 @@ private val gif87 = "GIF87a".encodeUtf8()
 private val gif89 = "GIF89a".encodeUtf8()
 private val looping = "NETSCAPE2.0".encodeUtf8()
 
+internal enum class ProbeAnimation { UNKNOWN, STATIC, ANIMATED }
+
 /**
  * Inspect only bytes already buffered by bounds and EXIF. Never request another segment or
- * consume the source. False includes incomplete headers and GIFs whose first frame runs past
- * the probe. Those keep the ordinary speculative decode path.
+ * consume the source. In particular a single GIF image without a trailer is inconclusive.
  */
-internal fun Buffer.confirmsAnimation(mimeType: String?): Boolean = when {
-    mimeType == "image/heif-sequence" || mimeType == "image/heic-sequence" || mimeType == "image/avif-sequence" -> true
-    rangeEquals(0, riff) && rangeEquals(8, extendedWebP) -> size > 20 && unsigned(20) and 0x02 != 0
-    rangeEquals(4, fileType) -> hasSequenceBrand()
-    rangeEquals(0, gif87) || rangeEquals(0, gif89) -> hasAnimatedGifBlocks()
-    else -> false
+internal fun Buffer.probeAnimation(mimeType: String?): ProbeAnimation = when {
+    mimeType == "image/heif-sequence" || mimeType == "image/heic-sequence" || mimeType == "image/avif-sequence" ->
+        ProbeAnimation.ANIMATED
+    size > 20 && rangeEquals(0, riff) && rangeEquals(8, extendedWebP) ->
+        if (unsigned(20) and 0x02 != 0) ProbeAnimation.ANIMATED else ProbeAnimation.STATIC
+    rangeEquals(4, fileType) && hasSequenceBrand() -> ProbeAnimation.ANIMATED
+    rangeEquals(0, gif87) || rangeEquals(0, gif89) -> gifAnimation()
+    else -> ProbeAnimation.UNKNOWN
 }
 
 private fun Buffer.unsigned(offset: Long): Int = this[offset].toInt() and 0xff
@@ -44,29 +47,32 @@ private fun Buffer.hasSequenceBrand(): Boolean {
 }
 
 /** Walk block boundaries. A comma in a colour table, comment or compressed pixels is not a frame. */
-private fun Buffer.hasAnimatedGifBlocks(): Boolean {
-    if (size < 13) return false
+private fun Buffer.gifAnimation(): ProbeAnimation {
+    if (size < 13) return ProbeAnimation.UNKNOWN
     var offset = 13L + colourTableSize(unsigned(10))
     var seenImage = false
-    var animated = false
-    while (!animated && offset < size) {
+    var result = ProbeAnimation.UNKNOWN
+    while (offset < size && result == ProbeAnimation.UNKNOWN) {
         when (unsigned(offset)) {
             0x21 -> {
-                animated = isLoopExtension(offset)
+                if (isLoopExtension(offset)) result = ProbeAnimation.ANIMATED
                 offset += 2
             }
             0x2c -> {
-                // Image descriptor, optional local palette and LZW minimum code size.
-                val complete = offset + 10 <= size
-                animated = complete && seenImage
+                // A second separator at a block boundary suffices even without its descriptor.
+                if (seenImage) result = ProbeAnimation.ANIMATED
                 seenImage = true
-                offset = if (complete) offset + 11 + colourTableSize(unsigned(offset + 9)) else size
+                // Image descriptor, optional local palette and LZW minimum code size.
+                offset = if (offset + 10 <= size) offset + 11 + colourTableSize(unsigned(offset + 9)) else size
             }
-            else -> break
+            else -> {
+                if (seenImage && unsigned(offset) == 0x3b) result = ProbeAnimation.STATIC
+                break
+            }
         }
-        if (!animated) offset = skipSubBlocks(offset)
+        if (result == ProbeAnimation.UNKNOWN) offset = skipSubBlocks(offset)
     }
-    return animated
+    return result
 }
 
 private fun Buffer.isLoopExtension(offset: Long): Boolean =

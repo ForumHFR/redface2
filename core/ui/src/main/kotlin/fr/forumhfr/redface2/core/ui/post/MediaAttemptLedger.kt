@@ -14,7 +14,7 @@ internal data class MediaGeometry(
     val size: IntSize,
     val provenance: MediaAttemptKind,
     val mimeType: String?,
-    val animated: Boolean = false,
+    val animation: ProbeAnimation = ProbeAnimation.UNKNOWN,
 )
 
 /**
@@ -99,14 +99,21 @@ internal class MediaAttemptLedger(
         val known = entry.geometry
         val reliableMime = metadata.mimeType.takeIf { provenance == MediaAttemptKind.PROBE }
         if (known != null) logDisagreements(known, metadata.size, reliableMime, provenance)
-        val animated = provenance == MediaAttemptKind.PROBE && metadata.animated
+        val animation = if (provenance == MediaAttemptKind.PROBE) metadata.animation else ProbeAnimation.UNKNOWN
         val geometry = if (known == null) {
-            MediaGeometry(metadata.size, provenance, reliableMime, animated)
+            MediaGeometry(metadata.size, provenance, reliableMime, animation)
         } else {
-            known.copy(mimeType = known.mimeType ?: reliableMime, animated = known.animated || animated)
+            // Only a matching header can prove a GIF static. Never lose evidence of animation.
+            val merged = when {
+                animation == ProbeAnimation.ANIMATED -> animation
+                known.animation != ProbeAnimation.UNKNOWN -> known.animation
+                known.mimeType == null || known.mimeType == reliableMime -> animation
+                else -> ProbeAnimation.UNKNOWN
+            }
+            known.copy(mimeType = known.mimeType ?: reliableMime, animation = merged)
         }
         entries[url] = entry.copy(geometry = geometry, probe = AxisState.Succeeded)
-        cache?.putSuccess(url, IntrinsicMediaMetadata(geometry.size, geometry.mimeType, geometry.animated))
+        cache?.putSuccess(url, IntrinsicMediaMetadata(geometry.size, geometry.mimeType, geometry.animation))
         true
     }
 
