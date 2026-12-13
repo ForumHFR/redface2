@@ -151,7 +151,7 @@ class IntrinsicMediaProbeTest {
             val imageLoader = ImageLoader.Builder(context).components { add(AnimatedImageDecoder.Factory()) }.build()
             try {
                 val metadata = checkNotNull(measureIntrinsicMediaSize(file.absolutePath, context, imageLoader))
-                assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif"), metadata)
+                assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif", animated = true), metadata)
                 val target = contentMediaDecodeTarget(
                     metadata.size, true, PostMediaDiskCachePolicy.ENABLED, ContentMediaConstraints(1024, 600f, 3f),
                 )

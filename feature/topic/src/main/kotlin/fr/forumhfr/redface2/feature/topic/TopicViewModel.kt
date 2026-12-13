@@ -1058,7 +1058,7 @@ class TopicViewModel @AssistedInject constructor(
     private fun refreshAfterAcceptedPollVote(snapshot: PollVoteMutationSnapshot) {
         if (!ownsPollVoteMutation(snapshot)) return
         becomePageOwner()
-        pageSnapshots.remove(snapshot.page)
+        removeSnapshot(snapshot.page)
         pollVoteMutationGeneration = ownerGeneration
         val refreshSnapshot = snapshot.copy(generation = ownerGeneration)
         _state.update { current ->
@@ -1228,7 +1228,8 @@ class TopicViewModel @AssistedInject constructor(
             if (staff.isEmpty() || staff == staffByPseudo) return@launch
             staffByPseudo = staff
             _state.update { current ->
-                val loaded = current.mode as? TopicUiState.Mode.Loaded ?: return@update current
+                val loaded = current.mode as? TopicUiState.Mode.Loaded
+                    ?: return@update current.copy(previewRevision = current.previewRevision + 1)
                 current.copy(mode = relocalizedMode(loaded))
             }
         }
@@ -1596,7 +1597,7 @@ class TopicViewModel @AssistedInject constructor(
     private fun adoptEffectivePage(page: Int, original: ArmedLanding?) {
         cancelNeighbours()
         val intent = currentLanding() ?: original
-        pageSnapshots.remove(request.page)
+        removeSnapshot(request.page)
         updateCanonicalPage(page)
         val landing = when (val previous = intent?.landing) {
             is PendingLanding.Post, is PendingLanding.PostOrTop, is PendingLanding.PostOrBottom,
@@ -1939,11 +1940,16 @@ class TopicViewModel @AssistedInject constructor(
         if (topic.page != request.page || ownerGeneration == invalidSnapshotOwner) return
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
+        val evicting = pageSnapshots.size == MAX_PAGE_SNAPSHOTS && topic.page !in pageSnapshots
+        val previousLayout = sessionLayout
         pageSnapshots[topic.page] = TopicPageEmission(
             topic.copy(pollVoteForm = null), provisional = false, anonymousCache = anonymousCache,
         )
         if (!anonymousCache && topic.cat == request.cat && topic.post == request.post) {
             sessionLayout = topic.pageLayout()
+        }
+        if (evicting || previousLayout != sessionLayout) {
+            _state.update { it.copy(previewRevision = it.previewRevision + 1) }
         }
     }
 
@@ -1972,6 +1978,11 @@ class TopicViewModel @AssistedInject constructor(
 
     private fun invalidatePreviews() {
         _state.update { it.copy(previewEpoch = it.previewEpoch + 1) }
+    }
+
+    /** A dirty neighbour can still be in a frozen pane even if the current mode is unchanged. */
+    private fun removeSnapshot(page: Int) {
+        if (pageSnapshots.remove(page) != null && page != request.page) invalidatePreviews()
     }
 
     private fun invalidatePageSnapshots() {
@@ -2195,7 +2206,7 @@ class TopicViewModel @AssistedInject constructor(
         )
         // F2 — the submitted-to page is dirty : its snapshot must never serve again as terminal.
         // An edit can also change the recap on the next page.
-        if (operation == PostSubmitOperation.Edit) invalidatePageSnapshots() else pageSnapshots.remove(target)
+        if (operation == PostSubmitOperation.Edit) invalidatePageSnapshots() else removeSnapshot(target)
         jumpStack.clear()
         syncJumpAvailability()
         val acknowledgementId = submitAcknowledgements.accept(
@@ -2224,7 +2235,7 @@ class TopicViewModel @AssistedInject constructor(
         if (page < 1) return
         submitAcknowledgements.clear()
         departureAnchor?.let { pageAnchors[request.page] = it }
-        pageSnapshots.remove(page)
+        removeSnapshot(page)
         jumpStack.clear()
         syncJumpAvailability()
         performSubmitRefresh(
@@ -2414,8 +2425,8 @@ class TopicViewModel @AssistedInject constructor(
                     if (shouldRedirect) {
                         redirectAvailable = false
                         redirected = true
-                        pageSnapshots.remove(target)
-                        pageSnapshots.remove(topic.totalPages)
+                        removeSnapshot(target)
+                        removeSnapshot(topic.totalPages)
                         target = topic.totalPages
                         adoptSubmitTarget(target, plan.landing)
                         continue
@@ -2524,7 +2535,9 @@ class TopicViewModel @AssistedInject constructor(
             savedStateHandle.remove<Int>(KEY_ANCHOR_INDEX)
             savedStateHandle.remove<Int>(KEY_ANCHOR_OFFSET)
         }
-        _state.update { it.copy(request = request) }
+        // Only the current page's anchor can change. Refresh projections on departure even
+        // if a quick A -> B -> A is conflated before the next composition.
+        _state.update { it.copy(request = request, previewRevision = it.previewRevision + 1) }
     }
 
     /** One job per physical neighbour across cache + network emissions, even if the tail grows. */
@@ -2820,6 +2833,7 @@ class TopicViewModel @AssistedInject constructor(
                 mode = loaded.copy(
                     topic = loaded.topic.withClosedPoll(),
                 ),
+                previewEpoch = state.previewEpoch + 1,
             )
         }
     }
@@ -2894,7 +2908,7 @@ class TopicViewModel @AssistedInject constructor(
         val displayed = _state.value.mode as? TopicUiState.Mode.Loaded ?: return
         if (displayed.topic.page != request.page) return
         becomePageOwner()
-        pageSnapshots.remove(request.page)
+        removeSnapshot(request.page)
         val generation = ownerGeneration
         // konsist:bypass-prefetch-guard — deliberate authenticated refetch after the user's explicit
         // close mutation; [becomePageOwner] cancelled the anonymous warmup first.

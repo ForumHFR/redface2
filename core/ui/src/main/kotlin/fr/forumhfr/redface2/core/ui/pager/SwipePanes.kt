@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -36,10 +37,17 @@ class SwipePreview(val id: Any, val content: @Composable () -> Unit)
 class SwipeDeparture(val forward: Boolean, val preview: SwipePreview?)
 
 /**
- * The reader stays at its own call site. A captured incoming preview keeps its keyed subtree,
- * registry and list while its layer moves to the centre. Only the exposed neighbour is mounted.
- * [departure] keeps the last strip of the outgoing reader in place until it leaves the screen.
- * At [covered] the destination reader can finally be placed behind the incoming layer.
+ * Attach the detector to [modifier] in stationary viewport coordinates. [offsetPx] is positive
+ * to the right. Set [locked] while changing readers to block input, focus and accessibility.
+ * [preview] supplies passive, non-scrolling content (including a fallback) for the exposed side,
+ * true for right, or null at a wall. [previewAlpha] lets a static placeholder fade at rest
+ * once the list is aligned.
+ *
+ * [caught] keeps its keyed subtree, registry and list when it moves to the centre. [departure]
+ * keeps the outgoing strip, either the reader or an earlier preview, until it leaves the screen
+ * or a reverse drag commits. At [covered] the host has accepted the destination and [current]
+ * can be placed behind the incoming pane. [readerId] uses the same page or tab keys as previews
+ * so catching a fade can retain a reader that was already composed under its cover.
  */
 @Composable
 @Suppress("LongParameterList") // Independent layer inputs and the two content slots.
@@ -51,26 +59,20 @@ fun SwipePanes(
     modifier: Modifier = Modifier,
     previewAlpha: () -> Float = { 1f },
     horizontalChild: HorizontalScrollClaim? = null,
+    readerId: Any? = null,
     caught: SwipePreview? = null,
     departure: SwipeDeparture? = null,
     current: @Composable () -> Unit,
 ) {
     val offset by rememberUpdatedState(offsetPx)
-    val exposed by remember {
-        derivedStateOf {
-            val x = offset()
-            when {
-                x < 0f -> true
-                x > 0f -> false
-                else -> null
-            }
-        }
-    }
+    val exposed by remember { derivedStateOf { exposedSide(offset()) } }
     Box(modifier.fillMaxSize().clipToBounds()) {
         val centre = caught.takeUnless { covered }
-        val strip = departure.takeIf { centre != null }
-        val readerSide = strip?.forward?.takeIf { strip.preview == null }
-        if (centre == null || readerSide != null) {
+        val readerSide = departure?.forward?.takeIf { centre != null && departure.preview == null }
+        val mountedReader = remember { mutableStateOf<Any?>(null) }
+        val showReader = centre == null || readerSide != null || centre.retains(readerId, mountedReader.value)
+        SideEffect { mountedReader.value = readerId.takeIf { showReader } }
+        if (showReader) {
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer {
@@ -82,7 +84,9 @@ fun SwipePanes(
                 CompositionLocalProvider(LocalHorizontalScrollClaim provides horizontalChild, content = current)
             }
         }
-        val side = exposed?.let { if (it == strip?.forward) strip.preview else preview(it) }
+        val side = exposed?.let { forward ->
+            departure.sidePane(forward, covered, preview, readerId, mountedReader)
+        }
         for (pane in listOfNotNull(centre, side)) {
             key(pane.id) {
                 val direction = if (pane === centre) null else exposed
@@ -106,6 +110,32 @@ fun SwipePanes(
         }
     }
 }
+
+@Composable
+private fun SwipeDeparture?.sidePane(
+    forward: Boolean,
+    covered: Boolean,
+    neighbour: (Boolean) -> SwipePreview?,
+    readerId: Any?,
+    mountedReader: State<Any?>,
+): SwipePreview? = when {
+    this?.forward != forward -> neighbour(forward)
+    !covered -> preview
+    else -> {
+        // A reverse fling can land directly on the strip. Only a reader that was already
+        // mounted before this cover can replace the return pane.
+        val previous = remember { mountedReader.value }
+        neighbour(forward)?.takeUnless { preview == null && it.retains(readerId, previous) }
+    }
+}
+
+private fun exposedSide(offset: Float): Boolean? = when {
+    offset < 0f -> true
+    offset > 0f -> false
+    else -> null
+}
+
+private fun SwipePreview.retains(readerId: Any?, mounted: Any?): Boolean = id == readerId && id == mounted
 
 private fun GraphicsLayerScope.paneX(x: Float, forward: Boolean?): Float {
     if (forward == null) return x

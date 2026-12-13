@@ -34,8 +34,9 @@ import coil3.request.Options
 internal class ProbeMetadataDecoder(private val source: ImageSource) : Decoder {
 
     override suspend fun decode(): DecodeResult {
+        val bytes = source.source()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        source.source().peek().inputStream().use { input ->
+        bytes.peek().inputStream().use { input ->
             BitmapFactory.decodeStream(input, null, bounds)
         }
         check(bounds.outWidth > 0 && bounds.outHeight > 0) {
@@ -45,7 +46,7 @@ internal class ProbeMetadataDecoder(private val source: ImageSource) : Decoder {
         // decodes (a GIF makes its constructor throw) — an unguarded call failed the WHOLE probe
         // and a real GIF never got a box nor an animation. No EXIF metadata = normal orientation.
         val swapped = runCatching {
-            source.source().peek().inputStream().use { input ->
+            bytes.peek().inputStream().use { input ->
                 when (ExifInterface(input).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL,
@@ -67,7 +68,9 @@ internal class ProbeMetadataDecoder(private val source: ImageSource) : Decoder {
         // media pipeline: the URL extension never is, and BitmapFactory reports null when it
         // cannot identify the format (MIME absent/inconnu → pas de MIME).
         return DecodeResult(
-            image = ProbeMetadataImage(width, height, bounds.outMimeType),
+            image = ProbeMetadataImage(
+                width, height, bounds.outMimeType, bytes.buffer.confirmsAnimation(bounds.outMimeType),
+            ),
             isSampled = false,
         )
     }
@@ -92,6 +95,7 @@ internal class ProbeMetadataImage(
     override val width: Int,
     override val height: Int,
     val mimeType: String?,
+    val animated: Boolean,
 ) : Image {
     override val size: Long get() = 0L
     override val shareable: Boolean get() = false

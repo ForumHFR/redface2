@@ -103,9 +103,9 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         // At an end page the leftover travel still belongs to the previous neighbour.
         // Apply wall resistance only once the finger actually crosses the centre.
         val x = origin + dx
-        // A reversal exposing more than the remaining strip needs the proper return preview
-        // (its own anchor, filters and validity). Never bring the departed reader back.
-        if (departureSide != null && (x * origin <= 0f || dx * origin > 0f)) dropDeparture()
+        // A reversal can widen the strip. Keep the mounted rows until the seam disappears
+        // or UP actually commits the return, even when capture and follow share one event.
+        if (departureSide != null && x * origin <= 0f) dropDeparture()
         offset = paneOffset(x, width.toFloat(), density, hasTarget || x * dx <= 0f)
     }
 
@@ -116,6 +116,9 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
         alpha = 1f
         scroll?.detach()
         scroll = CoveredListScroll(scope, dispatcher)
+        // A deliberate reverse drag needs the return projection (anchor, filters, validity).
+        // A short drag thrown back by velocity alone can land on the still visible reader.
+        if (destination * origin > 0f && (offset - origin) * origin > 0f) dropDeparture()
         exit = destination
         landing = arrival
         val arrived = !animated || offset == exit

@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,21 +66,39 @@ class ThreadPageSwipeTest {
     private var taps = 0
 
     @Test
-    fun `composition budget for one warm swipe`() = checkCompositions(gestures = 1)
+    fun `composition budget for one warm swipe`() = checkCompositions(Catch.NONE)
 
     @Test
-    fun `composition budget when catching and advancing`() = checkCompositions(gestures = 2)
+    fun `composition budget when catching and advancing`() = checkCompositions(Catch.ADVANCE)
 
     @Test
-    fun `composition budget when cancelling a catch`() = checkCompositions(gestures = 2, cancel = true)
+    fun `composition budget when cancelling a catch`() = checkCompositions(Catch.CANCEL)
 
     @Test
-    fun `composition budget for a third gesture over two previews`() = checkCompositions(gestures = 3)
+    fun `composition budget for a third gesture over two previews`() = checkCompositions(Catch.THIRD)
+
+    @Test
+    fun `composition budget for a reverse catch and cancellation`() = checkCompositions(Catch.REVERSE)
+
+    @Test
+    fun `composition budget for a short catch and reverse fling`() = checkCompositions(Catch.FLING)
+
+    @Test
+    fun `composition budget when cancelling a catch during the landing fade`() = checkCompositions(Catch.FADE)
+
+    @Test
+    fun `composition budget at full width before selection is collected`() = checkCompositions(Catch.FULL)
+
+    @Test
+    fun `composition budget at zero scale before selection is collected`() = checkCompositions(Catch.REDUCED)
+
+    private enum class Catch { NONE, ADVANCE, CANCEL, THIRD, REVERSE, FLING, FADE, FULL, REDUCED }
 
     // Count executions of the real composable bodies, including remounts at a different call site.
     @OptIn(InternalComposeTracingApi::class)
-    private fun checkCompositions(gestures: Int, cancel: Boolean = false) {
-        val again = gestures >= 2
+    private fun checkCompositions(scenario: Catch) {
+        val reduced = scenario == Catch.REDUCED
+        val late = reduced || scenario == Catch.FULL
         val lists = mutableListOf<Int>()
         val initial = loadedState(false).copy(connectedPseudo = "Alice")
         val content = initial.mode as PrivateMessageThreadUiState.Mode.Content
@@ -99,12 +118,13 @@ class ThreadPageSwipeTest {
         val callbacks = swipeCallbacks(select).copy(
             observePagePreview = { page ->
                 val snapshot = PrivateMessageThreadPreview(thread(page), MutableStateFlow(true))
-                flowOf(ThreadPreviewSource(snapshot, resolveThreadLanding(page, "Alice", page, null)))
+                val slot = ThreadPreviewSource(snapshot, resolveThreadLanding(page, "Alice", page, null))
+                flowOf(slot.takeUnless { scenario == Catch.FADE && page == 3 })
             },
         )
         val quotes = MessageQuoteCallbacks(null, {})
         compose.setContent {
-            motion = rememberThreadSwipeTransition(Unit, animated = true)
+            motion = rememberThreadSwipeTransition(Unit, animated = !reduced)
             val zoom = rememberPinchZoomState(alignment, rememberCoroutineScope())
             RedfaceTheme {
                 ThreadSwipeHost(motion, state.value, callbacks, session, zoom, select, emptyList()) { active ->
@@ -142,27 +162,32 @@ class ThreadPageSwipeTest {
             compose.waitForIdle()
             compose.mainClock.advanceTimeBy(32)
             compose.runOnIdle { motion.commit(3, true, 0f, select) }
-            compose.mainClock.advanceTimeBy(64)
-            sample()
-            if (again) {
-                // Some of the departure page is still visible. Capture without crossing the centre.
-                compose.runOnIdle {
-                    motion.capturePage(state.value)
-                    motion.follow(-1f, 4)
-                    assertTrue(motion.offset > 0f)
-                }
-                compose.waitForIdle()
-                compose.mainClock.advanceTimeBy(80)
-                sample()
+            captureDuringSelection(scenario, state, ::sample)
+            if (scenario in listOf(Catch.ADVANCE, Catch.CANCEL, Catch.THIRD)) {
                 compose.runOnIdle { motion.follow(-700f, 4) }
                 compose.waitForIdle()
                 compose.mainClock.advanceTimeBy(80)
                 sample()
                 compose.runOnIdle {
-                    if (cancel) motion.cancelDrag() else motion.commit(4, true, 0f, select)
+                    if (scenario == Catch.CANCEL) motion.cancelDrag() else motion.commit(4, true, 0f, select)
                 }
             }
-            if (gestures == 3) {
+            if (late) {
+                // UP wins the race against the collector by exactly one composition.
+                var pending: Int? = null
+                compose.runOnIdle { motion.commit(4, true, 0f) { pending = it } }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeByFrame()
+                sample()
+                compose.runOnIdle { select(requireNotNull(pending)) }
+            } else if (scenario == Catch.FLING) {
+                compose.runOnIdle {
+                    motion.commit(2, false, 1500f, select)
+                }
+            } else if (scenario in listOf(Catch.REVERSE, Catch.FADE)) {
+                compose.runOnIdle { motion.cancelDrag() }
+            }
+            if (scenario == Catch.THIRD) {
                 compose.mainClock.advanceTimeBy(64)
                 compose.runOnIdle {
                     motion.capturePage(state.value)
@@ -179,17 +204,96 @@ class ThreadPageSwipeTest {
         } finally {
             Composer.setTracer(null)
         }
-        assertEquals(if (again && !cancel) 4 else 3, state.value.page)
+        assertEquals(scenario.target(), state.value.page)
         assertFalse(motion.locked)
-        // The real list changes only at landing. A return keeps the already composed cover.
-        val source = listOf(2)
-        val landed = source + if (again && !cancel) 4 else 3
-        val expected = when (gestures) {
-            1 -> listOf(1 to source, 1 to landed)
-            2 -> listOf(1 to source, 1 to source, 2 to source, 2 to landed)
-            else -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
+        assertEquals(scenario.expectedCompositions(), phases)
+    }
+
+    private fun captureDuringSelection(scenario: Catch, state: State<PrivateMessageThreadUiState>, sample: () -> Unit) {
+        if (scenario == Catch.FADE) {
+            repeat(60) { if (motion.alpha == 1f) compose.mainClock.advanceTimeByFrame() }
+            assertTrue(motion.alpha in 0.01f..0.99f)
+        } else if (scenario != Catch.REDUCED) {
+            compose.mainClock.advanceTimeBy(64)
         }
-        assertEquals(expected, phases)
+        sample()
+        if (scenario != Catch.NONE) {
+            compose.runOnIdle {
+                motion.capturePage(state.value)
+                val dx = when (scenario) {
+                    Catch.REVERSE -> 100f
+                    Catch.FLING -> -80f
+                    Catch.FULL, Catch.REDUCED -> -2f * motion.width
+                    else -> -1f
+                }
+                motion.follow(dx, if (dx > 0) 2 else 4)
+                if (scenario !in listOf(Catch.FULL, Catch.REDUCED, Catch.FADE)) {
+                    assertTrue(motion.offset > 0f)
+                }
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(80)
+            sample()
+        }
+    }
+
+    private fun Catch.target() = when (this) {
+        Catch.FLING -> 2
+        Catch.ADVANCE, Catch.THIRD, Catch.FULL, Catch.REDUCED -> 4
+        else -> 3
+    }
+
+    private fun Catch.expectedCompositions(): List<Pair<Int, List<Int>>> {
+        val source = listOf(2)
+        val landed = source + target()
+        return when (this) {
+            Catch.NONE -> listOf(1 to source, 1 to landed)
+            Catch.ADVANCE, Catch.CANCEL -> listOf(1 to source, 1 to source, 2 to source, 2 to landed)
+            Catch.THIRD -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
+            Catch.REVERSE -> listOf(1 to source, 1 to source, 1 to landed)
+            Catch.FLING -> listOf(1 to source, 1 to source, 1 to source)
+            Catch.FADE -> listOf(1 to landed, 2 to landed, 2 to landed)
+            Catch.FULL -> listOf(1 to source, 2 to source, 2 to source, 2 to landed)
+            Catch.REDUCED -> listOf(0 to source, 1 to source, 2 to source, 2 to landed)
+        }
+    }
+
+    @Test
+    fun `zoom survives a refresh and resets for a different displayed thread page`() {
+        val state = mutableStateOf(loadedState(false))
+        val alignment = PrivateMessageListAlignment().apply { onLandingApplied(PAGE) }
+        val session = PrivateMessageReaderSession(LazyListState(), alignment, { false }, {})
+        val callbacks = swipeCallbacks { }
+        lateinit var zoom: PinchZoomState
+        compose.setContent {
+            motion = rememberThreadSwipeTransition(Unit, animated = true)
+            zoom = rememberPinchZoomState(alignment, rememberCoroutineScope())
+            ThreadSwipeHost(motion, state.value, callbacks, session, zoom, {}, emptyList()) { }
+        }
+        val initial = compose.runOnIdle {
+            zoom.scale.floatValue = 2f
+            state.value = state.value.copy(isRefreshing = true)
+            zoom
+        }
+        val content = state.value.mode as PrivateMessageThreadUiState.Mode.Content
+        compose.runOnIdle {
+            state.value = state.value.copy(
+                isRefreshing = false, mode = content.copy(source = PrivateMessageThreadPage.Source.SESSION_CACHE),
+            )
+        }
+        compose.runOnIdle {
+            assertSame(initial, zoom)
+            assertTrue(zoom.zoomed)
+            // The displayed page can change independently of the route's canonical number.
+            state.value = state.value.copy(mode = content.copy(thread = content.thread.copy(page = 3)))
+        }
+        compose.runOnIdle {
+            assertSame(initial, zoom)
+            assertFalse(zoom.zoomed)
+            zoom.scale.floatValue = 2f
+            motion.commit(4, true, 0f) {}
+            assertFalse(zoom.zoomed)
+        }
     }
 
     @Test

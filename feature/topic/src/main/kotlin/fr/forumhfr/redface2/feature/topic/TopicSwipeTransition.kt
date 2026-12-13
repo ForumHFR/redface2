@@ -99,6 +99,7 @@ internal class TopicSwipeTransition(
     scope: CoroutineScope,
 ) : SwipePaneTransition<TopicSwipeFrame, TopicFlight, TopicSwipeHint>(animated, density, scope) {
     val horizontalChild = HorizontalScrollClaim()
+    var zoom: TopicZoomState? = null
 
     /** At scale zero the current pane stays centred and its static cover is placed directly. */
     fun drawOffset(journey: TopicFlight?): Float = when {
@@ -159,6 +160,7 @@ internal class TopicSwipeTransition(
         val visible = if (forward) offset < 0f else offset > 0f
         val cover = if (visible) flight?.coverPage ?: frozen?.side(forward)?.page else null
         val journey = TopicFlight(target, cover ?: target, forward, arrived = false, previousId)
+        zoom?.cancelJobs()
         travel(journey, journey.copy(arrived = true), exit, velocity) { select(target) }
     }
 }
@@ -170,7 +172,8 @@ private fun TopicUiState.neighbour(forward: Boolean, peek: (Int) -> TopicPagePre
     if (page == null || (mode as? TopicUiState.Mode.Loaded)?.fromSearch == true) return null
     // A cold or grace page still has neighbours: an immediate reverse needs its departure anchor.
     return remember(
-        request, mode, sessionGeneration, previewEpoch, isAuthenticated, cachedNeighbours[page], page, peek,
+        request, mode, sessionGeneration, previewEpoch, previewRevision, isAuthenticated,
+        cachedNeighbours[page], page, peek,
     ) {
         try {
             peek(page)?.takeIf { it.page == page }
@@ -257,9 +260,9 @@ private fun topicArrival(
     motion: TopicSwipeTransition,
     frame: TopicSwipeFrame,
     state: TopicUiState,
+    covered: Boolean,
 ): TopicUiState {
     val journey = motion.flight
-    val covered = journey?.arrived == true && journey.acceptedBy(state)
     val destination = if (covered) state else motion.readerFrame(frame).state
     // A post jump or submit can supersede the step before the first covered composition.
     // Such a landing needs the live rows even when it targets the very same page.
@@ -302,20 +305,21 @@ internal fun TopicSwipeHost(
     // stable, including across UP when the ViewModel immediately moves on to the next pair.
     SideEffect { motion.fillMissing(live) }
     val journey = motion.flight
-    val covered = journey?.arrived == true
-    val active = topicArrival(motion, frame, state)
+    val covered = journey?.arrived == true && journey.acceptedBy(state)
+    val active = topicArrival(motion, frame, state, covered)
     val held = { pane: CaughtPane<TopicSwipeFrame, TopicFlight> ->
         pane.frame.preview(pane.landing.forward, pane.landing.target, pollManualExpanded, multiQuoteSelection)
     }
+    val zoom = rememberTopicZoomState(state.request.cat to state.request.post, rememberCoroutineScope())
     SideEffect {
+        motion.zoom = zoom
         motion.presented = live
         alignment.displayed = active.takeIf { covered || motion.caught == null }
     }
     val loaded = active.mode as? TopicUiState.Mode.Loaded
     val page = active.request.page
     val grace = active.holdsDeparture()
-    val zoom = rememberTopicZoomState(state.request.cat to state.request.post, rememberCoroutineScope())
-    DisposableEffect(zoom, active.pagerPage) {
+    DisposableEffect(zoom, state.pagerPage) {
         onDispose { zoom.cancelJobs() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -337,6 +341,7 @@ internal fun TopicSwipeHost(
                 locked = motion.locked,
                 covered = covered,
                 previewAlpha = { motion.alpha },
+                readerId = loaded?.topic?.page,
                 departure = motion.departure(held),
                 caught = motion.caught?.let(held),
                 preview = { forward ->

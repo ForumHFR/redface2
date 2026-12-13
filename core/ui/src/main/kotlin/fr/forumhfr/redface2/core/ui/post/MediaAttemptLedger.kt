@@ -14,6 +14,7 @@ internal data class MediaGeometry(
     val size: IntSize,
     val provenance: MediaAttemptKind,
     val mimeType: String?,
+    val animated: Boolean = false,
 )
 
 /**
@@ -98,13 +99,14 @@ internal class MediaAttemptLedger(
         val known = entry.geometry
         val reliableMime = metadata.mimeType.takeIf { provenance == MediaAttemptKind.PROBE }
         if (known != null) logDisagreements(known, metadata.size, reliableMime, provenance)
+        val animated = provenance == MediaAttemptKind.PROBE && metadata.animated
         val geometry = if (known == null) {
-            MediaGeometry(metadata.size, provenance, reliableMime)
+            MediaGeometry(metadata.size, provenance, reliableMime, animated)
         } else {
-            known.copy(mimeType = known.mimeType ?: reliableMime)
+            known.copy(mimeType = known.mimeType ?: reliableMime, animated = known.animated || animated)
         }
         entries[url] = entry.copy(geometry = geometry, probe = AxisState.Succeeded)
-        cache?.putSuccess(url, IntrinsicMediaMetadata(geometry.size, geometry.mimeType))
+        cache?.putSuccess(url, IntrinsicMediaMetadata(geometry.size, geometry.mimeType, geometry.animated))
         true
     }
 

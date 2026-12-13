@@ -60,6 +60,9 @@ internal class ThreadFlight(
     var heldPreview: ThreadPagePreview? = null
 }
 
+private val PrivateMessageThreadUiState.zoomPage: Int
+    get() = pendingPage ?: (mode as? PrivateMessageThreadUiState.Mode.Content)?.thread?.page ?: page
+
 private fun PrivateMessageThreadUiState.neighbour(forward: Boolean) =
     swipeTargetPage(pendingPage ?: page, totalPages, forward)
 
@@ -83,6 +86,7 @@ internal class ThreadSwipeTransition(
     scope: CoroutineScope,
 ) : SwipePaneTransition<PrivateMessageThreadUiState, ThreadFlight, ThreadSwipeHint>(animated, density, scope) {
     val horizontalChild = HorizontalScrollClaim()
+    var zoom: PinchZoomState? = null
 
     // A second capture can precede the first composition after UP. Keep both drawn slots.
     private var leftPreview: ThreadPagePreview? = null
@@ -122,6 +126,7 @@ internal class ThreadSwipeTransition(
         val visible = if (side) offset < 0f else offset > 0f
         val crossing = if (visible && !arrived) flight?.coverPage ?: frozen?.neighbour(side) else null
         val journey = ThreadFlight(target, side, false, crossing ?: target)
+        zoom?.cancelJobs()
         travel(journey, ThreadFlight(target, side, true), exit, velocity) { select(target) }
     }
 
@@ -135,6 +140,13 @@ internal class ThreadSwipeTransition(
 
 internal enum class ThreadReleaseResult { WAIT, REVEAL, RETURN }
 
+// Full travel can beat the collector. Keep the cover until a target or correction owns the list.
+private fun ThreadFlight.awaitingSelection(
+    source: PrivateMessageThreadUiState,
+    state: PrivateMessageThreadUiState,
+): Boolean = state.pendingPage == target ||
+    (state.page != target && state.placement() == source.placement() && state.pageLanding == null)
+
 /** Only a first emission is needed. A server correction can even land back on the source page. */
 internal fun resolveThreadReleaseResult(
     journey: ThreadFlight,
@@ -144,8 +156,7 @@ internal fun resolveThreadReleaseResult(
 ): ThreadReleaseResult = when {
     !journey.arrived -> ThreadReleaseResult.WAIT
     state.pendingPage == journey.target -> ThreadReleaseResult.WAIT
-    state.page != journey.target && state.placement() == source.placement() && state.pageLanding == null ->
-        ThreadReleaseResult.RETURN
+    journey.awaitingSelection(source, state) -> ThreadReleaseResult.RETURN
     alignment.placed != state.placement() -> ThreadReleaseResult.WAIT
     // A cross-page quote missing in cache still owns its later scroll. Never obscure readable cache.
     state.pageLanding is PrivateMessagePageLanding.CitedMessage && state.isRefreshing -> ThreadReleaseResult.REVEAL
@@ -223,6 +234,43 @@ private fun PrivateMessageThreadUiState.acceptsSwipe(
     }
 }
 
+/**
+ * Keep observing the incoming RAM slot. Once the selection is collected, the opposite slot
+ * can prepare the next page in that direction. Key by page so a catch that immediately exposes
+ * it needs neither an intermediate skeleton nor a third subscription.
+ */
+@Composable
+private fun threadPreviews(
+    motion: ThreadSwipeTransition,
+    source: PrivateMessageThreadUiState,
+    state: PrivateMessageThreadUiState,
+    callbacks: PrivateMessageThreadCallbacks,
+): Pair<ThreadPagePreview?, ThreadPagePreview?> {
+    val flight = motion.flight
+    val moving = flight?.takeIf {
+        it.target == (state.pendingPage ?: state.page) && it.target == source.neighbour(it.forward)
+    }
+    val leftPage = source.neighbour(false)
+    val rightPage = source.neighbour(true)
+    val pages = if (moving != null) {
+        listOfNotNull(moving.target, state.neighbour(moving.forward))
+    } else {
+        listOfNotNull(leftPage, rightPage)
+    }
+    var left: ThreadPagePreview? = null
+    var right: ThreadPagePreview? = null
+    for (page in pages) {
+        key(page) {
+            val ahead = page != leftPage && page != rightPage
+            val owner = if (ahead) state else source
+            val preview = prepareThreadPreview(motion, owner, page, callbacks.observePagePreview)
+            if (page == leftPage) left = preview
+            if (page == rightPage) right = preview
+        }
+    }
+    return left to right
+}
+
 @Suppress("LongParameterList") // The one reader, its producers and screen-owned coordination.
 @Composable
 internal fun ThreadSwipeHost(
@@ -237,11 +285,10 @@ internal fun ThreadSwipeHost(
 ) {
     val source = motion.frozen ?: state
     val journey = motion.flight
-    val covered = journey?.arrived == true
+    val covered = journey?.arrived == true && !journey.awaitingSelection(source, state)
     val destination = if (covered) state else motion.readerFrame(source)
     val alignment = session.alignment
-    val left = prepareThreadPreview(motion, source, false, callbacks.observePagePreview)
-    val right = prepareThreadPreview(motion, source, true, callbacks.observePagePreview)
+    val (left, right) = threadPreviews(motion, source, state, callbacks)
     if (!motion.locked) WarmThreadMedia(state, source, left, right)
     val held = { pane: CaughtPane<PrivateMessageThreadUiState, ThreadFlight> ->
         threadPreview(pane.landing.target, pane.frame, pane.landing.heldPreview, multiQuoteSelections, callbacks)
@@ -249,9 +296,12 @@ internal fun ThreadSwipeHost(
     val incoming = journey?.incomingPreview(left, right)
     val visibleLeft = if (journey?.forward == false) incoming else left
     val visibleRight = if (journey?.forward == true) incoming else right
-    SideEffect { motion.present(state, visibleLeft, visibleRight) }
+    SideEffect {
+        motion.zoom = zoom
+        motion.present(state, visibleLeft, visibleRight)
+    }
     val active = threadArrival(motion, destination, incoming)
-    DisposableEffect(zoom, active.page) {
+    DisposableEffect(zoom, state.zoomPage) {
         onDispose { zoom.cancelJobs() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -278,6 +328,7 @@ internal fun ThreadSwipeHost(
                 locked = motion.locked,
                 covered = covered,
                 previewAlpha = { motion.alpha },
+                readerId = active.page,
                 departure = motion.departure(held),
                 caught = motion.caught?.let(held),
                 preview = { forward ->
@@ -306,7 +357,7 @@ internal fun ThreadSwipeHost(
 private fun ThreadFlight.incomingPreview(left: ThreadPagePreview?, right: ThreadPagePreview?): ThreadPagePreview? {
     val held = heldPreview ?: return if (forward) right else left
     val current = key(held.isCurrent) { held.isCurrent.collectAsState().value }
-    return held.takeIf { current }
+    return held.takeIf { current } ?: if (forward) right else left
 }
 
 private fun threadPreview(

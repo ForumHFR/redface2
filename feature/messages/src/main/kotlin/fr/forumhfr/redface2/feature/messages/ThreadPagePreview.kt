@@ -30,7 +30,6 @@ import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.loading.SkeletonBox
-import fr.forumhfr.redface2.core.ui.pager.swipeTargetPage
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -71,15 +70,13 @@ internal fun ThreadPreviewSource.project(state: PrivateMessageThreadUiState, pag
 internal fun prepareThreadPreview(
     motion: ThreadSwipeTransition,
     source: PrivateMessageThreadUiState,
-    forward: Boolean,
+    page: Int,
     observe: (Int) -> Flow<ThreadPreviewSource?>,
 ): ThreadPagePreview? {
     val latest by rememberUpdatedState(observe)
-    val page = swipeTargetPage(source.pendingPage ?: source.page, source.totalPages, forward)
     val staff = (source.mode as? PrivateMessageThreadUiState.Mode.Content)?.staffByPseudo
     var prepared by remember(motion, page, staff) { mutableStateOf<ThreadPagePreview?>(null) }
     LaunchedEffect(motion, page, staff) {
-        if (page == null) return@LaunchedEffect
         try {
             latest(page).collectLatest { candidate ->
                 if (candidate != null && prepared?.isCurrent?.value == true) {

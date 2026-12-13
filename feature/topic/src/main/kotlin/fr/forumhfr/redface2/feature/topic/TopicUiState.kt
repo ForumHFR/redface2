@@ -147,6 +147,8 @@ data class TopicUiState(
     val returnPage: Int? = null,
     /** Invalidates even frozen panes on an account, visibility or post mutation. */
     val previewEpoch: Long = 0,
+    /** Recompute idle projections without cancelling the pane already under the finger. */
+    val previewRevision: Long = 0,
     /** Passive Room slots for this page only. These carry neither visit history nor anchors. */
     val cachedNeighbours: Map<Int, TopicPageEmission> = emptyMap(),
 ) {

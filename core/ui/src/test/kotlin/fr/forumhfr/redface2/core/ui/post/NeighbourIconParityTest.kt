@@ -68,6 +68,9 @@ class NeighbourIconParityTest {
     fun `animated smileys keep native geometry after warming`() = compareIcons(animated = true)
 
     @Test
+    fun `a static perso GIF is decoded during warming`() = compareIcons(animated = false, staticGif = true)
+
+    @Test
     fun `PNG smileys and avatars use the same bitmap and bounds as a cold render`() = compareIcons(animated = false)
 
     @Test
@@ -76,11 +79,12 @@ class NeighbourIconParityTest {
 
     private fun compareIcons(
         animated: Boolean,
+        staticGif: Boolean = false,
         policy: PostMediaDiskCachePolicy = PostMediaDiskCachePolicy.ENABLED,
     ) {
         val stamp = if (policy == PostMediaDiskCachePolicy.DISABLED) MutableStateFlow(true) else null
-        val warm = post("warm", animated)
-        val cold = post("cold", animated)
+        val warm = post("warm", animated, staticGif)
+        val cold = post("cold", animated, staticGif)
         val foreground = CompletableDeferred<Unit>()
         val loader = ImageLoader.Builder(context)
             // Serialize ImageDecoder as the app does for animated images.
@@ -131,8 +135,9 @@ class NeighbourIconParityTest {
         assertNull(cache.get(url("warm", "avatar")))
         val preloaded = cache.get(url("warm", "perso"))
         val firstBox = firstLayout(foreground, policy)
-        val mime = if (animated) "image/gif" else "image/png"
-        assertEquals(if (stamp == null) IntrinsicMediaMetadata(IntSize(16, 16), mime) else null, preloaded)
+        val mime = if (animated || staticGif) "image/gif" else "image/png"
+        val expected = IntrinsicMediaMetadata(IntSize(16, 16), mime, animated)
+        assertEquals(expected.takeIf { stamp == null }, preloaded)
         compose.waitUntil(10_000) {
             results.size >= warmDecodes + 6 && cache.get(url("cold", "perso")) != null &&
                 cache.get(url("warm", "perso")) != null
@@ -189,10 +194,12 @@ class NeighbourIconParityTest {
 
     private fun url(name: String, role: String) = files.root.resolve("$name-$role").absolutePath
 
-    private fun post(name: String, animated: Boolean): Post {
+    private fun post(name: String, animated: Boolean, staticGif: Boolean): Post {
         for (role in listOf("perso", "builtin", "avatar")) {
             val file = files.newFile("$name-$role")
-            if (animated) {
+            if (staticGif && role == "perso") {
+                file.writeBytes(staticSprite())
+            } else if (animated) {
                 file.writeBytes(animatedSprite())
             } else {
                 val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
@@ -215,11 +222,15 @@ class NeighbourIconParityTest {
 }
 
 // Two 1×1 frames on a 16×16 GIF89a canvas. EXACT 256 used to yield an unsampled 256×256 drawable.
-internal fun animatedSprite(): ByteArray {
+internal fun animatedSprite(): ByteArray = gifSprite(animated = true)
+
+internal fun staticSprite(): ByteArray = gifSprite(animated = false)
+
+private fun gifSprite(animated: Boolean): ByteArray {
     val header = "GIF89a".toByteArray() + byteArrayOf(16, 0, 16, 0, -128, 0, 0, 0, 0, 0, -1, -1, -1)
     val frame = byteArrayOf(
         0x21, -7, 4, 1, 10, 0, 0, 0,
         0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0,
     )
-    return header + frame + frame + byteArrayOf(0x3B)
+    return header + frame + (if (animated) frame else byteArrayOf()) + byteArrayOf(0x3B)
 }

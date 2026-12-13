@@ -5709,6 +5709,23 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `a reply to a neighbouring page revokes its projected snapshot before refresh`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(
+            listOf(flowOf(fakeTopic(1, 2)), flowOf(fakeTopic(2, 2))),
+            refreshTopicsToReturn = listOf(fakeTopic(1, 2)),
+        ).apply { refreshHook = { _, _, _ -> gate.await() } }
+        val model = topicViewModel(topicRequest(1), repository, FakeAuthRepository(AuthState.Anonymous))
+        model.switchToPage(2)
+        assertEquals(1, model.previewForPage(1)?.page)
+        val epoch = model.state.value.previewEpoch
+        model.applySubmitResult(targetPage = 1, scrollTo = null)
+        assertNull(model.peekPageSnapshot(1))
+        assertTrue(model.state.value.previewEpoch > epoch)
+        gate.complete(Unit)
+    }
+
+    @Test
     fun `snapshots are re-filtered before projection and discarded on account change`() = runTest {
         val auth = FakeAuthRepository(AuthState.Authenticated("Reader"))
         val blocks = FakeBlacklistRepository()

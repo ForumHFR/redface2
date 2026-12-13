@@ -196,17 +196,22 @@ class NeighbourMediaTest {
     }
 
     @Test
-    fun `animation capable public headers leave the decoder to the foreground`() {
+    fun `only confirmed public animations leave the decoder to the foreground`() {
         installLoader()
         val cache = DefaultIntrinsicMediaSizeCache()
         val ledger = MediaAttemptLedger()
-        val types = listOf("image/webp", "image/heif", "image/heic", "image/gif", "image/png")
+        val types = listOf("image/webp", "image/heif", "image/heic", "image/gif", "image/avif")
         for ((index, type) in types.withIndex()) {
-            val header = IntrinsicMediaMetadata(IntSize(160, 120), type)
+            val header = IntrinsicMediaMetadata(IntSize(160, 120), type, animated = true)
             ledger.acceptGeometry(imageUrl(index), 0, header, MediaAttemptKind.PROBE)
         }
-        cache.putSuccess(SPRITE, IntrinsicMediaMetadata(IntSize(16, 16), "image/webp"))
-        val page = NeighbourMediaPage(listOf(post("avatar")) + types.indices.map(::imagePost))
+        val stills = listOf("image/webp", "image/heif", "image/gif", "image/heic")
+        for ((index, type) in stills.withIndex()) {
+            val header = IntrinsicMediaMetadata(IntSize(160, 120), type)
+            ledger.acceptGeometry(imageUrl(index + types.size), 0, header, MediaAttemptKind.PROBE)
+        }
+        val left = NeighbourMediaPage((0..6).map(::imagePost))
+        val right = NeighbourMediaPage((7..8).map(::imagePost))
         val settings = NeighbourImagePolicy(flowOf(NeighbourImagePreload.ALWAYS), Dispatchers.IO) {
             NetworkDiagnosticsContext(metered = false)
         }
@@ -216,11 +221,11 @@ class NeighbourMediaTest {
                 LocalMediaAttemptLedger provides ledger,
                 LocalNeighbourImagePolicy provides settings,
             ) {
-                WarmNeighbourMedia(1, page, null, false, PostMediaDiskCachePolicy.ENABLED)
+                WarmNeighbourMedia(1, left, right, false, PostMediaDiskCachePolicy.ENABLED)
             }
         }
-        compose.waitUntil(5_000) { requests.any { it.first == imageUrl(4) || it.first == imageUrl(0) } }
-        assertEquals(listOf("avatar", "https://example.invalid/block.png", imageUrl(4)), requests.map { it.first })
+        compose.waitUntil(5_000) { requests.size >= stills.size }
+        assertEquals((5..8).map(::imageUrl).toSet(), requests.map { it.first }.toSet())
     }
 
     @Test

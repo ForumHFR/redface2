@@ -231,7 +231,9 @@ internal fun FlagsSwipeHost(
     val flight = motion.flight
     val covered = flight?.arrived == true && state.selectedTab == flight.preview.tab
     val held = { pane: CaughtPane<FlagSwipeFrame, FlagFlight> -> pane.frame.body.preview(pane.landing.preview) }
-    val active = if (covered) state else motion.readerFrame(frame).body
+    // A reverse fling can return to the exact same rows in a newly collected state instance.
+    val body = if (covered) state else motion.readerFrame(frame).body
+    val active = remember(body) { body }
     val list = listStates.forTab(active.selectedTab)
     key(motion) { KeepFlagLandingAtTop(active, list) }
     LaunchedEffect(motion, state.selectedTab, flight) {
@@ -239,7 +241,9 @@ internal fun FlagsSwipeHost(
         val journey = flight ?: return@LaunchedEffect
         val superseded = state.selectedTab != frame.body.selectedTab
         if (state.selectedTab != journey.preview.tab && (journey.arrived || superseded)) {
-            motion.reset()
+            // At full width or zero scale the collector may still have the old selected tab.
+            if (!superseded) repeat(2) { withFrameNanos { } }
+            if (motion.flight === journey) motion.reset()
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -250,6 +254,7 @@ internal fun FlagsSwipeHost(
             locked = motion.locked,
             covered = covered,
             previewAlpha = { motion.alpha },
+            readerId = active.selectedTab,
             departure = motion.departure(held),
             caught = motion.caught?.let(held),
             preview = { forward ->

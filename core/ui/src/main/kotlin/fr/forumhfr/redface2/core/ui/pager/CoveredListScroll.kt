@@ -78,6 +78,7 @@ class CoveredListScroll internal constructor(
     internal fun detach() {
         job?.cancel()
         list = null
+        pending = 0f
         release = 0f
     }
 
