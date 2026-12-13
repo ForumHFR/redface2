@@ -101,6 +101,9 @@ internal class TopicSwipeTransition(
     val horizontalChild = HorizontalScrollClaim()
     var zoom: TopicZoomState? = null
 
+    override fun targetsReader(reader: TopicSwipeFrame, journey: TopicFlight): Boolean =
+        reader.state.pagerPage == journey.target
+
     /** At scale zero the current pane stays centred and its static cover is placed directly. */
     fun drawOffset(journey: TopicFlight?): Float = when {
         animated || journey == null -> offset
@@ -156,9 +159,10 @@ internal class TopicSwipeTransition(
         val forward = flight?.forward ?: (target > source)
         val exit = if (forward) -width.toFloat() else width.toFloat()
         val previousId = presented?.state?.placement()?.landingId
-        // Keep the content already crossing the viewport, including an interrupted return.
+        // Keep a visible preview. A returning reader travels in its own strip, so its page
+        // must not replace the picker's cover when a subsequent catch is cancelled.
         val visible = if (forward) offset < 0f else offset > 0f
-        val cover = if (visible) flight?.coverPage ?: frozen?.side(forward)?.page else null
+        val cover = if (visible && returningReader == null) flight?.coverPage ?: frozen?.side(forward)?.page else null
         val journey = TopicFlight(target, cover ?: target, forward, arrived = false, previousId)
         zoom?.cancelJobs()
         travel(journey, journey.copy(arrived = true), exit, velocity) { select(target) }

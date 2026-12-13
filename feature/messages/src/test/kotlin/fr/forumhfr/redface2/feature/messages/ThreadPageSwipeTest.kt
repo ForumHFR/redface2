@@ -23,8 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
@@ -90,6 +92,12 @@ class ThreadPageSwipeTest {
     fun `composition budget when catching a reverse fling`() = checkCompositions(Catch.RECATCH)
 
     @Test
+    fun `composition budget when catching a direct landing before reveal`() = checkCompositions(Catch.DIRECT)
+
+    @Test
+    fun `composition budget when catching a reverse fling superseded by the picker`() = checkCompositions(Catch.PICKER)
+
+    @Test
     fun `composition budget when cancelling a catch during the landing fade`() = checkCompositions(Catch.FADE)
 
     @Test
@@ -98,7 +106,9 @@ class ThreadPageSwipeTest {
     @Test
     fun `composition budget at zero scale before selection is collected`() = checkCompositions(Catch.REDUCED)
 
-    private enum class Catch { NONE, ADVANCE, CANCEL, THIRD, REVERSE, BACK, FLING, RECATCH, FADE, FULL, REDUCED }
+    private enum class Catch {
+        NONE, ADVANCE, CANCEL, THIRD, REVERSE, BACK, FLING, RECATCH, DIRECT, PICKER, FADE, FULL, REDUCED,
+    }
 
     // Count executions of the real composable bodies, including remounts at a different call site.
     @OptIn(InternalComposeTracingApi::class)
@@ -186,7 +196,7 @@ class ThreadPageSwipeTest {
                 compose.mainClock.advanceTimeByFrame()
                 sample()
                 compose.runOnIdle { select(requireNotNull(pending)) }
-            } else if (scenario in listOf(Catch.BACK, Catch.FLING, Catch.RECATCH)) {
+            } else if (scenario in listOf(Catch.BACK, Catch.FLING, Catch.RECATCH, Catch.DIRECT, Catch.PICKER)) {
                 checkReturn(scenario, state, select, ::sample)
             } else if (scenario in listOf(Catch.REVERSE, Catch.FADE)) {
                 compose.runOnIdle { motion.cancelDrag() }
@@ -222,20 +232,36 @@ class ThreadPageSwipeTest {
         val velocity = if (scenario == Catch.BACK) 0f else 1500f
         compose.runOnIdle { motion.commit(2, false, velocity, select) }
         if (scenario == Catch.FLING) return
-        compose.mainClock.advanceTimeBy(64)
-        assertTrue(motion.offset > 0f && motion.offset < motion.width)
-        sample()
-        if (scenario == Catch.RECATCH) {
-            compose.runOnIdle {
-                motion.capturePage(state.value)
-                motion.follow(-1f, 3)
+        if (scenario == Catch.DIRECT) {
+            repeat(60) { if (motion.flight?.arrived == false) compose.mainClock.advanceTimeByFrame() }
+            assertTrue(motion.flight?.arrived == true)
+            sample()
+        } else {
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue(motion.offset > 0f && motion.offset < motion.width)
+            sample()
+            if (scenario == Catch.BACK) return
+            if (scenario == Catch.PICKER) {
+                compose.runOnIdle { motion.commit(4, true, 0f, select) }
+                compose.mainClock.advanceTimeBy(32)
+                sample()
+            }
+        }
+        compose.runOnIdle {
+            motion.capturePage(state.value)
+            // At rest isolate the centre. Any further drag would expose a new neighbour.
+            if (scenario != Catch.DIRECT) {
+                motion.follow(-1f, scenario.target() + 1)
                 assertTrue(motion.offset < 0f)
             }
-            compose.waitForIdle()
-            compose.mainClock.advanceTimeBy(80)
-            sample()
-            compose.runOnIdle { motion.cancelDrag() }
         }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(80)
+        sample()
+        if (scenario == Catch.PICKER) {
+            compose.onNodeWithText("Page 4 / 5", useUnmergedTree = true).assertIsDisplayed()
+        }
+        compose.runOnIdle { motion.cancelDrag() }
     }
 
     private fun captureDuringSelection(scenario: Catch, state: State<PrivateMessageThreadUiState>, sample: () -> Unit) {
@@ -252,7 +278,7 @@ class ThreadPageSwipeTest {
                 val dx = when (scenario) {
                     Catch.REVERSE -> 100f
                     Catch.BACK -> motion.width * 0.25f
-                    Catch.FLING, Catch.RECATCH -> -80f
+                    Catch.FLING, Catch.RECATCH, Catch.DIRECT, Catch.PICKER -> -80f
                     Catch.FULL, Catch.REDUCED -> -2f * motion.width
                     else -> -1f
                 }
@@ -268,8 +294,8 @@ class ThreadPageSwipeTest {
     }
 
     private fun Catch.target() = when (this) {
-        Catch.BACK, Catch.FLING, Catch.RECATCH -> 2
-        Catch.ADVANCE, Catch.THIRD, Catch.FULL, Catch.REDUCED -> 4
+        Catch.BACK, Catch.FLING, Catch.RECATCH, Catch.DIRECT -> 2
+        Catch.ADVANCE, Catch.THIRD, Catch.FULL, Catch.REDUCED, Catch.PICKER -> 4
         else -> 3
     }
 
@@ -282,7 +308,8 @@ class ThreadPageSwipeTest {
             Catch.THIRD -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
             Catch.REVERSE -> listOf(1 to source, 1 to source, 1 to landed)
             Catch.BACK -> List(4) { 1 to source }
-            Catch.RECATCH -> List(5) { 1 to source }
+            Catch.RECATCH, Catch.DIRECT -> List(5) { 1 to source }
+            Catch.PICKER -> List(4) { 1 to source } + listOf(2 to source, 2 to landed)
             Catch.FLING -> listOf(1 to source, 1 to source, 1 to source)
             Catch.FADE -> listOf(1 to landed, 2 to landed, 2 to landed)
             Catch.FULL -> listOf(1 to source, 2 to source, 2 to source, 2 to landed)

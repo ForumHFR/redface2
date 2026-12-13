@@ -15,6 +15,7 @@ internal data class FlagScrollEffectParams(
     val renderedTab: FlagTab,
     val tabUnreadFilter: Pair<FlagTab, Boolean>,
     val recallListToTop: Boolean,
+    val returningTab: FlagTab?,
 )
 
 /**
@@ -68,15 +69,18 @@ internal fun FlagScrollEffects(
     listState: LazyListState?,
     onRecallConsumed: () -> Unit,
 ) {
-    if (params.selectedTab != params.renderedTab) return
-    listState?.let { state ->
-        if (params.tabUnreadFilter.first == params.renderedTab) {
-            FilterFlipScrollResetEffect(tabUnreadFilter = params.tabUnreadFilter, listState = state)
-        }
-        RecallListToTopEffect(recall = params.recallListToTop, listState = state, onConsumed = onRecallConsumed)
+    val ready = params.selectedTab == params.renderedTab
+    if (ready && listState != null && params.tabUnreadFilter.first == params.renderedTab) {
+        FilterFlipScrollResetEffect(tabUnreadFilter = params.tabUnreadFilter, listState = listState)
     }
-    LaunchedEffect(params.recallListToTop, listState) {
-        if (params.recallListToTop && listState == null) onRecallConsumed()
+    // Consume a reversal's one-shot recall even if the payload lags behind the spring.
+    // Waiting for it could replay the recall after the returning reader has been unlocked.
+    if (params.selectedTab == params.returningTab || (ready && listState == null)) {
+        LaunchedEffect(params.recallListToTop) {
+            if (params.recallListToTop) onRecallConsumed()
+        }
+    } else if (ready && listState != null) {
+        RecallListToTopEffect(recall = params.recallListToTop, listState = listState, onConsumed = onRecallConsumed)
     }
 }
 

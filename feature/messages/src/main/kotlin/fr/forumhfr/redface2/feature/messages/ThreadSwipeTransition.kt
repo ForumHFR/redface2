@@ -92,6 +92,9 @@ internal class ThreadSwipeTransition(
     private var leftPreview: ThreadPagePreview? = null
     private var rightPreview: ThreadPagePreview? = null
 
+    override fun targetsReader(reader: PrivateMessageThreadUiState, journey: ThreadFlight): Boolean =
+        reader.page == journey.target
+
     fun present(state: PrivateMessageThreadUiState, left: ThreadPagePreview?, right: ThreadPagePreview?) {
         presented = state
         leftPreview = left
