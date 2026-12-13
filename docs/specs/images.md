@@ -588,7 +588,8 @@ Les deux côtés partagent trois chargements simultanés. Chacun prépare d’ab
 16 URL de smileys et d’avatars, indépendamment du réglage. Il traite ensuite jusqu’à deux
 images de contenu distinctes, une à la fois. Cette limite garde une place pour les icônes
 et borne le travail spéculatif sur les pages de photos où un seul bitmap peut peser 16 Mio.
-Les URL communes aux deux côtés sont dédupliquées.
+Une URL déjà prise par l’autre côté ou une image déjà disponible en mémoire laisse sa place
+à la suivante. La sonde et le décodage d’une même image comptent pour un seul chargement.
 
 Le [réglage d’affichage]({{ site.baseurl }}/specs/reading-parity#matrice) ne concerne que
 les images de contenu. Le réseau actif est relu avant chaque chargement et après la sonde.
@@ -600,12 +601,17 @@ Le changement de page ou de session, la révocation d’une entrée MP et la sor
 Le chargeur Coil de l’application conserve le client image anonyme et son en-tête
 `Referer`. La largeur utile, les marges de citation, les plafonds et la cible de décodage
 suivent le rendu (§3, §7). En sujet, seule une mesure d’en-tête valide peut alimenter la
-géométrie par anticipation. Une sonde spéculative infructueuse laisse le rendu réessayer.
+géométrie par anticipation. Les smileys perso bénéficient de cette mesure avant le décodage
+pour avoir leur taille native dès la première mise en page. Les smileys intégrés conservent
+leur taille prédéfinie. Une sonde spéculative infructueuse laisse le rendu réessayer.
 En MP, le disque reste désactivé pour tous ces médias. Sans géométrie connue, le décodage
-emploie directement la cible G2, sans sonde. Seul le rendu confirme la géométrie.
+des images de contenu emploie directement la cible G2. Le préchargement n’ajoute aucune
+sonde, y compris pour les smileys perso. Seul le rendu confirme la géométrie.
 
 Les bitmaps partageables utilisent la clé mémoire habituelle de Coil. Un GIF animé a son
-propre état de lecture. En sujet, le rendu redécode les octets du cache disque. En MP,
+propre état de lecture. En sujet, quand la sonde identifie une image de contenu comme
+`image/gif`, le préchargement s’arrête après la mesure. Seul le rendu décode les octets
+du cache disque avec le décodeur d’animations partagé (#1411). En MP,
 `PrivateImageHandoff` confie le résultat sans lecteur au cache mémoire Coil avec une clé
 réservée à son URL, sa famille de média et sa cible de décodage. La première lecture retire
 ce résultat non partageable du cache et vérifie que l’entrée MP est encore valide. Une

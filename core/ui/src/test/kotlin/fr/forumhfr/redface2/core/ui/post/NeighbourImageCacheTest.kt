@@ -15,12 +15,14 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import coil3.ColorImage
 import coil3.EventListener
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.decode.DataSource
 import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -110,6 +112,50 @@ class NeighbourImageCacheTest {
     fun `a revoked private animation cannot reach a new session`() =
         checkHit(PostMediaDiskCachePolicy.DISABLED, inline = true, animated = true, revoke = true)
 
+    @Test
+    fun `topic memory hits leave the two transfers for later images`() =
+        checkBudget(PostMediaDiskCachePolicy.ENABLED)
+
+    @Test
+    fun `private memory hits leave the two transfers for later images`() =
+        checkBudget(PostMediaDiskCachePolicy.DISABLED)
+
+    private fun checkBudget(policy: PostMediaDiskCachePolicy) {
+        installLoader(animated = false)
+        val memory = checkNotNull(loader?.memoryCache)
+        val urls = List(5) { "https://reho.st/$it.png" }
+        for (url in urls.take(2)) {
+            memory[MemoryCache.Key(url)] = MemoryCache.Value(ColorImage(0, width = 1600, height = 1200))
+        }
+        // The first has a known decode target. The second has only its bitmap.
+        val metadata = IntrinsicMediaMetadata(IntSize(1600, 1200), "image/png")
+        ledger.acceptGeometry(urls.first(), 0, metadata, MediaAttemptKind.PROBE)
+        val blocks = urls.map { PostBlock.Image(it, null) }
+        val post = Post(1, "Author", Instant.EPOCH, PostContent(blocks), null, false, false, emptyList(), null)
+        val current = if (policy == PostMediaDiskCachePolicy.DISABLED) MutableStateFlow(true) else null
+        val page = NeighbourMediaPage(listOf(post), current)
+        val settings = NeighbourImagePolicy(flowOf(NeighbourImagePreload.ALWAYS), Dispatchers.IO) {
+            NetworkDiagnosticsContext(metered = false)
+        }
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalNeighbourImagePolicy provides settings,
+                LocalMediaAttemptLedger provides ledger,
+                LocalIntrinsicMediaSizeCache provides cache,
+            ) {
+                WarmNeighbourMedia(1, page, null, false, policy)
+            }
+        }
+        compose.waitUntil(10_000) {
+            successes.any { it.request.data == urls[3] && it.request.decoderFactory !is ProbeMetadataDecoder.Factory }
+        }
+        compose.waitForIdle()
+        assertEquals(2, transfers.get())
+        assertNull(ledger.geometryOf(urls[1]))
+        assertEquals(urls.slice(2..3), successes.filter { it.dataSource == DataSource.NETWORK }.map { it.request.data })
+        assertNull(memory[MemoryCache.Key(urls[4])])
+    }
+
     private fun checkHit(
         policy: PostMediaDiskCachePolicy,
         inline: Boolean,
@@ -149,7 +195,11 @@ class NeighbourImageCacheTest {
                 }
             }
         }
-        compose.waitUntil(10_000) { successes.any { it.request.decoderFactory !is ProbeMetadataDecoder.Factory } }
+        val probeOnly = current == null && animated
+        compose.waitUntil(10_000) {
+            if (probeOnly) ledger.geometryOf(url)?.mimeType == "image/gif"
+            else successes.any { it.request.decoderFactory !is ProbeMetadataDecoder.Factory }
+        }
         if (current != null) {
             assertNull(ledger.geometryOf(url))
             assertNull(cache.get(url))
@@ -171,8 +221,14 @@ class NeighbourImageCacheTest {
     private fun assertReuse(policy: PostMediaDiskCachePolicy, url: String, animated: Boolean, revoke: Boolean) {
         val privatePage = policy == PostMediaDiskCachePolicy.DISABLED
         assertEquals(if (revoke) 2 else 1, transfers.get())
-        assertEquals(if (privatePage) 2 else 3, successes.size)
         successes.forEach { assertEquals(policy.coilPolicy, it.request.diskCachePolicy) }
+        if (animated && !privatePage) {
+            assertEquals(2, successes.size)
+            assertEquals(1, targets.size)
+            assertEquals(DataSource.DISK, successes.last().dataSource)
+            return
+        }
+        assertEquals(if (privatePage) 2 else 3, successes.size)
         val (warm, live) = successes.takeLast(2)
         assertEquals(2, targets.size)
         assertEquals(targets.first(), targets.last())
@@ -182,7 +238,6 @@ class NeighbourImageCacheTest {
                 assertEquals(DataSource.NETWORK, live.dataSource)
                 assertNotSame(warm.image, live.image)
             }
-            animated && !privatePage -> assertEquals(DataSource.DISK, live.dataSource)
             else -> {
                 assertEquals(if (animated) DataSource.MEMORY else DataSource.MEMORY_CACHE, live.dataSource)
                 assertSame(warm.image, live.image)

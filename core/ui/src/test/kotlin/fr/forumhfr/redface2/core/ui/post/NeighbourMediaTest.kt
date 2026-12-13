@@ -67,8 +67,11 @@ class NeighbourMediaTest {
         val icons = neighbourMedia(posts, showSignatures = true)
         assertEquals(16, icons.size)
         assertEquals(listOf("avatar-0", SPRITE, SIGNATURE, "avatar-1"), icons.take(4).map { it.url })
-        assertEquals(listOf(false, true, true, false), icons.take(4).map { it.smiley })
-        assertEquals((0..13).map { "avatar-$it" }, icons.filterNot { it.smiley }.map { it.url })
+        assertEquals(
+            listOf(MediaIconKind.AVATAR, MediaIconKind.PERSO, MediaIconKind.BUILTIN, MediaIconKind.AVATAR),
+            icons.take(4).map { it.kind },
+        )
+        assertEquals((0..13).map { "avatar-$it" }, icons.filter { it.kind == MediaIconKind.AVATAR }.map { it.url })
     }
 
     @Test
@@ -83,9 +86,11 @@ class NeighbourMediaTest {
                 )
             }
         }
-        compose.waitUntil(5_000) { requests.size >= 3 }
+        compose.waitUntil(5_000) { requests.size >= 4 }
         assertNull(sizes.get(SPRITE))
-        assertEquals(3, requests.size)
+        // The perso header and the sprite decode are both shared across the two sides.
+        assertEquals(2, requests.count { it.first == SPRITE })
+        assertEquals(4, requests.size)
         assertEquals(setOf(SPRITE, "cached", "other"), requests.map { it.first }.toSet())
         assertEquals(setOf(CachePolicy.ENABLED), requests.map { it.second }.toSet())
     }
@@ -148,7 +153,7 @@ class NeighbourMediaTest {
         assertEquals(listOf(2, 3, 4, 1, 0), saved.arrivalOrder().map { it.numreponse })
         val bottom = saved.copy(firstPostIndex = 4, hiddenNumreponses = setOf(3))
         val selected = neighbourImages(bottom.arrivalOrder(), false, emptySet(), false)
-        assertEquals(listOf(imageUrl(4), imageUrl(2)), selected.map { it.url })
+        assertEquals(listOf(4, 2, 1, 0).map(::imageUrl), selected.map { it.url }.toList())
         val inline = PostInline.InlineImage(imageUrl(1), null)
         val linked = PostInline.Link("https://example.invalid/target", listOf(inline))
         val isolated = PostBlock.Paragraph(listOf(linked))
@@ -158,7 +163,7 @@ class NeighbourMediaTest {
         val post = posts.first().copy(content = PostContent(listOf(isolated, mixed)))
         assertEquals(
             listOf(NeighbourImage(imageUrl(1), false, 0), NeighbourImage(imageUrl(2), true, 0)),
-            neighbourImages(listOf(post), false, emptySet(), false),
+            neighbourImages(listOf(post), false, emptySet(), false).toList(),
         )
     }
 
@@ -251,20 +256,20 @@ class NeighbourMediaTest {
             NetworkDiagnosticsContext(metered = true)
         }
         val stamp = MutableStateFlow(true)
-        val posts = List(4) { imagePost(it) }
+        val posts = List(5) { imagePost(it) }
         val first = posts.first().copy(avatarUrl = "avatar")
         val left = NeighbourMediaPage(listOf(first) + posts.drop(1), stamp)
-        val right = NeighbourMediaPage(listOf(first, posts.last()), stamp)
+        val right = left.copy()
         compose.setContent {
             CompositionLocalProvider(LocalNeighbourImagePolicy provides settings) {
                 WarmNeighbourMedia(1, left, right, false, PostMediaDiskCachePolicy.DISABLED)
             }
         }
-        compose.waitUntil(5_000) { requests.size >= 4 }
+        compose.waitUntil(5_000) { requests.size >= 5 }
         compose.waitForIdle()
         assertEquals("avatar", requests.first().first)
-        assertEquals(4, requests.size)
-        assertEquals(setOf("avatar", imageUrl(0), imageUrl(1), imageUrl(3)), requests.map { it.first }.toSet())
+        assertEquals(5, requests.size)
+        assertEquals(setOf("avatar") + (0..3).map(::imageUrl), requests.map { it.first }.toSet())
     }
 
     private fun imageUrl(index: Int) = "https://example.invalid/$index.png"

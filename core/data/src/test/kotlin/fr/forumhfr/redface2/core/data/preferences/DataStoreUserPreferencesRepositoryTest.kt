@@ -1854,6 +1854,31 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `a failed initial neighbour image read defaults to never`() = runTest(dispatcher) {
+        val unreadable = object : DataStore<Preferences> by dataStore {
+            override val data = flow<Preferences> { throw IOException("read failure") }
+        }
+
+        assertEquals(NeighbourImagePreload.NEVER, repositoryWith(unreadable).observeNeighbourImagePreload().first())
+    }
+
+    @Test
+    fun `an unreadable neighbour image preference disables preloading even after always`() = runTest(dispatcher) {
+        val unreadable = object : DataStore<Preferences> by dataStore {
+            override val data = flow {
+                val key = stringPreferencesKey("neighbour_image_preload")
+                emit(preferencesOf(key to NeighbourImagePreload.ALWAYS.name))
+                throw IOException("read failure")
+            }
+        }
+
+        assertEquals(
+            listOf(NeighbourImagePreload.ALWAYS, NeighbourImagePreload.NEVER),
+            repositoryWith(unreadable).observeNeighbourImagePreload().toList(),
+        )
+    }
+
+    @Test
     fun `observePostImageMaxWidth defaults to P95 on an empty store`() = runTest(dispatcher) {
         repository.observePostImageMaxWidth().test {
             assertEquals(PostImageMaxWidth.DEFAULT, awaitItem())

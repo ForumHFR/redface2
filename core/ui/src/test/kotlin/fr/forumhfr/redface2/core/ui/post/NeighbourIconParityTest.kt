@@ -10,13 +10,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import coil3.EventListener
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.decode.DataSource
 import coil3.gif.AnimatedImageDecoder
+import coil3.intercept.Interceptor
 import coil3.request.ImageRequest
+import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
@@ -26,10 +29,12 @@ import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
@@ -76,10 +81,20 @@ class NeighbourIconParityTest {
         val stamp = if (policy == PostMediaDiskCachePolicy.DISABLED) MutableStateFlow(true) else null
         val warm = post("warm", animated)
         val cold = post("cold", animated)
+        val foreground = CompletableDeferred<Unit>()
         val loader = ImageLoader.Builder(context)
             // Serialize ImageDecoder as the app does for animated images.
             .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(1))
-            .components { add(AnimatedImageDecoder.Factory()) }
+            .components {
+                add(AnimatedImageDecoder.Factory())
+                // Both the probe and the painter can repair the memo after the first layout.
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        if (render) foreground.await()
+                        return chain.proceed()
+                    }
+                })
+            }
             .eventListener(object : EventListener() {
                 override fun onSuccess(request: ImageRequest, result: SuccessResult) {
                     if (request.decoderFactory !is ProbeMetadataDecoder.Factory) results += result
@@ -108,13 +123,18 @@ class NeighbourIconParityTest {
             }
         }
         compose.waitUntil(10_000) { results.size == 3 }
-        compose.runOnIdle { render = true }
-        compose.waitForIdle()
+        assertNull(cache.get(url("warm", "builtin")))
+        assertNull(cache.get(url("warm", "avatar")))
+        val preloaded = cache.get(url("warm", "perso"))
+        val firstBox = firstLayout(foreground, policy)
+        val mime = if (animated) "image/gif" else "image/png"
+        assertEquals(if (stamp == null) IntrinsicMediaMetadata(IntSize(16, 16), mime) else null, preloaded)
         compose.waitUntil(10_000) {
             results.size >= 9 && cache.get(url("cold", "perso")) != null && cache.get(url("warm", "perso")) != null
         }
         compose.waitForIdle()
         assertEquals(IntSize(16, 16), cache.get(url("cold", "perso"))?.size)
+        if (stamp == null) assertEquals(bounds("[:cold]"), firstBox)
         assertEquals(bounds("[:cold]"), bounds("[:warm]"))
         assertEquals(IntSize(16, 16), cache.get(url("warm", "perso"))?.size)
         assertEquals(bounds(":o"), bounds(":D"))
@@ -137,6 +157,21 @@ class NeighbourIconParityTest {
                 assertSame(warmed.first().image, warmed.last().image)
             }
         }
+    }
+
+    private fun firstLayout(foreground: CompletableDeferred<Unit>, policy: PostMediaDiskCachePolicy): IntSize {
+        compose.runOnIdle { render = true }
+        compose.waitForIdle()
+        val firstBox = bounds("[:warm]")
+        val coldBox = bounds("[:cold]")
+        foreground.complete(Unit)
+        with(compose.density) {
+            assertEquals(IntSize(70.sp.roundToPx(), 50.sp.roundToPx()), coldBox)
+            if (policy == PostMediaDiskCachePolicy.ENABLED) {
+                assertEquals(IntSize(16.sp.roundToPx(), 16.sp.roundToPx()), firstBox)
+            }
+        }
+        return firstBox
     }
 
     private fun bounds(label: String): IntSize =

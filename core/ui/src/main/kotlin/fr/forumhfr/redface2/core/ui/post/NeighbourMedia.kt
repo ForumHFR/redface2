@@ -19,6 +19,8 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
+import coil3.decode.DataSource
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePolicy
@@ -130,86 +132,114 @@ private class MediaBudget(
             for (icon in neighbourMedia(posts, signatures)) {
                 launch {
                     permits.withPermit {
-                        icons.request(index, icon.url, page) { warmIcon(icon, page) }
+                        icons.request(index, icon.url, page) {
+                            warmIcon(icon, page)
+                            true // Icons are capped by URL, including cache hits.
+                        }
                     }
                 }
             }
         }
         if (settings == null || layout.bodyWidthPx <= 0) return
         val entries = neighbourImages(posts, signatures, page.blockedQuoteAuthors, layout.foldLongQuotes)
-        if (entries.isEmpty()) return
+        if (entries.none()) return
         settings.permittedMode().collectLatest { mode ->
-            if (mode == null) return@collectLatest
+            if (mode == null || images.full(index)) return@collectLatest
             for (entry in entries) {
                 permits.withPermit {
-                    if (settings.allowsNow(mode)) {
-                        images.request(index, entry.url, page) { warmImage(entry, page, settings, mode) }
-                    }
+                    if (!settings.allowsNow(mode)) return@collectLatest
+                    images.request(index, entry.url, page) { warmImage(entry, page, settings, mode) }
                 }
+                if (images.full(index)) break
             }
         }
     }
 
     private suspend fun warmIcon(icon: MediaIcon, page: NeighbourMediaPage) {
-        // Never seed the intrinsic memo from decode output. Even an unsampled drawable can
-        // have been resized. The renderer retains its normal header probe and builtin preseed.
-        val request = if (icon.smiley) {
-            smileyRequest(context, icon.url, policy)
-        } else {
+        // Only a genuine header may pre-size a perso sprite. Builtins have a fixed box and
+        // private pages cannot share the probe's bytes with the decode through disk.
+        if (icon.kind == MediaIconKind.PERSO && policy == PostMediaDiskCachePolicy.ENABLED) {
+            measureAndCacheIntrinsicMediaSize(
+                icon.url, sizes, ledger, context, loader, policy, isContentMedia = false, speculative = true,
+            )
+            currentCoroutineContext().ensureActive()
+        }
+        val request = if (icon.kind == MediaIconKind.AVATAR) {
             avatarRequest(context, icon.url, policy, avatarPx)
+        } else {
+            smileyRequest(context, icon.url, policy)
         }
         execute(request, page)
     }
 
+    /** A probe or a pixel load spends one slot. A memory hit alone leaves it available. */
     private suspend fun warmImage(
         entry: NeighbourImage,
         page: NeighbourMediaPage,
         settings: NeighbourImagePolicy,
         mode: NeighbourImagePreload,
-    ) {
+    ): Boolean {
         val url = entry.url
         val generation = ledger.generationOf(url)
-        if (ledger.isFailedFresh(url, MediaAttemptKind.PAINTER, System.currentTimeMillis())) return
         val probe = policy == PostMediaDiskCachePolicy.ENABLED && ledger.geometryOf(url) == null
+        // Probes bypass memory. Avoid a speculative transfer for an already resident URL
+        // without treating the cached bitmap as evidence of its native dimensions.
+        val resident = probe && loader.memoryCache?.get(MemoryCache.Key(url)) != null
+        if (resident || ledger.isFailedFresh(url, MediaAttemptKind.PAINTER, System.currentTimeMillis())) return false
         if (probe) {
             measureAndCacheIntrinsicMediaSize(url, sizes, ledger, context, loader, policy, speculative = true)
         }
         val allowed = !probe || settings.allowsNow(mode)
         currentCoroutineContext().ensureActive()
-        if (!allowed || page.isCurrent?.value == false || generation != ledger.generationOf(url)) return
+        val current = page.isCurrent?.value != false && generation == ledger.generationOf(url)
+        val request = if (allowed && current) imageRequest(entry) else null
+        val loaded = request != null && execute(request, page)
+        return probe || loaded
+    }
+
+    private fun imageRequest(entry: NeighbourImage): ImageRequest? {
+        val geometry = ledger.geometryOf(entry.url)
+        // A GIF needs its own playback state. Its bytes are on disk, so leave the single
+        // animated decoder permit (#1411) to the live painter. Never infer MIME from the URL.
+        if (policy == PostMediaDiskCachePolicy.ENABLED && geometry?.mimeType == "image/gif") return null
         val target = contentMediaDecodeTarget(
-            ledger.geometryOf(url)?.size,
-            ledger.isSettled(url, MediaAttemptKind.PROBE),
+            geometry?.size,
+            ledger.isSettled(entry.url, MediaAttemptKind.PROBE),
             policy,
             layout.constraints(entry),
         )
-        if (target != null) {
-            val crossfade = layout.animationsEnabled.takeUnless { entry.inline }
-            execute(contentImageRequest(context, url, policy, target, crossfade), page)
-        }
+        val crossfade = layout.animationsEnabled.takeUnless { entry.inline }
+        return target?.let { contentImageRequest(context, entry.url, policy, it, crossfade) }
     }
 
-    private suspend fun execute(request: ImageRequest, page: NeighbourMediaPage) {
+    /** Only memory hits are free. Failed attempts still count against the per-page limit. */
+    private suspend fun execute(request: ImageRequest, page: NeighbourMediaPage): Boolean {
         val result = loader.execute(request)
         currentCoroutineContext().ensureActive()
+        if (result !is SuccessResult) return true
         val handoff = request.fetcherFactory?.first as? PrivateImageHandoff
-        if (handoff != null && page.isCurrent != null && result is SuccessResult) {
+        return if (handoff != null && page.isCurrent != null && !result.image.shareable) {
             handoff.offer(loader, result, page.isCurrent)
+            result.dataSource != DataSource.MEMORY
+        } else {
+            result.dataSource != DataSource.MEMORY_CACHE
         }
     }
 }
 
-/** Reserve after all suspending checks so two sides cannot race through the duplicate check. */
+/** Reserve after the network check. A load returning false gives its slot back to the same side. */
 private class PageRequests(private val limit: Int) {
     private val requested = List(2) { mutableSetOf<String>() }
 
-    suspend fun request(index: Int, url: String, page: NeighbourMediaPage, load: suspend () -> Unit) {
+    fun full(index: Int): Boolean = requested[index].size >= limit
+
+    suspend fun request(index: Int, url: String, page: NeighbourMediaPage, load: suspend () -> Boolean) {
         currentCoroutineContext().ensureActive()
         val side = requested[index]
-        if (page.isCurrent?.value == false || side.size >= limit || requested.any { url in it }) return
+        if (page.isCurrent?.value == false || full(index) || requested.any { url in it }) return
         side.add(url)
         try {
-            load()
+            if (!load()) side.remove(url)
         } catch (cancelled: CancellationException) {
             side.remove(url)
             throw cancelled
@@ -219,12 +249,14 @@ private class PageRequests(private val limit: Int) {
     }
 }
 
-internal data class MediaIcon(val url: String, val smiley: Boolean)
+internal enum class MediaIconKind { AVATAR, BUILTIN, PERSO }
+
+internal data class MediaIcon(val url: String, val kind: MediaIconKind)
 
 internal fun neighbourMedia(posts: List<Post>, showSignatures: Boolean): List<MediaIcon> {
     val urls = linkedMapOf<String, MediaIcon>()
     for (post in posts) {
-        post.avatarUrl?.takeIf { it.isNotBlank() }?.let { urls.putIfAbsent(it, MediaIcon(it, false)) }
+        post.avatarUrl?.takeIf { it.isNotBlank() }?.let { urls.putIfAbsent(it, MediaIcon(it, MediaIconKind.AVATAR)) }
         post.content.addSmileys(urls)
         if (showSignatures) post.signature?.addSmileys(urls)
         if (urls.size >= MAX_ICONS_PER_PAGE) break
@@ -245,8 +277,12 @@ private fun PostContent.addSmileys(urls: MutableMap<String, MediaIcon>) {
 }
 
 private fun addParagraphSmileys(block: PostBlock.Paragraph, urls: MutableMap<String, MediaIcon>) {
-    for (url in collectSmileyUrls(block.inlines)) {
+    val smileys = collectSmileyUrls(block.inlines)
+    if (smileys.isEmpty()) return
+    val measurable = collectMeasurableSmileyUrls(block.inlines)
+    for (url in smileys) {
         if (urls.size >= MAX_ICONS_PER_PAGE) break
-        if (url.isNotBlank()) urls.putIfAbsent(url, MediaIcon(url, true))
+        val kind = if (url in measurable) MediaIconKind.PERSO else MediaIconKind.BUILTIN
+        if (url.isNotBlank()) urls.putIfAbsent(url, MediaIcon(url, kind))
     }
 }
