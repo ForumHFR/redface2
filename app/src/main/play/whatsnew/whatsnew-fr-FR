@@ -1,4 +1,4 @@
-Redface 2 v0.75.3 — dev.
-- Attraper un swipe en vol fait nettement moins d'à-coups : la page ne se reconstruit plus pendant le geste.
-- Le zoom revient à 100 % au changement de page et reste en place quand on rafraîchit.
-- Dans les sujets, les images animées des pages voisines ne sont plus décodées à l'avance.
+Redface 2 v0.75.4 — dev.
+- Changer de page au bouton ou au sélecteur pendant qu'un swipe revient, puis le rattraper, montre la bonne page sous le doigt.
+- Rattraper un swipe qui revient sur la page de départ ne la redessine plus.
+- Drapeaux : rattraper un swipe pour revenir sur l'onglet de départ garde sa position.

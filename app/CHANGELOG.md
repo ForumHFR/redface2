@@ -16,6 +16,18 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.75.4` — `internal` (dev) — 2026-12-14
+
+Swipe à volets jointifs, défauts connus de 0.75.3 ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)) :
+- Sujet et MP : changer de page par le bouton ou le sélecteur pendant qu'un swipe revient, puis rattraper le geste, montre la page choisie sous le doigt et non plus l'ancienne.
+- Rattraper un swipe revenu sur la page de départ, juste avant qu'elle soit réaffichée, ne compose plus d'aperçu par-dessus cette page restée montée (sujet, MP, Drapeaux).
+- Drapeaux : rattraper un swipe pour revenir sur l'onglet de départ garde sa position de lecture ; un vrai changement d'onglet ramène toujours en haut.
+
+Défauts connus :
+- En swipes enchaînés rapides, les images de la page suivante ne se préchargent qu'une fois la page posée.
+- Un défilement commencé pendant la transition ne déclenche pas le tirer-pour-rafraîchir.
+- Supprimer un message pendant un zoom ramène le zoom à 100 %.
+
 ## `0.75.3` — `internal` (dev) — 2026-12-13
 
 Swipe à volets jointifs, performances ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), après la mesure de 0.75.2 :
