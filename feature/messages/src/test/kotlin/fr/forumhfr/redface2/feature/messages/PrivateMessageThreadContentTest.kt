@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +46,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -51,6 +54,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -61,6 +65,7 @@ import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
+import fr.forumhfr.redface2.core.domain.messages.MessagesRepository
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
@@ -69,8 +74,14 @@ import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.POST_CARD_SHELL_DIVIDER_TAG
 import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import fr.forumhfr.redface2.feature.messages.NoopShadowMagnifier
+import io.mockk.coEvery
+import io.mockk.mockk
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Before
 import org.junit.Assert.assertEquals
@@ -1392,6 +1403,299 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
+    fun `pinch after 5 dp and 50 ms`() = replayPinch(5, 50)
+
+    @Test
+    fun `pinch after 12 dp and 100 ms`() = replayPinch(12, 100)
+
+    @Test
+    fun `pinch after 30 dp and 150 ms`() = replayPinch(30, 150)
+
+    @Test
+    fun `pinch after 0 dp and 0 ms`() = replayPinch(0, 0)
+
+    @Test
+    fun `pinch after 0 dp and 50 ms`() = replayPinch(0, 50)
+
+    @Test
+    fun `pinch after 0 dp and 120 ms`() = replayPinch(0, 120)
+
+    @Test
+    fun `pinch after a rightward drag exposes the previous page`() = replayPinch(30, 150, reverse = true)
+
+    @Test
+    fun `pinch after a captured drag with both fingers on the same pane`() = replayPinch(30, 150, inset = 50)
+
+    private fun replayPinch(drift: Int, delay: Long, reverse: Boolean = false, inset: Int = 2) {
+        val pages = mutableListOf<Int>()
+        mountSwipe(
+            mutableStateOf(swipeState(2)),
+            NO_OP_CALLBACKS.copy(onSelectPage = { number, _ -> pages += number }),
+        )
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        val node = compose.onRoot()
+        val side = if (reverse) -1 else 1
+        node.performTouchInput {
+            down(0, center + Offset(side * 70.dp.toPx(), 0f))
+            if (drift > 0) {
+                moveBy(0, Offset(-side * drift.dp.toPx(), 0f), delayMillis = delay)
+            } else if (delay > 0) {
+                advanceEventTime(delay)
+            }
+        }
+        // Allow real layout and hit testing. The second finger can land in the exposed neighbour.
+        if (drift > 0) compose.mainClock.advanceTimeBy(32)
+        node.performTouchInput {
+            down(1, Offset(if (reverse) inset.dp.toPx() else width - inset.dp.toPx(), center.y))
+            repeat(5) { moveBy(0, Offset(-side * 20.dp.toPx(), 0f)) }
+            up(1)
+            up(0)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertTrue(pages.isEmpty())
+        compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).assertIsDisplayed()
+    }
+
+    private fun swipePane(back: Boolean = false) {
+        compose.onRoot().performTouchInput {
+            val step = width * if (back) 0.1f else -0.1f
+            down(center - Offset(3 * step, 0f))
+            repeat(6) { moveBy(Offset(step, 0f), delayMillis = 16) }
+            up()
+        }
+    }
+
+    @Test
+    fun `second swipe forward after 150 ms`() = replayPair(150, back = false)
+
+    @Test
+    fun `second swipe back after 150 ms`() = replayPair(150, back = true)
+
+    @Test
+    fun `second swipe forward after 300 ms`() = replayPair(300, back = false)
+
+    @Test
+    fun `second swipe back after 300 ms`() = replayPair(300, back = true)
+
+    @Test
+    fun `second swipe forward after 500 ms`() = replayPair(500, back = false)
+
+    @Test
+    fun `second swipe back after 500 ms`() = replayPair(500, back = true)
+
+    private fun replayPair(interval: Long, back: Boolean) {
+        val page = mutableStateOf(swipeState(2))
+        val selected = mutableListOf<Int>()
+        mountSwipe(
+            page,
+            NO_OP_CALLBACKS.copy(
+                onSelectPage = { number, _ ->
+                    selected += number
+                    page.value = if (number == 3) {
+                        page.value.copy(pendingPage = number, isRefreshing = true)
+                    } else {
+                        swipeState(number).copy(pageGeneration = 4)
+                    }
+                },
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(interval, ignoreFrameDuration = true)
+        swipePane(back)
+        compose.mainClock.advanceTimeBy(1200)
+        val target = if (back) 2 else 4
+        assertEquals(listOf(3, target), selected)
+        compose.onNodeWithText("Body $target").assertIsDisplayed()
+    }
+
+    @Test
+    fun `returning by swipe to a cached page resumes its network load and uncovers the real list`() {
+        val repository = mockk<MessagesRepository>()
+        val network = CompletableDeferred<Unit>()
+        fun thread(page: Int, body: String) =
+            (swipeState(page, body).mode as PrivateMessageThreadUiState.Mode.Content).thread
+        val initial = PrivateMessageThreadPage(thread(1, "First"), PrivateMessageThreadPage.Source.NETWORK)
+        coEvery { repository.getPrivateMessageThread(THREAD_ID, 1, null) } returns flowOf(initial)
+        coEvery { repository.getPrivateMessageThread(THREAD_ID, 2, null) } returns flow {
+            emit(PrivateMessageThreadPage(thread(2, "Cached"), PrivateMessageThreadPage.Source.SESSION_CACHE))
+            network.await()
+            emit(PrivateMessageThreadPage(thread(2, "Revalidated"), PrivateMessageThreadPage.Source.NETWORK))
+        }
+        coEvery { repository.getPrivateMessageThread(THREAD_ID, 3, null) } returns flow { awaitCancellation() }
+        val model = PrivateMessageThreadViewModelTest.threadViewModel(repository)
+        val consumed = mutableListOf<Int>()
+        try {
+            val callbacks = NO_OP_CALLBACKS.copy(
+                liveState = { model.state.value },
+                onSelectPage = model::selectPage,
+                onPageLandingConsumed = {
+                    consumed += it.page
+                    model.acknowledgePageLanding(it)
+                },
+            )
+            compose.setContent {
+                val state by model.state.collectAsState()
+                RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                    PrivateMessageThreadContent(state, false, callbacks)
+                }
+            }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            swipePane()
+            compose.mainClock.advanceTimeBy(64)
+            assertEquals(2, model.state.value.pageLanding?.page)
+            swipePane()
+            compose.mainClock.advanceTimeBy(64)
+            assertEquals(3, model.state.value.pendingPage)
+            swipePane(back = true)
+            compose.mainClock.advanceTimeBy(1200)
+            compose.onNodeWithText("Cached").assertIsDisplayed()
+            assertTrue(model.state.value.isRefreshing)
+            compose.runOnIdle { network.complete(Unit) }
+            compose.mainClock.advanceTimeBy(200)
+            compose.onNodeWithText("Revalidated").assertIsDisplayed()
+            assertEquals(listOf(1, 2), consumed)
+            assertNull(model.state.value.pageLanding)
+        } finally {
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `cache then revalidation between moves cannot steal the second swipe`() {
+        val page = mutableStateOf(swipeState(2))
+        val selected = mutableListOf<Int>()
+        mountSwipe(
+            page,
+            NO_OP_CALLBACKS.copy(
+                onSelectPage = { number, _ ->
+                    selected += number
+                    page.value = page.value.copy(pendingPage = number, isRefreshing = true, pageGeneration = number)
+                },
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(150)
+        compose.onRoot().performTouchInput {
+            down(center + Offset(width * 0.3f, 0f))
+            moveBy(Offset(-width * 0.65f, 0f))
+        }
+        compose.runOnIdle {
+            page.value = swipeState(3).copy(
+                isRefreshing = true,
+                pageLanding = PrivateMessagePageLanding.Top(3, "alice", 3),
+            )
+        }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithText("Page 4 / 4", useUnmergedTree = true).assertIsDisplayed()
+        compose.runOnIdle { page.value = swipeState(3) }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onRoot().performTouchInput { up() }
+        assertEquals(listOf(3, 4), selected)
+    }
+
+    @Test
+    fun `second swipe can cancel after the first content arrives without selecting twice`() {
+        val page = mutableStateOf(swipeState(2))
+        val selected = mutableListOf<Int>()
+        mountSwipe(
+            page,
+            NO_OP_CALLBACKS.copy(
+                onSelectPage = { number, _ ->
+                    selected += number
+                    page.value = swipeState(number)
+                },
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().performTouchInput {
+            down(center + Offset(width * 0.3f, 0f))
+            moveBy(Offset(-width * 0.75f, 0f))
+        }
+        compose.mainClock.advanceTimeBy(32)
+        compose.onNodeWithText("Page 4 / 4", useUnmergedTree = true).assertIsDisplayed()
+        compose.onRoot().performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(3), selected)
+        compose.onNodeWithText("Body 3").assertIsDisplayed()
+    }
+
+    @Test
+    fun `pinch during a catch leaves the private list at normal scale and swipe enabled`() {
+        val page = mutableStateOf(swipeState(2))
+        val selected = mutableListOf<Int>()
+        mountSwipe(
+            page,
+            NO_OP_CALLBACKS.copy(onSelectPage = { number, _ ->
+                selected += number
+                page.value = swipeState(number)
+            }),
+        )
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(64)
+        val node = compose.onRoot()
+        node.performTouchInput {
+            down(0, center)
+            moveBy(0, Offset(-120f, 0f))
+        }
+        compose.mainClock.advanceTimeBy(32)
+        node.performTouchInput {
+            down(1, center + Offset(120f, 0f))
+            repeat(4) { moveBy(0, Offset(-60f, 0f)) }
+            up(1)
+            up(0)
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.onNodeWithText("Body 3").assertIsDisplayed()
+        compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).assertDoesNotExist()
+        swipePane()
+        assertEquals(listOf(3, 4), selected)
+    }
+
+    @Test
+    fun `a tap leaves travel alone and a vertical drag scrolls the landing list`() {
+        val page = mutableStateOf(swipeState(2))
+        val selected = mutableListOf<Int>()
+        val anchors = mutableListOf<PrivateMessageScrollAnchor>()
+        mountSwipe(
+            page,
+            NO_OP_CALLBACKS.copy(
+                onAnchorSettled = anchors::add,
+                onSelectPage = { number, _ ->
+                    selected += number
+                    page.value = swipeState(number, "Long message\n".repeat(220))
+                },
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        swipePane()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onRoot().performTouchInput {
+            down(center)
+            up()
+        }
+        compose.onNodeWithText("Body 2", useUnmergedTree = true).assertExists()
+        compose.onRoot().performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(0f, -80f)) }
+            up()
+        }
+        compose.mainClock.advanceTimeBy(1200)
+        assertEquals(listOf(3), selected)
+        val scroll = compose.onNode(hasScrollAction()).fetchSemanticsNode()
+        assertTrue(scroll.config[SemanticsProperties.VerticalScrollAxisRange].value() > 0f)
+        compose.mainClock.advanceTimeBy(2000)
+        assertTrue(anchors.single().offset > 400)
+    }
+
+    @Test
     fun `immediate cache stays behind the travelling source then lands before revalidation exactly once`() {
         val page = mutableStateOf(swipeState(2))
         val consumed = mutableListOf<PrivateMessagePageLanding>()
@@ -1722,7 +2026,7 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `selection is synchronous at UP and a second swipe cannot steal the flight`() {
+    fun `a rejected selection is synchronous at UP and cannot be dispatched twice`() {
         val selected = mutableListOf<Int>()
         mountState(
             state = contentState(listOf(message(1, "Alice", "First")), page = 1, totalPages = 3),
@@ -1799,6 +2103,22 @@ class PrivateMessageThreadContentTest {
         assertTrue(haptics.events.isEmpty())
         compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).performClick()
         compose.waitForIdle()
+        compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).assertDoesNotExist()
+    }
+
+    @Test
+    fun `hiding the list without changing the page clears zoom with its reset chip`() {
+        val content = swipeState(2)
+        val page = mutableStateOf(content)
+        mountSwipe(page, NO_OP_CALLBACKS)
+        pinchOutThread()
+        compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).assertIsDisplayed()
+
+        compose.runOnIdle { page.value = content.copy(mode = PrivateMessageThreadUiState.Mode.Error()) }
+        compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).assertDoesNotExist()
+        compose.runOnIdle { page.value = content }
+
+        compose.onNodeWithText("Body 2").assertIsDisplayed()
         compose.onNodeWithContentDescription(ZOOM_RESET_DESCRIPTION).assertDoesNotExist()
     }
 

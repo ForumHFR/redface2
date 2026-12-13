@@ -1,6 +1,5 @@
-Redface 2 v0.75.1 — dev.
-- The swipe shows the real neighbouring page, fully rendered, with avatars and smileys.
-- Topic: neighbouring pages are preloaded without marking the flag as read.
-- Opened spoilers and quotes stay open when you come back to a page.
-- The gesture is easier to catch; if it turns vertical, the list scrolls without changing page.
-- The pencil no longer disappears during the swipe.
+Redface 2 v0.75.2 — dev.
+- Chained swipes: a swipe can be caught even while the previous page is still sliding or loading.
+- Pinch to zoom starts on the first try.
+- Smileys no longer show up enlarged after a swipe.
+- New setting (Display): preload images of neighbouring pages, Never / Wi-Fi only / Always.

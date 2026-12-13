@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -282,6 +283,10 @@ data class SettingsState(
     val isUpdatingPostImageMaxWidth: Boolean = false,
     val postImageMaxWidthError: Boolean = false,
     val postImageMaxWidthTouchedLocally: Boolean = false,
+
+    val neighbourImagePreload: NeighbourImagePreload = NeighbourImagePreload.DEFAULT,
+    val isUpdatingNeighbourImagePreload: Boolean = false,
+    val neighbourImagePreloadError: Boolean = false,
     // #985 — coins des images de contenu (ROUNDED 8 dp par défaut).
     val postImageCorners: PostImageCorners = PostImageCorners.DEFAULT,
     val isUpdatingPostImageCorners: Boolean = false,
@@ -661,6 +666,8 @@ sealed interface SettingsIntent {
 
     // #991 — maximum fImage width for content images, applied optimistically like display density.
     data class PostImageMaxWidthChanged(val width: PostImageMaxWidth) : SettingsIntent
+
+    data class NeighbourImagePreloadChanged(val mode: NeighbourImagePreload) : SettingsIntent
 
     /** #985 — l'utilisateur choisit le rayon des coins des images de contenu. */
     data class PostImageCornersChanged(val corners: PostImageCorners) : SettingsIntent

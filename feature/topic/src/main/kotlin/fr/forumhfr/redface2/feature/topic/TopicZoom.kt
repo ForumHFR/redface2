@@ -26,10 +26,13 @@ internal typealias TopicZoomState = PinchZoomState
 internal fun rememberTopicZoomState(pageKey: Any, animationScope: CoroutineScope): TopicZoomState =
     rememberPinchZoomState(pageKey, animationScope)
 
+@Composable
 internal fun Modifier.topicMagnifier(
     state: TopicZoomState,
     listState: LazyListState,
-): Modifier = pinchZoom(state, listState)
+    enabled: () -> Boolean = { true },
+    paneOffset: () -> Float = { 0f },
+): Modifier = pinchZoom(state, listState, enabled, paneOffset)
 
 internal fun Modifier.topicZoomTransform(state: TopicZoomState): Modifier =
     pinchZoomTransform(state)

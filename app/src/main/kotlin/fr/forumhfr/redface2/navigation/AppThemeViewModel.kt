@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePolicy
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -35,6 +36,7 @@ class AppThemeViewModel @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
     themeBootstrapStore: ThemeBootstrapStore,
     navBarLabelsBootstrapStore: NavBarLabelsBootstrapStore,
+    val neighbourImagePolicy: NeighbourImagePolicy,
 ) : ViewModel() {
 
     private val bootstrap = themeBootstrapStore.read()

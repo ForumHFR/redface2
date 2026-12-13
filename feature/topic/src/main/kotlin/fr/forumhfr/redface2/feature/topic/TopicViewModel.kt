@@ -1962,7 +1962,8 @@ class TopicViewModel @AssistedInject constructor(
 
     internal fun previewForPage(page: Int): TopicPagePreview? {
         val source = _state.value.mode as? TopicUiState.Mode.Loaded
-        if (source == null || source.fromSearch || source.topic.page != request.page) return null
+        // A second swipe may expose either neighbour during grace or a cold load.
+        if (source?.fromSearch == true) return null
         return (peekSnapshot(page) ?: _state.value.cachedNeighbours[page])?.let { snapshot ->
             val landing = resolveSwipeLanding(request.page, page, pageAnchors[page])
             resolveTopicPreview(loadedMode(snapshot), landing)

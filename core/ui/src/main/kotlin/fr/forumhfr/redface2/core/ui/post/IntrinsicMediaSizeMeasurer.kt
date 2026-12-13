@@ -43,6 +43,7 @@ internal suspend fun measureIntrinsicMediaSize(
     context: PlatformContext,
     imageLoader: ImageLoader,
     diskCachePolicy: PostMediaDiskCachePolicy = PostMediaDiskCachePolicy.ENABLED,
+    requireHeader: Boolean = false,
 ): IntrinsicMediaMetadata? {
     val result = imageLoader.execute(
         ImageRequest.Builder(context)
@@ -53,7 +54,8 @@ internal suspend fun measureIntrinsicMediaSize(
             .build(),
     )
     val image = (result as? SuccessResult)?.image ?: return null
-    return if (image.width > 0 && image.height > 0) {
+    val trusted = !requireHeader || image is ProbeMetadataImage
+    return if (trusted && image.width > 0 && image.height > 0) {
         IntrinsicMediaMetadata(
             size = IntSize(image.width, image.height),
             mimeType = (image as? ProbeMetadataImage)?.mimeType,
@@ -89,10 +91,12 @@ internal suspend fun measureAndCacheIntrinsicMediaSize(
     imageLoader: ImageLoader,
     diskCachePolicy: PostMediaDiskCachePolicy = PostMediaDiskCachePolicy.ENABLED,
     isContentMedia: Boolean = true,
+    // Speculation may publish a genuine header, never a failure or an arbitrary fetcher image.
+    speculative: Boolean = false,
     // Injectable for the cancellation-race tests only — production callers keep the default.
     probe: suspend (String, PlatformContext, ImageLoader) -> IntrinsicMediaMetadata? =
         { probeUrl, probeContext, loader ->
-            measureIntrinsicMediaSize(probeUrl, probeContext, loader, diskCachePolicy)
+            measureIntrinsicMediaSize(probeUrl, probeContext, loader, diskCachePolicy, requireHeader = speculative)
         },
 ) {
     if (isContentMedia && diskCachePolicy == PostMediaDiskCachePolicy.DISABLED) return
@@ -110,7 +114,9 @@ internal suspend fun measureAndCacheIntrinsicMediaSize(
             winner.await()
         } else {
             try {
-                probeUnderReservation(url, cache, ledger, context, imageLoader, probe, now, isContentMedia)
+                probeUnderReservation(
+                    url, cache, ledger, context, imageLoader, probe, now, isContentMedia, speculative,
+                )
             } finally {
                 inFlightMeasurements.remove(key, ticket)
                 ticket.complete(Unit)
@@ -131,6 +137,7 @@ private suspend fun probeUnderReservation(
     probe: suspend (String, PlatformContext, ImageLoader) -> IntrinsicMediaMetadata?,
     nowMillis: Long,
     isContentMedia: Boolean,
+    speculative: Boolean,
 ) {
     // Only smileys still size from the FIFO memo; content authority never reopens on eviction.
     if (!isContentMedia && ledger.hasSucceeded(url, MediaAttemptKind.PROBE)) {
@@ -159,6 +166,8 @@ private suspend fun probeUnderReservation(
                 cache.putSuccessIfAbsent(url, metadata)
                 ledger.settleSuccess(url, generation, MediaAttemptKind.PROBE)
             }
+        } else if (speculative) {
+            return // Roll back the reservation and let the next live occurrence try.
         } else {
             ledger.settleFailure(url, generation, MediaAttemptKind.PROBE, System.currentTimeMillis())
         }

@@ -59,6 +59,8 @@ data class PrivateMessageThreadUiState(
     val pageGeneration: Int = 0,
     /** Only while waiting for the first emission of a different page. */
     val pendingPage: Int? = null,
+    /** Same owner from pager selection through first content, placement and revalidation. */
+    val stepGeneration: Int? = null,
     /**
      * #612 — participant roster sheet state. Lazily loaded (only when the user opens the sheet, never
      * on screen entry) and cached for the life of the screen. See [Roster].

@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -16,6 +15,13 @@ import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageResult
 import coil3.test.FakeImageLoaderEngine
+import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsSubscription
+import fr.forumhfr.redface2.core.domain.diagnostics.NetworkDiagnosticsContext
+import fr.forumhfr.redface2.core.domain.diagnostics.NetworkDiagnosticsContextProvider
+import fr.forumhfr.redface2.core.domain.diagnostics.NetworkDiagnosticsEvent
+import fr.forumhfr.redface2.core.domain.diagnostics.NetworkDiagnosticsEventKind
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePolicy
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
@@ -24,10 +30,16 @@ import fr.forumhfr.redface2.core.model.SmileyKind
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,17 +67,16 @@ class NeighbourMediaTest {
         val icons = neighbourMedia(posts, showSignatures = true)
         assertEquals(16, icons.size)
         assertEquals(listOf("avatar-0", SPRITE, SIGNATURE, "avatar-1"), icons.take(4).map { it.url })
-        assertEquals(listOf(false, true, true, false), icons.take(4).map { it.smiley })
-        assertEquals((0..13).map { "avatar-$it" }, icons.filterNot { it.smiley }.map { it.url })
+        assertEquals(
+            listOf(MediaIconKind.AVATAR, MediaIconKind.PERSO, MediaIconKind.BUILTIN, MediaIconKind.AVATAR),
+            icons.take(4).map { it.kind },
+        )
+        assertEquals((0..13).map { "avatar-$it" }, icons.filter { it.kind == MediaIconKind.AVATAR }.map { it.url })
     }
 
     @Test
-    fun `both public slots share requests and skip an avatar already in memory`() {
-        val loader = installLoader()
-        requireNotNull(loader.memoryCache).set(
-            MemoryCache.Key("cached"),
-            MemoryCache.Value(ColorImage(0, width = 32, height = 32, size = 4096L)),
-        )
+    fun `both public slots share requests without seeding geometry from a decoded image`() {
+        installLoader()
         val sizes = DefaultIntrinsicMediaSizeCache()
         compose.setContent {
             CompositionLocalProvider(LocalIntrinsicMediaSizeCache provides sizes) {
@@ -75,10 +86,12 @@ class NeighbourMediaTest {
                 )
             }
         }
-        compose.waitUntil(5_000) { sizes.get(SPRITE) != null && requests.size >= 2 }
-        assertEquals(IntSize(24, 16), sizes.get(SPRITE)?.size)
-        assertEquals(2, requests.size)
-        assertEquals(setOf(SPRITE, "other"), requests.map { it.first }.toSet())
+        compose.waitUntil(5_000) { requests.size >= 4 }
+        assertNull(sizes.get(SPRITE))
+        // The perso header and the sprite decode are both shared across the two sides.
+        assertEquals(2, requests.count { it.first == SPRITE })
+        assertEquals(4, requests.size)
+        assertEquals(setOf(SPRITE, "cached", "other"), requests.map { it.first }.toSet())
         assertEquals(setOf(CachePolicy.ENABLED), requests.map { it.second }.toSet())
     }
 
@@ -112,6 +125,181 @@ class NeighbourMediaTest {
         compose.waitUntil(5_000) { cancelled.get() >= 3 }
         compose.waitForIdle()
         assertEquals(3, requests.size)
+    }
+
+    @Test
+    fun `each mode requires a known network and only always permits a metered network`() = runTest {
+        val expected = mapOf(
+            NeighbourImagePreload.NEVER to listOf(false, false, false),
+            NeighbourImagePreload.UNMETERED to listOf(false, false, true),
+            NeighbourImagePreload.ALWAYS to listOf(false, true, true),
+        )
+        for (mode in NeighbourImagePreload.entries) {
+            for ((index, metered) in listOf(null, true, false).withIndex()) {
+                val policy = NeighbourImagePolicy(flowOf(mode), Dispatchers.IO) {
+                    NetworkDiagnosticsContext(metered = metered)
+                }
+                val allowed = expected.getValue(mode)[index]
+                assertEquals(allowed, policy.permittedMode().first() != null)
+                assertEquals(allowed, policy.allowsNow(mode))
+            }
+        }
+    }
+
+    @Test
+    fun `entry starts at the saved row or last topic post and follows structural inline promotion`() {
+        val posts = List(5) { imagePost(it) }
+        val saved = NeighbourMediaPage(posts, firstPostIndex = 2)
+        assertEquals(listOf(2, 3, 4, 1, 0), saved.arrivalOrder().map { it.numreponse })
+        val bottom = saved.copy(firstPostIndex = 4, hiddenNumreponses = setOf(3))
+        val selected = neighbourImages(bottom.arrivalOrder(), false, emptySet(), false)
+        assertEquals(listOf(4, 2, 1, 0).map(::imageUrl), selected.map { it.url }.toList())
+        val inline = PostInline.InlineImage(imageUrl(1), null)
+        val linked = PostInline.Link("https://example.invalid/target", listOf(inline))
+        val isolated = PostBlock.Paragraph(listOf(linked))
+        val mixed = PostBlock.Paragraph(listOf(PostInline.Text("text"), PostInline.Strong(listOf(
+            PostInline.InlineImage(imageUrl(2), null),
+        ))))
+        val post = posts.first().copy(content = PostContent(listOf(isolated, mixed)))
+        assertEquals(
+            listOf(NeighbourImage(imageUrl(1), false, 0), NeighbourImage(imageUrl(2), true, 0)),
+            neighbourImages(listOf(post), false, emptySet(), false).toList(),
+        )
+    }
+
+    @Test
+    fun `a denied batch warms icons only and begins image requests when the network becomes eligible`() {
+        installLoader()
+        val network = TestNetwork().apply { change(true) }
+        val mode = MutableStateFlow(NeighbourImagePreload.NEVER)
+        val settings = NeighbourImagePolicy(mode, Dispatchers.Main.immediate, network)
+        val page = NeighbourMediaPage(listOf(post("avatar")), MutableStateFlow(true))
+        compose.setContent {
+            CompositionLocalProvider(LocalNeighbourImagePolicy provides settings) {
+                WarmNeighbourMedia(1, page, null, false, PostMediaDiskCachePolicy.DISABLED)
+            }
+        }
+        compose.waitUntil(5_000) { network.reads.get() >= 1 }
+        compose.waitForIdle()
+        val icons = setOf("avatar", SPRITE)
+        assertEquals(icons, requests.map { it.first }.toSet())
+        compose.runOnIdle { mode.value = NeighbourImagePreload.UNMETERED }
+        compose.waitUntil(5_000) { network.reads.get() >= 2 }
+        compose.waitForIdle()
+        assertEquals(icons, requests.map { it.first }.toSet())
+        network.change(false)
+        compose.waitUntil(5_000) { requests.size >= 3 }
+        compose.waitForIdle()
+        // The inline image inside the closed spoiler is still hidden.
+        assertEquals(icons + "https://example.invalid/block.png", requests.map { it.first }.toSet())
+    }
+
+    @Test
+    fun `an untrusted public probe leaves the real painter and probe free to try`() {
+        installLoader()
+        val cache = DefaultIntrinsicMediaSizeCache()
+        val ledger = MediaAttemptLedger()
+        val page = NeighbourMediaPage(listOf(imagePost(0), imagePost(1)))
+        val settings = NeighbourImagePolicy(flowOf(NeighbourImagePreload.UNMETERED), Dispatchers.IO) {
+            NetworkDiagnosticsContext(metered = false)
+        }
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalIntrinsicMediaSizeCache provides cache,
+                LocalMediaAttemptLedger provides ledger,
+                LocalNeighbourImagePolicy provides settings,
+            ) {
+                WarmNeighbourMedia(1, page, null, false, PostMediaDiskCachePolicy.ENABLED)
+            }
+        }
+        // The second URL cannot start until the first ColorImage (not a header) has returned.
+        compose.waitUntil(5_000) { requests.any { it.first == imageUrl(1) } }
+        val url = imageUrl(0)
+        assertNull(cache.get(url))
+        assertNull(ledger.geometryOf(url))
+        assertFalse(ledger.isSettled(url, MediaAttemptKind.PROBE))
+        assertFalse(ledger.isSettled(url, MediaAttemptKind.PAINTER))
+        assertEquals(1, requests.count { it.first == url })
+    }
+
+    @Test
+    fun `metering preference and revocation interrupt real private workers and their queues`() {
+        installLoader(hold = true)
+        val network = TestNetwork()
+        val mode = MutableStateFlow(NeighbourImagePreload.UNMETERED)
+        val settings = NeighbourImagePolicy(mode, Dispatchers.IO, network)
+        val stamp = MutableStateFlow(true)
+        val page = NeighbourMediaPage(List(4) { imagePost(it) }, stamp)
+        compose.setContent {
+            CompositionLocalProvider(LocalNeighbourImagePolicy provides settings) {
+                WarmNeighbourMedia(1, page, null, false, PostMediaDiskCachePolicy.DISABLED)
+            }
+        }
+        compose.waitUntil(5_000) { requests.size == 1 }
+        network.change(true)
+        compose.waitUntil(5_000) { cancelled.get() == 1 }
+        mode.value = NeighbourImagePreload.ALWAYS
+        compose.waitUntil(5_000) { requests.size == 2 }
+        mode.value = NeighbourImagePreload.NEVER
+        compose.waitUntil(5_000) { cancelled.get() == 2 }
+        mode.value = NeighbourImagePreload.ALWAYS
+        compose.waitUntil(5_000) { requests.size == 3 }
+        stamp.value = false
+        compose.waitUntil(5_000) { cancelled.get() == 3 }
+        assertEquals(List(3) { imageUrl(0) to CachePolicy.DISABLED }, requests)
+    }
+
+    @Test
+    fun `private slots warm two distinct images per side after icons and share duplicates`() {
+        installLoader()
+        val settings = NeighbourImagePolicy(flowOf(NeighbourImagePreload.ALWAYS), Dispatchers.IO) {
+            NetworkDiagnosticsContext(metered = true)
+        }
+        val stamp = MutableStateFlow(true)
+        val posts = List(5) { imagePost(it) }
+        val first = posts.first().copy(avatarUrl = "avatar")
+        val left = NeighbourMediaPage(listOf(first) + posts.drop(1), stamp)
+        val right = left.copy()
+        compose.setContent {
+            CompositionLocalProvider(LocalNeighbourImagePolicy provides settings) {
+                WarmNeighbourMedia(1, left, right, false, PostMediaDiskCachePolicy.DISABLED)
+            }
+        }
+        compose.waitUntil(5_000) { requests.size >= 5 }
+        compose.waitForIdle()
+        assertEquals("avatar", requests.first().first)
+        assertEquals(5, requests.size)
+        assertEquals(setOf("avatar") + (0..3).map(::imageUrl), requests.map { it.first }.toSet())
+    }
+
+    private fun imageUrl(index: Int) = "https://example.invalid/$index.png"
+
+    private fun imagePost(index: Int) = post("unused").copy(
+        numreponse = index,
+        avatarUrl = null,
+        content = PostContent(listOf(PostBlock.Image(imageUrl(index), null))),
+        signature = null,
+    )
+
+    private class TestNetwork : NetworkDiagnosticsContextProvider {
+        val reads = AtomicInteger()
+        @Volatile private var metered = false
+        @Volatile private var listener: ((NetworkDiagnosticsEvent) -> Unit)? = null
+
+        override fun snapshot(): NetworkDiagnosticsContext {
+            reads.incrementAndGet()
+            return NetworkDiagnosticsContext(metered = metered)
+        }
+
+        override fun observe(listener: (NetworkDiagnosticsEvent) -> Unit): DiagnosticsSubscription {
+            this.listener = listener
+            return DiagnosticsSubscription { this.listener = null }
+        }
+
+        fun change(value: Boolean) {
+            metered = value
+            listener?.invoke(NetworkDiagnosticsEvent(NetworkDiagnosticsEventKind.METERED))
+        }
     }
 
     private fun installLoader(hold: Boolean = false): ImageLoader {

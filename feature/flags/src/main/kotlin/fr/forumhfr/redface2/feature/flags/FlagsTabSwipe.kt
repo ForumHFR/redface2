@@ -44,7 +44,9 @@ private class SwipeInput(
     val layout: LayoutDirection,
     val haptics: HapticFeedback,
 ) {
-    fun valid(): Boolean = motion.canStart(source) && actions.isCurrentTab(motion.account, source, motion.withDt)
+    fun tab(): FlagTab = motion.flight?.preview?.tab ?: motion.caught?.landing?.preview?.tab ?: source
+
+    fun valid(tab: FlagTab): Boolean = motion.canStart(tab) && actions.isCurrentTab(motion.account, tab, motion.withDt)
 }
 
 /** The stationary viewport owns input. A detector restart must never cancel an accepted selection. */
@@ -60,7 +62,7 @@ internal fun Modifier.flagsTabSwipe(
             LocalLayoutDirection.current, LocalHapticFeedback.current,
         ),
     )
-    return pointerInput(Unit) {
+    return pointerInput(motion) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val input = live.value
@@ -71,18 +73,20 @@ internal fun Modifier.flagsTabSwipe(
                 input.insets.getLeft(this, input.layout),
                 input.insets.getRight(this, input.layout),
             )
-            if (excluded || width <= 0 || !input.valid()) return@awaitEachGesture
+            val tab = input.tab()
+            if (excluded || width <= 0 || !input.valid(tab)) return@awaitEachGesture
             trackPageDrag(
                 down = down,
+                scrollCoveredList = motion.coveredScroll(),
                 valid = {
                     val latest = live.value
-                    latest.motion === input.motion && latest.source == input.source && latest.valid()
+                    latest.motion === input.motion && latest.tab() == tab && latest.valid(tab)
                 },
-                capture = input.motion::capture,
+                capture = { motion.captureTab(tab) },
                 cancel = input.motion::cancelDrag,
                 follow = { dx -> motion.follow(dx, width.toFloat()) },
                 commit = { forward, speed ->
-                    val target = motion.tabs.neighbour(input.source, forward) ?: return@trackPageDrag false
+                    val target = motion.tabs.neighbour(tab, forward) ?: return@trackPageDrag false
                     motion.commit(target, forward, speed, live.value.actions.onSelectTab)
                     live.value.haptics.confirmPageSwipe()
                     true

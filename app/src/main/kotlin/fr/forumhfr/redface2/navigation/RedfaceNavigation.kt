@@ -105,6 +105,7 @@ import fr.forumhfr.redface2.core.ui.account.RedfaceAccountMenu
 import fr.forumhfr.redface2.core.ui.browser.LocalAlwaysAskLinkApp
 import fr.forumhfr.redface2.core.ui.browser.openUrlInExternalBrowser
 import fr.forumhfr.redface2.core.ui.debug.DebugBoundsOverlay
+import fr.forumhfr.redface2.core.ui.post.LocalNeighbourImagePolicy
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
@@ -1418,7 +1419,10 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                             avatarAppearance = accountAvatarAppearance,
                         )
                     }
-                    CompositionLocalProvider(LocalUriHandler provides inAppUriHandler) {
+                    CompositionLocalProvider(
+                        LocalUriHandler provides inAppUriHandler,
+                        LocalNeighbourImagePolicy provides themeViewModel.neighbourImagePolicy,
+                    ) {
                         RedfaceNavHost(
                             backStack = activeBackStack,
                             // #667 — invoked if NavDisplay ever calls onBack at the root (defensive; the

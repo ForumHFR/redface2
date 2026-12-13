@@ -8,6 +8,7 @@ import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -1107,6 +1108,21 @@ class SettingsViewModelTest {
         repository.emitAppLauncherIcon(AppLauncherIcon.valueOf("ROSE"))
         assertEquals(AppLauncherIcon.CLASSIC, viewModel.state.value.appLauncherIcon)
         assertEquals(AppLauncherIcon.RF1, viewModel.state.value.pendingAppLauncherIcon)
+    }
+
+    @Test
+    fun `neighbour image mode follows storage and rolls back a failed write`() = runTest {
+        val viewModel = newViewModel()
+        assertEquals(NeighbourImagePreload.UNMETERED, viewModel.state.value.neighbourImagePreload)
+        viewModel.submit(SettingsIntent.NeighbourImagePreloadChanged(NeighbourImagePreload.ALWAYS))
+        assertEquals(NeighbourImagePreload.ALWAYS, repository.observeNeighbourImagePreload().value)
+        repository.setNeighbourImagePreload(NeighbourImagePreload.NEVER)
+        assertEquals(NeighbourImagePreload.NEVER, viewModel.state.value.neighbourImagePreload)
+        repository.failOnPreloadSet = true
+        viewModel.submit(SettingsIntent.NeighbourImagePreloadChanged(NeighbourImagePreload.ALWAYS))
+        assertEquals(NeighbourImagePreload.NEVER, viewModel.state.value.neighbourImagePreload)
+        assertFalse(viewModel.state.value.isUpdatingNeighbourImagePreload)
+        assertTrue(viewModel.state.value.neighbourImagePreloadError)
     }
 
     @Test
@@ -2722,6 +2738,16 @@ class SettingsViewModelTest {
         var lastPostImageMaxWidthSet: PostImageMaxWidth? = null
             private set
         var failOnPostImageMaxWidthSet: Boolean = false
+
+        var failOnPreloadSet = false
+        private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
+
+        override fun observeNeighbourImagePreload() = neighbourImagePreload
+
+        override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+            check(!failOnPreloadSet)
+            neighbourImagePreload.value = mode
+        }
 
         override fun observePostImageMaxWidth(): Flow<PostImageMaxWidth> = postImageMaxWidth
 

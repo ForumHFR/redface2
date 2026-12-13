@@ -397,6 +397,12 @@ Le builtin 16×16 ne refitte pas après mesure, puisqu’il est délibérément 
 
 Une évolution du décodage susceptible de modifier le résultat ou l’échec d’un smiley relève de I5, même sans modification directe du renderer de smileys.
 
+Pour les smileys intégrés et personnels, le rendu et le préchargement emploient la même
+requête Coil (`smileyRequest`, plafond de 256 px, `FIT`, `INEXACT`). Ce plafond ne définit
+aucune taille d’affichage. Le préchargement ne renseigne jamais la géométrie d’un smiley
+à partir du résultat décodé. Même avec `isSampled = false`, un décodeur peut avoir agrandi
+le sprite. Le rendu conserve ses dimensions intégrées ou sa mesure d’en-tête habituelle.
+
 #### §8 et parser
 
 La classification reste sémantique. L’extension et l’hôte de l’URL ne sont jamais autoritaires.
@@ -568,6 +574,49 @@ naturellement moins). `INLINE_IMAGE_DECODE_CAP_PX = 1024` disparaît.
 Garde-fou budget : à vérifier au banc sur une série de ~15 photos (risque n°3 de Sol) —
 protocole E5 exécuté (15 assets distincts + 2 GIF animés simultanément, framestats + pic
 mémoire + RSS + borne théorique 2048² ARGB_8888 = 16 MiB/bitmap), verdict chiffré final : TENABLE (mesures émulateur + S10e consignées dans RESULTATS-E5-E11.md).
+
+### Préchargement des pages voisines
+
+Une fois la page active affichée, `WarmNeighbourMedia` utilise les messages déjà disponibles
+sur N−1 et N+1, hors recherche intra-sujet. Chaque côté commence par le message de l’ancre
+mémorisée, à défaut le dernier pour N−1 en sujet et le premier pour les autres arrivées.
+Il poursuit vers le bas puis remonte si nécessaire. Les images en bloc et en ligne suivent
+la segmentation du rendu, signatures affichées comprises. Les messages masqués, les spoilers,
+les citations bloquées ou repliées par défaut et les cc-images sont écartés.
+
+Les deux côtés partagent trois chargements simultanés. Chacun prépare d’abord au plus
+16 URL de smileys et d’avatars, indépendamment du réglage. Il traite ensuite jusqu’à deux
+images de contenu distinctes, une à la fois. Cette limite garde une place pour les icônes
+et borne le travail spéculatif sur les pages de photos où un seul bitmap peut peser 16 Mio.
+Une URL déjà prise par l’autre côté ou une image déjà disponible en mémoire laisse sa place
+à la suivante. La sonde et le décodage d’une même image comptent pour un seul chargement.
+
+Le [réglage d’affichage]({{ site.baseurl }}/specs/reading-parity#matrice) ne concerne que
+les images de contenu. Le réseau actif est relu avant chaque chargement et après la sonde.
+Sans réseau ou si son coût est inconnu, aucune image de contenu n’est préchargée, même avec
+« Toujours ». Une interdiction annule les requêtes en cours et la file de ces images.
+Le changement de page ou de session, la révocation d’une entrée MP et la sortie de l’état
+`RESUMED` interrompent aussi les smileys et avatars.
+
+Le chargeur Coil de l’application conserve le client image anonyme et son en-tête
+`Referer`. La largeur utile, les marges de citation, les plafonds et la cible de décodage
+suivent le rendu (§3, §7). En sujet, seule une mesure d’en-tête valide peut alimenter la
+géométrie par anticipation. Les smileys perso bénéficient de cette mesure avant le décodage
+pour avoir leur taille native dès la première mise en page. Les smileys intégrés conservent
+leur taille prédéfinie. Une sonde spéculative infructueuse laisse le rendu réessayer.
+En MP, le disque reste désactivé pour tous ces médias. Sans géométrie connue, le décodage
+des images de contenu emploie directement la cible G2. Le préchargement n’ajoute aucune
+sonde, y compris pour les smileys perso. Seul le rendu confirme la géométrie.
+
+Les bitmaps partageables utilisent la clé mémoire habituelle de Coil. Un GIF animé a son
+propre état de lecture. En sujet, quand la sonde identifie une image de contenu comme
+`image/gif`, le préchargement s’arrête après la mesure. Seul le rendu décode les octets
+du cache disque avec le décodeur d’animations partagé (#1411). En MP,
+`PrivateImageHandoff` confie le résultat sans lecteur au cache mémoire Coil avec une clé
+réservée à son URL, sa famille de média et sa cible de décodage. La première lecture retire
+ce résultat non partageable du cache et vérifie que l’entrée MP est encore valide. Une
+révocation interdit sa remise au lecteur. Le cache reste soumis à la purge de session.
+Une éviction ou un second affichage peut donc nécessiter un nouveau transfert en MP.
 
 ## 8. Points d'extension réservés (HORS passe — tickets séparés)
 

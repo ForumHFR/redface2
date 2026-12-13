@@ -1,8 +1,5 @@
 package fr.forumhfr.redface2.feature.topic
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -17,14 +14,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -39,14 +31,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import fr.forumhfr.redface2.core.ui.list.LazyListScrollbar
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
+import fr.forumhfr.redface2.core.ui.pager.CaughtSwipePane
 import fr.forumhfr.redface2.core.ui.pager.HorizontalScrollClaim
 import fr.forumhfr.redface2.core.ui.pager.MIN_COMMIT_DISTANCE
+import fr.forumhfr.redface2.core.ui.pager.SwipePaneTransition
 import fr.forumhfr.redface2.core.ui.pager.SwipePanes
 import fr.forumhfr.redface2.core.ui.pager.SwipeReadingPreview
-import fr.forumhfr.redface2.core.ui.pager.animatePaneOffset
-import fr.forumhfr.redface2.core.ui.pager.paneOffset
 import fr.forumhfr.redface2.core.ui.pager.rememberSwipeArrival
 import fr.forumhfr.redface2.core.ui.pager.swipeCommitDistancePx
+import fr.forumhfr.redface2.core.ui.pager.swipeLanding
 import fr.forumhfr.redface2.core.ui.pager.swipeTargetPage
 import fr.forumhfr.redface2.core.ui.post.NeighbourMediaPage
 import fr.forumhfr.redface2.core.ui.post.PostFoldSession
@@ -55,8 +48,6 @@ import fr.forumhfr.redface2.core.ui.post.WarmNeighbourMedia
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 internal data class TopicSwipeFrame(
     val state: TopicUiState,
@@ -101,27 +92,13 @@ internal fun rememberTopicSwipeTransition(
     }
 }
 
-/** Owned by the screen, outside both pointerInput(currentPage) and the replaceable body. */
+/** Page selection and placement are independent of the lifetime of the pointer detector. */
 internal class TopicSwipeTransition(
-    val animated: Boolean,
-    private val density: Float,
-    private val scope: CoroutineScope,
-) {
+    animated: Boolean,
+    density: Float,
+    scope: CoroutineScope,
+) : SwipePaneTransition<TopicSwipeFrame, TopicFlight, TopicSwipeHint>(animated, density, scope) {
     val horizontalChild = HorizontalScrollClaim()
-    var presented: TopicSwipeFrame? = null
-    var frozen by mutableStateOf<TopicSwipeFrame?>(null)
-        private set
-    var flight by mutableStateOf<TopicFlight?>(null)
-        private set
-    var hint by mutableStateOf<TopicSwipeHint?>(null)
-        private set
-    var width by mutableIntStateOf(0)
-        private set
-    var offset by mutableFloatStateOf(0f)
-        private set
-    var alpha by mutableFloatStateOf(1f)
-        private set
-    private var spring: Job? = null
 
     /** At scale zero the current pane stays centred and its static cover is placed directly. */
     fun drawOffset(journey: TopicFlight?): Float = when {
@@ -130,47 +107,49 @@ internal class TopicSwipeTransition(
         else -> width.toFloat()
     }
 
-    fun resize(px: Int) {
-        if (width != px) {
-            reset()
-            width = px
+    fun capturePage(page: Int) {
+        capture()
+        val frame = frozen ?: return
+        if (frame.state.pagerPage != page && caught != null) {
+            // A whole second drag can fit before composition catches up with select().
+            val loading = frame.state.copy(
+                request = frame.state.request.copy(page = page),
+                mode = TopicUiState.Mode.Loading,
+                returnPage = frame.state.request.page,
+            )
+            frozen = TopicSwipeFrame(loading, null, null)
         }
-    }
-
-    fun capture() {
-        spring?.cancel()
-        if (frozen == null) frozen = presented
     }
 
     fun fillMissing(frame: TopicSwipeFrame) {
         val captured = frozen ?: return
+        if (flight != null || captured.state.request != frame.state.request) return
         frozen = captured.copy(left = captured.left ?: frame.left, right = captured.right ?: frame.right)
     }
 
     fun follow(dx: Float, target: Int?) {
         if (animated) {
-            offset = paneOffset(dx, width.toFloat(), density, target != null)
+            drag(dx, target != null)
         } else {
             val threshold = swipeCommitDistancePx(width.toFloat(), MIN_COMMIT_DISTANCE.value * density)
             hint = target?.takeIf { dx != 0f }?.let { TopicSwipeHint(it, dx < 0f, abs(dx) >= threshold) }
         }
     }
 
-    fun cancelDrag() {
-        if (flight != null) return
-        if (!animated) return reset()
-        spring = scope.launch {
-            animatePaneOffset(offset, 0f, density, 0f) { offset = it }
-            frozen = null
-        }
+    /** switchToPage ignores the canonical page even when a search occurrence shows another page.
+     * Never create a flight for that no-op. After an accepted step the collector may still show
+     * the old occurrence, but the selected page already owns both neighbours.
+     */
+    fun canSelect(source: Int, target: Int): Boolean {
+        val state = presented?.state ?: return true
+        val occurrence = (state.mode as? TopicUiState.Mode.Loaded)?.fromSearch == true
+        return !occurrence || state.pagerPage != source || target != state.request.page
     }
 
     fun commit(source: Int, target: Int, velocity: Float, select: (Int) -> Unit) {
-        if (target < 1) return
-        // No pane to slide onto the page already on screen. A search view still leaves for its
-        // normal page; the ViewModel ignores a command aimed at the canonical page.
+        if (target < 1 || !canSelect(source, target)) return
+        // No pane to slide onto the page already on screen. A search view can still leave for its normal page.
         if (source == target) return select(target)
-        capture()
         // A picker/FAB can supersede an accepted swipe. Continue from the exact current x,
         // including a partially returned or already centred pane. Never flash the outgoing list.
         val forward = flight?.forward ?: (target > source)
@@ -179,43 +158,15 @@ internal class TopicSwipeTransition(
         // Keep the content already crossing the viewport, including an interrupted return.
         val visible = if (forward) offset < 0f else offset > 0f
         val cover = if (visible) flight?.coverPage ?: frozen?.side(forward)?.page else null
-        val journey = TopicFlight(target, cover ?: target, forward, !animated || offset == exit, previousId)
-        flight = journey
-        hint = null
-        alpha = 1f
-        select(target)
-        if (!journey.arrived) {
-            spring = scope.launch {
-                animatePaneOffset(offset, exit, density, velocity) { offset = it }
-                flight = journey.copy(arrived = true)
-            }
-        }
-    }
-
-    suspend fun reveal(journey: TopicFlight, fade: Boolean) {
-        if (animated && fade) {
-            Animatable(1f).animateTo(0f, tween(90, easing = LinearEasing)) {
-                if (flight === journey) alpha = value
-            }
-        }
-        if (flight === journey) reset()
-    }
-
-    fun reset() {
-        spring?.cancel()
-        offset = 0f
-        alpha = 1f
-        hint = null
-        frozen = null
-        flight = null
+        val journey = TopicFlight(target, cover ?: target, forward, arrived = false, previousId)
+        travel(journey, journey.copy(arrived = true), exit, velocity) { select(target) }
     }
 }
 
 /** Both inputs are already in memory. An invalid slot cannot prevent a selection. */
 private fun TopicUiState.neighbour(forward: Boolean, peek: (Int) -> TopicPagePreview?): TopicPagePreview? {
-    val page = (mode as? TopicUiState.Mode.Loaded)?.takeUnless { it.fromSearch }?.topic?.let {
-        swipeTargetPage(it.page, it.totalPages, forward)
-    } ?: return null
+    val page = swipeTargetPage(pagerPage, pagerLastPage, forward)
+    if (page == null || (mode as? TopicUiState.Mode.Loaded)?.fromSearch == true) return null
     return try {
         peek(page)?.takeIf { it.page == page }
     } catch (cancelled: CancellationException) {
@@ -241,12 +192,21 @@ internal fun canRevealTarget(state: TopicUiState, placed: TopicPlacement?): Bool
     }
 }
 
-private fun TopicUiState.swipeEnabled(source: Int, lifecycle: Lifecycle, zoom: TopicZoomState): Boolean {
-    val loaded = mode as? TopicUiState.Mode.Loaded ?: return false
-    return lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-        !zoom.zoomed && !zoom.isListPositionMutationInProgress &&
-        loaded.topic.page == source && pagerPage == source &&
-        landing !is TopicUiState.Landing.Pending
+private fun TopicUiState.swipeEnabled(
+    motion: TopicSwipeTransition,
+    lifecycle: Lifecycle,
+    zoom: TopicZoomState,
+): Boolean {
+    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+        zoom.zoomed || zoom.isListPositionMutationInProgress
+    ) return false
+    val pending = landing as? TopicUiState.Landing.Pending
+    // A cold failure can uncover the retry screen between DOWN and capture.
+    return if (motion.flight != null || motion.caught != null || returnPage != null) {
+        pending == null || pending.pageStep
+    } else {
+        pending == null && (mode as? TopicUiState.Mode.Loaded)?.topic?.page == pagerPage
+    }
 }
 
 @Composable
@@ -259,10 +219,9 @@ private fun TopicNeighbour(
     pollManualExpanded: Boolean?,
     multiQuoteSelection: List<Int>,
 ) {
-    val source = (frame.state.mode as? TopicUiState.Mode.Loaded)?.topic
     val incoming = motion.flight?.takeIf { forward == it.forward }
     val target = incoming?.displayedPage(frame, state)
-        ?: source?.let { swipeTargetPage(it.page, it.totalPages, forward) }
+        ?: swipeTargetPage(frame.state.pagerPage, frame.state.pagerLastPage, forward)
         ?: return
     val preview = frame.side(forward)?.takeIf { it.page == target }
     when {
@@ -339,11 +298,7 @@ internal fun TopicSwipeHost(
     val frame = motion.frozen ?: live
     // A cold slot can become available while the pointer is down. Keep an already visible page
     // stable, including across UP when the ViewModel immediately moves on to the next pair.
-    SideEffect {
-        if (motion.frozen != null && motion.flight == null && frame.state.request == state.request) {
-            motion.fillMissing(live)
-        }
-    }
+    SideEffect { motion.fillMissing(live) }
     val journey = motion.flight
     val covered = journey?.arrived == true
     val active = topicArrival(motion, frame, state)
@@ -353,23 +308,28 @@ internal fun TopicSwipeHost(
     }
     val loaded = active.mode as? TopicUiState.Mode.Loaded
     val page = active.request.page
-    val source = active.pagerPage
-    // Keyed on the page on screen: a search occurrence never inherits the zoom of its source page.
-    val zoom = rememberTopicZoomState(Triple(active.request.cat, active.request.post, source), rememberCoroutineScope())
+    val grace = loaded != null && active.returnPage != null && loaded.topic.page != page
+    // A new selection resets zoom once. Catching it or laying it out must keep the same observer.
+    val zoom = rememberTopicZoomState(
+        Triple(state.request.cat, state.request.post, state.pagerPage), rememberCoroutineScope(),
+    )
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val total = (state.mode as? TopicUiState.Mode.Loaded)?.topic?.totalPages ?: 0
     TopicHandoff(if (covered) active else state, motion, frame, alignment)
     PostFoldSession(Triple(state.request.cat, state.request.post, state.sessionGeneration)) {
         Box(Modifier.fillMaxSize()) {
             SwipePanes(
                 horizontalChild = motion.horizontalChild,
-                modifier = Modifier.topicPageSwipe(
-                    motion, source, total,
-                    enabled = { state.swipeEnabled(source, lifecycle, zoom) },
+                modifier = Modifier.swipeLanding(motion, list.takeIf { loaded != null }).topicMagnifier(
+                    zoom, list,
+                    enabled = { loaded != null && !grace && !motion.locked },
+                    paneOffset = { motion.offset },
+                ).topicPageSwipe(
+                    motion, state.pagerPage, state.pagerLastPage,
+                    enabled = { state.swipeEnabled(motion, lifecycle, zoom) },
                     onOpenPage = select,
                 ),
                 offsetPx = { motion.drawOffset(journey) },
-                locked = journey != null,
+                locked = motion.locked,
                 covered = covered,
                 previewAlpha = { motion.alpha },
                 preview = { forward ->
@@ -379,17 +339,35 @@ internal fun TopicSwipeHost(
                 },
             ) {
                 // The grace hold is still the outgoing page. It must never become the destination.
-                if (loaded != null && active.returnPage != null && loaded.topic.page != page) {
+                if (grace) {
                     TopicLoadingSkeleton(page = page)
                 } else {
                     content(active, zoom)
                     PlacementMarker(active.placement(), alignment)
                 }
+                if (!covered) CaughtTopicPage(motion, pollManualExpanded, multiQuoteSelection)
             }
             if (loaded != null && motion.frozen == null) {
                 LazyListScrollbar(list, Modifier.align(Alignment.CenterEnd))
             }
             motion.hint?.let { ReducedSwipeLabel(it) }
+        }
+    }
+}
+
+@Composable
+private fun CaughtTopicPage(
+    motion: TopicSwipeTransition,
+    pollManualExpanded: Boolean?,
+    multiQuoteSelection: List<Int>,
+) {
+    val pane = motion.caught ?: return
+    CaughtSwipePane {
+        val preview = pane.frame.side(pane.landing.forward)
+        if (preview?.page == pane.landing.target) {
+            TopicPreviewPane(preview, pane.frame.state, pollManualExpanded, multiQuoteSelection)
+        } else {
+            TopicLoadingSkeleton(page = pane.landing.target)
         }
     }
 }
@@ -426,8 +404,27 @@ private fun WarmTopicMedia(live: TopicSwipeFrame) {
     if (!state.search.isActive && (state.mode as? TopicUiState.Mode.Loaded)?.fromSearch == false) {
         WarmNeighbourMedia(
             owner = Triple(state.request, state.sessionGeneration, state.previewEpoch),
-            previous = remember(live.left) { live.left?.let { NeighbourMediaPage(it.loaded.displayTopic.posts) } },
-            next = remember(live.right) { live.right?.let { NeighbourMediaPage(it.loaded.displayTopic.posts) } },
+            previous = remember(live.left) {
+                live.left?.let {
+                    NeighbourMediaPage(
+                        it.loaded.displayTopic.posts,
+                        firstPostIndex = it.position.index - 1,
+                        hiddenNumreponses = it.loaded.hiddenNumreponses,
+                        blockedQuoteAuthors = it.loaded.blockedQuoteAuthors,
+                    )
+                }
+            },
+            next = remember(live.right) {
+                live.right?.let {
+                    NeighbourMediaPage(
+                        it.loaded.displayTopic.posts,
+                        firstPostIndex = it.position.index - 1,
+                        hiddenNumreponses = it.loaded.hiddenNumreponses,
+                        blockedQuoteAuthors = it.loaded.blockedQuoteAuthors,
+                    )
+                }
+            },
+            listPadding = topicListContentPadding(state.fullWidthPosts),
             showSignatures = state.showSignatures,
             policy = PostMediaDiskCachePolicy.ENABLED,
         )

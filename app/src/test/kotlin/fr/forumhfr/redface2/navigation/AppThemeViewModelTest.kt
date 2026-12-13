@@ -95,6 +95,7 @@ class AppThemeViewModelTest {
             userPreferencesRepository = repository,
             themeBootstrapStore = bootstrapStore(bootstrap),
             navBarLabelsBootstrapStore = navBarLabelsStore(true),
+            neighbourImagePolicy = mockk(),
         )
 
         assertEquals(ThemeMode.DARK, vm.themeMode.value)
@@ -131,6 +132,7 @@ class AppThemeViewModelTest {
             userPreferencesRepository = repository,
             themeBootstrapStore = bootstrapStore(ThemeBootstrap()),
             navBarLabelsBootstrapStore = navBarLabelsStore(false),
+            neighbourImagePolicy = mockk(),
         )
 
         // The seed is the mirror's `false`, proving it does NOT come from the hard-coded `true`.
@@ -175,6 +177,7 @@ class AppThemeViewModelTest {
             userPreferencesRepository = repository,
             themeBootstrapStore = bootstrapStore(ThemeBootstrap(ThemeMode.DARK, amoledEnabled = true)),
             navBarLabelsBootstrapStore = navBarLabelsStore(true),
+            neighbourImagePolicy = mockk(),
         )
 
         assertEquals(ThemeMode.LIGHT, vm.themeMode.value)
@@ -208,6 +211,7 @@ class AppThemeViewModelTest {
             userPreferencesRepository = repository,
             themeBootstrapStore = bootstrapStore(ThemeBootstrap()),
             navBarLabelsBootstrapStore = navBarLabelsStore(true),
+            neighbourImagePolicy = mockk(),
         )
 
         assertEquals(PostImageMaxWidth.P90, vm.postImageMaxWidth.value)

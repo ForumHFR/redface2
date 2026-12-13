@@ -255,6 +255,13 @@ class TopicSwipeMultiTouchTest {
         assertEquals(listOf(6), pages)
     }
 
+    private fun assertAtRest() {
+        assertNull(motion.flight)
+        assertNull(motion.caught)
+        assertNull(motion.frozen)
+        assertEquals(0f, motion.offset, 0f)
+    }
+
     @Test
     fun `cancel after capture never selects a page`() {
         val pages = mutableListOf<Int>()
@@ -266,7 +273,7 @@ class TopicSwipeMultiTouchTest {
         }
         compose.waitForIdle()
         assertTrue(pages.isEmpty())
-        assertEquals(0f, motion.offset, 0.1f)
+        assertAtRest()
     }
 
     @Test
@@ -295,7 +302,7 @@ class TopicSwipeMultiTouchTest {
         compose.waitForIdle()
 
         assertNull("a cancelled swipe must never navigate", opened)
-        assertEquals("spring-back must return the page to rest", 0f, motion.offset, 0.5f)
+        assertAtRest()
     }
 
     @Test
@@ -316,7 +323,7 @@ class TopicSwipeMultiTouchTest {
         compose.waitForIdle()
 
         assertNull("no transfer: the armed swipe must cancel, not commit", opened)
-        assertEquals(0f, motion.offset, 0.5f)
+        assertAtRest()
     }
 
     @Test

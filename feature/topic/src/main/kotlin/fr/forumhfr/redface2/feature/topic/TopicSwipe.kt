@@ -25,7 +25,11 @@ private class SwipeInput(
     val onOpenPage: (Int) -> Unit,
     val excluded: Density.(Float, Int) -> Boolean,
 ) {
-    fun valid(): Boolean = enabled() && motion.flight == null
+    // Selection is synchronous at UP. The collector can still be one frame behind at DOWN.
+    fun page(): Int = motion.flight?.target ?: motion.caught?.landing?.target ?: source
+
+    fun target(page: Int, forward: Boolean): Int? =
+        swipeTargetPage(page, totalPages, forward)?.takeIf { motion.canSelect(page, it) }
 }
 
 /** The stationary viewport owns input. A detector restart must never cancel an accepted selection. */
@@ -52,29 +56,31 @@ internal fun Modifier.topicPageSwipe(
             },
         ),
     )
-    return onSizeChanged { motion.resize(it.width) }.pointerInput(currentPage) {
+    return onSizeChanged { motion.resize(it.width) }.pointerInput(motion) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val input = live.value
             val width = size.width
             if (width <= 0 || input.excluded(this, down.position.x, width)) return@awaitEachGesture
-            if (!input.valid()) return@awaitEachGesture
+            // A detached reader has no frame to transfer to the second drag.
+            if (!input.enabled() || motion.flight != null && motion.frozen == null) return@awaitEachGesture
+            val page = input.page()
             trackPageDrag(
                 down = down,
+                scrollCoveredList = motion.coveredScroll(),
                 valid = {
                     val latest = live.value
-                    latest.motion === input.motion && latest.source == input.source && latest.valid()
+                    latest.motion === input.motion && latest.page() == page && latest.enabled()
                 },
-                capture = input.motion::capture,
+                capture = { motion.capturePage(page) },
                 cancel = input.motion::cancelDrag,
                 child = input.motion.horizontalChild,
                 follow = { dx ->
-                    input.motion.follow(dx, swipeTargetPage(input.source, live.value.totalPages, dx < 0f))
+                    input.motion.follow(dx, live.value.target(page, dx < 0f))
                 },
                 commit = { forward, speed ->
-                    val target = swipeTargetPage(input.source, live.value.totalPages, forward)
-                        ?: return@trackPageDrag false
-                    input.motion.commit(input.source, target, speed, live.value.onOpenPage)
+                    val target = live.value.target(page, forward) ?: return@trackPageDrag false
+                    input.motion.commit(page, target, speed, live.value.onOpenPage)
                     true
                 },
             )

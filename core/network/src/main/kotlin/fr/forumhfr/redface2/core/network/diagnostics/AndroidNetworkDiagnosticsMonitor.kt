@@ -87,6 +87,7 @@ internal class AndroidNetworkDiagnosticsMonitor(private val context: Context) {
         private var awaitingInitialCallback = true
         private var transports: Set<NetworkTransport>? = null
         private var validated: Boolean? = null
+        private var metered: Boolean? = null
 
         fun initialKind(): NetworkKind = runCatching {
             callbackDefault?.network?.let(manager::getNetworkCapabilities)?.statsNetworkKind()
@@ -100,6 +101,7 @@ internal class AndroidNetworkDiagnosticsMonitor(private val context: Context) {
             callbackDefault = DefaultNetwork(network)
             transports = null
             validated = null
+            metered = null
             emit(NetworkDiagnosticsEventKind.AVAILABLE, changed)
         }
 
@@ -114,6 +116,7 @@ internal class AndroidNetworkDiagnosticsMonitor(private val context: Context) {
                 callbackDefault = DefaultNetwork(null)
                 transports = null
                 validated = null
+                metered = null
             }
         }
 
@@ -124,12 +127,18 @@ internal class AndroidNetworkDiagnosticsMonitor(private val context: Context) {
                 networkKind = capabilities.statsNetworkKind()
                 val nextTransports = capabilities.diagnosticTransports()
                 val nextValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val nextMetered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                // The first capabilities already emit VALIDATED. A later metering-only change
+                // must also wake readers even when transport and validation stay identical.
+                val meteringChanged = metered != null && metered != nextMetered
+                metered = nextMetered
                 val transportChanged = nextTransports != transports
                 val validationChanged = nextValidated != validated
                 transports = nextTransports
                 validated = nextValidated
                 if (validationChanged) emit(NetworkDiagnosticsEventKind.VALIDATED)
                 if (transportChanged) emit(NetworkDiagnosticsEventKind.TRANSPORT)
+                if (meteringChanged) emit(NetworkDiagnosticsEventKind.METERED)
             }
 
         private fun emit(kind: NetworkDiagnosticsEventKind, defaultNetworkChanged: Boolean = false) {

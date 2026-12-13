@@ -106,10 +106,10 @@ l'application de son ancre. Les [règles de navigation]({{ site.baseurl }}/specs
 décrivent les arrivées et les échecs.
 
 Après affichage, les lecteurs préparent dans Coil les avatars et smileys des deux voisines déjà
-disponibles, hors recherche. Cette préparation se limite à 16 URL par côté et trois chargements
-simultanés au total. Elle utilise le client sans cookies, exclut les images des messages et
-s’arrête au changement de page ou de session. En MP, elle exige une entrée RAM encore valide et
-désactive le cache disque aussi pour les avatars.
+disponibles, hors recherche. Le réglage d’affichage peut étendre cette préparation aux images
+des messages dans les [limites du contrat images]({{ site.baseurl }}/specs/images#préchargement-des-pages-voisines).
+Elle utilise le client sans cookies et s’arrête au changement de page ou de session. En MP,
+elle exige une entrée RAM encore valide et désactive le cache disque pour tous ces médias.
 
 Dès que le glissement horizontal révèle une voisine, son volet compose les cartes visibles
 à l’ancre d’arrivée. Il lit sans le modifier l’état des spoilers et citations. Seules les

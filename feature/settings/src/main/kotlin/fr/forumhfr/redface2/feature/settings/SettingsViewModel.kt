@@ -14,6 +14,7 @@ import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -271,6 +272,11 @@ class SettingsViewModel @Inject constructor(
             isLocked = { it.isUpdatingPostImageMaxWidth },
             apply = { state, value -> state.copy(postImageMaxWidth = value) },
         )
+        observePreference(
+            flow = userPreferencesRepository.observeNeighbourImagePreload(),
+            isLocked = { it.isUpdatingNeighbourImagePreload },
+            apply = { state, value -> state.copy(neighbourImagePreload = value) },
+        )
         // #985 — coins des images de contenu (enum), même forme de collecte que leur largeur.
         observePreference(
             flow = userPreferencesRepository.observePostImageCorners(),
@@ -448,6 +454,7 @@ class SettingsViewModel @Inject constructor(
                         appLauncherIconError = true,
                     )
                 }
+            is SettingsIntent.NeighbourImagePreloadChanged -> updateNeighbourImagePreload(intent.mode)
             is SettingsIntent.PostImageMaxWidthChanged -> updatePostImageMaxWidth(intent.width)
             is SettingsIntent.PostImageCornersChanged -> updatePostImageCorners(intent.corners)
             is SettingsIntent.SmileyPickerDecorationChanged ->
@@ -941,6 +948,34 @@ class SettingsViewModel @Inject constructor(
             throw cancelled
         } catch (_: Exception) {
             _state.update { it.copy(isUpdatingAppLauncherIcon = false, appLauncherIconError = true) }
+        }
+    }
+
+    private fun updateNeighbourImagePreload(mode: NeighbourImagePreload) {
+        val previous = _state.value
+        if (previous.isUpdatingNeighbourImagePreload || previous.neighbourImagePreload == mode) return
+        _state.update {
+            it.copy(
+                neighbourImagePreload = mode,
+                isUpdatingNeighbourImagePreload = true,
+                neighbourImagePreloadError = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                userPreferencesRepository.setNeighbourImagePreload(mode)
+                _state.update { it.copy(isUpdatingNeighbourImagePreload = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _state.update {
+                    it.copy(
+                        neighbourImagePreload = previous.neighbourImagePreload,
+                        isUpdatingNeighbourImagePreload = false,
+                        neighbourImagePreloadError = true,
+                    )
+                }
+            }
         }
     }
 

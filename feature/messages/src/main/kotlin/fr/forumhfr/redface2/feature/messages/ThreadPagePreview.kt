@@ -75,7 +75,7 @@ internal fun prepareThreadPreview(
     observe: (Int) -> Flow<ThreadPreviewSource?>,
 ): ThreadPagePreview? {
     val latest by rememberUpdatedState(observe)
-    val page = swipeTargetPage(source.page, source.totalPages, forward)
+    val page = swipeTargetPage(source.pendingPage ?: source.page, source.totalPages, forward)
     val staff = (source.mode as? PrivateMessageThreadUiState.Mode.Content)?.staffByPseudo
     var prepared by remember(motion, page, staff) { mutableStateOf<ThreadPagePreview?>(null) }
     LaunchedEffect(motion, page, staff) {

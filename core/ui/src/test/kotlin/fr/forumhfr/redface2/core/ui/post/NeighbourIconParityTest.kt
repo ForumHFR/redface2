@@ -1,0 +1,215 @@
+package fr.forumhfr.redface2.core.ui.post
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
+import androidx.test.core.app.ApplicationProvider
+import coil3.EventListener
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.decode.DataSource
+import coil3.gif.AnimatedImageDecoder
+import coil3.intercept.Interceptor
+import coil3.request.ImageRequest
+import coil3.request.ImageResult
+import coil3.request.SuccessResult
+import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.model.PostBlock
+import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.SmileyKind
+import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
+import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Real decoders, different URLs for the same bytes. Compare the mounted boxes and the Coil results. */
+@OptIn(coil3.annotation.DelicateCoilApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NeighbourIconParityTest {
+    @get:Rule val compose = createComposeRule()
+    @get:Rule val files = TemporaryFolder()
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val results = CopyOnWriteArrayList<SuccessResult>()
+    private val cache = DefaultIntrinsicMediaSizeCache()
+    private val ledger = MediaAttemptLedger()
+    private var render by mutableStateOf(false)
+
+    @After
+    fun reset() {
+        SingletonImageLoader.reset()
+    }
+
+    @Test
+    fun `animated smileys keep native geometry after warming`() = compareIcons(animated = true)
+
+    @Test
+    fun `PNG smileys and avatars use the same bitmap and bounds as a cold render`() = compareIcons(animated = false)
+
+    @Test
+    fun `private animated smileys and avatars keep their native decode for the first painter`() =
+        compareIcons(animated = true, policy = PostMediaDiskCachePolicy.DISABLED)
+
+    private fun compareIcons(
+        animated: Boolean,
+        policy: PostMediaDiskCachePolicy = PostMediaDiskCachePolicy.ENABLED,
+    ) {
+        val stamp = if (policy == PostMediaDiskCachePolicy.DISABLED) MutableStateFlow(true) else null
+        val warm = post("warm", animated)
+        val cold = post("cold", animated)
+        val foreground = CompletableDeferred<Unit>()
+        val loader = ImageLoader.Builder(context)
+            // Serialize ImageDecoder as the app does for animated images.
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(1))
+            .components {
+                add(AnimatedImageDecoder.Factory())
+                // Both the probe and the painter can repair the memo after the first layout.
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        if (render) foreground.await()
+                        return chain.proceed()
+                    }
+                })
+            }
+            .eventListener(object : EventListener() {
+                override fun onSuccess(request: ImageRequest, result: SuccessResult) {
+                    if (request.decoderFactory !is ProbeMetadataDecoder.Factory) results += result
+                }
+            })
+            .build()
+        SingletonImageLoader.setUnsafe(loader)
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalPostMediaDiskCachePolicy provides policy,
+                LocalIntrinsicMediaSizeCache provides cache,
+                LocalMediaAttemptLedger provides ledger,
+            ) {
+                if (render) {
+                    Column {
+                        for (post in listOf(warm, cold)) {
+                            PostRenderer(post.content)
+                            RedfaceUserAvatar(post.avatarUrl, post.author, contentDescriptionOverride = post.author)
+                        }
+                    }
+                } else {
+                    WarmNeighbourMedia(
+                        1, null, NeighbourMediaPage(listOf(warm), stamp), false, policy,
+                    )
+                }
+            }
+        }
+        compose.waitUntil(10_000) { results.size == 3 }
+        assertNull(cache.get(url("warm", "builtin")))
+        assertNull(cache.get(url("warm", "avatar")))
+        val preloaded = cache.get(url("warm", "perso"))
+        val firstBox = firstLayout(foreground, policy)
+        val mime = if (animated) "image/gif" else "image/png"
+        assertEquals(if (stamp == null) IntrinsicMediaMetadata(IntSize(16, 16), mime) else null, preloaded)
+        compose.waitUntil(10_000) {
+            results.size >= 9 && cache.get(url("cold", "perso")) != null && cache.get(url("warm", "perso")) != null
+        }
+        compose.waitForIdle()
+        assertEquals(IntSize(16, 16), cache.get(url("cold", "perso"))?.size)
+        if (stamp == null) assertEquals(bounds("[:cold]"), firstBox)
+        assertEquals(bounds("[:cold]"), bounds("[:warm]"))
+        assertEquals(IntSize(16, 16), cache.get(url("warm", "perso"))?.size)
+        assertEquals(bounds(":o"), bounds(":D"))
+        assertEquals(bounds("cold"), bounds("warm"))
+        for (role in listOf("perso", "builtin", "avatar")) {
+            val warmed = results.filter { it.request.data == url("warm", role) }
+            val normal = results.last { it.request.data == url("cold", role) }
+            assertEquals(16, normal.image.width)
+            assertEquals(16, normal.image.height)
+            for (result in warmed) {
+                assertEquals(normal.image.width, result.image.width)
+                assertEquals(normal.image.height, result.image.height)
+            }
+            assertEquals(normal.request.precision, warmed.first().request.precision)
+            assertEquals(normal.request.scale, warmed.first().request.scale)
+            assertEquals(warmed.first().memoryCacheKey, warmed.last().memoryCacheKey)
+            if (!animated || stamp != null) {
+                val expected = if (animated) DataSource.MEMORY else DataSource.MEMORY_CACHE
+                assertEquals(expected, warmed.last().dataSource)
+                assertSame(warmed.first().image, warmed.last().image)
+            }
+        }
+    }
+
+    private fun firstLayout(foreground: CompletableDeferred<Unit>, policy: PostMediaDiskCachePolicy): IntSize {
+        compose.runOnIdle { render = true }
+        compose.waitForIdle()
+        val firstBox = bounds("[:warm]")
+        val coldBox = bounds("[:cold]")
+        foreground.complete(Unit)
+        with(compose.density) {
+            assertEquals(IntSize(70.sp.roundToPx(), 50.sp.roundToPx()), coldBox)
+            if (policy == PostMediaDiskCachePolicy.ENABLED) {
+                assertEquals(IntSize(16.sp.roundToPx(), 16.sp.roundToPx()), firstBox)
+            }
+        }
+        return firstBox
+    }
+
+    private fun bounds(label: String): IntSize =
+        compose.onNodeWithContentDescription(label, useUnmergedTree = true).fetchSemanticsNode().size
+
+    private fun url(name: String, role: String) = files.root.resolve("$name-$role").absolutePath
+
+    private fun post(name: String, animated: Boolean): Post {
+        for (role in listOf("perso", "builtin", "avatar")) {
+            val file = files.newFile("$name-$role")
+            if (animated) {
+                file.writeBytes(animatedSprite())
+            } else {
+                val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
+            }
+        }
+        val builtin = SmileyKind.Builtin(if (name == "cold") ":o" else ":D")
+        val paragraph = PostBlock.Paragraph(
+            listOf(
+                PostInline.Smiley(SmileyKind.Perso(name), url(name, "perso")),
+                PostInline.Smiley(builtin, url(name, "builtin")),
+            ),
+        )
+        return Post(
+            1, name, Instant.EPOCH, PostContent(listOf(paragraph)), url(name, "avatar"),
+            false, false, emptyList(), null,
+        )
+    }
+}
+
+// Two 1×1 frames on a 16×16 GIF89a canvas. EXACT 256 used to yield an unsampled 256×256 drawable.
+internal fun animatedSprite(): ByteArray {
+    val header = "GIF89a".toByteArray() + byteArrayOf(16, 0, 16, 0, -128, 0, 0, 0, 0, 0, -1, -1, -1)
+    val frame = byteArrayOf(
+        0x21, -7, 4, 1, 10, 0, 0, 0,
+        0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0,
+    )
+    return header + frame + frame + byteArrayOf(0x3B)
+}

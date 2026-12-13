@@ -5,6 +5,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageLocation
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageLocationStore
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageRepository
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
@@ -605,6 +606,14 @@ class DefaultMpStorageRepositoryTest {
 
     /** Minimal [UserPreferencesRepository] fake exposing only the write opt-in (the only pref the SUT reads). */
     private class FakeWritePreferences : UserPreferencesRepository by mockk(relaxed = true) {
+        private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
+
+        override fun observeNeighbourImagePreload() = neighbourImagePreload
+
+        override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+            neighbourImagePreload.value = mode
+        }
+
         // #1128 — explicit defaults also cover fakes that delegate the other preferences to MockK.
         override fun observeImagePickerMode() = MutableStateFlow(ImagePickerMode.DEFAULT)
         override suspend fun setImagePickerMode(mode: ImagePickerMode) = Unit

@@ -5,7 +5,7 @@ fun interface DiagnosticsSubscription {
 }
 
 enum class NetworkDiagnosticsEventKind(val label: String) {
-    AVAILABLE("available"), LOST("lost"), VALIDATED("validated"), TRANSPORT("transport"),
+    AVAILABLE("available"), LOST("lost"), VALIDATED("validated"), TRANSPORT("transport"), METERED("metered"),
 }
 
 /** Closed capability values only. Platform network identities never cross this boundary. */
