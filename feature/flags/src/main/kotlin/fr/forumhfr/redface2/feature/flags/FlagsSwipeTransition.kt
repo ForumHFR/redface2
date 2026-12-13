@@ -95,6 +95,11 @@ internal class FlagsSwipeTransition(
 ) : SwipePaneTransition<FlagSwipeFrame, FlagFlight, FlagSwipeHint>(animated, density, scope) {
     val tabs = flagTabs(withDt)
 
+    override fun targetsReader(reader: FlagSwipeFrame, journey: FlagFlight): Boolean =
+        reader.body.selectedTab == journey.preview.tab
+
+    val returningTab: FlagTab? get() = returningReader?.body?.selectedTab
+
     fun renderedTab(payload: FlagTab): FlagTab =
         if (flight?.arrived == false) checkNotNull(frozen).body.selectedTab else payload
 
@@ -276,8 +281,8 @@ private fun FlagsBodyState.preview(preview: FlagTabPreview): SwipePreview = Swip
 
 /**
  * A fresh placed node acknowledges this tab, including listless states. Never wait for network.
- * Known limitation: returning to a still mounted, scrolled tab also recalls the top (#106).
- * Both this placement check and the route's [FlagScrollEffects] honour the tab switch.
+ * A real switch recalls the top (#106). When a reversal lands directly on the mounted list,
+ * both this placement check and the route's [FlagScrollEffects] preserve its reading position.
  */
 @Composable
 private fun FlagLanding(
@@ -299,9 +304,10 @@ private fun FlagLanding(
         active.flagsState is FlagsListUiState.Success
     }
     val arrivedCold = remember(motion) { active.awaitingContent() }
+    val recallTop = active.searchQuery.isBlank() && motion.returningTab != active.selectedTab
     LaunchedEffect(motion, landing, hasList) {
         snapshotFlow { placed }.first { it }
-        if (hasList && list != null && active.searchQuery.isBlank()) {
+        if (recallTop && hasList && list != null) {
             // #106 normally already requested the top. Check the actual layout, since a pending
             // request can report index zero before the saved scroll position has been remeasured.
             val first = list.layoutInfo.visibleItemsInfo.firstOrNull()

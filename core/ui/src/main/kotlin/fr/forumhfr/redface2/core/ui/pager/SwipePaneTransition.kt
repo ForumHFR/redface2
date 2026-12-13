@@ -74,6 +74,17 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
 
     fun readerFrame(source: F): F = strip?.reader ?: caught?.reader ?: source
 
+    /** A picker can keep the same direction and visible strip while changing the destination. */
+    protected open fun targetsReader(reader: F, journey: J): Boolean = false
+
+    /** The reader stays the destination through the last spring frame and until reveal. */
+    protected val returningReader: F?
+        get() {
+            val journey = flight ?: return caught?.reader
+            val side = strip ?: return null
+            return side.reader?.takeIf { side.forward == (exit < 0f) && targetsReader(it, journey) }
+        }
+
     fun resize(px: Int) {
         if (width != px) {
             reset()
@@ -91,7 +102,7 @@ open class SwipePaneTransition<F : Any, J : Any, H : Any>(
             // A catch during a fade no longer has an outgoing strip.
             val source = checkNotNull(frozen)
             val moving = animated && flight !== landing
-            val incoming = strip?.takeIf { moving && it.forward == (exit < 0f) }?.reader
+            val incoming = returningReader
             strip = if (moving) Departure(exit > 0f, source, caught) else null
             caught = CaughtPane(source, checkNotNull(landing), incoming)
             frozen = presented

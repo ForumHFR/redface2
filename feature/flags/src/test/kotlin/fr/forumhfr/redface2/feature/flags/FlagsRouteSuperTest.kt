@@ -78,6 +78,9 @@ class FlagsRouteSuperTest {
     fun `composition budget when catching a reverse fling`() = checkCompositions(Catch.RECATCH)
 
     @Test
+    fun `composition budget when catching a direct landing before reveal`() = checkCompositions(Catch.DIRECT)
+
+    @Test
     fun `composition budget when cancelling a catch during the landing fade`() = checkCompositions(Catch.FADE)
 
     @Test
@@ -86,7 +89,9 @@ class FlagsRouteSuperTest {
     @Test
     fun `composition budget at zero scale before selection is collected`() = checkCompositions(Catch.REDUCED)
 
-    private enum class Catch { NONE, ADVANCE, CANCEL, THIRD, REVERSE, BACK, FLING, RECATCH, FADE, FULL, REDUCED }
+    private enum class Catch {
+        NONE, ADVANCE, CANCEL, THIRD, REVERSE, BACK, FLING, RECATCH, DIRECT, FADE, FULL, REDUCED,
+    }
 
     // Count executions of the real composable bodies, including remounts at a different call site.
     @OptIn(InternalComposeTracingApi::class)
@@ -143,7 +148,7 @@ class FlagsRouteSuperTest {
                 compose.mainClock.advanceTimeByFrame()
                 sample()
                 compose.runOnIdle { host.select(requireNotNull(pending)) }
-            } else if (scenario in listOf(Catch.BACK, Catch.FLING, Catch.RECATCH)) {
+            } else if (scenario in listOf(Catch.BACK, Catch.FLING, Catch.RECATCH, Catch.DIRECT)) {
                 host.next = requireNotNull(original.flagsState)
                 checkReturn(scenario, host, ::sample)
             } else if (scenario in listOf(Catch.REVERSE, Catch.FADE)) {
@@ -181,20 +186,28 @@ class FlagsRouteSuperTest {
         val velocity = if (scenario == Catch.BACK) 0f else 1500f
         compose.runOnIdle { motion.commit(FlagTab.Super, false, velocity, host::select) }
         if (scenario == Catch.FLING) return
-        compose.mainClock.advanceTimeBy(64)
-        assertTrue(motion.offset > 0f && motion.offset < motion.width)
-        sample()
-        if (scenario == Catch.RECATCH) {
-            compose.runOnIdle {
-                motion.captureTab(FlagTab.Super)
+        if (scenario == Catch.DIRECT) {
+            repeat(60) { if (motion.flight?.arrived == false) compose.mainClock.advanceTimeByFrame() }
+            assertTrue(motion.flight?.arrived == true)
+            sample()
+        } else {
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue(motion.offset > 0f && motion.offset < motion.width)
+            sample()
+            if (scenario == Catch.BACK) return
+        }
+        compose.runOnIdle {
+            motion.captureTab(FlagTab.Super)
+            // At rest isolate the centre. Any further drag would expose a new neighbour.
+            if (scenario != Catch.DIRECT) {
                 motion.follow(-1f, motion.width.toFloat())
                 assertTrue(motion.offset < 0f)
             }
-            compose.waitForIdle()
-            compose.mainClock.advanceTimeBy(80)
-            sample()
-            compose.runOnIdle { motion.cancelDrag() }
         }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(80)
+        sample()
+        compose.runOnIdle { motion.cancelDrag() }
     }
 
     private fun captureDuringSelection(scenario: Catch, motion: FlagsSwipeTransition, sample: () -> Unit) {
@@ -212,7 +225,7 @@ class FlagsRouteSuperTest {
                 val dx = when (scenario) {
                     Catch.REVERSE -> 100f
                     Catch.BACK -> motion.width * 0.25f
-                    Catch.FLING, Catch.RECATCH -> -80f
+                    Catch.FLING, Catch.RECATCH, Catch.DIRECT -> -80f
                     Catch.FULL, Catch.REDUCED -> -2f * motion.width
                     else -> -1f
                 }
@@ -228,7 +241,7 @@ class FlagsRouteSuperTest {
     }
 
     private fun Catch.target() = when (this) {
-        Catch.BACK, Catch.FLING, Catch.RECATCH -> FlagTab.Super
+        Catch.BACK, Catch.FLING, Catch.RECATCH, Catch.DIRECT -> FlagTab.Super
         Catch.ADVANCE, Catch.THIRD, Catch.FULL, Catch.REDUCED -> FlagTab.Red
         else -> FlagTab.Cyan
     }
@@ -242,7 +255,7 @@ class FlagsRouteSuperTest {
             Catch.THIRD -> listOf(1 to source, 1 to source, 2 to source, 2 to source, 2 to landed)
             Catch.REVERSE -> listOf(1 to source, 1 to source, 1 to landed)
             Catch.BACK -> List(4) { 1 to source }
-            Catch.RECATCH -> List(5) { 1 to source }
+            Catch.RECATCH, Catch.DIRECT -> List(5) { 1 to source }
             Catch.FLING -> listOf(1 to source, 1 to source, 1 to source)
             Catch.FADE -> listOf(1 to landed, 2 to landed, 2 to landed)
             Catch.FULL -> listOf(1 to source, 2 to source, 2 to source, 2 to landed)
@@ -486,6 +499,50 @@ class FlagsRouteSuperTest {
         composeTestRule.onNodeWithTag(FLAGS_LIST_TEST_TAG).performTouchInput { swipeDown() }
         composeTestRule.waitUntil(timeoutMillis = 1_000) { host.refreshes == 1 }
         assertTrue(host.selected.isEmpty())
+    }
+
+    @Test
+    fun `returning to the mounted tab preserves its position through both landing effects`() {
+        val host = mountScrolledTabs()
+        val list = host.lists.superFavorite
+        composeTestRule.mainClock.autoAdvance = false
+        swipePane()
+        composeTestRule.mainClock.advanceTimeBy(64)
+        assertTrue(host.motion.flight?.arrived == false)
+        swipePane(back = true)
+        composeTestRule.mainClock.advanceTimeBy(64)
+        assertEquals(listOf(FlagTab.Cyan, FlagTab.Super), host.selected)
+        assertEquals(8 to 11, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+        settle()
+        assertAtRest(host)
+        assertFalse(host.recall.value)
+        assertEquals(8 to 11, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun `an effective swipe to a previously scrolled tab still recalls the top`() {
+        val host = mountScrolledTabs()
+        val list = host.lists.cyan
+        swipePane()
+        settle()
+        assertAtRest(host)
+        assertEquals(listOf(FlagTab.Cyan), host.selected)
+        assertFalse(host.recall.value)
+        assertEquals(0 to 0, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+    }
+
+    private fun mountScrolledTabs(): SwipeHost {
+        val host = mountSwipe(withScrollEffects = true)
+        host.next = rowsFrom(1)
+        composeTestRule.runOnIdle { host.current.value = host.current.value.copy(flagsState = host.next) }
+        composeTestRule.runOnIdle {
+            host.lists.superFavorite.requestScrollToItem(8, 11)
+            host.lists.cyan.requestScrollToItem(6, 7)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(8, host.lists.superFavorite.firstVisibleItemIndex)
+        assertEquals(6, host.lists.cyan.firstVisibleItemIndex)
+        return host
     }
 
     @Test
@@ -966,6 +1023,7 @@ class FlagsRouteSuperTest {
         val observed = mutableListOf<FlagTab>()
         val opened = mutableListOf<String>()
         val haptics = mutableListOf<HapticFeedbackType>()
+        val recall = mutableStateOf(false)
         var refreshes = 0
         var currentTab = true
         var next: FlagsListUiState = loaded("Destination")
@@ -1008,6 +1066,7 @@ class FlagsRouteSuperTest {
         fun select(tab: FlagTab) {
             selected += tab
             if (current.value.selectedTab != tab) {
+                recall.value = true
                 current.value = current.value.copy(
                     selectedTab = tab,
                     flagsState = next.takeUnless { tab == FlagTab.Dt },
@@ -1019,6 +1078,7 @@ class FlagsRouteSuperTest {
     private fun mountSwipe(
         withDt: Boolean = false,
         animated: Boolean = true,
+        withScrollEffects: Boolean = false,
         preview: (String, FlagTab) -> Flow<FlagTabPreview> = { _, tab ->
             flowOf(resolveFlagPreview(tab, loaded("Preview")))
         },
@@ -1039,6 +1099,21 @@ class FlagsRouteSuperTest {
                 host.view = LocalView.current
                 host.motion = rememberFlagsSwipeTransition(state.account, state.showDtTab, animated)
                 host.lists = rememberFlagTabListStates()
+                if (withScrollEffects) {
+                    val tab = state.selectedTab
+                    val rendered = host.motion.renderedTab(tab)
+                    FlagScrollEffects(
+                        FlagScrollEffectParams(
+                            selectedTab = tab,
+                            renderedTab = rendered,
+                            tabUnreadFilter = tab to false,
+                            recallListToTop = host.recall.value,
+                            returningTab = host.motion.returningTab,
+                        ),
+                        host.lists.forTab(rendered),
+                        onRecallConsumed = { host.recall.value = false },
+                    )
+                }
                 CompositionLocalProvider(LocalHapticFeedback provides host) {
                     AuthenticatedBody(state, callbacks, host.lists, {}, host.motion)
                 }

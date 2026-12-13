@@ -309,6 +309,7 @@ fun FlagsRoute(
             renderedTab = renderedListTab,
             tabUnreadFilter = tabUnreadFilter,
             recallListToTop = recallListToTop,
+            returningTab = swipe.returningTab,
         ),
         listState = flagsListState,
         onRecallConsumed = viewModel::consumeRecallListToTop,
