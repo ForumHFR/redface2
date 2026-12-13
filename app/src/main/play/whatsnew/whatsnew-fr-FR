@@ -1,4 +1,4 @@
 Redface 2 v0.75.3 — dev.
-- Attraper un swipe en vol ne provoque plus d'à-coup : la page ne se reconstruit plus pendant le geste.
+- Attraper un swipe en vol fait nettement moins d'à-coups : la page ne se reconstruit plus pendant le geste.
 - Le zoom revient à 100 % au changement de page et reste en place quand on rafraîchit.
-- Les images animées des pages voisines ne sont plus décodées à l'avance.
+- Dans les sujets, les images animées des pages voisines ne sont plus décodées à l'avance.

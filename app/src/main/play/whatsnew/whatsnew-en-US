@@ -1,4 +1,4 @@
 Redface 2 v0.75.3 — dev.
-- Catching a swipe in flight no longer stutters: the page is not rebuilt during the gesture.
+- Catching a swipe in flight stutters much less: the page is no longer rebuilt during the gesture.
 - Zoom returns to 100% when the page changes and stays put on refresh.
-- Animated images of neighbouring pages are no longer decoded in advance.
+- In topics, animated images of neighbouring pages are no longer decoded in advance.
