@@ -1,5 +1,4 @@
-Redface 2 v0.75.2 — dev.
-- Swipes enchaînés : un swipe s'attrape même pendant le glissement ou le chargement de la page précédente.
-- Le pincement pour zoomer démarre du premier coup.
-- Les smileys ne s'affichent plus agrandis après un swipe.
-- Nouveau réglage (Affichage) : précharger les images des pages voisines, Jamais / Wi-Fi seulement / Toujours.
+Redface 2 v0.75.3 — dev.
+- Attraper un swipe en vol ne provoque plus d'à-coup : la page ne se reconstruit plus pendant le geste.
+- Le zoom revient à 100 % au changement de page et reste en place quand on rafraîchit.
+- Les images animées des pages voisines ne sont plus décodées à l'avance.

@@ -16,6 +16,20 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.75.3` — `internal` (dev) — 2026-12-13
+
+Swipe à volets jointifs, performances ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), après la mesure de 0.75.2 :
+- Attraper un swipe encore en vol ne reconstruit plus de page : la page entrante passe du bord au centre telle quelle, la page sortante reste affichée tant que le doigt est posé et sert directement de page d'arrivée si l'on revient en arrière, et la vraie liste de la destination n'est construite qu'à l'arrivée. Sur émulateur, en swipes enchaînés, les blocages d'une seconde ou plus disparaissent (9 → 0 sur la même série).
+- Le zoom garde un seul état par sujet ou fil MP ; il revient à 100 % au changement de page et se conserve quand on rafraîchit la même page.
+- Le préchargement des images des pages voisines attend que la page soit posée ; les images animées (GIF, WebP, HEIF) des pages voisines ne sont plus décodées à l'avance, les images fixes le restent.
+- Un défilement vertical commencé pendant la transition ne laisse plus la barre du haut à moitié repliée ; un élan lâché plus de 300 ms avant l'arrivée de la page est abandonné.
+
+Défauts connus :
+- En swipes enchaînés rapides, les images de la page suivante ne se préchargent qu'une fois la page posée.
+- Un défilement commencé pendant la transition ne déclenche pas le tirer-pour-rafraîchir.
+- Supprimer un message pendant un zoom ramène le zoom à 100 %.
+- Drapeaux : revenir sur un onglet défilé par un swipe annulé le ramène en haut.
+
 ## `0.75.2` — `internal` (dev) — 2026-12-13
 
 Swipe à volets jointifs, troisième lot ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)), après les retours sur 0.75.1 :
