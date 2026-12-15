@@ -102,23 +102,8 @@ class MigrationTest {
 
         helper.runMigrationsAndValidate(name, 24, true, MIGRATION_23_24).use { migrated ->
             assertTopicCacheEmpty(migrated)
-            migrated.query("PRAGMA table_info(posts)").use { cursor ->
-                val key = sortedMapOf<Int, String>()
-                val position = cursor.getColumnIndexOrThrow("pk")
-                val column = cursor.getColumnIndexOrThrow("name")
-                while (cursor.moveToNext()) {
-                    val ordinal = cursor.getInt(position)
-                    if (ordinal > 0) key[ordinal] = cursor.getString(column)
-                }
-                assertEquals(listOf("cat", "post", "page", "numreponse"), key.values.toList())
-            }
-            migrated.query("PRAGMA index_info(index_posts_cat_post_page)").use { cursor ->
-                val column = cursor.getColumnIndexOrThrow("name")
-                val indexed = buildList {
-                    while (cursor.moveToNext()) add(cursor.getString(column))
-                }
-                assertEquals(listOf("cat", "post", "page"), indexed)
-            }
+            assertEquals(listOf("cat", "post", "page", "numreponse"), migrated.primaryKeyColumns("posts"))
+            assertEquals(listOf("cat", "post", "page"), migrated.indexColumns("index_posts_cat_post_page"))
             migrated.query(
                 "SELECT lastPostReadId, fetchedAt FROM flag_topics " +
                     "WHERE userId = 'alice' AND type = 'CYAN' AND cat = 13 AND topicId = 84540",
@@ -1768,6 +1753,27 @@ class MigrationTest {
             }
         }
     }
+
+    /** Primary-key columns of [table], in key order (`PRAGMA table_info.pk` is 1-based, 0 = not in the key). */
+    private fun SupportSQLiteDatabase.primaryKeyColumns(table: String): List<String> =
+        query("PRAGMA table_info(`$table`)").use { cursor ->
+            val position = cursor.getColumnIndexOrThrow("pk")
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            val key = sortedMapOf<Int, String>()
+            while (cursor.moveToNext()) {
+                val ordinal = cursor.getInt(position)
+                if (ordinal > 0) key[ordinal] = cursor.getString(nameIndex)
+            }
+            key.values.toList()
+        }
+
+    private fun SupportSQLiteDatabase.indexColumns(index: String): List<String> =
+        query("PRAGMA index_info(`$index`)").use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(nameIndex))
+            }
+        }
 
     private fun SupportSQLiteDatabase.columnNames(table: String): Set<String> =
         query("PRAGMA table_info(`$table`)").use { cursor ->
