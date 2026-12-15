@@ -581,3 +581,46 @@ val MIGRATION_22_23: Migration = object : Migration(22, 23) {
         )
     }
 }
+
+/**
+ * v23 → v24: cache each occurrence of a post on its own page. A shared v23 row only retains
+ * the last writer's content, quote ref and permissions. Discard both the ambiguous rows and
+ * the page metadata that would otherwise advertise cache hits with missing posts.
+ */
+val MIGRATION_23_24: Migration = object : Migration(23, 24) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE `posts`")
+        db.execSQL("DELETE FROM `topic_pages`")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `posts` (
+                `cat` INTEGER NOT NULL,
+                `post` INTEGER NOT NULL,
+                `page` INTEGER NOT NULL,
+                `numreponse` INTEGER NOT NULL,
+                `author` TEXT NOT NULL,
+                `date` INTEGER NOT NULL,
+                `content` TEXT NOT NULL,
+                `avatarUrl` TEXT,
+                `isEditable` INTEGER NOT NULL,
+                `isOwnPost` INTEGER NOT NULL,
+                `quotedAuthors` TEXT NOT NULL,
+                `postIndex` INTEGER,
+                `fetchedAt` INTEGER NOT NULL,
+                `authMode` TEXT NOT NULL,
+                `quoteRef` INTEGER,
+                `profileId` INTEGER,
+                `editedAt` INTEGER,
+                `citedCount` INTEGER,
+                `signature` TEXT,
+                `isModerationPost` INTEGER NOT NULL,
+                `msgIcon` INTEGER,
+                PRIMARY KEY(`cat`, `post`, `page`, `numreponse`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_posts_cat_post_page` ON `posts` (`cat`, `post`, `page`)",
+        )
+    }
+}

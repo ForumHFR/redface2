@@ -5,15 +5,17 @@ import androidx.room.Index
 import fr.forumhfr.redface2.core.model.PostContent
 import java.time.Instant
 
+/** HFR repeats the last post on the next page with a recap heading and a different quote ref. */
 @Entity(
     tableName = "posts",
-    primaryKeys = ["cat", "numreponse"],
-    indices = [Index(value = ["cat", "post"])],
+    primaryKeys = ["cat", "post", "page", "numreponse"],
+    indices = [Index(value = ["cat", "post", "page"])],
 )
 data class PostEntity(
     val cat: Int,
-    val numreponse: Int,
     val post: Int,
+    val page: Int,
+    val numreponse: Int,
     val author: String,
     val date: Instant,
     val content: PostContent,
