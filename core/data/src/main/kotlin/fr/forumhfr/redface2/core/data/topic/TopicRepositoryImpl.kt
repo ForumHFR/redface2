@@ -298,7 +298,7 @@ class TopicRepositoryImpl @Inject constructor(
         }
 
     private suspend fun readTopic(row: TopicEntity): Topic =
-        TopicMappers.toDomain(row, topicDao.getPostsByNumreponse(row.cat, row.numreponses))
+        TopicMappers.toDomain(row, topicDao.getPostsForPage(row.cat, row.post, row.page))
 
     private data class CachedTopic(
         val topic: Topic,

@@ -1,4 +1,3 @@
-Redface 2 v0.75.4 — dev.
-- Changer de page au bouton ou au sélecteur pendant qu'un swipe revient, puis le rattraper, montre la bonne page sous le doigt.
-- Rattraper un swipe qui revient sur la page de départ ne la redessine plus.
-- Drapeaux : rattraper un swipe pour revenir sur l'onglet de départ garde sa position.
+Redface 2 v0.75.5 — dev.
+- Sujets : le rappel « Reprise du message précédent » en haut de page ne perd plus son en-tête après un passage par la page précédente.
+- Le cache des sujets est vidé une fois à la mise à jour.

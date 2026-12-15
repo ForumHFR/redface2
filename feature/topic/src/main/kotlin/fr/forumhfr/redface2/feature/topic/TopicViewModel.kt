@@ -2194,6 +2194,11 @@ class TopicViewModel @AssistedInject constructor(
      *   position is left untouched and a Snackbar offers the tail as an explicit action.
      *
      * Sheet submissions publish; the full editor supplies its explicit operation through the relay.
+     *
+     * Editing the last post on page N invalidates all RAM snapshots, but only the target page
+     * is force-refreshed. Room keeps the separate recap on N+1 until that page is fetched again.
+     * A fresh authenticated copy can therefore show the previous text for the rest of its 60 s
+     * TTL. The next visit after expiry triggers a refresh.
      */
     fun applySubmitResult(
         targetPage: Int?,

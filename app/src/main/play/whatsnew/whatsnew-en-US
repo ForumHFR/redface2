@@ -1,4 +1,3 @@
-Redface 2 v0.75.4 — dev.
-- Switching page with the button or picker while a swipe returns, then catching it, shows the right page under the finger.
-- Catching a swipe returning to the starting page no longer redraws it.
-- Flags: catching a swipe back to the starting tab keeps its scroll position.
+Redface 2 v0.75.5 — dev.
+- Topics: the "previous message" recap at the top of a page keeps its heading after visiting the previous page.
+- The topic cache is cleared once on update.

@@ -738,17 +738,18 @@ Le `numreponse` d'un post est unique **au sein d'une catégorie** (`cat=X`). Deu
 
 ### Conséquences pour le code
 
-- **Base Room** : `numreponse` seul **n'est pas** une clé primaire valide. Utiliser une clé composite :
+- **Base Room** — Chaque page conserve sa propre copie du message car HFR reprend le dernier message de la page précédente avec le même `numreponse`, l’en-tête « Reprise du message précédent » et `ref=0`.
 
   ```kotlin
   @Entity(
       tableName = "posts",
-      primaryKeys = ["cat", "numreponse"],
-      indices = [Index(value = ["cat", "post"])],
+      primaryKeys = ["cat", "post", "page", "numreponse"],
+      indices = [Index(value = ["cat", "post", "page"])],
   )
   data class PostEntity(
       val cat: Int,
       val post: Int,         // topic ID
+      val page: Int,
       val numreponse: Int,
       // ...
   )

@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.database.migrations
 import android.content.ContentValues
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -65,6 +66,63 @@ class MigrationTest {
     }
 
     @Test
+    fun migrate_23_to_24_discards_shared_posts_and_pages_but_keeps_flags_and_drafts() {
+        val name = "topic-recap-23-to-24.db"
+        helper.createDatabase(name, 23).use { old ->
+            old.execSQL(
+                """
+                INSERT INTO posts (cat, post, numreponse, author, date, content, isEditable, isOwnPost,
+                    quotedAuthors, fetchedAt, authMode, quoteRef, isModerationPost)
+                VALUES (13, 84540, 16628071, 'alice', 1000, '{"blocks":[]}', 1, 1, '[]', 1000, 'AUTHENTICATED', 0, 0)
+                """.trimIndent(),
+            )
+            old.execSQL(
+                """
+                INSERT INTO topic_pages (cat, post, page, title, totalPages, isFirstPostOwner, numreponses,
+                    fetchedAt, authMode, subcat, canReply)
+                VALUES (13, 84540, 1, 'Topic', 2, 0, '[16628071]', 1000, 'ANONYMOUS', -1, 0),
+                       (13, 84540, 2, 'Topic', 2, 0, '[16628071]', 1000, 'AUTHENTICATED', 432, 1)
+                """.trimIndent(),
+            )
+            old.execSQL(
+                """
+                INSERT INTO flag_topics (userId, type, cat, topicId, title, totalPages, replyCount, hasUnread,
+                    lastReadPage, lastPostReadId, firstPostAuthor, lastReplyAuthor, lastReplyAt, fetchedAt, authMode)
+                VALUES ('alice', 'CYAN', 13, 84540, 'Topic', 2, 41, 1, 1, 16628071, 'alice', 'bob',
+                        '2026-05-01 17:07', 1000, 'AUTHENTICATED')
+                """.trimIndent(),
+            )
+            old.execSQL(
+                """
+                INSERT INTO editor_drafts (draftKey, ownerId, body, updatedAt, isPrivate, contentVersion)
+                VALUES ('alice|reply:13:84540', 'alice', 'unsent reply', 1234, 0, 7)
+                """.trimIndent(),
+            )
+        }
+
+        helper.runMigrationsAndValidate(name, 24, true, MIGRATION_23_24).use { migrated ->
+            assertTopicCacheEmpty(migrated)
+            assertEquals(listOf("cat", "post", "page", "numreponse"), migrated.primaryKeyColumns("posts"))
+            assertEquals(listOf("cat", "post", "page"), migrated.indexColumns("index_posts_cat_post_page"))
+            migrated.query(
+                "SELECT lastPostReadId, fetchedAt FROM flag_topics " +
+                    "WHERE userId = 'alice' AND type = 'CYAN' AND cat = 13 AND topicId = 84540",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(16_628_071L, cursor.getLong(0))
+                assertEquals(1000L, cursor.getLong(1))
+            }
+            migrated.query(
+                "SELECT body, contentVersion FROM editor_drafts WHERE draftKey = 'alice|reply:13:84540'",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("unsent reply", cursor.getString(0))
+                assertEquals(7L, cursor.getLong(1))
+            }
+        }
+    }
+
+    @Test
     fun migrate_22_to_23_preserves_flag_keys_dates_and_accounts_without_certifying_legacy_rows() = runTest {
         val name = "flags-22-to-23.db"
         helper.createDatabase(name, 22).use { old ->
@@ -103,7 +161,7 @@ class MigrationTest {
             }
         }
         val database = Room.databaseBuilder(ApplicationProvider.getApplicationContext(),
-            RedfaceDatabase::class.java, name).addMigrations(MIGRATION_22_23).build()
+            RedfaceDatabase::class.java, name).addMigrations(MIGRATION_23_24).build()
         try {
             assertEquals(1, database.flagDao().getFlags("alice", FlagType.CYAN).size)
             assertEquals(1, database.flagDao().getFlags("bob", FlagType.CYAN).size)
@@ -155,16 +213,24 @@ class MigrationTest {
             )
         }
 
-        // 2. Run both migrations in chain against the v1 fixture DB. Target version 3
-        //    is the current @Database version. `validateDroppedTables = true` asserts
-        //    every Room-known table matches the v3 schema exactly — so a typo in
-        //    MIGRATION_1_2 or MIGRATION_2_3 would surface here.
-        helper.runMigrationsAndValidate(dbName, 3, true, MIGRATION_1_2, MIGRATION_2_3).close()
+        // 2. Verify the backfill on the v3 schema before the v24 cache reset.
+        helper.runMigrationsAndValidate(dbName, 3, true, MIGRATION_1_2, MIGRATION_2_3).use { v3 ->
+            v3.query(
+                "SELECT authMode FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
+            ).use { cursor ->
+                assertTrue("topic_pages row should survive migration", cursor.moveToFirst())
+                assertEquals("AUTHENTICATED", cursor.getString(0))
+                assertNull("only one row expected", cursor.moveToNext().takeIf { it }?.let { "extra row" })
+            }
+            v3.query(
+                "SELECT authMode FROM posts WHERE cat = 23 AND numreponse = 100",
+            ).use { cursor ->
+                assertTrue("posts row should survive migration", cursor.moveToFirst())
+                assertEquals("AUTHENTICATED", cursor.getString(0))
+            }
+        }
 
-        // 3. Open the upgraded DB via Room (already at the latest version). Read back
-        //    through the DAOs and confirm the shape: `authMode` was backfilled to
-        //    AUTHENTICATED on the pre-existing rows, `flag_topics` is queryable with
-        //    the v3 shape (no `views`, `lastPostReadId` nullable).
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -194,24 +260,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT authMode FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
-            ).use { cursor ->
-                assertTrue("topic_pages row should survive migration", cursor.moveToFirst())
-                assertEquals("AUTHENTICATED", cursor.getString(0))
-                assertNull("only one row expected", cursor.moveToNext().takeIf { it }?.let { "extra row" })
-            }
-            migrated.openHelper.readableDatabase.query(
-                "SELECT authMode FROM posts WHERE cat = 23 AND numreponse = 100",
-            ).use { cursor ->
-                assertTrue("posts row should survive migration", cursor.moveToFirst())
-                assertEquals("AUTHENTICATED", cursor.getString(0))
-            }
-
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
             // The flag_topics table reaches v3 shape after the chain: REST-aligned
             // columns (no `views`, `lastPostReadId` nullable) compile against the
             // migrated DB. If anyone re-introduced a legacy column, this query would
@@ -314,10 +368,16 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_2_3 and validate against the v3 schema.
-        helper.runMigrationsAndValidate(dbName, 3, true, MIGRATION_2_3).close()
+        helper.runMigrationsAndValidate(dbName, 3, true, MIGRATION_2_3).use { v3 ->
+            v3.query(
+                "SELECT title FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
+            ).use { cursor ->
+                assertTrue("topic_pages row must survive MIGRATION_2_3", cursor.moveToFirst())
+                assertEquals("kept across migration", cursor.getString(0))
+            }
+        }
 
-        // 3. flag_topics legacy row is gone (drapeaux are pure cache, refetched at
-        //    next observe), topic_pages survives.
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -347,21 +407,17 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
             migrated.openHelper.readableDatabase.query(
                 "SELECT COUNT(*) FROM flag_topics",
             ).use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals("flag_topics must be empty after destructive rebuild", 0, cursor.getInt(0))
-            }
-            migrated.openHelper.readableDatabase.query(
-                "SELECT title FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
-            ).use { cursor ->
-                assertTrue("topic_pages row must survive MIGRATION_2_3", cursor.moveToFirst())
-                assertEquals("kept across migration", cursor.getString(0))
             }
             // Querying the new column name compiles, querying the legacy ones throws —
             // proving the rebuild took effect.
@@ -428,9 +484,19 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_4_5 and validate against the v5 schema.
-        helper.runMigrationsAndValidate(dbName, 5, true, MIGRATION_4_5).close()
+        helper.runMigrationsAndValidate(dbName, 5, true, MIGRATION_4_5).use { v5 ->
+            v5.query(
+                "SELECT quoteRef FROM posts WHERE cat = 23 AND numreponse = 100",
+            ).use { cursor ->
+                assertTrue("v4 post row must survive MIGRATION_4_5", cursor.moveToFirst())
+                assertTrue(
+                    "quoteRef must default to NULL for pre-v5 rows (sentinel = refresh required)",
+                    cursor.isNull(0),
+                )
+            }
+        }
 
-        // 3. Open the production Room database (chains every migration).
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -460,19 +526,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT quoteRef FROM posts WHERE cat = 23 AND numreponse = 100",
-            ).use { cursor ->
-                assertTrue("v4 post row must survive MIGRATION_4_5", cursor.moveToFirst())
-                assertTrue(
-                    "quoteRef must default to NULL for pre-v5 rows (sentinel = refresh required)",
-                    cursor.isNull(0),
-                )
-            }
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
         } finally {
             migrated.close()
         }
@@ -512,10 +571,20 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_3_4 and validate against the v4 schema.
-        helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4).close()
+        helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4).use { v4 ->
+            v4.query(
+                "SELECT subcat FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
+            ).use { cursor ->
+                assertTrue("v3 row must survive MIGRATION_3_4", cursor.moveToFirst())
+                assertEquals(
+                    "subcat must default to the SUBCAT_UNKNOWN sentinel for pre-v4 rows",
+                    -1,
+                    cursor.getInt(0),
+                )
+            }
+        }
 
-        // 3. Open the production Room database (which chains every migration) so
-        //    the post-migration schema is what real users land on.
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -545,20 +614,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT subcat FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
-            ).use { cursor ->
-                assertTrue("v3 row must survive MIGRATION_3_4", cursor.moveToFirst())
-                assertEquals(
-                    "subcat must default to the SUBCAT_UNKNOWN sentinel for pre-v4 rows",
-                    -1,
-                    cursor.getInt(0),
-                )
-            }
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
         } finally {
             migrated.close()
         }
@@ -594,9 +655,16 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_5_6 and validate against the v6 schema.
-        helper.runMigrationsAndValidate(dbName, 6, true, MIGRATION_5_6).close()
+        helper.runMigrationsAndValidate(dbName, 6, true, MIGRATION_5_6).use { v6 ->
+            v6.query(
+                "SELECT profileId FROM posts WHERE cat = 23 AND numreponse = 100",
+            ).use { cursor ->
+                assertTrue("pre-v6 post row must survive MIGRATION_5_6", cursor.moveToFirst())
+                assertTrue("profileId must be NULL for pre-v6 rows", cursor.isNull(0))
+            }
+        }
 
-        // 3. Open the production Room database to verify data integrity.
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -626,16 +694,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT profileId FROM posts WHERE cat = 23 AND numreponse = 100",
-            ).use { cursor ->
-                assertTrue("pre-v6 post row must survive MIGRATION_5_6", cursor.moveToFirst())
-                assertTrue("profileId must be NULL for pre-v6 rows", cursor.isNull(0))
-            }
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
         } finally {
             migrated.close()
         }
@@ -666,9 +730,25 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_6_7 and validate against the v7 schema.
-        helper.runMigrationsAndValidate(dbName, 7, true, MIGRATION_6_7).close()
+        helper.runMigrationsAndValidate(dbName, 7, true, MIGRATION_6_7).use { v7 ->
+            v7.query(
+                "SELECT canReply, fetchedAt FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
+            ).use { cursor ->
+                assertTrue("v6 row must survive MIGRATION_6_7", cursor.moveToFirst())
+                assertEquals(
+                    "canReply must default to 0 (read-only) for pre-v7 rows",
+                    0,
+                    cursor.getInt(0),
+                )
+                assertEquals(
+                    "fetchedAt must be reset so the next observe refreshes canReply from live HTML",
+                    0L,
+                    cursor.getLong(1),
+                )
+            }
+        }
 
-        // 3. Open the production Room database (which chains every migration).
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -698,25 +778,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT canReply, fetchedAt FROM topic_pages WHERE cat = 23 AND post = 35395 AND page = 1",
-            ).use { cursor ->
-                assertTrue("v6 row must survive MIGRATION_6_7", cursor.moveToFirst())
-                assertEquals(
-                    "canReply must default to 0 (read-only) for pre-v7 rows",
-                    0,
-                    cursor.getInt(0),
-                )
-                assertEquals(
-                    "fetchedAt must be reset so the next observe refreshes canReply from live HTML",
-                    0L,
-                    cursor.getLong(1),
-                )
-            }
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
         } finally {
             migrated.close()
         }
@@ -752,9 +819,16 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_7_8 and validate against the v8 schema.
-        helper.runMigrationsAndValidate(dbName, 8, true, MIGRATION_7_8).close()
+        helper.runMigrationsAndValidate(dbName, 8, true, MIGRATION_7_8).use { v8 ->
+            v8.query(
+                "SELECT editedAt FROM posts WHERE cat = 23 AND numreponse = 100",
+            ).use { cursor ->
+                assertTrue("pre-v8 post row must survive MIGRATION_7_8", cursor.moveToFirst())
+                assertTrue("editedAt must be NULL for pre-v8 rows", cursor.isNull(0))
+            }
+        }
 
-        // 3. Open the production Room database (which chains every migration).
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -784,16 +858,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT editedAt FROM posts WHERE cat = 23 AND numreponse = 100",
-            ).use { cursor ->
-                assertTrue("pre-v8 post row must survive MIGRATION_7_8", cursor.moveToFirst())
-                assertTrue("editedAt must be NULL for pre-v8 rows", cursor.isNull(0))
-            }
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
         } finally {
             migrated.close()
         }
@@ -857,6 +927,7 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
@@ -920,6 +991,7 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
@@ -987,6 +1059,7 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
@@ -1059,6 +1132,7 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
@@ -1131,6 +1205,7 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
@@ -1181,9 +1256,16 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_13_14 and validate against the v14 schema.
-        helper.runMigrationsAndValidate(dbName, 14, true, MIGRATION_13_14).close()
+        helper.runMigrationsAndValidate(dbName, 14, true, MIGRATION_13_14).use { v14 ->
+            v14.query(
+                "SELECT signature FROM posts WHERE cat = 23 AND numreponse = 100",
+            ).use { cursor ->
+                assertTrue("pre-v14 post row must survive MIGRATION_13_14", cursor.moveToFirst())
+                assertTrue("signature must be NULL for pre-v14 rows", cursor.isNull(0))
+            }
+        }
 
-        // 3. Open the production Room database (which chains every migration).
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -1213,16 +1295,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT signature FROM posts WHERE cat = 23 AND numreponse = 100",
-            ).use { cursor ->
-                assertTrue("pre-v14 post row must survive MIGRATION_13_14", cursor.moveToFirst())
-                assertTrue("signature must be NULL for pre-v14 rows", cursor.isNull(0))
-            }
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
         } finally {
             migrated.close()
         }
@@ -1258,11 +1336,16 @@ class MigrationTest {
         }
 
         // 2. Run MIGRATION_14_15 and validate against the v15 schema.
-        helper.runMigrationsAndValidate(dbName, 15, true, MIGRATION_14_15).close()
+        helper.runMigrationsAndValidate(dbName, 15, true, MIGRATION_14_15).use { v15 ->
+            v15.query(
+                "SELECT citedCount FROM posts WHERE cat = 23 AND numreponse = 100",
+            ).use { cursor ->
+                assertTrue("pre-v15 post row must survive MIGRATION_14_15", cursor.moveToFirst())
+                assertTrue("citedCount must be NULL for pre-v15 rows", cursor.isNull(0))
+            }
+        }
 
-        // 3. Re-open through Room. The DB is ALREADY at v15 here — no migration re-runs ; this
-        //    only proves the migrated file opens cleanly against the compiled schema (the DAO
-        //    contract), the full-chain coverage lives in the 1→N tests above.
+        // 3. Finish the upgrade and verify that v24 cleared the topic cache.
         val migrated = Room.databaseBuilder(
             ApplicationProvider.getApplicationContext(),
             RedfaceDatabase::class.java,
@@ -1292,16 +1375,12 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
         try {
-            migrated.openHelper.readableDatabase.query(
-                "SELECT citedCount FROM posts WHERE cat = 23 AND numreponse = 100",
-            ).use { cursor ->
-                assertTrue("pre-v15 post row must survive MIGRATION_14_15", cursor.moveToFirst())
-                assertTrue("citedCount must be NULL for pre-v15 rows", cursor.isNull(0))
-            }
+            assertTopicCacheEmpty(migrated.openHelper.readableDatabase)
         } finally {
             migrated.close()
         }
@@ -1366,6 +1445,7 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
@@ -1497,6 +1577,7 @@ class MigrationTest {
                 MIGRATION_20_21,
                 MIGRATION_21_22,
                 MIGRATION_22_23,
+                MIGRATION_23_24,
             )
             .build()
 
@@ -1664,7 +1745,37 @@ class MigrationTest {
         }
     }
 
-    private fun androidx.sqlite.db.SupportSQLiteDatabase.columnNames(table: String): Set<String> =
+    private fun assertTopicCacheEmpty(db: SupportSQLiteDatabase) {
+        for (table in listOf("posts", "topic_pages")) {
+            db.query("SELECT COUNT(*) FROM $table").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("$table must be empty after migration to v24", 0, cursor.getInt(0))
+            }
+        }
+    }
+
+    /** Primary-key columns of [table], in key order (`PRAGMA table_info.pk` is 1-based, 0 = not in the key). */
+    private fun SupportSQLiteDatabase.primaryKeyColumns(table: String): List<String> =
+        query("PRAGMA table_info(`$table`)").use { cursor ->
+            val position = cursor.getColumnIndexOrThrow("pk")
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            val key = sortedMapOf<Int, String>()
+            while (cursor.moveToNext()) {
+                val ordinal = cursor.getInt(position)
+                if (ordinal > 0) key[ordinal] = cursor.getString(nameIndex)
+            }
+            key.values.toList()
+        }
+
+    private fun SupportSQLiteDatabase.indexColumns(index: String): List<String> =
+        query("PRAGMA index_info(`$index`)").use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(nameIndex))
+            }
+        }
+
+    private fun SupportSQLiteDatabase.columnNames(table: String): Set<String> =
         query("PRAGMA table_info(`$table`)").use { cursor ->
             val nameIndex = cursor.getColumnIndexOrThrow("name")
             buildSet {

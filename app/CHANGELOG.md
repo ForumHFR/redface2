@@ -16,6 +16,18 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.75.5` — `internal` (dev) — 2026-12-15
+
+Sujets, cache des pages ([#1723](https://github.com/ForumHFR/redface2/issues/1723)) :
+- Le rappel « Reprise du message précédent » en tête des pages 2 et suivantes garde son en-tête après un passage par la page précédente : il clignotait puis disparaissait en swipant. Le dernier message de la page précédente ne prend plus cet en-tête ni la position de citation du rappel (`ref=0`). Chaque page garde sa propre copie de ce message en cache.
+- Base locale en version 24 : le cache des pages de sujet est vidé une fois à la mise à jour ; drapeaux, brouillons et MP sont conservés.
+
+Défauts connus :
+- Après l'édition du dernier message d'une page, le rappel de la page suivante peut garder l'ancien texte jusqu'à une minute.
+- En swipes enchaînés rapides, les images de la page suivante ne se préchargent qu'une fois la page posée.
+- Un défilement commencé pendant la transition ne déclenche pas le tirer-pour-rafraîchir.
+- Supprimer un message pendant un zoom ramène le zoom à 100 %.
+
 ## `0.75.4` — `internal` (dev) — 2026-12-14
 
 Swipe à volets jointifs, défauts connus de 0.75.3 ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)) :
