@@ -582,12 +582,14 @@ sur N−1 et N+1, hors recherche intra-sujet. Chaque côté commence par le mess
 mémorisée, à défaut le dernier pour N−1 en sujet et le premier pour les autres arrivées.
 Il poursuit vers le bas puis remonte si nécessaire. Les images en bloc et en ligne suivent
 la segmentation du rendu. Les images et les smileys des signatures affichées sont éligibles.
-Leur collecte ignore les messages masqués, les spoilers fermés et les citations bloquées ou
+Leur collecte ignore les messages masqués, les spoilers et les citations bloquées ou
 repliées par défaut, aperçu compris. Les cc-images sont également écartées.
 
 Les deux côtés partagent trois chargements simultanés. Chacun prépare d’abord au plus
 16 URL de smileys et d’avatars, indépendamment du réglage. Un échec récent de sonde ou de rendu
-écarte la requête d’icône pendant sa durée de validité et consomme la place de l’URL. Chaque côté
+inscrit au registre des tentatives par l’affichage (smileys seulement : les avatars n’y inscrivent
+rien) écarte la requête d’icône et consomme la place de l’URL ; un échec vu par le seul
+préchargement n’est retenu que pour le budget en cours, reconstruit à chaque changement de page. Chaque côté
 traite ensuite jusqu’à deux images de contenu distinctes, une à la fois. Cette limite garde une
 place pour les icônes et borne le travail spéculatif sur les pages de photos où un seul bitmap
 peut peser 16 Mio.
