@@ -403,6 +403,13 @@ aucune taille d’affichage. Le préchargement ne renseigne jamais la géométri
 à partir du résultat décodé. Même avec `isSampled = false`, un décodeur peut avoir agrandi
 le sprite. Le rendu conserve ses dimensions intégrées ou sa mesure d’en-tête habituelle.
 
+Amendement I5 (revue de promotion 0.76.0, #1732) : le préchargement des icônes voisines consulte le
+ledger d’échecs du rendu (`PROBE` ou `PAINTER` frais) avant toute requête de smiley, et une sonde
+spéculative de smiley perso en échec arrête le préchargement de cette URL sans inscrire d’échec au
+ledger : le rendu visible, sa mesure d’en-tête et son traitement des smileys morts (#416) sont
+inchangés, et la première occurrence visible peut toujours sonder. La collecte des smileys voisins
+ignore les spoilers et les citations bloquées ou repliées (§7).
+
 #### §8 et parser
 
 La classification reste sémantique. L’extension et l’hôte de l’URL ne sont jamais autoritaires.
@@ -581,13 +588,18 @@ Une fois la page active affichée, `WarmNeighbourMedia` utilise les messages dé
 sur N−1 et N+1, hors recherche intra-sujet. Chaque côté commence par le message de l’ancre
 mémorisée, à défaut le dernier pour N−1 en sujet et le premier pour les autres arrivées.
 Il poursuit vers le bas puis remonte si nécessaire. Les images en bloc et en ligne suivent
-la segmentation du rendu, signatures affichées comprises. Les messages masqués, les spoilers,
-les citations bloquées ou repliées par défaut et les cc-images sont écartés.
+la segmentation du rendu. Les images et les smileys des signatures affichées sont éligibles.
+Leur collecte ignore les messages masqués, les spoilers et les citations bloquées ou
+repliées par défaut, aperçu compris. Les cc-images sont également écartées.
 
 Les deux côtés partagent trois chargements simultanés. Chacun prépare d’abord au plus
-16 URL de smileys et d’avatars, indépendamment du réglage. Il traite ensuite jusqu’à deux
-images de contenu distinctes, une à la fois. Cette limite garde une place pour les icônes
-et borne le travail spéculatif sur les pages de photos où un seul bitmap peut peser 16 Mio.
+16 URL de smileys et d’avatars, indépendamment du réglage. Un échec récent de sonde ou de rendu
+inscrit au registre des tentatives par l’affichage (smileys seulement : les avatars n’y inscrivent
+rien) écarte la requête d’icône et consomme la place de l’URL ; un échec vu par le seul
+préchargement n’est retenu que pour le budget en cours, reconstruit à chaque changement de page. Chaque côté
+traite ensuite jusqu’à deux images de contenu distinctes, une à la fois. Cette limite garde une
+place pour les icônes et borne le travail spéculatif sur les pages de photos où un seul bitmap
+peut peser 16 Mio.
 Une URL déjà prise par l’autre côté ou une image déjà disponible en mémoire laisse sa place
 à la suivante. La sonde et le décodage d’une même image comptent pour un seul chargement.
 
@@ -603,7 +615,8 @@ Le chargeur Coil de l’application conserve le client image anonyme et son en-t
 suivent le rendu (§3, §7). En sujet, seule une mesure d’en-tête valide peut alimenter la
 géométrie par anticipation. Les smileys perso bénéficient de cette mesure avant le décodage
 pour avoir leur taille native dès la première mise en page. Les smileys intégrés conservent
-leur taille prédéfinie. Une sonde spéculative infructueuse laisse le rendu réessayer.
+leur taille prédéfinie. Pour un smiley perso, une sonde spéculative infructueuse arrête le
+préchargement de cette URL. Le premier rendu peut réessayer.
 En MP, le disque reste désactivé pour tous ces médias. Sans géométrie connue, le décodage
 des images de contenu emploie directement la cible G2. Le préchargement n’ajoute aucune
 sonde, y compris pour les smileys perso. Seul le rendu confirme la géométrie.

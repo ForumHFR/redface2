@@ -447,9 +447,7 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
     // placeholder box change.
     val allSmileyUrls = remember(inlines) { collectSmileyUrls(inlines) }
     val deadSmileyUrls: Set<String> = allSmileyUrls.filterTo(HashSet()) {
-        val now = System.currentTimeMillis()
-        ledger.isFailedFresh(it, MediaAttemptKind.PROBE, now) ||
-            ledger.isFailedFresh(it, MediaAttemptKind.PAINTER, now)
+        ledger.hasFreshFailure(it, System.currentTimeMillis())
     }
 
     // Content probes are owned by each rendered occurrence's plan (including promoted blocks).

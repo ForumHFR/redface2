@@ -51,7 +51,6 @@ Promotion bêta du lot développé en dev de `0.75.0` à `0.75.6`, depuis la pr�
   - Après un changement de compte, une page de sujet en cache, pages voisines comprises, garde les droits de l'ancien compte jusqu'à son rechargement ([#1716](https://github.com/ForumHFR/redface2/issues/1716)).
   - Après un long glissement horizontal qui tourne à la verticale, la liste peut faire un bond en reprenant le défilement.
   - Drapeaux : le rappel des sujets réapparus (« +lus ») peut se perdre s'il tombe pendant le retour d'un swipe annulé, tant qu'aucun changement d'onglet n'a eu lieu depuis l'ouverture de l'écran.
-  - Sujet ouvert depuis une occurrence de recherche : choisir la page normale fait glisser un volet « Page N », puis les résultats réapparaissent.
   - MP : après trois sauts rapides par des liens cités, revenir plus tard sur la page intermédiaire peut la rouvrir ailleurs qu'en haut.
 
 ---

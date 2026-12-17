@@ -81,6 +81,7 @@ private val inFlightMeasurements = ConcurrentHashMap<MeasurementKey, Completable
 /** v1.6-10 — dedicated content-probe budget; owner cancellation remains a rollback. */
 internal const val CONTENT_MEDIA_PROBE_TIMEOUT_MILLIS = 30_000L
 
+/** Returns true when sizing metadata is already known or the probe supplies a usable result. */
 // LongParameterList: the trailing `probe` is a test-only seam (cancellation-race pins); the real
 // parameters are the url, its pipeline collaborators and the host's persistence policy — grouping
 // them would be a one-call holder class with no other purpose.
@@ -100,13 +101,22 @@ internal suspend fun measureAndCacheIntrinsicMediaSize(
         { probeUrl, probeContext, loader ->
             measureIntrinsicMediaSize(probeUrl, probeContext, loader, diskCachePolicy, requireHeader = speculative)
         },
-) {
-    if (isContentMedia && diskCachePolicy == PostMediaDiskCachePolicy.DISABLED) return
+): Boolean {
+    if (isContentMedia && diskCachePolicy == PostMediaDiskCachePolicy.DISABLED) return false
     val key = MeasurementKey(ledger, url)
-    while (true) {
+    var measured: Boolean? = null
+    while (measured == null) {
         val now = System.currentTimeMillis()
         val known = if (isContentMedia) ledger.geometryOf(url) != null else cache.get(url) != null
-        if (known || ledger.isFailedFresh(url, MediaAttemptKind.PROBE, now)) return
+        val failed = if (speculative && !isContentMedia) {
+            ledger.hasFreshFailure(url, now)
+        } else {
+            ledger.isFailedFresh(url, MediaAttemptKind.PROBE, now)
+        }
+        if (known || failed) {
+            measured = known
+            continue
+        }
         val ticket = CompletableDeferred<Unit>()
         val winner = inFlightMeasurements.putIfAbsent(key, ticket)
         if (winner != null) {
@@ -116,16 +126,16 @@ internal suspend fun measureAndCacheIntrinsicMediaSize(
             winner.await()
         } else {
             try {
-                probeUnderReservation(
+                measured = probeUnderReservation(
                     url, cache, ledger, context, imageLoader, probe, now, isContentMedia, speculative,
                 )
             } finally {
                 inFlightMeasurements.remove(key, ticket)
                 ticket.complete(Unit)
             }
-            break
         }
     }
+    return measured
 }
 
 // LongParameterList: private tail of the seam above — same collaborators, same rationale.
@@ -140,7 +150,7 @@ private suspend fun probeUnderReservation(
     nowMillis: Long,
     isContentMedia: Boolean,
     speculative: Boolean,
-) {
+): Boolean {
     // Only smileys still size from the FIFO memo; content authority never reopens on eviction.
     if (!isContentMedia && ledger.hasSucceeded(url, MediaAttemptKind.PROBE)) {
         ledger.reopenSmileyProbeForLostMemo(url)
@@ -149,9 +159,9 @@ private suspend fun probeUnderReservation(
     // reservation is then taken against the CURRENT generation. A denied reservation means the
     // axis settled while this caller raced through the guards — nothing to do.
     val generation = ledger.consultGeneration(url, nowMillis)
-    if (!ledger.tryReserve(url, generation, MediaAttemptKind.PROBE)) return
+    if (!ledger.tryReserve(url, generation, MediaAttemptKind.PROBE)) return false
     var settled = false
-    try {
+    return try {
         val metadata = if (isContentMedia) {
             probeWithDeadline { probe(url, context, imageLoader) }
         } else {
@@ -160,20 +170,26 @@ private suspend fun probeUnderReservation(
         // A dead owner must not publish, even when an implementation swallowed cancellation.
         currentCoroutineContext().ensureActive()
         if (metadata != null && metadata.size.width > 0 && metadata.size.height > 0) {
-            if (isContentMedia) {
+            val accepted = if (isContentMedia) {
                 // #960 P2 first pair; #973 [AMENDEMENT-v1.5-2] atomic metadata. v1.6-10 moves
                 // the merge to the ledger: dimensions stay fixed, only null MIME may be enriched.
                 ledger.acceptGeometry(url, generation, metadata, MediaAttemptKind.PROBE, cache)
             } else if (ledger.generationOf(url) == generation) {
                 cache.putSuccessIfAbsent(url, metadata)
                 ledger.settleSuccess(url, generation, MediaAttemptKind.PROBE)
+                true
+            } else {
+                false
             }
-        } else if (speculative) {
-            return // Roll back the reservation and let the next live occurrence try.
+            settled = true
+            accepted
         } else {
-            ledger.settleFailure(url, generation, MediaAttemptKind.PROBE, System.currentTimeMillis())
+            if (!speculative) {
+                ledger.settleFailure(url, generation, MediaAttemptKind.PROBE, System.currentTimeMillis())
+                settled = true
+            }
+            false // A speculative failure rolls back so the first visible occurrence can try.
         }
-        settled = true
     } finally {
         // A cancelled try is not a try: reopen the axis so the awaiting loser (or the next
         // occurrence) may attempt again.

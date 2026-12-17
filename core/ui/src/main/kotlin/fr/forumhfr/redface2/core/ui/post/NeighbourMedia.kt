@@ -112,7 +112,7 @@ fun WarmNeighbourMedia(
 }
 
 /** Main-confined, scoped to one reader/page/session. Only Coil decides whether a cached size is usable. */
-private class MediaBudget(
+internal class MediaBudget(
     private val context: PlatformContext,
     private val policy: PostMediaDiskCachePolicy,
     private val layout: NeighbourImageLayout,
@@ -129,12 +129,12 @@ private class MediaBudget(
         val posts = page.arrivalOrder()
         // Queue the cheap requests first. Only one large image per side can hold a permit.
         coroutineScope {
-            for (icon in neighbourMedia(posts, signatures)) {
+            for (icon in neighbourMedia(posts, signatures, page.blockedQuoteAuthors, layout.foldLongQuotes)) {
                 launch {
                     permits.withPermit {
                         icons.request(index, icon.url, page) {
                             warmIcon(icon, page)
-                            true // Icons are capped by URL, including cache hits.
+                            true // Skipped icons and cache hits still count against the URL limit.
                         }
                     }
                 }
@@ -156,19 +156,23 @@ private class MediaBudget(
     }
 
     private suspend fun warmIcon(icon: MediaIcon, page: NeighbourMediaPage) {
+        val url = icon.url
+        if (ledger.hasFreshFailure(url, System.currentTimeMillis())) return
         // Only a genuine header may pre-size a perso sprite. Builtins have a fixed box and
         // private pages cannot share the probe's bytes with the decode through disk.
         if (icon.kind == MediaIconKind.PERSO && policy == PostMediaDiskCachePolicy.ENABLED) {
-            measureAndCacheIntrinsicMediaSize(
-                icon.url, sizes, ledger, context, loader, policy, isContentMedia = false, speculative = true,
+            val measured = measureAndCacheIntrinsicMediaSize(
+                url, sizes, ledger, context, loader, policy, isContentMedia = false, speculative = true,
             )
             currentCoroutineContext().ensureActive()
-            if (sizes.get(icon.url)?.animation == ProbeAnimation.ANIMATED) return
+            if (!measured || sizes.get(url)?.animation == ProbeAnimation.ANIMATED ||
+                ledger.hasFreshFailure(url, System.currentTimeMillis())
+            ) return
         }
         val request = if (icon.kind == MediaIconKind.AVATAR) {
-            avatarRequest(context, icon.url, policy, avatarPx)
+            avatarRequest(context, url, policy, avatarPx)
         } else {
-            smileyRequest(context, icon.url, policy)
+            smileyRequest(context, url, policy)
         }
         execute(request, page)
     }
@@ -257,27 +261,33 @@ internal enum class MediaIconKind { AVATAR, BUILTIN, PERSO }
 
 internal data class MediaIcon(val url: String, val kind: MediaIconKind)
 
-internal fun neighbourMedia(posts: List<Post>, showSignatures: Boolean): List<MediaIcon> {
+internal fun neighbourMedia(
+    posts: List<Post>,
+    showSignatures: Boolean,
+    blockedQuoteAuthors: Set<String>,
+    foldLongQuotes: Boolean,
+): List<MediaIcon> {
     val urls = linkedMapOf<String, MediaIcon>()
+    fun PostContent.addSmileys(depth: Int) {
+        for (block in blocks) {
+            if (urls.size >= MAX_ICONS_PER_PAGE) break
+            when (block) {
+                is PostBlock.Paragraph -> addParagraphSmileys(block, urls)
+                is PostBlock.Quote -> if (block.isVisibleForPreload(depth, blockedQuoteAuthors, foldLongQuotes)) {
+                    block.content.addSmileys(depth + 1)
+                }
+                is PostBlock.Spoiler, is PostBlock.Image, is PostBlock.Fixed, is PostBlock.CodeBlock -> Unit
+            }
+        }
+    }
+
     for (post in posts) {
         post.avatarUrl?.takeIf { it.isNotBlank() }?.let { urls.putIfAbsent(it, MediaIcon(it, MediaIconKind.AVATAR)) }
-        post.content.addSmileys(urls)
-        if (showSignatures) post.signature?.addSmileys(urls)
+        post.content.addSmileys(0)
+        if (showSignatures) post.signature?.addSmileys(0)
         if (urls.size >= MAX_ICONS_PER_PAGE) break
     }
     return urls.values.take(MAX_ICONS_PER_PAGE)
-}
-
-private fun PostContent.addSmileys(urls: MutableMap<String, MediaIcon>) {
-    for (block in blocks) {
-        if (urls.size >= MAX_ICONS_PER_PAGE) break
-        when (block) {
-            is PostBlock.Paragraph -> addParagraphSmileys(block, urls)
-            is PostBlock.Quote -> block.content.addSmileys(urls)
-            is PostBlock.Spoiler -> block.content.addSmileys(urls)
-            is PostBlock.Image, is PostBlock.Fixed, is PostBlock.CodeBlock -> Unit
-        }
-    }
 }
 
 private fun addParagraphSmileys(block: PostBlock.Paragraph, urls: MutableMap<String, MediaIcon>) {
