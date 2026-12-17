@@ -403,6 +403,13 @@ aucune taille d’affichage. Le préchargement ne renseigne jamais la géométri
 à partir du résultat décodé. Même avec `isSampled = false`, un décodeur peut avoir agrandi
 le sprite. Le rendu conserve ses dimensions intégrées ou sa mesure d’en-tête habituelle.
 
+Amendement I5 (revue de promotion 0.76.0, #1732) : le préchargement des icônes voisines consulte le
+ledger d’échecs du rendu (`PROBE` ou `PAINTER` frais) avant toute requête de smiley, et une sonde
+spéculative de smiley perso en échec arrête le préchargement de cette URL sans inscrire d’échec au
+ledger : le rendu visible, sa mesure d’en-tête et son traitement des smileys morts (#416) sont
+inchangés, et la première occurrence visible peut toujours sonder. La collecte des smileys voisins
+ignore les spoilers et les citations bloquées ou repliées (§7).
+
 #### §8 et parser
 
 La classification reste sémantique. L’extension et l’hôte de l’URL ne sont jamais autoritaires.
