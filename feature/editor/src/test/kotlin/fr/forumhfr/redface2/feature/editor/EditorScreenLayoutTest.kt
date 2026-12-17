@@ -339,9 +339,10 @@ class EditorScreenLayoutTest {
             compose.onNodeWithContentDescription(label).assertIsEnabled()
         }
         compose.onNodeWithContentDescription("Mise en forme").performScrollTo().performClick()
-        for (label in listOf("Gras", "Lien", "Puce", "Citation", "E-mail")) {
+        for (label in listOf("Gras", "Lien", "Puce", "Citation", "Bloc fixé")) {
             compose.onNodeWithContentDescription(label).assertIsEnabled()
         }
+        compose.onNodeWithContentDescription("E-mail").assertDoesNotExist()
         compose.onNodeWithContentDescription("Mise en forme").performClick()
         compose.onNodeWithContentDescription("Image").performScrollTo().performClick()
         for (label in listOf("Insérer par URL", "Uploader une image")) {

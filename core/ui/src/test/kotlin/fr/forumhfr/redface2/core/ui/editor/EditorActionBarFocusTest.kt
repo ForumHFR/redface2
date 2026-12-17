@@ -37,12 +37,12 @@ class EditorActionBarFocusTest {
     private val host = EditorActionBarFixture()
 
     @Test
-    fun `format tab order follows styles common insertions color then blocks and email`() {
+    fun `format tab order follows styles common insertions color then blocks`() {
         host.bar.value = EditorBarState(EditorBarMode.Format)
         compose.setContent { host.Content() }
         compose.runOnIdle { assertTrue(host.inputMode.requestInputMode(InputMode.Keyboard)) }
         val labels = listOf("Gras", "Italique", "Souligné", "Barré", "Lien", "Spoiler", "Couleur",
-            "Puce", "Citation", "Code", "Bloc fixé", "E-mail")
+            "Puce", "Citation", "Code", "Bloc fixé")
         compose.onNodeWithContentDescription("Mise en forme").requestFocus()
             .performKeyInput { pressKey(Key.Tab) }
         labels.forEach { label ->

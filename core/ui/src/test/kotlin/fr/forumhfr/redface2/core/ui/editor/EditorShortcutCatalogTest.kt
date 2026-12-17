@@ -62,6 +62,8 @@ class EditorShortcutCatalogTest {
             editorShortcutFormatsBeforeColor.map { it.choice })
         assertEquals(listOf(EditorShortcut.BULLET, EditorShortcut.QUOTE, EditorShortcut.CODE,
             EditorShortcut.FIXED, EditorShortcut.EMAIL), editorShortcutFormatsAfterColor.map { it.choice })
+        assertEquals(listOf(EditorShortcut.BULLET, EditorShortcut.QUOTE, EditorShortcut.CODE, EditorShortcut.FIXED),
+            editorFormatRowAfterColor.map { it.choice })
         assertEquals(listOf("#FF0000", "#0000FF", "#008000", "#FF6600", "#808080"),
             editorShortcutColors.map { (it.bbcode as BbcodeAction.Color).colorHex })
         assertTrue(editorShortcutColors.all { it.iconRes == null })

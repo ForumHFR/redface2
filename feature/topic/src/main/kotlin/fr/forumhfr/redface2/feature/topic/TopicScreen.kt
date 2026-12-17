@@ -3369,8 +3369,8 @@ internal fun TopicPostCard(
     /**
      * #884 — « posts en pleine largeur » (vague 3): forwarded to [ReadingPostCard]. `true` renders
      * this card boundary-less (transparent, rectangular, closed by the shell hairline) so it can
-     * bleed edge to edge in the list; the INTERNAL paddings below (header 12.dp, body 12/10.dp,
-     * footer) are deliberately UNTOUCHED — the validated flat look keeps the text gutters.
+     * bleed edge to edge in the list. The header, body and footer keep the active density preset's
+     * horizontal gutter (12.dp in Comfort, 10.dp in Compact).
      * Default `false`: the historical card.
      */
     flat: Boolean = false,
@@ -3526,9 +3526,11 @@ internal fun TopicPostCard(
                     onOpenProfile = onOpenProfile,
                     onOpenMenu = onOpenMenu,
                     supportingContentColorOverride = supportingContentColorOverride,
-                    // #287 — the band's header padding (12.dp horizontal, m.cardHeaderVertical vertical)
-                    // is reinjected on the header slot's modifier (densities stay feature-owned, #351).
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = m.cardHeaderVertical),
+                    // #1070 — share the body gutter while keeping the band's own vertical spacing.
+                    modifier = Modifier.padding(
+                        horizontal = m.cardBodyHorizontal,
+                        vertical = m.cardHeaderVertical,
+                    ),
                 )
             }
         },
