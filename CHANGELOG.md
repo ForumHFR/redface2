@@ -10,6 +10,30 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
 
 ---
 
+## [0.13.7] - 2026-12-17
+
+**Promotion bêta 0.76.0** : les pages publiques passent à la nouvelle bêta, et les évolutions de specs depuis la bêta 0.74.0 sont tracées ci-dessous.
+
+### Changed
+
+- Pages d'entrée (`README.md`, `AGENTS.md`, `docs/index.md`, `docs/guides/contributing.md`) : état du projet = bêta publique **0.76.0**, canal dev aligné sur la bêta au 17/12/2026.
+- `docs/specs/roadmap.md` : la plage de livraison de la refonte UI va jusqu'à la bêta **0.76.0**. La phase 1 coche le réglage « Précharger les images des pages voisines » (Jamais, Wi-Fi seulement par défaut, Toujours ; sujets et MP), avec un renvoi vers le contrat images ([#1712](https://github.com/ForumHFR/redface2/issues/1712), [#1718](https://github.com/ForumHFR/redface2/pull/1718)).
+- `docs/specs/navigation.md` :
+  - Drapeaux : swipe d'onglets à volets jointifs, avec la boucle des onglets, les aperçus tirés du cache sans requête réseau, les seuils de sélection, l'interruption et l'arrivée (position gardée quand un swipe rattrapé revient sur l'onglet de départ). La liste des onglets place DT avant Super, comme l'app le faisait déjà ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1715](https://github.com/ForumHFR/redface2/pull/1715), [#1717](https://github.com/ForumHFR/redface2/pull/1717), [#1718](https://github.com/ForumHFR/redface2/pull/1718), [#1722](https://github.com/ForumHFR/redface2/pull/1722)) ;
+  - Drapeaux : réglage « Revenir en haut au retour d'un sujet », désactivé par défaut, qui ramène l'onglet d'origine en haut dès la validation du retour ([#1418](https://github.com/ForumHFR/redface2/issues/1418), [#1727](https://github.com/ForumHFR/redface2/pull/1727)) ;
+  - Topic : swipe de page à volets jointifs, réécrit en sections (capture et tolérance d'angle, aperçu de la vraie page depuis la mémoire ou le cache Room, page anonyme et page authentifiée, sélection, arrivée, enchaînement, défilement sous le volet, relais) ([#1712](https://github.com/ForumHFR/redface2/issues/1712), [#1715](https://github.com/ForumHFR/redface2/pull/1715), [#1717](https://github.com/ForumHFR/redface2/pull/1717), [#1718](https://github.com/ForumHFR/redface2/pull/1718), [#1719](https://github.com/ForumHFR/redface2/pull/1719), [#1722](https://github.com/ForumHFR/redface2/pull/1722)) ;
+  - Messages : swipe de page à volets jointifs (aperçu alimenté par la seule RAM de session, sélection au lever du doigt, couverture jusqu'au premier contenu reçu, échec), pincement qui peut prendre le relais d'un swipe, saut vers le message cité décrit par son arrivée ([#1712](https://github.com/ForumHFR/redface2/issues/1712), [#1715](https://github.com/ForumHFR/redface2/pull/1715), [#1717](https://github.com/ForumHFR/redface2/pull/1717), [#1718](https://github.com/ForumHFR/redface2/pull/1718)) ;
+  - Messages : en-têtes de mois et d'année dans la liste des conversations, selon le fuseau `Europe/Paris` ([#793](https://github.com/ForumHFR/redface2/issues/793), [#1726](https://github.com/ForumHFR/redface2/pull/1726)).
+- `docs/adr/018-mp-cache-disque-opt-in.md` : décision 1 amendée le 12 décembre 2026. Le sujet et les MP partagent la capture du geste, les seuils, les ressorts et les volets ; le lecteur MP sélectionne au lever du doigt validé, que la page soit en cache ou non ; l'aperçu MP ne lit que la RAM de session ; avatars, smileys et images des voisines sont préchargés dans Coil, sans cache disque en MP ([#1712](https://github.com/ForumHFR/redface2/issues/1712), [#1715](https://github.com/ForumHFR/redface2/pull/1715), [#1717](https://github.com/ForumHFR/redface2/pull/1717), [#1718](https://github.com/ForumHFR/redface2/pull/1718)).
+- `docs/specs/images.md` : même requête Coil pour les smileys rendus et préchargés, sans géométrie déduite du décodage ; nouvelle section « Préchargement des pages voisines » (`WarmNeighbourMedia` : 16 smileys et avatars puis deux images de contenu par côté, trois chargements partagés, réglage d'affichage pour les seules images de contenu, réseau relu avant chaque chargement, GIF, `PrivateImageHandoff` en MP) ([#1712](https://github.com/ForumHFR/redface2/issues/1712), [#1718](https://github.com/ForumHFR/redface2/pull/1718)).
+- `docs/specs/protocol-hfr.md` :
+  - préchargement anonyme des pages N−1 et N+1 d'un sujet ; une entrée Room existante évite le GET anonyme ; `ArchitectureKonsistTest` signale une fonction de préchargement d'un ViewModel qui appelle aussi un rafraîchissement ([#1712](https://github.com/ForumHFR/redface2/issues/1712), [#1717](https://github.com/ForumHFR/redface2/pull/1717)) ;
+  - clé Room des messages étendue à `(cat, post, page, numreponse)` : chaque page garde sa copie du message repris en tête de la suivante ([#1723](https://github.com/ForumHFR/redface2/issues/1723), [#1724](https://github.com/ForumHFR/redface2/pull/1724)).
+- `docs/specs/models.md` : la clé Room `(cat, post, page, numreponse)` sépare le dernier message d'une page de sa copie en tête de la suivante ([#1723](https://github.com/ForumHFR/redface2/issues/1723), [#1724](https://github.com/ForumHFR/redface2/pull/1724)).
+- `docs/specs/reading-parity.md` : primitives du swipe partagées par les trois écrans ; lignes « Spoilers et citations repliables » (ex-« Pliage des longues citations » ; l'état déplié est gardé au retour sur une page, comme dans le code et `navigation.md`) et « Préchargement des images de contenu » ; swipe de page horizontal passé en « capture commune » ; zoom pincé et ascenseur mis à jour ; décompte de la matrice à 42 lignes ([#1712](https://github.com/ForumHFR/redface2/issues/1712), [#1715](https://github.com/ForumHFR/redface2/pull/1715), [#1717](https://github.com/ForumHFR/redface2/pull/1717), [#1718](https://github.com/ForumHFR/redface2/pull/1718)).
+
+---
+
 ## [0.13.6] - 2026-12-08
 
 **Promotion bêta 0.74.0** : les pages publiques passent à la nouvelle bêta, et les évolutions de specs depuis la bêta 0.70.0 sont tracées ci-dessous.

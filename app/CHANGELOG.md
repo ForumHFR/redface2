@@ -16,6 +16,46 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.0` — `open` (bêta) — 2026-12-17
+
+Promotion bêta du lot développé en dev de `0.75.0` à `0.75.6`, depuis la précédente bêta `0.74.0`. Le détail par version dev figure dans les entrées ci-dessous. Contenu :
+
+- **Swipe à volets jointifs : onglets des Drapeaux, pages d'un sujet et pages d'une conversation MP** ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)) :
+  - La page voisine glisse collée à la page courante et suit le doigt. La page change au lever du doigt, au-delà de 20 % de la largeur (72 dp au moins) ou sur un lancer dès 400 dp/s et 24 dp ; sinon les deux volets reviennent en place. Une diagonale est acceptée jusqu'à 51° environ ; un geste parti en diagonale qui devient vertical rend la main à la liste sans changer de page, et un bloc large défilable garde son défilement horizontal. À la première ou à la dernière page d'un sujet ou d'une conversation, la page résiste et ne se décale que de 16 dp au plus. Retour haptique de confirmation au changement, si le système l'autorise ; sans animations (réglage système), une indication fixe remplace le glissement.
+  - Le volet entrant montre la vraie page, rendue comme la page lue (cartes, citations, smileys, avatars), inerte pendant le geste. Sans page en mémoire ni en cache, un squelette s'affiche jusqu'au premier contenu reçu. En MP, l'aperçu d'une page est retiré dès qu'une revalidation montre un message supprimé ou modifié, au changement de compte et à la déconnexion.
+  - Swipes enchaînés : un swipe s'attrape à tout moment, y compris pendant le glissement ou le chargement de la page précédente. Le volet repart de sa position sous le doigt ; dans le même sens on avance encore d'une page, en sens inverse on revient. Dans les Drapeaux, rattraper un swipe pour revenir sur l'onglet de départ garde sa position de lecture ; un vrai changement d'onglet ramène toujours en haut.
+  - Arrivée : une page déjà vue reprend sa position mémorisée. Dans un sujet, la page précédente jamais vue s'ouvre sur son dernier message ; en MP, elle s'ouvre en haut. Les autres pages s'ouvrent en haut. Les spoilers et citations dépliés le restent au retour sur une page.
+  - Un défilement vertical commencé pendant la transition s'applique à la page d'arrivée sans saut et garde son élan au lâcher ; un élan lâché plus de 300 ms avant l'arrivée de la page est abandonné.
+  - Pincement pour zoomer : il démarre même si le premier doigt a un peu glissé de côté, et un second doigt posé pendant un swipe annule le swipe et lance le zoom. Le zoom n'est possible que sur une page affichée ; il garde un seul état par sujet ou fil MP, revient à 100 % au changement de page et se conserve quand on rafraîchit la même page.
+- **Pages voisines préchargées** ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)) :
+  - Sujet : les pages précédente et suivante sont préchargées sans session, ce qui ne marque pas le drapeau comme lu ; une page du cache local sert aussi d'aperçu. Une page préchargée garde la présentation de la session (Répondre, Citer, crayon), mais ses commandes d'écriture restent inactives jusqu'à son rechargement avec la session. Une page déjà lue avec la session garde ses commandes actives pendant sa revalidation. Les avatars des auteurs déjà vus dans le sujet (200 au plus) sont repris sur les pages préchargées.
+  - Les smileys et avatars des pages voisines, en sujet comme en MP, sont préchargés (16 adresses par page, 3 téléchargements à la fois).
+  - Nouveau réglage Réglages › Affichage › « Précharger les images des pages voisines » : Jamais, Wi-Fi seulement (par défaut, réseau non limité) ou Toujours. Deux images par page voisine, à partir de l'endroit où la page s'ouvre, une fois la page posée. Dans les sujets, les images animées des pages voisines (GIF, WebP, HEIF, smileys perso animés) ne sont pas décodées à l'avance.
+  - En MP, smileys, avatars et images préchargés restent en mémoire : rien n'est écrit sur disque.
+- **Cache des pages de sujet** ([#1723](https://github.com/ForumHFR/redface2/issues/1723)) :
+  - Chaque page garde sa propre copie du message que HFR reprend en tête de la page suivante : le rappel « Reprise du message précédent » des pages 2 et suivantes garde son en-tête, et le dernier message de la page précédente ne le prend pas.
+  - Base locale en version 24 : à la mise à jour, le cache des pages de sujet est vidé une fois ; drapeaux, brouillons et MP sont conservés.
+- **Drapeaux : revenir en haut au retour d'un sujet** ([#1418](https://github.com/ForumHFR/redface2/issues/1418)) : nouveau réglage « Revenir en haut au retour d'un sujet », dans Réglages › Drapeaux, désactivé par défaut. Désactivé, la liste garde sa position au retour d'un sujet, comme avant. Activé, l'onglet d'où le sujet ou le fil DT a été ouvert repart en haut à chaque retour, avec ou sans actualisation ; une actualisation qui finit après coup ne fait pas sauter une liste déjà défilée.
+- **MP : en-têtes de période** ([#793](https://github.com/ForumHFR/redface2/issues/793)) : la liste des conversations est découpée par des en-têtes, un par mois pour l'année en cours, un par année avant (heure de Paris). Les en-têtes suivent la pagination de HFR : une page peut recommencer par le mois de la précédente.
+- **Éditeur** ([#1628](https://github.com/ForumHFR/redface2/issues/1628)) : E-mail quitte la rangée des formats ; il reste dans l'onglet Formats de la feuille Options et parmi les raccourcis.
+- **Sujets** ([#1070](https://github.com/ForumHFR/redface2/issues/1070)) : en densité Compact, le bandeau d'identité d'un message est aligné sur le reste de la carte et sur les MP (10 dp au lieu de 12).
+- **Technique** : le moteur du geste (volets, ressorts, vitesse de lâcher) est commun aux trois écrans, Drapeaux, sujet et MP ([#1400](https://github.com/ForumHFR/redface2/issues/1400), [#1712](https://github.com/ForumHFR/redface2/issues/1712)).
+- Limites connues :
+  - Réglage « Revenir en haut au retour d'un sujet » activé : la liste remonte au début de l'animation de retour ; pendant le geste de retour prédictif, l'ancienne position reste visible.
+  - Après l'édition du dernier message d'une page, le rappel « Reprise du message précédent » de la page suivante peut garder l'ancien texte jusqu'à une minute.
+  - En swipes enchaînés rapides, les images de la page suivante ne se préchargent qu'une fois la page posée.
+  - Un défilement commencé pendant la transition ne déclenche pas le tirer-pour-rafraîchir.
+  - Supprimer un message pendant un zoom ramène le zoom à 100 %.
+  - Le premier swipe sur une page lourde peut marquer un à-coup.
+  - Sujet : si HFR corrige la page demandée après l'affichage du cache, la correction s'affiche sans glissement.
+  - Après un changement de compte, une page de sujet en cache, pages voisines comprises, garde les droits de l'ancien compte jusqu'à son rechargement ([#1716](https://github.com/ForumHFR/redface2/issues/1716)).
+  - Après un long glissement horizontal qui tourne à la verticale, la liste peut faire un bond en reprenant le défilement.
+  - Drapeaux : le rappel des sujets réapparus (« +lus ») peut se perdre s'il tombe pendant le retour d'un swipe annulé, tant qu'aucun changement d'onglet n'a eu lieu depuis l'ouverture de l'écran.
+  - Sujet ouvert depuis une occurrence de recherche : choisir la page normale fait glisser un volet « Page N », puis les résultats réapparaissent.
+  - MP : après trois sauts rapides par des liens cités, revenir plus tard sur la page intermédiaire peut la rouvrir ailleurs qu'en haut.
+
+---
+
 ## `0.75.6` — `internal` (dev) — 2026-12-17
 
 Drapeaux ([#1418](https://github.com/ForumHFR/redface2/issues/1418)) :

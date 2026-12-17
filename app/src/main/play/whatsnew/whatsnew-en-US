@@ -1,5 +1,6 @@
-Redface 2 v0.75.6 — dev.
-- Flags: new "Back to top on topic return" setting (off by default).
-- Private messages: the list is split by month, then by year.
-- Editor: E-mail leaves the format row, still in the Formats tab.
-- Compact density: message header aligned with the card.
+Redface 2 v0.76.0 — beta.
+- Swipe between Flags tabs and topic or private message pages: the page follows your finger, and swipes chain.
+- Topics: neighbouring pages preloaded without marking the flag as read.
+- New "Précharger les images des pages voisines" setting (preload neighbouring images, Réglages › Affichage).
+- Flags: "Revenir en haut au retour d'un sujet" setting (back to top on topic return, off by default).
+- Private messages: list split by month, then by year.
