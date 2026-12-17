@@ -725,6 +725,22 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `FlagsScrollTopOnTopicReturnChanged reverts and raises the error flag on persist failure`() = runTest {
+        repository.setFlagsScrollTopOnTopicReturn(true)
+        repository.failOnFlagsScrollTopOnTopicReturnSet = true
+        val viewModel = newViewModel()
+
+        viewModel.submit(SettingsIntent.FlagsScrollTopOnTopicReturnChanged(false))
+
+        val state = viewModel.state.value
+        assertTrue(state.flagsScrollTopOnTopicReturn)
+        assertFalse(state.isUpdatingFlagsScrollTopOnTopicReturn)
+        assertTrue(state.canToggleFlagsScrollTopOnTopicReturn)
+        assertTrue(state.flagsScrollTopOnTopicReturnError)
+        assertTrue(repository.observeFlagsScrollTopOnTopicReturn().first())
+    }
+
+    @Test
     fun `NavBarLabelsChanged persists the flip and clears the updating flag`() = runTest {
         // #666 — bottom-nav labels are shown by default; hiding them is the opt-out. Toggling
         // persists and settles (same optimistic-flip seam as FunnyEmptyState).
@@ -3210,10 +3226,12 @@ class SettingsViewModelTest {
         }
 
         private val flagsScrollTopOnTopicReturn = MutableStateFlow(false)
+        var failOnFlagsScrollTopOnTopicReturnSet = false
 
         override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> = flagsScrollTopOnTopicReturn
 
         override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) {
+            check(!failOnFlagsScrollTopOnTopicReturnSet) { "boom" }
             flagsScrollTopOnTopicReturn.value = enabled
         }
 

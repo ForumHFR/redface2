@@ -443,8 +443,9 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `a row return without a topic read restores its tab without bypassing the window`() = runTest {
-        scenario {
+    fun `a row return restores its tab before the preference loads without bypassing the window`() = runTest {
+        val preferenceRead = CompletableDeferred<Unit>()
+        scenario(beforeScrollTopCheck = { preferenceRead.await() }) {
             startOnCyan()
             visit(FlagTab.Red)
             assertCalls(refreshes = listOf(FlagType.RED))
@@ -454,6 +455,7 @@ class FlagsRefreshTriggerBudgetTest {
             landAndResume()
             assertCalls()
             assertPinned(FlagTab.Red, FlagType.RED)
+            assertNull(consumeTopicReturnRecall())
         }
     }
 
@@ -475,7 +477,7 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
-    fun `a topic return recalls the list immediately and again at refresh commit when enabled`() = runTest {
+    fun `a topic return only forces an immediate recall even when the refresh commits later`() = runTest {
         scenario(scrollTopOnTopicReturn = true) {
             startOnCyan()
             consumeRecallListToTop()
@@ -490,7 +492,8 @@ class FlagsRefreshTriggerBudgetTest {
             assertCalls(refreshes = listOf(FlagType.CYAN))
 
             finishRefresh()
-            assertTrue(recallListToTop())
+            assertPinned(FlagTab.Cyan, FlagType.CYAN, explicitRefreshes = 2, readPage = 5)
+            assertFalse(recallListToTop())
             assertNull(consumeTopicReturnRecall())
         }
     }
@@ -568,6 +571,28 @@ class FlagsRefreshTriggerBudgetTest {
                     assertEquals(tab.takeIf { scrollTop }, consumeTopicReturnRecall())
                 }
             }
+        }
+    }
+
+    @Test
+    fun `a DT return after ViewModel recreation keeps the ordinary tab landing when recall is disabled`() = runTest {
+        scenario {
+            startOnCyan()
+            visit(FlagTab.Dt)
+            consumeRecallListToTop()
+            leaveForTopic(stale = true, coldCatalogue = false, read = false)
+            assertEquals(FlagTab.Dt, flagTopicReturn.pending?.tab)
+            recreateViaTab { advance(20_000) }
+            val ignoredTabs = ignored(NetworkTrigger.TAB)
+
+            landAndResume()
+
+            assertEquals(FlagTab.Cyan, selectedTab())
+            assertEquals(ignoredTabs + 1, ignored(NetworkTrigger.TAB))
+            assertCalls()
+            assertFalse(recallListToTop())
+            assertNull(consumeTopicReturnRecall())
+            assertNull(flagTopicReturn.pending)
         }
     }
 
@@ -982,6 +1007,7 @@ class FlagsRefreshTriggerBudgetTest {
         beforeAutoRefreshCheck: suspend () -> Unit = {},
         beforeCooldownCheck: suspend () -> Unit = {},
         scrollTopOnTopicReturn: Boolean = false,
+        beforeScrollTopCheck: suspend () -> Unit = {},
         block: Scenario.() -> Unit,
     ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -989,7 +1015,9 @@ class FlagsRefreshTriggerBudgetTest {
             val auth = MutableStateFlow<AuthState>(AuthState.Authenticated("XaT"))
             val flags = RecordingFlagRepository(auth)
             val catalogue = RecordingCatalogue()
-            val landingChecks = LandingChecks(beforeAutoRefreshCheck, beforeCooldownCheck, scrollTopOnTopicReturn)
+            val landingChecks = LandingChecks(
+                beforeAutoRefreshCheck, beforeCooldownCheck, scrollTopOnTopicReturn, beforeScrollTopCheck,
+            )
             val ignored = mutableMapOf<NetworkTrigger, Int>()
             val actions = NetworkActionRecorder { action, trigger, count ->
                 if (action == NetworkAction.FLAG_REFRESH_IGNORED) {
@@ -1024,7 +1052,7 @@ class FlagsRefreshTriggerBudgetTest {
             every { observeProxyConfig() } returns flowOf(ProxyConfig())
             every { observeAvatarAppearance() } returns flowOf(AvatarAppearance())
             every { observeFlagsAutoRefresh() } returns landingChecks.autoRefresh
-            every { observeFlagsScrollTopOnTopicReturn() } returns flowOf(landingChecks.scrollTopOnTopicReturn)
+            every { observeFlagsScrollTopOnTopicReturn() } returns landingChecks.scrollTopOnTopicReturn
             every { observeFlagsGroupByCategory() } returns flowOf(false)
             every { observeFlagsHideReadCategories() } returns flowOf(false)
             every { observeFlagsPerTabOverride() } returns flowOf(false)
@@ -1064,12 +1092,17 @@ class FlagsRefreshTriggerBudgetTest {
     private class LandingChecks(
         beforeAutoRefreshCheck: suspend () -> Unit,
         private val beforeCooldownCheck: suspend () -> Unit,
-        val scrollTopOnTopicReturn: Boolean,
+        scrollTopEnabled: Boolean,
+        beforeScrollTopCheck: suspend () -> Unit,
     ) : HfrRestAvailability by HfrRestAvailability.Available {
         var autoRefreshEnabled = true
         val autoRefresh: Flow<Boolean> = flow {
             beforeAutoRefreshCheck()
             emit(autoRefreshEnabled)
+        }
+        val scrollTopOnTopicReturn: Flow<Boolean> = flow {
+            beforeScrollTopCheck()
+            emit(scrollTopEnabled)
         }
         override val block = MutableStateFlow<HfrRestBlock?>(null)
         override fun currentBlock() = block.value
