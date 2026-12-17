@@ -763,6 +763,20 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         }
     }
 
+    override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> =
+        dataStore.data
+            .map { prefs -> prefs[KEY_FLAGS_SCROLL_TOP_ON_TOPIC_RETURN] ?: false }
+            .distinctUntilChanged()
+            .catch { emit(false) }
+
+    override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) {
+        persist {
+            dataStore.edit { prefs ->
+                prefs[KEY_FLAGS_SCROLL_TOP_ON_TOPIC_RETURN] = enabled
+            }
+        }
+    }
+
     override fun observeStartScreen(): Flow<StartScreenPreference> =
         dataStore.data
             .map(::readStartScreen)
@@ -1456,6 +1470,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val KEY_FLAGS_GLYPH_STYLE = stringPreferencesKey("flags_glyph_style")
         // #662 — « états vides humoristiques » opt-in (smiley empty state instead of the sober icon).
         val KEY_FLAGS_FUNNY_EMPTY_STATE = booleanPreferencesKey("flags_funny_empty_state")
+        val KEY_FLAGS_SCROLL_TOP_ON_TOPIC_RETURN = booleanPreferencesKey("flags_scroll_top_on_topic_return")
         // #309 — per-tab display override. The master switch plus one nullable key per FlagType for
         // each toggle; absence of a per-type key means « fall back to the global value ». Keys are
         // derived from the stable enum name (cyan/red/favorite), e.g. `flags_group_by_category_cyan`.

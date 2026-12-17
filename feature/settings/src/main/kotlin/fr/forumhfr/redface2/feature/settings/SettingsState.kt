@@ -260,6 +260,9 @@ data class SettingsState(
     val isUpdatingFlagsAutoRefresh: Boolean = false,
     val flagsAutoRefreshError: Boolean = false,
     val flagsAutoRefreshTouchedLocally: Boolean = false,
+    val flagsScrollTopOnTopicReturn: Boolean = false,
+    val isUpdatingFlagsScrollTopOnTopicReturn: Boolean = false,
+    val flagsScrollTopOnTopicReturnError: Boolean = false,
     // Reading display presets (#287). Same optimistic-flip machinery as the theme controls (both
     // are enums, so the bespoke shape): the value is the displayed selection, `isUpdating*` gates
     // the control while DataStore writes, `*Error` surfaces a persist failure, `*TouchedLocally`
@@ -462,6 +465,9 @@ data class SettingsState(
     val canToggleFlagsAutoRefresh: Boolean
         get() = !isUpdatingFlagsAutoRefresh
 
+    val canToggleFlagsScrollTopOnTopicReturn: Boolean
+        get() = !isUpdatingFlagsScrollTopOnTopicReturn
+
     // #287 — the reading-density / font-scale selectors are each gated only by their own write.
     val canChangeDisplayDensity: Boolean
         get() = !isUpdatingDisplayDensity
@@ -653,6 +659,8 @@ sealed interface SettingsIntent {
     // Drapeaux — #378 auto-refresh on landing. Optimistic-flip contract, like the flags
     // toggles: the boolean is the desired post-flip state.
     data class FlagsAutoRefreshChanged(val enabled: Boolean) : SettingsIntent
+
+    data class FlagsScrollTopOnTopicReturnChanged(val enabled: Boolean) : SettingsIntent
 
     // #287 — reading display presets. `density` / `scale` are the desired selections, applied
     // optimistically with revert-on-failure, like ThemeModeChanged.

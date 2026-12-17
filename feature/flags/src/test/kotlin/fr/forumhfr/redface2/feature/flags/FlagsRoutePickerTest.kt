@@ -1,5 +1,8 @@
 package fr.forumhfr.redface2.feature.flags
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -7,9 +10,13 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.Flag
+import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import io.mockk.every
 import io.mockk.mockk
@@ -31,6 +38,7 @@ class FlagsRoutePickerTest {
     private val selected = MutableStateFlow<FlagTab>(FlagTab.Cyan)
     private val payload = MutableStateFlow(FlagsTabListUiState(FlagTab.Cyan, FlagsListUiState.Loading, "alice"))
     private val conversations = MutableStateFlow(snapshot(2))
+    private val topicReturn = MutableStateFlow<FlagTopicReturn.Origin?>(null)
 
     @Test
     fun `the route picker travels to DT and keeps the first result of a late scan below the bar`() {
@@ -55,12 +63,94 @@ class FlagsRoutePickerTest {
         assertEquals(top, conversation(1).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 0f)
     }
 
+    @Test
+    fun `a DT conversation records its origin and scrolls to the top on a committed return`() {
+        selected.value = FlagTab.Dt
+        payload.value = FlagsTabListUiState(FlagTab.Dt, null, "alice")
+        val vm = routeViewModel()
+        val isCurrentRoute = mutableStateOf(true)
+        val origin = FlagTopicReturn.Origin("alice", FlagTab.Dt)
+        every { vm.consumeTopicReturnRecall(origin) } answers { topicReturn.value = null }
+        compose.setContent {
+            RedfaceTheme {
+                FlagsRoute(
+                    onOpenFlag = { _, _ -> },
+                    onOpenMultiMp = { threadId, _, _ ->
+                        verify(exactly = 1) { vm.onFlagOpened() }
+                        assertEquals(22, threadId)
+                        isCurrentRoute.value = false
+                    },
+                    onLoginRequested = {},
+                    isCurrentRoute = isCurrentRoute.value,
+                    viewModel = vm,
+                )
+            }
+        }
+
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(20)
+        conversation(22).assertIsDisplayed().performClick()
+        compose.runOnIdle { topicReturn.value = origin }
+
+        conversation(22).assertIsDisplayed()
+        verify(exactly = 0) { vm.consumeTopicReturnRecall(any()) }
+
+        compose.runOnIdle { isCurrentRoute.value = true }
+
+        conversation(2).assertIsDisplayed()
+        verify(exactly = 1) { vm.consumeTopicReturnRecall(origin) }
+    }
+
+    @Test
+    fun `a late refresh after a topic return preserves the visible row once the reader scrolls`() {
+        payload.value = flagSnapshot(3)
+        val vm = routeViewModel()
+        val origin = FlagTopicReturn.Origin("alice", FlagTab.Cyan)
+        every { vm.consumeTopicReturnRecall(origin) } answers { topicReturn.value = null }
+        compose.setContent {
+            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+        }
+
+        compose.runOnIdle { topicReturn.value = origin }
+        val top = compose.onNodeWithText("Topic 3").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle { payload.value = flagSnapshot(2) }
+        val first = compose.onNodeWithText("Topic 2").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertEquals(top, first, 0f)
+
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(20)
+        val anchor = compose.onNodeWithText("Topic 22").assertIsDisplayed()
+        val beforeRefresh = anchor.fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle { payload.value = flagSnapshot(1) }
+
+        assertEquals(beforeRefresh, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 0f)
+    }
+
     private fun conversation(id: Int) = compose.onNodeWithContentDescription("Conversation #$id.", substring = true)
 
     private fun snapshot(first: Int) = DtSnapshot(
         "alice",
         DtListUiState.Content((first..45).map { DtListItem.StorageOnly(it, 1, null) }),
     )
+
+    private fun flagSnapshot(first: Int): FlagsTabListUiState {
+        val rows = (first..45).map { id ->
+            Flag(
+                cat = 23,
+                subcat = null,
+                topicId = id,
+                title = "Topic $id",
+                totalPages = 1,
+                replyCount = 0,
+                type = FlagType.CYAN,
+                hasUnread = true,
+                lastReadPage = 1,
+                lastPostReadId = null,
+                firstPostAuthor = "",
+                lastReplyAuthor = "",
+                lastReplyAt = "",
+            ).toFlagRowUiModel(MarkerStyle.STRIPE)
+        }
+        return FlagsTabListUiState(FlagTab.Cyan, FlagsListUiState.Success(FlagsContent.Flat(rows)), "alice")
+    }
 
     private fun routeViewModel() = mockk<FlagsViewModel>(relaxUnitFun = true) {
         every { authState } returns MutableStateFlow(AuthState.Authenticated("Alice"))
@@ -87,6 +177,8 @@ class FlagsRoutePickerTest {
         every { refreshWarning } returns MutableStateFlow(null)
         every { tabUnreadFilter } returns MutableStateFlow(FlagTab.Cyan to true)
         every { recallListToTop } returns MutableStateFlow(false)
+        every { topicReturnRecall } returns topicReturn
+        every { isCurrentTab("alice", any(), true) } answers { secondArg<FlagTab>() == selected.value }
         every { observeFlagPreview(any(), any()) } answers { flowOf(FlagTabPreview(secondArg())) }
         every { selectTab(any()) } answers {
             selected.value = firstArg()

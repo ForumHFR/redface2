@@ -291,6 +291,7 @@ fun FlagsRoute(
     // filter-flip reset (#385) and the landing recall-to-top (#546) below, both already scoped to the
     // active tab.
     val flagTabListStates = key(account) { rememberFlagTabListStates() }
+    val topicReturnTab = rememberTopicReturnTab(viewModel, isCurrentRoute, account, flagTabListStates)
     // #742/#1400 — wait for both the matching VM payload and the end of physical travel.
     val renderedListTab = swipe.renderedTab(flagsTabState.tab)
     val flagsListState = flagTabListStates.forTab(renderedListTab)
@@ -560,6 +561,7 @@ fun FlagsRoute(
                                         hideReadActive = flagsViewSettings.hideReadCategories,
                                         restBlock = restBlock,
                                         userProxyEnabled = userProxyEnabled,
+                                        keepTopicReturnAtTop = topicReturnTab == selectedTab,
                                     ),
                                     actions = AuthenticatedActions(
                                         onSelectTab = viewModel::selectTab,
@@ -578,7 +580,10 @@ fun FlagsRoute(
                                         onLoginRequested = onLoginRequested,
                                         onLongPressFlag = { sheetFlag = it },
                                         onOpenCategory = onOpenCategory,
-                                        onOpenMultiMp = onOpenMultiMp,
+                                        onOpenMultiMp = { threadId, page, wasUnread ->
+                                            viewModel.onFlagOpened()
+                                            onOpenMultiMp(threadId, page, wasUnread)
+                                        },
                                         onRefreshDt = viewModel::refreshDt,
                                     ),
                                     listStates = flagTabListStates,
@@ -2780,6 +2785,8 @@ internal data class FlagsBodyState(
     val userProxyEnabled: Boolean = false,
     /** #728 — preserve the outgoing pull indicator with its body during a tab switch. */
     val manualRefresh: Boolean = false,
+    /** #1418 — keep prepended rows visible on the return visit while the reader is at rest at the top. */
+    val keepTopicReturnAtTop: Boolean = false,
 )
 
 internal data class AuthenticatedActions(

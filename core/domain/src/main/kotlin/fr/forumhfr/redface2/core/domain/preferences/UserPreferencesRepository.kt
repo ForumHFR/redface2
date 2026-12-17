@@ -456,6 +456,12 @@ interface UserPreferencesRepository {
     /** Persists [observeFunnyEmptyState]. Default `false` until the first call. */
     suspend fun setFunnyEmptyState(enabled: Boolean)
 
+    /** #1418 — return to the top of the originating Flags tab after reading a topic. Defaults to `false`. */
+    fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean>
+
+    /** Persists [observeFlagsScrollTopOnTopicReturn]. */
+    suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean)
+
     /**
      * #458 — which top-level tab (and optional Forum category) a cold start opens on. Default
      * [StartScreenChoice.FLAGS] (historical behaviour). The navigation reads the SYNCHRONOUS

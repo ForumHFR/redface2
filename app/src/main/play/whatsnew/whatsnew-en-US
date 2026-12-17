@@ -1,3 +1,5 @@
-Redface 2 v0.75.5 — dev.
-- Topics: the "previous message" recap at the top of a page keeps its heading after visiting the previous page.
-- The topic cache is cleared once on update.
+Redface 2 v0.75.6 — dev.
+- Flags: new "Back to top on topic return" setting (off by default).
+- Private messages: the list is split by month, then by year.
+- Editor: E-mail leaves the format row, still in the Formats tab.
+- Compact density: message header aligned with the card.

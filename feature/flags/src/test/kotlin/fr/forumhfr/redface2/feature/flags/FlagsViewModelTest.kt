@@ -4099,6 +4099,10 @@ class FlagsViewModelTest {
 
         override fun observeNavBarLabels(): Flow<Boolean> = MutableStateFlow(true)
 
+        override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> = flowOf(false)
+
+        override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) = Unit
+
         override fun observeFunnyEmptyState(): Flow<Boolean> = funnyEmpty
         override suspend fun setFunnyEmptyState(enabled: Boolean) {
             funnyEmpty.value = enabled

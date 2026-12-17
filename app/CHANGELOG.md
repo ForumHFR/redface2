@@ -16,6 +16,27 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.75.6` — `internal` (dev) — 2026-12-17
+
+Drapeaux ([#1418](https://github.com/ForumHFR/redface2/issues/1418)) :
+- Nouveau réglage « Revenir en haut au retour d'un sujet », dans Réglages > Drapeaux, désactivé par défaut. Désactivé, la liste garde sa position au retour d'un sujet, comme avant. Activé, l'onglet d'où le sujet ou le fil DT a été ouvert repart en haut à chaque retour, avec ou sans actualisation ; une actualisation qui finit après coup ne fait plus sauter une liste déjà défilée.
+
+MP ([#793](https://github.com/ForumHFR/redface2/issues/793)) :
+- La liste des conversations est découpée par des en-têtes : un par mois pour l'année en cours, un par année avant (heure de Paris). Les en-têtes suivent la pagination de HFR : une page peut recommencer par le mois de la précédente.
+
+Éditeur ([#1628](https://github.com/ForumHFR/redface2/issues/1628)) :
+- E-mail quitte la rangée des formats ; il reste dans l'onglet Formats de la feuille Options et parmi les raccourcis.
+
+Sujets ([#1070](https://github.com/ForumHFR/redface2/issues/1070)) :
+- En densité Compact, le bandeau d'identité d'un message est aligné sur le reste de la carte et sur les MP (10 dp au lieu de 12).
+
+Défauts connus :
+- Réglage activé, la liste remonte au début de l'animation de retour : pendant le geste de retour prédictif, l'ancienne position reste visible.
+- Après l'édition du dernier message d'une page, le rappel de la page suivante peut garder l'ancien texte jusqu'à une minute.
+- En swipes enchaînés rapides, les images de la page suivante ne se préchargent qu'une fois la page posée.
+- Un défilement commencé pendant la transition ne déclenche pas le tirer-pour-rafraîchir.
+- Supprimer un message pendant un zoom ramène le zoom à 100 %.
+
 ## `0.75.5` — `internal` (dev) — 2026-12-15
 
 Sujets, cache des pages ([#1723](https://github.com/ForumHFR/redface2/issues/1723)) :

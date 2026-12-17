@@ -1,3 +1,5 @@
-Redface 2 v0.75.5 — dev.
-- Sujets : le rappel « Reprise du message précédent » en haut de page ne perd plus son en-tête après un passage par la page précédente.
-- Le cache des sujets est vidé une fois à la mise à jour.
+Redface 2 v0.75.6 — dev.
+- Drapeaux : réglage « Revenir en haut au retour d'un sujet » (désactivé par défaut).
+- MP : la liste est découpée par mois, puis par année.
+- Éditeur : E-mail quitte la rangée des formats, reste dans l'onglet Formats.
+- Densité Compact : bandeau des messages aligné sur la carte.

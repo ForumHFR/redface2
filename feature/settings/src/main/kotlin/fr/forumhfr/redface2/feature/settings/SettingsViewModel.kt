@@ -244,6 +244,11 @@ class SettingsViewModel @Inject constructor(
             apply = { state, value -> state.copy(flagsAutoRefresh = value) },
         )
         observePreference(
+            flow = userPreferencesRepository.observeFlagsScrollTopOnTopicReturn(),
+            isLocked = { it.isUpdatingFlagsScrollTopOnTopicReturn },
+            apply = { state, value -> state.copy(flagsScrollTopOnTopicReturn = value) },
+        )
+        observePreference(
             flow = userPreferencesRepository.observeDisplayDensity(),
             isLocked = { it.isUpdatingDisplayDensity },
             apply = { state, value -> state.copy(displayDensity = value) },
@@ -442,6 +447,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.ConfirmBeforePostingChanged -> updateConfirmBeforePosting(intent.enabled)
             is SettingsIntent.QuoteCardsEnabledChanged -> updateQuoteCardsEnabled(intent.enabled)
             is SettingsIntent.FlagsAutoRefreshChanged -> updateFlagsAutoRefresh(intent.enabled)
+            is SettingsIntent.FlagsScrollTopOnTopicReturnChanged -> updateFlagsScrollTopOnTopicReturn(intent.enabled)
             is SettingsIntent.DisplayDensityChanged -> updateDisplayDensity(intent.density)
             is SettingsIntent.FontScaleChanged -> updateFontScale(intent.scale)
             is SettingsIntent.AppLauncherIconChanged -> selectAppLauncherIcon(intent.icon)
@@ -1883,6 +1889,30 @@ class SettingsViewModel @Inject constructor(
                 }
             },
             persist = userPreferencesRepository::setFlagsAutoRefresh,
+        )
+    }
+
+    private fun updateFlagsScrollTopOnTopicReturn(desired: Boolean) {
+        val state = _state.value
+        if (!state.canToggleFlagsScrollTopOnTopicReturn) return
+        val previous = state.flagsScrollTopOnTopicReturn
+        updateBooleanPreference(
+            desired = desired,
+            optimistic = {
+                it.copy(
+                    flagsScrollTopOnTopicReturn = desired,
+                    isUpdatingFlagsScrollTopOnTopicReturn = true,
+                    flagsScrollTopOnTopicReturnError = false,
+                )
+            },
+            onSettled = { state, result ->
+                state.copy(
+                    flagsScrollTopOnTopicReturn = if (result.isSuccess) desired else previous,
+                    isUpdatingFlagsScrollTopOnTopicReturn = false,
+                    flagsScrollTopOnTopicReturnError = result.isFailure,
+                )
+            },
+            persist = userPreferencesRepository::setFlagsScrollTopOnTopicReturn,
         )
     }
 
