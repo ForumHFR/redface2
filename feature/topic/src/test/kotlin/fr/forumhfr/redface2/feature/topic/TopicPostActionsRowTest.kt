@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -24,6 +25,7 @@ import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -57,6 +59,23 @@ class TopicPostActionsRowTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
+
+    @Test
+    fun `compact avatar and body both start 10dp from the card edge`() {
+        mountCard(density = DisplayDensity.COMPACT)
+
+        val cardLeft = composeTestRule.onNode(
+            SemanticsMatcher.keyIsDefined(PostCardShellContainerColorKey),
+            useUnmergedTree = true,
+        ).getUnclippedBoundsInRoot().left
+        val avatarLeft = composeTestRule.onNodeWithContentDescription("Avatar de XaTriX")
+            .getUnclippedBoundsInRoot().left
+        val bodyLeft = composeTestRule.onNodeWithText(BODY_TEXT, useUnmergedTree = true)
+            .getUnclippedBoundsInRoot().left
+
+        assertEquals(10.dp, avatarLeft - cardLeft)
+        assertEquals(10.dp, bodyLeft - cardLeft)
+    }
 
     // -- 1. Row height = the 48 dp touch target, parameterised over the density presets ------------
 

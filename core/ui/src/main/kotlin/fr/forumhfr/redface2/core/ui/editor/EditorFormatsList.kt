@@ -49,9 +49,9 @@ internal fun EditorFormatsPage(onFormat: (BbcodeAction) -> Unit, enabled: Boolea
 }
 
 /**
- * The twelve ED-20 formats in the order of the format row: icon, name, the tags the action really
- * inserts (monospace) and the effect. Couleur opens no sublevel: its five ED-24 tints sit under it,
- * each a 48 dp target. [enabled] follows the insertion lock (read-only body, upload, armed send).
+ * The full format list includes email. Each format shows its icon, name, actual BBCode tags in
+ * monospace and effect. The five ED-24 tints appear under Couleur as 48 dp targets.
+ * [enabled] follows the insertion lock (read-only body, upload, armed send).
  */
 @Composable
 internal fun EditorFormatsList(onFormat: (BbcodeAction) -> Unit, enabled: Boolean, modifier: Modifier = Modifier) {
