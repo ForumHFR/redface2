@@ -10273,6 +10273,10 @@ internal class FakeUserPreferencesRepository(
 
     override suspend fun setFunnyEmptyState(enabled: Boolean) = Unit
 
+    override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> = MutableStateFlow(false)
+
+    override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) = Unit
+
     override fun observeStartScreen(): Flow<StartScreenPreference> =
         MutableStateFlow(StartScreenPreference())
 

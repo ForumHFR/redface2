@@ -291,6 +291,7 @@ fun FlagsRoute(
     // filter-flip reset (#385) and the landing recall-to-top (#546) below, both already scoped to the
     // active tab.
     val flagTabListStates = key(account) { rememberFlagTabListStates() }
+    TopicReturnScrollEffect(viewModel, isCurrentRoute, account, flagTabListStates)
     // #742/#1400 — wait for both the matching VM payload and the end of physical travel.
     val renderedListTab = swipe.renderedTab(flagsTabState.tab)
     val flagsListState = flagTabListStates.forTab(renderedListTab)
@@ -578,7 +579,10 @@ fun FlagsRoute(
                                         onLoginRequested = onLoginRequested,
                                         onLongPressFlag = { sheetFlag = it },
                                         onOpenCategory = onOpenCategory,
-                                        onOpenMultiMp = onOpenMultiMp,
+                                        onOpenMultiMp = { threadId, page, wasUnread ->
+                                            viewModel.onFlagOpened()
+                                            onOpenMultiMp(threadId, page, wasUnread)
+                                        },
                                         onRefreshDt = viewModel::refreshDt,
                                     ),
                                     listStates = flagTabListStates,

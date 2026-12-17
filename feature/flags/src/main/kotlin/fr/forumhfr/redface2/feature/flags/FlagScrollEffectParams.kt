@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 internal data class FlagScrollEffectParams(
     val selectedTab: FlagTab,
@@ -84,6 +85,24 @@ internal fun FlagScrollEffects(
     }
 }
 
+/** Request the origin's own list position on the first composition with a committed topic return. */
+@Composable
+internal fun TopicReturnScrollEffect(
+    viewModel: FlagsViewModel,
+    isCurrentRoute: Boolean,
+    account: String?,
+    listStates: FlagTabListStates,
+) {
+    if (!isCurrentRoute) return
+    val recall by viewModel.topicReturnRecall.collectAsStateWithLifecycle()
+    val origin = recall?.takeIf { it.account == account } ?: return
+    val listState = listStates.forTab(origin.tab) ?: return
+    SideEffect {
+        listState.requestScrollToItem(0)
+        viewModel.consumeTopicReturnRecall(origin)
+    }
+}
+
 /**
  * #385 — « +lus » left the first re-appearing topics hidden above the viewport: the list state
  * anchors on the first VISIBLE item's key, so rows inserted above it (read topics re-shown)
@@ -146,8 +165,8 @@ private const val RECALL_TO_TOP_FRAMES = 3
  * refresh prepends freshly-surfaced flags and a held scroll position would leave them off-screen
  * (« faut scroller vers le haut », tinc/Lt Ripley). Driven by a one-shot [recall] signal (consumed via
  * [onConsumed] once handled) rather than a replayable counter, so a rotation / route recreation does not
- * replay a stale scroll. Return-from-topic refreshes never raise it. Extracted off FlagsRoute (matching
- * the other *Effect helpers) to keep that screen under the detekt cyclomatic-complexity threshold.
+ * replay a stale scroll. Return-from-topic refreshes can raise it with #1418 enabled.
+ * Extracted off FlagsRoute to keep the screen under the detekt cyclomatic-complexity threshold.
  */
 @Composable
 private fun RecallListToTopEffect(recall: Boolean, listState: LazyListState, onConsumed: () -> Unit) {

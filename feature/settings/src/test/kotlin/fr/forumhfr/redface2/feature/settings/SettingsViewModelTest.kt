@@ -707,6 +707,24 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `FlagsScrollTopOnTopicReturnChanged persists both values and observes repository changes`() = runTest {
+        val viewModel = newViewModel()
+        assertFalse(viewModel.state.value.flagsScrollTopOnTopicReturn)
+
+        for (enabled in listOf(true, false)) {
+            viewModel.submit(SettingsIntent.FlagsScrollTopOnTopicReturnChanged(enabled))
+
+            assertEquals(enabled, repository.observeFlagsScrollTopOnTopicReturn().first())
+            assertEquals(enabled, viewModel.state.value.flagsScrollTopOnTopicReturn)
+            assertTrue(viewModel.state.value.canToggleFlagsScrollTopOnTopicReturn)
+            assertFalse(viewModel.state.value.flagsScrollTopOnTopicReturnError)
+        }
+
+        repository.setFlagsScrollTopOnTopicReturn(true)
+        assertTrue(viewModel.state.value.flagsScrollTopOnTopicReturn)
+    }
+
+    @Test
     fun `NavBarLabelsChanged persists the flip and clears the updating flag`() = runTest {
         // #666 — bottom-nav labels are shown by default; hiding them is the opt-out. Toggling
         // persists and settles (same optimistic-flip seam as FunnyEmptyState).
@@ -3189,6 +3207,14 @@ class SettingsViewModelTest {
 
         override suspend fun setFlagsAutoRefresh(enabled: Boolean) {
             flagsAutoRefresh.value = enabled
+        }
+
+        private val flagsScrollTopOnTopicReturn = MutableStateFlow(false)
+
+        override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> = flagsScrollTopOnTopicReturn
+
+        override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) {
+            flagsScrollTopOnTopicReturn.value = enabled
         }
 
         fun emitConfirmBeforePosting(value: Boolean) {

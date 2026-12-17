@@ -1495,6 +1495,17 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `scrolling to the top on topic return defaults to false and persists both values`() = runTest(dispatcher) {
+        assertFalse(repository.observeFlagsScrollTopOnTopicReturn().first())
+
+        repository.setFlagsScrollTopOnTopicReturn(true)
+        assertTrue(repositoryWith(dataStore).observeFlagsScrollTopOnTopicReturn().first())
+
+        repository.setFlagsScrollTopOnTopicReturn(false)
+        assertFalse(repositoryWith(dataStore).observeFlagsScrollTopOnTopicReturn().first())
+    }
+
+    @Test
     fun `observeConfirmBeforePosting defaults to false then persists true and false`() = runTest(dispatcher) {
         // #312 — publishing stays one-tap by default; the guard is strictly opt-in.
         repository.observeConfirmBeforePosting().test {

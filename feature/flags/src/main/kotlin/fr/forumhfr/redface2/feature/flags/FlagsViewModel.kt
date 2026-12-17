@@ -119,6 +119,7 @@ class FlagsViewModel @Inject constructor(
     private val refreshWarnings = MutableStateFlow<Map<FlagTab, FlagsRefreshWarning>>(emptyMap())
 
     internal val flagsAutoRefresh = userPreferencesRepository.observeFlagsAutoRefresh()
+    private val flagsScrollTopOnTopicReturn = userPreferencesRepository.observeFlagsScrollTopOnTopicReturn()
     internal val userProxyEnabled = userPreferencesRepository.observeProxyConfig()
         .map { it.enabled }
         .distinctUntilChanged()
@@ -735,8 +736,7 @@ class FlagsViewModel @Inject constructor(
      * resume) so the screen can recall the list to the top. An auto-refresh prepends freshly-surfaced
      * flags; a held [androidx.compose.foundation.lazy.LazyListState] would otherwise leave those new
      * top rows scrolled off-screen, the « faut scroller vers le haut » beta report (tinc, Lt Ripley).
-     * A return-from-topic refresh is deliberately EXCLUDED so the reader keeps their place in the list
-     * they were browsing.
+     * A return-from-topic refresh can recall the list if the reader enabled #1418.
      *
      * Modelled as a **consumable** boolean (set on the landing refresh, reset by
      * [consumeRecallListToTop] once the screen has scrolled), exactly like [removeFlagEvent] — NOT a
@@ -747,6 +747,10 @@ class FlagsViewModel @Inject constructor(
      */
     private val _recallListToTop = MutableStateFlow(false)
     val recallListToTop: StateFlow<Boolean> = _recallListToTop.asStateFlow()
+
+    /** The list to reset on a committed reader return, even when there is no landing refresh. */
+    private val _topicReturnRecall = MutableStateFlow<FlagTopicReturn.Origin?>(null)
+    internal val topicReturnRecall = _topicReturnRecall.asStateFlow()
 
     /** A real switch recalls the target once. Re-taps toggle the read filter except on Super. */
     fun selectTab(tab: FlagTab) {
@@ -760,6 +764,7 @@ class FlagsViewModel @Inject constructor(
             routeLanding = FlagRefreshTrigger.TAB
         }
         recallAfterRefresh = false
+        _topicReturnRecall.value = null
         _selectedTab.value = tab
         // #106 — a real tab transition (tap OR swipe commit, both route through selectTab) recalls the
         // shared list to the top, reusing the one-shot #546 signal (consumed by the screen via
@@ -857,6 +862,10 @@ class FlagsViewModel @Inject constructor(
     /** Consume the one-shot « recall to top » signal once the screen has scrolled (#546). */
     fun consumeRecallListToTop() {
         _recallListToTop.value = false
+    }
+
+    internal fun consumeTopicReturnRecall(origin: FlagTopicReturn.Origin) {
+        if (_topicReturnRecall.value === origin) _topicReturnRecall.value = null
     }
 
     /**
@@ -1100,7 +1109,7 @@ class FlagsViewModel @Inject constructor(
     internal fun onRouteOpened(fromTabSwitch: Boolean = false) {
         routeGeneration++
         routeLanding = when {
-            flagTopicReturn.pending != null -> FlagRefreshTrigger.RETURN_FROM_TOPIC
+            flagTopicReturn.pending?.isForumTopic == true -> FlagRefreshTrigger.RETURN_FROM_TOPIC
             fromTabSwitch -> FlagRefreshTrigger.TAB
             else -> FlagRefreshTrigger.LAUNCH
         }
@@ -1112,6 +1121,7 @@ class FlagsViewModel @Inject constructor(
     internal fun onRouteClosed() {
         routeGeneration++
         routeLanding = null
+        _topicReturnRecall.value = null
         discardDeferredLanding()
     }
 
@@ -1148,11 +1158,10 @@ class FlagsViewModel @Inject constructor(
             val account = authState.filterNotNull().first()
             val pseudo = replay?.pseudo ?: (account as? AuthState.Authenticated)?.pseudo?.lowercase()
             if (!claimLanding(route, pseudo, selected, deduplicateRouteLanding)) return@launch
-            val origin = flagTopicReturn.takeIf {
-                trigger == FlagRefreshTrigger.RETURN_FROM_TOPIC && replay == null
-            }?.take()
+            val origin = takeTopicReturn(trigger, deduplicateRouteLanding, replay)
             if (pseudo == null) return@launch
-            val tab = restoreTopicTab(selected, origin?.takeIf { it.account == pseudo })
+            val arrival = restoreTopicTab(selected, origin, pseudo, route, replay) ?: return@launch
+            val tab = arrival.tab
             val type = tab.flagType ?: return@launch
             diagnosticLandingTab = tab
             val waitingForRead = refreshCadence.pendingTopicRead(pseudo, type) != null || replay?.hasTopicRead == true
@@ -1170,6 +1179,7 @@ class FlagsViewModel @Inject constructor(
                     AutomaticLanding(
                         type, pseudo, diagnosticTrigger, pendingRead,
                         initialObservation = landing == FlagRefreshTrigger.INITIAL_OBSERVE,
+                        scrollOnTopicReturn = arrival.scrollToTop,
                     ),
                     startedNanos, landedAt, paused,
                 )
@@ -1186,11 +1196,35 @@ class FlagsViewModel @Inject constructor(
     private fun isCurrentLanding(route: Long, pseudo: String?, tab: FlagTab): Boolean =
         route == routeGeneration && currentPseudo() == pseudo && tab == _selectedTab.value
 
-    private fun restoreTopicTab(selected: FlagTab, origin: FlagTopicReturn.Origin?): FlagTab {
-        if (origin == null || _selectedTab.value != selected) return selected
-        _selectedTab.value = origin.tab
-        return origin.tab
+    private fun takeTopicReturn(
+        trigger: FlagRefreshTrigger,
+        routeArrival: Boolean,
+        replay: AutomaticLanding?,
+    ): FlagTopicReturn.Origin? {
+        if (replay != null) return null
+        // DT opens a MultiMP thread. Keep its ordinary refresh trigger and use the origin for scrolling only.
+        val returnedFromDt = routeArrival && flagTopicReturn.pending?.isForumTopic == false
+        return if (trigger == FlagRefreshTrigger.RETURN_FROM_TOPIC || returnedFromDt) flagTopicReturn.take() else null
     }
+
+    private suspend fun restoreTopicTab(
+        selected: FlagTab,
+        origin: FlagTopicReturn.Origin?,
+        pseudo: String,
+        route: Long,
+        replay: AutomaticLanding?,
+    ): TopicArrival? {
+        if (origin?.account != pseudo) return TopicArrival(selected, scrollToTop = replay?.scrollOnTopicReturn == true)
+        val scrollToTop = flagsScrollTopOnTopicReturn.first()
+        if (!isCurrentLanding(route, pseudo, selected)) return null
+        if (!origin.isForumTopic && !scrollToTop) return TopicArrival(selected, scrollToTop = false)
+
+        _selectedTab.value = origin.tab
+        if (scrollToTop) _topicReturnRecall.value = origin
+        return TopicArrival(origin.tab, scrollToTop)
+    }
+
+    private data class TopicArrival(val tab: FlagTab, val scrollToTop: Boolean)
 
     private suspend fun eligibleLanding(
         trigger: FlagRefreshTrigger,
@@ -1228,15 +1262,19 @@ class FlagsViewModel @Inject constructor(
         if (deferLandingIfRefreshing(landing)) return
 
         val (type, pseudo) = landing
-        val recall = recallAfterRefresh && !landing.fromTopic
+        val recall = recallAfterRefresh && (!landing.fromTopic || landing.scrollOnTopicReturn)
+        val route = routeGeneration
         refreshCadence.recordAutomaticAttempt(pseudo, type)
         val generation = beginRefresh(type)
         runRefreshQueue(
             initialTypes = listOf(type), initialGeneration = generation,
             trigger = landing.trigger, startedNanos = startedNanos, pseudo = pseudo,
         ) {
-            // A switch during this request also supersedes its pending recall.
-            if (recall && recallAfterRefresh && selectedTab.value.flagType == type) _recallListToTop.value = true
+            // A tab switch supersedes a pending recall. A topic recall also belongs to this route visit.
+            val sameReturn = !landing.fromTopic || route == routeGeneration
+            if (recall && sameReturn && recallAfterRefresh && selectedTab.value.flagType == type) {
+                _recallListToTop.value = true
+            }
         }
     }
 
@@ -1267,6 +1305,7 @@ class FlagsViewModel @Inject constructor(
         val arrivalTrigger: FlagRefreshTrigger,
         val hasTopicRead: Boolean,
         val initialObservation: Boolean,
+        val scrollOnTopicReturn: Boolean,
     ) {
         val fromTopic: Boolean get() = arrivalTrigger == FlagRefreshTrigger.RETURN_FROM_TOPIC
         val exemptFromWindow: Boolean get() = hasTopicRead && !initialObservation
@@ -1719,6 +1758,7 @@ class FlagsViewModel @Inject constructor(
             if (flagTopicReturn.pending?.account == previous) flagTopicReturn.take()
             _removeFlagState.value = RemoveFlagState.Idle
             _removeFlagEvent.value = null
+            _topicReturnRecall.value?.takeIf { it.account == previous }?.let(::consumeTopicReturnRecall)
             resetRefreshWarnings()
             resetDtState()
         }

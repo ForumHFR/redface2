@@ -611,6 +611,16 @@ internal fun buildSettingsCatalogue(
                 onCheckedChange = { onIntent(SettingsIntent.FlagsAutoRefreshChanged(it)) },
             ),
             toggleRow(
+                id = "flags_scroll_top_on_topic_return",
+                title = stringResource(R.string.settings_flags_scroll_top_on_topic_return_title),
+                description = stringResource(R.string.settings_flags_scroll_top_on_topic_return_description),
+                checked = state.flagsScrollTopOnTopicReturn,
+                enabled = state.canToggleFlagsScrollTopOnTopicReturn,
+                errorRes = R.string.settings_flags_scroll_top_on_topic_return_persist_failed
+                    .takeIf { state.flagsScrollTopOnTopicReturnError },
+                onCheckedChange = { onIntent(SettingsIntent.FlagsScrollTopOnTopicReturnChanged(it)) },
+            ),
+            toggleRow(
                 id = "flags_funny_empty_state",
                 title = stringResource(R.string.settings_flags_funny_empty_state_title),
                 description = stringResource(R.string.settings_flags_funny_empty_state_description),
