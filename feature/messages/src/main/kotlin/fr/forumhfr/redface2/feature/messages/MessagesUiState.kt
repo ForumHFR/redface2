@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.feature.messages
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
+import java.time.Instant
 
 /**
  * UI state for the private-message inbox (Messages tab). The state machine mirrors the
@@ -32,7 +33,12 @@ data class MessagesUiState(
     sealed interface Mode {
         data object RequiresLogin : Mode
         data object Loading : Mode
-        data class Content(val conversations: List<PrivateMessageSummary>) : Mode
+        data class Content(
+            val conversations: List<PrivateMessageSummary>,
+            private val loadedAt: Instant,
+        ) : Mode {
+            internal val entries: List<InboxEntry> = inboxEntries(conversations, loadedAt, inboxZone)
+        }
 
         /**
          * A load/refresh failure. Carries NO raw throwable message on purpose (#316): a network or
