@@ -456,6 +456,13 @@ class FlagsRefreshTriggerBudgetTest {
             assertCalls()
             assertPinned(FlagTab.Red, FlagType.RED)
             assertNull(consumeTopicReturnRecall())
+
+            preferenceRead.complete(Unit)
+            settle()
+
+            assertCalls()
+            assertPinned(FlagTab.Red, FlagType.RED)
+            assertNull(consumeTopicReturnRecall())
         }
     }
 
@@ -576,7 +583,8 @@ class FlagsRefreshTriggerBudgetTest {
 
     @Test
     fun `a DT return after ViewModel recreation keeps the ordinary tab landing when recall is disabled`() = runTest {
-        scenario {
+        val preferenceRead = CompletableDeferred<Unit>()
+        scenario(beforeScrollTopCheck = { preferenceRead.await() }) {
             startOnCyan()
             visit(FlagTab.Dt)
             consumeRecallListToTop()
@@ -593,24 +601,84 @@ class FlagsRefreshTriggerBudgetTest {
             assertFalse(recallListToTop())
             assertNull(consumeTopicReturnRecall())
             assertNull(flagTopicReturn.pending)
+
+            preferenceRead.complete(Unit)
+            settle()
+
+            assertEquals(FlagTab.Cyan, selectedTab())
+            assertEquals(ignoredTabs + 1, ignored(NetworkTrigger.TAB))
+            assertCalls()
+            assertFalse(recallListToTop())
+            assertNull(consumeTopicReturnRecall())
         }
     }
 
     @Test
-    fun `topic return recalls the restored origin after ViewModel recreation`() = runTest {
-        scenario(scrollTopOnTopicReturn = true) {
+    fun `a recreated ViewModel restores Favorites before the preference loads and recalls it once enabled`() = runTest {
+        val preferenceRead = CompletableDeferred<Unit>()
+        scenario(scrollTopOnTopicReturn = true, beforeScrollTopCheck = { preferenceRead.await() }) {
             startOnCyan()
             visit(FlagTab.Favorite)
             assertCalls(refreshes = listOf(FlagType.FAVORITE))
             leaveForTopic(stale = true, coldCatalogue = false, read = false)
             recreateViaTab()
-            assertEquals(FlagTab.Cyan, selectedTab())
 
             landAndResume()
 
             assertCalls()
             assertEquals(FlagTab.Favorite, selectedTab())
+            assertNull(consumeTopicReturnRecall())
+
+            preferenceRead.complete(Unit)
+            settle()
+
+            assertCalls()
+            assertEquals(FlagTab.Favorite, selectedTab())
             assertEquals(FlagTab.Favorite, consumeTopicReturnRecall())
+        }
+    }
+
+    @Test
+    fun `a recreated ViewModel restores and recalls DT once the preference loads as enabled`() = runTest {
+        val preferenceRead = CompletableDeferred<Unit>()
+        scenario(scrollTopOnTopicReturn = true, beforeScrollTopCheck = { preferenceRead.await() }) {
+            startOnCyan()
+            visit(FlagTab.Dt)
+            leaveForTopic(stale = true, coldCatalogue = false, read = false)
+            recreateViaTab()
+
+            landAndResume()
+
+            assertEquals(FlagTab.Cyan, selectedTab())
+            assertNull(consumeTopicReturnRecall())
+
+            preferenceRead.complete(Unit)
+            settle()
+
+            assertCalls()
+            assertEquals(FlagTab.Dt, selectedTab())
+            assertEquals(FlagTab.Dt, consumeTopicReturnRecall())
+        }
+    }
+
+    @Test
+    fun `switching away and back invalidates a DT return waiting for the preference`() = runTest {
+        val preferenceRead = CompletableDeferred<Unit>()
+        scenario(scrollTopOnTopicReturn = true, beforeScrollTopCheck = { preferenceRead.await() }) {
+            startOnCyan()
+            visit(FlagTab.Dt)
+            leaveForTopic(stale = true, coldCatalogue = false, read = false)
+            recreateViaTab()
+            landAndResume()
+            assertEquals(FlagTab.Cyan, selectedTab())
+
+            selectTab(FlagTab.Super)
+            selectTab(FlagTab.Cyan)
+            preferenceRead.complete(Unit)
+            settle()
+
+            assertEquals(FlagTab.Cyan, selectedTab())
+            assertNull(consumeTopicReturnRecall())
         }
     }
 
