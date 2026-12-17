@@ -17,7 +17,9 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -39,6 +41,8 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagesViewModelTest {
+    /** Fixed « now » handed to every ViewModel built by [viewModel]; a test may replace it before building one. */
+    private var clock: Clock = Clock.fixed(Instant.parse("2026-12-15T12:00:00Z"), ZoneOffset.UTC)
 
     @Before
     fun setUp() {
@@ -65,6 +69,39 @@ class MessagesViewModelTest {
         assertEquals(1, state.page)
         assertEquals(3, state.totalPages)
         assertTrue(state.canGoNext)
+    }
+
+    @Test
+    fun `builds period headings from the injected clock on each loaded page`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        val january = summary(10, date = Instant.parse("2026-12-31T23:15:00Z"))
+        val december = summary(20, date = Instant.parse("2026-12-31T22:15:00Z"))
+        val olderDecember = summary(30, date = Instant.parse("2026-12-01T22:15:00Z"))
+        coEvery { repository.getPrivateMessageList(page = 1) } returns
+            PrivateMessageListPage(page = 1, totalPages = 2, items = listOf(january, december))
+        coEvery { repository.getPrivateMessageList(page = 2) } returns
+            PrivateMessageListPage(page = 2, totalPages = 2, items = listOf(olderDecember))
+
+        clock = Clock.fixed(Instant.parse("2026-12-31T23:30:00Z"), ZoneOffset.UTC)
+        val viewModel = viewModel(repository)
+
+        val firstPage = viewModel.state.value.mode as MessagesUiState.Mode.Content
+        assertEquals(listOf(january, december), firstPage.conversations)
+        assertEquals(
+            listOf("Janvier", january, "2026", december),
+            firstPage.entries.map { entry ->
+                when (entry) {
+                    is InboxEntry.PeriodHeader -> entry.label
+                    is InboxEntry.Conversation -> entry.summary
+                }
+            },
+        )
+
+        viewModel.selectPage(2)
+
+        val secondPage = viewModel.state.value.mode as MessagesUiState.Mode.Content
+        assertEquals("2026", (secondPage.entries.first() as InboxEntry.PeriodHeader).label)
+        assertEquals(InboxEntry.Conversation(olderDecember), secondPage.entries.last())
     }
 
     @Test
@@ -109,7 +146,7 @@ class MessagesViewModelTest {
         assertTrue(viewModel.state.value.isRefreshing)
         pendingRefresh.complete(refreshed)
         val state = viewModel.state.value
-        assertEquals(MessagesUiState.Mode.Content(refreshed.items), state.mode)
+        assertEquals(refreshed.items, (state.mode as MessagesUiState.Mode.Content).conversations)
         viewModel.onInboxPresented(state.networkLoadGeneration, isCurrentRoute = false)
         assertEquals(listOf(NetworkAction.LIST), actions)
         coVerify(exactly = 2) { repository.getPrivateMessageList(page = 1) }
@@ -370,6 +407,7 @@ class MessagesViewModelTest {
         authRepository = authRepository,
         userPreferencesRepository = preferences,
         mpStorageReadPositionSeeder = seeder,
+        clock = clock,
         networkActions = networkActions,
     )
 
@@ -381,11 +419,15 @@ class MessagesViewModelTest {
         coEvery { seed() } returns MpStorageSeedOutcome.NoStorage
     }
 
-    private fun summary(threadId: Int, hasUnread: Boolean = false) = PrivateMessageSummary(
+    private fun summary(
+        threadId: Int,
+        hasUnread: Boolean = false,
+        date: Instant = Instant.EPOCH,
+    ) = PrivateMessageSummary(
         threadId = threadId,
         correspondent = "Correspondant$threadId",
         subject = "Sujet $threadId",
-        date = Instant.EPOCH,
+        date = date,
         hasUnread = hasUnread,
     )
 

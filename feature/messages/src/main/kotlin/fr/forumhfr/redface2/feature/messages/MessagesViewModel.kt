@@ -12,6 +12,7 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkAction
 import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
 import fr.forumhfr.redface2.core.domain.stats.recordSafely
 import fr.forumhfr.redface2.core.model.AuthState
+import java.time.Clock
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -37,6 +38,7 @@ class MessagesViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val mpStorageReadPositionSeeder: MpStorageReadPositionSeeder,
+    private val clock: Clock,
     private val networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
 ) : ViewModel() {
 
@@ -151,9 +153,10 @@ class MessagesViewModel @Inject constructor(
             try {
                 val result = repository.getPrivateMessageList(page = page)
                 ensureActive()
+                val content = MessagesUiState.Mode.Content(result.items, clock.instant())
                 _state.update {
                     it.copy(
-                        mode = MessagesUiState.Mode.Content(result.items),
+                        mode = content,
                         page = result.page,
                         totalPages = result.totalPages,
                         isRefreshing = false,
