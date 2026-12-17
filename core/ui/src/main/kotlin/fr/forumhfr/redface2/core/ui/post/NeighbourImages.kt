@@ -31,7 +31,7 @@ internal fun neighbourImages(
             when (block) {
                 is PostBlock.Image -> yield(NeighbourImage(block.url, false, depth))
                 is PostBlock.Paragraph -> paragraphImages(block, depth)
-                is PostBlock.Quote -> if (block.isVisible(depth, blockedQuoteAuthors, foldLongQuotes)) {
+                is PostBlock.Quote -> if (block.isVisibleForPreload(depth, blockedQuoteAuthors, foldLongQuotes)) {
                     visit(block.content, depth + 1)
                 }
                 // Never contact a hidden image host on the user's behalf.
@@ -46,9 +46,12 @@ internal fun neighbourImages(
     }
 }.filter { isEligiblePostImageUrl(it.url) && !isCcImageUrl(it.url) }.distinctBy { it.url }
 
-private fun PostBlock.Quote.isVisible(depth: Int, blockedQuoteAuthors: Set<String>, foldLongQuotes: Boolean): Boolean =
-    !isBlockedQuoteAuthor(author, blockedQuoteAuthors) && !isCollapsedQuoteDepth(depth) &&
-        !(foldLongQuotes && isLongQuote(this, depth))
+internal fun PostBlock.Quote.isVisibleForPreload(
+    depth: Int,
+    blockedQuoteAuthors: Set<String>,
+    foldLongQuotes: Boolean,
+): Boolean = !isBlockedQuoteAuthor(author, blockedQuoteAuthors) && !isCollapsedQuoteDepth(depth) &&
+    !(foldLongQuotes && isLongQuote(this, depth))
 
 private suspend fun SequenceScope<NeighbourImage>.paragraphImages(block: PostBlock.Paragraph, depth: Int) {
     for (segment in partitionParagraph(block.inlines)) {

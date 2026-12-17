@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
@@ -14,6 +15,7 @@ import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.test.FakeImageLoaderEngine
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsSubscription
@@ -23,6 +25,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.NetworkDiagnosticsEvent
 import fr.forumhfr.redface2.core.domain.diagnostics.NetworkDiagnosticsEventKind
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePolicy
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
@@ -33,14 +36,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,7 +71,9 @@ class NeighbourMediaTest {
     @Test
     fun `only typed smileys and avatars are collected with a fixed limit per side`() {
         val posts = List(40) { post("avatar-$it") }
-        val icons = neighbourMedia(posts, showSignatures = true)
+        val icons = neighbourMedia(
+            posts, showSignatures = true, blockedQuoteAuthors = emptySet(), foldLongQuotes = false,
+        )
         assertEquals(16, icons.size)
         assertEquals(listOf("avatar-0", SPRITE, SIGNATURE, "avatar-1"), icons.take(4).map { it.url })
         assertEquals(
@@ -76,24 +84,87 @@ class NeighbourMediaTest {
     }
 
     @Test
-    fun `both public slots share requests without seeding geometry from a decoded image`() {
+    fun `smileys follow the same quote and spoiler visibility as images`() {
+        fun smiley(name: String) = PostBlock.Paragraph(
+            listOf(PostInline.Smiley(SmileyKind.Builtin(":o"), "https://example.invalid/$name.gif")),
+        )
+
+        val paragraph = smiley("paragraph")
+        val quoted = smiley("quoted")
+        val longQuoteTail = smiley("folded")
+        val longQuoteText = PostBlock.Paragraph(List(20) { PostInline.Text("A line in a long quote.\n") })
+        val content = PostContent(listOf(
+            paragraph,
+            PostBlock.Quote("Author", 1, 1, PostContent(listOf(quoted))),
+            PostBlock.Spoiler(null, PostContent(listOf(smiley("spoiler")))),
+            PostBlock.Quote("Blocked", 1, 2, PostContent(listOf(smiley("blocked")))),
+            PostBlock.Quote("Author", 1, 3, PostContent(listOf(longQuoteText, longQuoteTail))),
+        ))
+        val posts = listOf(post("unused").copy(avatarUrl = null, content = content))
+        val visibleUrls = listOf("https://example.invalid/paragraph.gif", "https://example.invalid/quoted.gif")
+        assertEquals(visibleUrls, neighbourMedia(posts, false, setOf("blocked"), true).map { it.url })
+        assertEquals(
+            visibleUrls + "https://example.invalid/folded.gif",
+            neighbourMedia(posts, false, setOf("blocked"), false).map { it.url },
+        )
+    }
+
+    @Test
+    fun `both public slots share one untrusted probe without decoding the sprite`() = runTest {
         installLoader()
         val sizes = DefaultIntrinsicMediaSizeCache()
-        compose.setContent {
-            CompositionLocalProvider(LocalIntrinsicMediaSizeCache provides sizes) {
-                WarmNeighbourMedia(
-                    1, NeighbourMediaPage(listOf(post("cached"))), NeighbourMediaPage(listOf(post("other"))),
-                    showSignatures = false, policy = PostMediaDiskCachePolicy.ENABLED,
-                )
-            }
+        val budget = mediaBudget(sizes, MediaAttemptLedger())
+        coroutineScope {
+            launch { budget.load(0, NeighbourMediaPage(listOf(post("cached"))), signatures = false, settings = null) }
+            launch { budget.load(1, NeighbourMediaPage(listOf(post("other"))), signatures = false, settings = null) }
         }
-        compose.waitUntil(5_000) { requests.size >= 4 }
         assertNull(sizes.get(SPRITE))
-        // The perso header and the sprite decode are both shared across the two sides.
-        assertEquals(2, requests.count { it.first == SPRITE })
-        assertEquals(4, requests.size)
+        assertEquals(1, requests.count { it.first == SPRITE })
+        assertEquals(3, requests.size)
         assertEquals(setOf(SPRITE, "cached", "other"), requests.map { it.first }.toSet())
         assertEquals(setOf(CachePolicy.ENABLED), requests.map { it.second }.toSet())
+    }
+
+    @Test
+    fun `fresh painter and probe failures spend their icon slots and a new budget can retry after expiry`() = runTest {
+        installLoader()
+        val ledger = MediaAttemptLedger()
+        val sizes = DefaultIntrinsicMediaSizeCache()
+        val page = NeighbourMediaPage(listOf(post("avatar").copy(content = PostContent(emptyList()))))
+        val budget = mediaBudget(sizes, ledger)
+        val now = System.currentTimeMillis()
+        ledger.settleFailure("avatar", 0, MediaAttemptKind.PAINTER, now)
+        ledger.settleFailure(SIGNATURE, 0, MediaAttemptKind.PROBE, now)
+        budget.load(0, page, signatures = true, settings = null)
+        assertTrue(requests.isEmpty())
+
+        val expired = now - MediaAttemptLedger.FAILURE_TTL_MILLIS
+        ledger.settleFailure("avatar", 0, MediaAttemptKind.PAINTER, expired)
+        ledger.settleFailure(SIGNATURE, 0, MediaAttemptKind.PROBE, expired)
+        budget.load(1, page, signatures = true, settings = null)
+        assertTrue(requests.isEmpty())
+
+        mediaBudget(sizes, ledger).load(0, page, signatures = true, settings = null)
+        assertEquals(setOf("avatar", SIGNATURE), requests.map { it.first }.toSet())
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `a failed speculative sprite probe skips the decode and leaves the visible probe free to try`() = runTest {
+        val loader = installLoader(failFirstSpriteRequest = true)
+        val ledger = MediaAttemptLedger()
+        val sizes = DefaultIntrinsicMediaSizeCache()
+        val page = NeighbourMediaPage(listOf(post("unused").copy(avatarUrl = null)))
+        mediaBudget(sizes, ledger).load(0, page, signatures = false, settings = null)
+        assertEquals(listOf(SPRITE to CachePolicy.ENABLED), requests.toList())
+        assertNull(sizes.get(SPRITE))
+        assertTrue(ledger.isUntried(SPRITE, MediaAttemptKind.PROBE))
+        assertTrue(ledger.isUntried(SPRITE, MediaAttemptKind.PAINTER))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        measureAndCacheIntrinsicMediaSize(SPRITE, sizes, ledger, context, loader, isContentMedia = false)
+        assertEquals(2, requests.size)
+        assertEquals(IntSize(24, 16), sizes.get(SPRITE)?.size)
     }
 
     @Test
@@ -351,10 +422,23 @@ class NeighbourMediaTest {
         }
     }
 
-    private fun installLoader(hold: Boolean = false): ImageLoader {
+    private fun mediaBudget(sizes: IntrinsicMediaSizeCache, ledger: MediaAttemptLedger) = MediaBudget(
+        ApplicationProvider.getApplicationContext<Context>(),
+        PostMediaDiskCachePolicy.ENABLED,
+        NeighbourImageLayout(400, Density(1f), PostImageMaxWidth.DEFAULT, 480f, false, true),
+        sizes,
+        ledger,
+    )
+
+    private fun installLoader(hold: Boolean = false, failFirstSpriteRequest: Boolean = false): ImageLoader {
         val recorder = object : Interceptor {
             override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                 requests += chain.request.data to chain.request.diskCachePolicy
+                if (failFirstSpriteRequest && chain.request.data == SPRITE &&
+                    requests.count { it.first == SPRITE } == 1
+                ) {
+                    return ErrorResult(null, chain.request, IllegalStateException("sprite unavailable"))
+                }
                 if (hold) {
                     try {
                         awaitCancellation()
@@ -378,9 +462,9 @@ class NeighbourMediaTest {
     private fun post(avatar: String): Post {
         val sprite = PostInline.Smiley(SmileyKind.Perso("test"), SPRITE)
         val inline = PostInline.InlineImage("https://example.invalid/inline.png", null)
-        val quoted = PostBlock.Paragraph(listOf(PostInline.Strong(listOf(sprite, inline))))
-        val hidden = PostBlock.Spoiler(null, PostContent(listOf(quoted)))
-        val quote = PostBlock.Quote("Author", 1, 1, PostContent(listOf(hidden)))
+        val quoted = PostBlock.Paragraph(listOf(PostInline.Strong(listOf(sprite))))
+        val hidden = PostBlock.Spoiler(null, PostContent(listOf(PostBlock.Paragraph(listOf(inline)))))
+        val quote = PostBlock.Quote("Author", 1, 1, PostContent(listOf(quoted, hidden)))
         val image = PostBlock.Image("https://example.invalid/block.png", null)
         val signature = PostInline.Smiley(SmileyKind.Builtin(":o"), SIGNATURE)
         return Post(

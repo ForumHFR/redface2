@@ -581,13 +581,16 @@ Une fois la page active affichée, `WarmNeighbourMedia` utilise les messages dé
 sur N−1 et N+1, hors recherche intra-sujet. Chaque côté commence par le message de l’ancre
 mémorisée, à défaut le dernier pour N−1 en sujet et le premier pour les autres arrivées.
 Il poursuit vers le bas puis remonte si nécessaire. Les images en bloc et en ligne suivent
-la segmentation du rendu, signatures affichées comprises. Les messages masqués, les spoilers,
-les citations bloquées ou repliées par défaut et les cc-images sont écartés.
+la segmentation du rendu. Les images et les smileys des signatures affichées sont éligibles.
+Leur collecte ignore les messages masqués, les spoilers fermés et les citations bloquées ou
+repliées par défaut, aperçu compris. Les cc-images sont également écartées.
 
 Les deux côtés partagent trois chargements simultanés. Chacun prépare d’abord au plus
-16 URL de smileys et d’avatars, indépendamment du réglage. Il traite ensuite jusqu’à deux
-images de contenu distinctes, une à la fois. Cette limite garde une place pour les icônes
-et borne le travail spéculatif sur les pages de photos où un seul bitmap peut peser 16 Mio.
+16 URL de smileys et d’avatars, indépendamment du réglage. Un échec récent de sonde ou de rendu
+écarte la requête d’icône pendant sa durée de validité et consomme la place de l’URL. Chaque côté
+traite ensuite jusqu’à deux images de contenu distinctes, une à la fois. Cette limite garde une
+place pour les icônes et borne le travail spéculatif sur les pages de photos où un seul bitmap
+peut peser 16 Mio.
 Une URL déjà prise par l’autre côté ou une image déjà disponible en mémoire laisse sa place
 à la suivante. La sonde et le décodage d’une même image comptent pour un seul chargement.
 
@@ -603,7 +606,8 @@ Le chargeur Coil de l’application conserve le client image anonyme et son en-t
 suivent le rendu (§3, §7). En sujet, seule une mesure d’en-tête valide peut alimenter la
 géométrie par anticipation. Les smileys perso bénéficient de cette mesure avant le décodage
 pour avoir leur taille native dès la première mise en page. Les smileys intégrés conservent
-leur taille prédéfinie. Une sonde spéculative infructueuse laisse le rendu réessayer.
+leur taille prédéfinie. Pour un smiley perso, une sonde spéculative infructueuse arrête le
+préchargement de cette URL. Le premier rendu peut réessayer.
 En MP, le disque reste désactivé pour tous ces médias. Sans géométrie connue, le décodage
 des images de contenu emploie directement la cible G2. Le préchargement n’ajoute aucune
 sonde, y compris pour les smileys perso. Seul le rendu confirme la géométrie.

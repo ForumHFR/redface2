@@ -151,6 +151,9 @@ internal class MediaAttemptLedger(
         return nowMillis - failed.atMillis < failureTtlMillis
     }
 
+    fun hasFreshFailure(url: String, nowMillis: Long): Boolean =
+        isFailedFresh(url, MediaAttemptKind.PROBE, nowMillis) || isFailedFresh(url, MediaAttemptKind.PAINTER, nowMillis)
+
     /** True when [kind] settled as a success — terminal, drives the "render from cache" branch. */
     fun hasSucceeded(url: String, kind: MediaAttemptKind): Boolean =
         entries[url]?.axis(kind) == AxisState.Succeeded
