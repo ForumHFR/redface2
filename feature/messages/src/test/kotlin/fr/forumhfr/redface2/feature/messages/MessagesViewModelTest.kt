@@ -41,6 +41,8 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagesViewModelTest {
+    /** Fixed « now » handed to every ViewModel built by [viewModel]; a test may replace it before building one. */
+    private var clock: Clock = Clock.fixed(Instant.parse("2026-12-15T12:00:00Z"), ZoneOffset.UTC)
 
     @Before
     fun setUp() {
@@ -80,8 +82,8 @@ class MessagesViewModelTest {
         coEvery { repository.getPrivateMessageList(page = 2) } returns
             PrivateMessageListPage(page = 2, totalPages = 2, items = listOf(olderDecember))
 
-        val clock = Clock.fixed(Instant.parse("2026-12-31T23:30:00Z"), ZoneOffset.UTC)
-        val viewModel = viewModel(repository, clock = clock)
+        clock = Clock.fixed(Instant.parse("2026-12-31T23:30:00Z"), ZoneOffset.UTC)
+        val viewModel = viewModel(repository)
 
         val firstPage = viewModel.state.value.mode as MessagesUiState.Mode.Content
         assertEquals(listOf(january, december), firstPage.conversations)
@@ -399,7 +401,6 @@ class MessagesViewModelTest {
         authRepository: AuthRepository = FakeAuthRepository(),
         preferences: UserPreferencesRepository = fakePreferences(showDt = false),
         seeder: MpStorageReadPositionSeeder = fakeSeeder(),
-        clock: Clock = Clock.fixed(Instant.parse("2026-12-15T12:00:00Z"), ZoneOffset.UTC),
         networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
     ) = MessagesViewModel(
         repository = repository,

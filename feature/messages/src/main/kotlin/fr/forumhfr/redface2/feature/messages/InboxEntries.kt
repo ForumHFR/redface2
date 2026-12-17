@@ -45,7 +45,7 @@ internal fun inboxEntries(
 
 private data class InboxPeriod(val year: Int, val month: Month? = null) {
     fun label(): String = month
-        ?.getDisplayName(TextStyle.FULL_STANDALONE, Locale.FRANCE)
+        ?.getDisplayName(TextStyle.FULL, Locale.FRANCE)
         ?.replaceFirstChar { it.titlecase(Locale.FRANCE) }
         ?: year.toString()
 }
