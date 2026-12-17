@@ -80,13 +80,13 @@ class DefaultTopicCacheMaintenanceTest {
             subcat = 432,
         )
         val postEntities = listOf(
-            samplePost(cat = 13, post = 84_540, numreponse = 1001),
-            samplePost(cat = 13, post = 84_540, numreponse = 1002),
+            samplePost(cat = 13, post = 84_540, page = 2, numreponse = 1001),
+            samplePost(cat = 13, post = 84_540, page = 2, numreponse = 1002),
         )
         topicDao.upsertTopicPageWithPosts(topicEntity, postEntities)
         // Sanity check : the seed actually wrote both rows.
         assertNotNull(topicDao.getTopicPage(13, 84_540, 2))
-        assertEquals(2, topicDao.getPostsByNumreponse(13, listOf(1001, 1002)).size)
+        assertEquals(2, topicDao.getPostsForPage(13, 84_540, 2).size)
 
         maintenance.clearTopicCache()
 
@@ -96,7 +96,7 @@ class DefaultTopicCacheMaintenanceTest {
         )
         assertTrue(
             "posts must be empty after clearTopicCache",
-            topicDao.getPostsByNumreponse(13, listOf(1001, 1002)).isEmpty(),
+            topicDao.getPostsForPage(13, 84_540, 2).isEmpty(),
         )
     }
 
@@ -118,13 +118,13 @@ class DefaultTopicCacheMaintenanceTest {
                 authMode = FetchMode.AUTHENTICATED,
                 subcat = 550,
             ),
-            listOf(samplePost(cat = 23, post = 35_395, numreponse = 2_785_212)),
+            listOf(samplePost(cat = 23, post = 35_395, page = 24, numreponse = 2_785_212)),
         )
         flagDao.upsertAll(listOf(flag))
 
         maintenance.clearTopicCache()
 
-        assertTrue(topicDao.getPostsByNumreponse(23, listOf(2_785_212)).isEmpty())
+        assertTrue(topicDao.getPostsForPage(23, 35_395, 24).isEmpty())
         assertEquals(
             "flag_topics must survive the topic-only maintenance wipe",
             listOf(flag),
@@ -144,10 +144,11 @@ class DefaultTopicCacheMaintenanceTest {
         assertNull(topicDao.getTopicPage(13, 84_540, 2))
     }
 
-    private fun samplePost(cat: Int, post: Int, numreponse: Int): PostEntity = PostEntity(
+    private fun samplePost(cat: Int, post: Int, page: Int, numreponse: Int): PostEntity = PostEntity(
         cat = cat,
-        numreponse = numreponse,
         post = post,
+        page = page,
+        numreponse = numreponse,
         author = "tester",
         date = Instant.parse("2026-05-24T22:00:00Z"),
         content = PostContent(blocks = emptyList()),

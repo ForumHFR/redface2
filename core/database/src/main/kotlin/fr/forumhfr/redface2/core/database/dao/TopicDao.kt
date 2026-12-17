@@ -7,14 +7,21 @@ import androidx.room.Upsert
 import fr.forumhfr.redface2.core.database.entities.FetchMode
 import fr.forumhfr.redface2.core.database.entities.PostEntity
 import fr.forumhfr.redface2.core.database.entities.TopicEntity
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TopicDao {
     @Query("SELECT * FROM topic_pages WHERE cat = :cat AND post = :post AND page = :page LIMIT 1")
+    fun observeTopicPage(cat: Int, post: Int, page: Int): Flow<TopicEntity?>
+
+    @Query("SELECT * FROM topic_pages WHERE cat = :cat AND post = :post AND page = :page LIMIT 1")
     suspend fun getTopicPage(cat: Int, post: Int, page: Int): TopicEntity?
 
-    @Query("SELECT * FROM posts WHERE cat = :cat AND numreponse IN (:numreponses)")
-    suspend fun getPostsByNumreponse(cat: Int, numreponses: List<Int>): List<PostEntity>
+    @Query("SELECT * FROM posts WHERE cat = :cat AND post = :post AND page = :page")
+    suspend fun getPostsForPage(cat: Int, post: Int, page: Int): List<PostEntity>
+
+    @Query("DELETE FROM posts WHERE cat = :cat AND post = :post AND page = :page")
+    suspend fun deletePostsForPage(cat: Int, post: Int, page: Int)
 
     @Upsert
     suspend fun upsertTopicPage(topic: TopicEntity)
@@ -22,8 +29,10 @@ interface TopicDao {
     @Upsert
     suspend fun upsertPosts(posts: List<PostEntity>)
 
+    /** Replace the whole page so deleted posts and posts shifted to another page leave no stale rows. */
     @Transaction
     suspend fun upsertTopicPageWithPosts(topic: TopicEntity, posts: List<PostEntity>) {
+        deletePostsForPage(topic.cat, topic.post, topic.page)
         upsertTopicPage(topic)
         upsertPosts(posts)
     }
@@ -48,8 +57,7 @@ interface TopicDao {
         if (existing != null && existing.authMode == FetchMode.AUTHENTICATED) {
             return false
         }
-        upsertTopicPage(topic)
-        upsertPosts(posts)
+        upsertTopicPageWithPosts(topic, posts)
         return true
     }
 

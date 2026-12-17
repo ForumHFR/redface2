@@ -294,6 +294,9 @@
     <string name="settings_flags_auto_refresh_title">Actualisation automatique</string>
     <string name="settings_flags_auto_refresh_description">Rafraîchit la liste à l\'ouverture de l\'app et au retour d\'un sujet.</string>
     <string name="settings_flags_auto_refresh_persist_failed">Impossible de mémoriser l\'actualisation automatique. Réessayez.</string>
+    <string name="settings_flags_scroll_top_on_topic_return_title">Revenir en haut au retour d\'un sujet</string>
+    <string name="settings_flags_scroll_top_on_topic_return_description">En quittant un sujet, la liste repart du premier sujet au lieu de garder votre position.</string>
+    <string name="settings_flags_scroll_top_on_topic_return_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
     <!-- #662 — états vides humoristiques (smiley perso au lieu de l'icône sobre). Opt-in. -->
     <string name="settings_flags_funny_empty_state_title">États vides humoristiques</string>
     <string name="settings_flags_funny_empty_state_description">Affiche un smiley perso HFR quand un onglet est vide, au lieu de l\'icône sobre.</string>
@@ -371,6 +374,13 @@
     <string name="settings_display_font_scale_medium">Moyenne</string>
     <string name="settings_display_font_scale_large">Grande</string>
     <string name="settings_display_font_scale_persist_failed">Impossible de mémoriser la taille de police. Réessayez.</string>
+    <string name="settings_neighbour_images_title">Précharger les images des pages voisines</string>
+    <string name="settings_neighbour_images_hint">« Wi-Fi seulement » accepte les réseaux non limités. « Toujours » peut consommer des données mobiles.</string>
+    <string name="settings_neighbour_images_never">Jamais</string>
+    <string name="settings_neighbour_images_wifi">Wi-Fi seulement</string>
+    <string name="settings_neighbour_images_always">Toujours</string>
+    <string name="settings_neighbour_images_persist_failed">Impossible de mémoriser le choix de préchargement. Réessayez.</string>
+
     <!-- #991 — largeur maximale fImage des images de contenu. -->
     <string name="settings_display_post_image_max_width_title">Largeur maximale des images</string>
     <string name="settings_img_width_intro_start">Limite la largeur des images affichées dans les messages.</string>

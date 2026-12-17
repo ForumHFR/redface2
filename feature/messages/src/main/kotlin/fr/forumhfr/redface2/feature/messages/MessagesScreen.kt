@@ -34,8 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,7 +46,6 @@ import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
 import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -211,7 +211,7 @@ fun MessagesScreen(
 
                     is MessagesUiState.Mode.Content -> InboxContent(
                         state = InboxContentState(
-                            conversations = mode.conversations,
+                            entries = mode.entries,
                             readThreadIds = readThreadIds,
                             page = state.page,
                             totalPages = state.totalPages,
@@ -238,7 +238,7 @@ fun MessagesScreen(
 }
 
 private data class InboxContentState(
-    val conversations: List<PrivateMessageSummary>,
+    val entries: List<InboxEntry>,
     val readThreadIds: Set<Int>,
     val page: Int,
     val totalPages: Int,
@@ -258,7 +258,7 @@ private fun InboxContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (state.conversations.isEmpty()) {
+        if (state.entries.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier.fillParentMaxSize(),
@@ -272,25 +272,28 @@ private fun InboxContent(
                 }
             }
         } else {
-            items(state.conversations, key = { it.threadId }) { conversation ->
-                val effectiveConversation = if (conversation.threadId in state.readThreadIds) {
-                    conversation.copy(hasUnread = false)
-                } else {
-                    conversation
+            items(state.entries, key = { it.key }) { entry ->
+                when (entry) {
+                    is InboxEntry.PeriodHeader -> Text(
+                        text = entry.label,
+                        modifier = Modifier.fillMaxWidth().semantics { heading() },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    is InboxEntry.Conversation -> {
+                        val conversation = entry.summary
+                        val effectiveConversation = if (conversation.threadId in state.readThreadIds) {
+                            conversation.copy(hasUnread = false)
+                        } else {
+                            conversation
+                        }
+                        ConversationRow(
+                            conversation = effectiveConversation,
+                            onClick = { onConversationClick(effectiveConversation) },
+                        )
+                    }
                 }
-                // Multi-recipient conversations carry no single pseudo (HFR shows
-                // "Interlocuteurs multiples"). The thread route remains opaque; this label is
-                // list-only and the thread screen reads its header from the fetched page.
-                val displayName = if (effectiveConversation.isMultiRecipient) {
-                    stringResource(R.string.messages_multi_recipient)
-                } else {
-                    effectiveConversation.correspondent
-                }
-                ConversationRow(
-                    conversation = effectiveConversation,
-                    displayName = displayName,
-                    onClick = { onConversationClick(effectiveConversation) },
-                )
             }
             if (state.totalPages > 1) {
                 item {
@@ -308,9 +311,15 @@ private fun InboxContent(
 @Composable
 private fun ConversationRow(
     conversation: PrivateMessageSummary,
-    displayName: String,
     onClick: () -> Unit,
 ) {
+    // Multi-recipient conversations carry no single pseudo. The thread screen reads its own
+    // header from the fetched page, so this label stays in the inbox.
+    val displayName = if (conversation.isMultiRecipient) {
+        stringResource(R.string.messages_multi_recipient)
+    } else {
+        conversation.correspondent
+    }
     val readState = stringResource(
         if (conversation.hasUnread) {
             R.string.messages_state_unread
@@ -424,6 +433,6 @@ private fun CenteredBox(content: @Composable () -> Unit) {
 
 private val inboxDateFormatter = DateTimeFormatter
     .ofPattern("dd/MM/yyyy HH:mm", Locale.FRANCE)
-    .withZone(ZoneId.of("Europe/Paris"))
+    .withZone(inboxZone)
 
 private fun Instant.asInboxDate(): String = inboxDateFormatter.format(this)

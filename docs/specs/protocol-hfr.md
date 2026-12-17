@@ -738,17 +738,18 @@ Le `numreponse` d'un post est unique **au sein d'une catégorie** (`cat=X`). Deu
 
 ### Conséquences pour le code
 
-- **Base Room** : `numreponse` seul **n'est pas** une clé primaire valide. Utiliser une clé composite :
+- **Base Room** — Chaque page conserve sa propre copie du message car HFR reprend le dernier message de la page précédente avec le même `numreponse`, l’en-tête « Reprise du message précédent » et `ref=0`.
 
   ```kotlin
   @Entity(
       tableName = "posts",
-      primaryKeys = ["cat", "numreponse"],
-      indices = [Index(value = ["cat", "post"])],
+      primaryKeys = ["cat", "post", "page", "numreponse"],
+      indices = [Index(value = ["cat", "post", "page"])],
   )
   data class PostEntity(
       val cat: Int,
       val post: Int,         // topic ID
+      val page: Int,
       val numreponse: Int,
       // ...
   )
@@ -1201,7 +1202,11 @@ HFR n'expose pas officiellement de header `Retry-After`. En pratique :
 
 ## Règle critique : prefetch **non-authentifié**
 
-Les requêtes de prefetch (pages suivantes d'un topic, drapeaux préchargés) **ne doivent jamais** inclure les cookies de session HFR.
+Les requêtes de prefetch (pages adjacentes d’un sujet, drapeaux préchargés) **ne doivent jamais** inclure les cookies de session HFR.
+
+Hors recherche, le lecteur de sujet précharge une fois les pages N−1 et N+1 qui existent. Il annule le travail au changement de page. Un rafraîchissement manuel relance ce préchargement. La mise à jour du sujet après un envoi ou une suppression ne le relance pas.
+
+Une entrée Room déjà présente, même périmée ou authentifiée, évite le GET anonyme. Observer cette entrée pour le swipe ne marque aucune lecture. La sélection d’une page anonyme conserve le GET authentifié normal, même si le cache est récent.
 
 **Raison** : une requête authentifiée peut modifier l'état de lecture côté HFR. En particulier, précharger une page de sujet avec la session marque silencieusement le sujet comme lu, comme dans Redface v1.
 
@@ -1240,7 +1245,7 @@ class HfrClient @Inject constructor(
 }
 ```
 
-Le contrat se ramène à un **flag de booléen** côté caller : `useAuth = true` (default) pour la lecture explicite, `useAuth = false` pour tout appel de prefetch / pré-chauffage de cache. Un test Konsist enforcera la règle Phase 1A — toute fonction dont le nom commence par `prefetch*` (ou tout call-site marqué prefetch dans le repository) doit passer `useAuth = false`. La règle est trackée dans [#42](https://github.com/ForumHFR/redface2/issues/42) et reste désactivée tant qu'aucun call-site prefetch n'existe — elle s'active avec la PR `1A-bind`.
+Pour les sujets, `HfrClient.getTopicPage` utilise `useAuth = true` par défaut en lecture explicite. `TopicRepositoryImpl.prefetch` passe par le chemin anonyme (`useAuth = false`). Dans les ViewModels, `ArchitectureKonsistTest` signale les fonctions de préchargement qui appellent aussi `refreshTopicPage` ou `refreshTopicList`, sauf dérogation documentée par `konsist:bypass-prefetch-guard`. Le test du dépôt vérifie les cookies envoyés sur chaque chemin.
 
 Confirmé par Corran Horn sur le topic HFR Redface 2 : *« en utilisant un cookie d'un compte anonyme pour pas péter les drapeaux »*.
 

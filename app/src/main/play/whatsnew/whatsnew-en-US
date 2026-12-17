@@ -1,7 +1,6 @@
-Redface 2 v0.74.0 — beta.
-- Flags: fewer requests sent to HFR, and the list stays on screen if part of a refresh fails.
-- Pull to refresh always works, except during a pause requested by HFR.
-- Status banners fit on one line; tap one for details.
-- Profiles: your avatar and member profiles show again.
-- Network statistics, kept on the device (Réglages › Maintenance).
-- Editor: no more crash on opening on some screens.
+Redface 2 v0.76.0 — beta.
+- Swipe between Flags tabs and topic or private message pages: the page follows your finger, and swipes chain.
+- Topics: neighbouring pages preloaded without marking the flag as read.
+- New "Précharger les images des pages voisines" setting (preload neighbouring images, Réglages › Affichage).
+- Flags: "Revenir en haut au retour d'un sujet" setting (back to top on topic return, off by default).
+- Private messages: list split by month, then by year.

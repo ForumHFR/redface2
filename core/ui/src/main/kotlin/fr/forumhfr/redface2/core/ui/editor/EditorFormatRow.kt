@@ -8,7 +8,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
+import fr.forumhfr.redface2.core.model.editor.EditorShortcut
 import fr.forumhfr.redface2.core.ui.R
+
+internal val editorFormatRowAfterColor = editorShortcutFormatsAfterColor.filterNot { it.choice == EditorShortcut.EMAIL }
 
 /** ED-20: insertion commands only; selection and undo remain owned by the field's host. */
 @Composable
@@ -26,7 +29,7 @@ internal fun EditorFormatRow(
     }
     EditorBarIcon(R.drawable.ic_editor_color, stringResource(R.string.bbcode_action_color), onColor, colorModifier,
         enabled = enabled, compactHeight = compactHeight)
-    editorShortcutFormatsAfterColor.forEach { entry ->
+    editorFormatRowAfterColor.forEach { entry ->
         EditorBarIcon(checkNotNull(entry.iconRes), stringResource(entry.labelRes),
             { onAction(checkNotNull(entry.bbcode)) },
             enabled = enabled, compactHeight = compactHeight)

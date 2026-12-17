@@ -8,6 +8,7 @@ import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -706,6 +707,40 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `FlagsScrollTopOnTopicReturnChanged persists both values and observes repository changes`() = runTest {
+        val viewModel = newViewModel()
+        assertFalse(viewModel.state.value.flagsScrollTopOnTopicReturn)
+
+        for (enabled in listOf(true, false)) {
+            viewModel.submit(SettingsIntent.FlagsScrollTopOnTopicReturnChanged(enabled))
+
+            assertEquals(enabled, repository.observeFlagsScrollTopOnTopicReturn().first())
+            assertEquals(enabled, viewModel.state.value.flagsScrollTopOnTopicReturn)
+            assertTrue(viewModel.state.value.canToggleFlagsScrollTopOnTopicReturn)
+            assertFalse(viewModel.state.value.flagsScrollTopOnTopicReturnError)
+        }
+
+        repository.setFlagsScrollTopOnTopicReturn(true)
+        assertTrue(viewModel.state.value.flagsScrollTopOnTopicReturn)
+    }
+
+    @Test
+    fun `FlagsScrollTopOnTopicReturnChanged reverts and raises the error flag on persist failure`() = runTest {
+        repository.setFlagsScrollTopOnTopicReturn(true)
+        repository.failOnFlagsScrollTopOnTopicReturnSet = true
+        val viewModel = newViewModel()
+
+        viewModel.submit(SettingsIntent.FlagsScrollTopOnTopicReturnChanged(false))
+
+        val state = viewModel.state.value
+        assertTrue(state.flagsScrollTopOnTopicReturn)
+        assertFalse(state.isUpdatingFlagsScrollTopOnTopicReturn)
+        assertTrue(state.canToggleFlagsScrollTopOnTopicReturn)
+        assertTrue(state.flagsScrollTopOnTopicReturnError)
+        assertTrue(repository.observeFlagsScrollTopOnTopicReturn().first())
+    }
+
+    @Test
     fun `NavBarLabelsChanged persists the flip and clears the updating flag`() = runTest {
         // #666 — bottom-nav labels are shown by default; hiding them is the opt-out. Toggling
         // persists and settles (same optimistic-flip seam as FunnyEmptyState).
@@ -1107,6 +1142,21 @@ class SettingsViewModelTest {
         repository.emitAppLauncherIcon(AppLauncherIcon.valueOf("ROSE"))
         assertEquals(AppLauncherIcon.CLASSIC, viewModel.state.value.appLauncherIcon)
         assertEquals(AppLauncherIcon.RF1, viewModel.state.value.pendingAppLauncherIcon)
+    }
+
+    @Test
+    fun `neighbour image mode follows storage and rolls back a failed write`() = runTest {
+        val viewModel = newViewModel()
+        assertEquals(NeighbourImagePreload.UNMETERED, viewModel.state.value.neighbourImagePreload)
+        viewModel.submit(SettingsIntent.NeighbourImagePreloadChanged(NeighbourImagePreload.ALWAYS))
+        assertEquals(NeighbourImagePreload.ALWAYS, repository.observeNeighbourImagePreload().value)
+        repository.setNeighbourImagePreload(NeighbourImagePreload.NEVER)
+        assertEquals(NeighbourImagePreload.NEVER, viewModel.state.value.neighbourImagePreload)
+        repository.failOnPreloadSet = true
+        viewModel.submit(SettingsIntent.NeighbourImagePreloadChanged(NeighbourImagePreload.ALWAYS))
+        assertEquals(NeighbourImagePreload.NEVER, viewModel.state.value.neighbourImagePreload)
+        assertFalse(viewModel.state.value.isUpdatingNeighbourImagePreload)
+        assertTrue(viewModel.state.value.neighbourImagePreloadError)
     }
 
     @Test
@@ -2723,6 +2773,16 @@ class SettingsViewModelTest {
             private set
         var failOnPostImageMaxWidthSet: Boolean = false
 
+        var failOnPreloadSet = false
+        private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
+
+        override fun observeNeighbourImagePreload() = neighbourImagePreload
+
+        override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+            check(!failOnPreloadSet)
+            neighbourImagePreload.value = mode
+        }
+
         override fun observePostImageMaxWidth(): Flow<PostImageMaxWidth> = postImageMaxWidth
 
         override suspend fun setPostImageMaxWidth(width: PostImageMaxWidth) {
@@ -3163,6 +3223,16 @@ class SettingsViewModelTest {
 
         override suspend fun setFlagsAutoRefresh(enabled: Boolean) {
             flagsAutoRefresh.value = enabled
+        }
+
+        private val flagsScrollTopOnTopicReturn = MutableStateFlow(false)
+        var failOnFlagsScrollTopOnTopicReturnSet = false
+
+        override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> = flagsScrollTopOnTopicReturn
+
+        override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) {
+            check(!failOnFlagsScrollTopOnTopicReturnSet) { "boom" }
+            flagsScrollTopOnTopicReturn.value = enabled
         }
 
         fun emitConfirmBeforePosting(value: Boolean) {

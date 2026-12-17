@@ -10,6 +10,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -34,14 +35,18 @@ import fr.forumhfr.redface2.core.model.editor.EditorShortcut
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.postContentPlainText
 import fr.forumhfr.redface2.core.network.HfrClient
 import fr.forumhfr.redface2.core.parser.HfrParser
+import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.test.runTest
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -343,13 +348,27 @@ class TopicRepositoryImplTest {
         // prefetched page would silently shortcut the read into a stale anon view.
         server.enqueue(MockResponse().setBody(fixtureHtml("topic_page_single.html")))
         val repo = repository(now = Instant.parse("2026-04-26T18:00:00Z"))
+        assertNull(server.takeRequest().getHeader("Cookie"))
+        val preview = requireNotNull(repo.observeCachedTopicPage(1, 999_395, 1).first())
+        assertTrue(preview.anonymousCache)
+        assertNull(repo.observeCachedTopicPage(1, 999_395, 2).first())
+        assertEquals(1, server.requestCount)
+        FlagType.entries.forEach { assertNull(flagRefreshCadence.pendingTopicRead("xat test", it)) }
         repo.observeTopicPage(1, 999_395, 1).test {
-            // #877 — anon cache emission = provisional (auth refresh always follows).
-            assertTrue(awaitItem().provisional)
-            assertFalse(awaitItem().provisional)
+            val first = awaitItem()
+            assertTrue(first.provisional)
+            assertEquals(preview, first)
+            assertTrue(first.anonymousCache)
+            val fresh = awaitItem()
+            assertFalse(fresh.provisional)
+            assertFalse(fresh.anonymousCache)
             awaitComplete()
         }
         assertEquals("anon cache must trigger an auth refresh regardless of TTL", 2, server.requestCount)
+        assertNotNull(server.takeRequest().getHeader("Cookie"))
+        val member = requireNotNull(repo.observeCachedTopicPage(1, 999_395, 1).first())
+        assertFalse(member.anonymousCache)
+        assertEquals(2, server.requestCount)
         assertEquals(
             "the cache must have been upgraded to AUTHENTICATED",
             FetchMode.AUTHENTICATED,
@@ -410,11 +429,80 @@ class TopicRepositoryImplTest {
         assertEquals(refreshed.posts.map { it.numreponse }, cachedTopic.numreponses)
         assertEquals(FetchMode.AUTHENTICATED, cachedTopic.authMode)
 
-        val cachedPosts = dao.getPostsByNumreponse(1, cachedTopic.numreponses)
+        val cachedPosts = dao.getPostsForPage(1, 999_395, 1)
         assertEquals(refreshed.posts.size, cachedPosts.size)
         cachedPosts.forEach { post ->
             assertEquals(FetchMode.AUTHENTICATED, post.authMode)
         }
+    }
+
+    @Test
+    fun `reading page 1 after page 2 preserves the cached recap`() = runTest {
+        assertCachedBoundary(firstPage = 2, secondPage = 1)
+    }
+
+    @Test
+    fun `reading page 2 after page 1 preserves the original post and its quote ref`() = runTest {
+        assertCachedBoundary(firstPage = 1, secondPage = 2)
+    }
+
+    private suspend fun assertCachedBoundary(firstPage: Int, secondPage: Int) {
+        val repo = repository(now = Instant.parse("2026-04-26T18:00:00Z"))
+        for (page in listOf(firstPage, secondPage)) {
+            server.enqueue(MockResponse().setBody(khakhaPage(page)))
+            repo.refreshTopicPage(13, 84_540, page)
+        }
+
+        val recap = repo.observeTopicPage(13, 84_540, 2).single().topic.posts.first()
+        val original = repo.observeTopicPage(13, 84_540, 1).single().topic.posts.last()
+        assertEquals(2, server.requestCount)
+        assertEquals(16_628_071, recap.numreponse)
+        assertEquals(recap.numreponse, original.numreponse)
+        val heading = "Reprise du message précédent"
+        assertTrue(postContentPlainText(recap.content).startsWith(heading))
+        assertEquals(0, recap.quoteRef)
+        assertFalse(postContentPlainText(original.content).contains(heading))
+        assertEquals(40, original.quoteRef)
+    }
+
+    @Test
+    fun `anonymous prefetch of page 1 preserves the authenticated recap on page 2`() = runTest {
+        val now = Instant.parse("2026-04-26T18:00:00Z")
+        val repo = repository(now)
+        // The real capture is logged out. Model the author's permissions on the parsed recap.
+        val page = HfrParser().parseTopicPage(khakhaPage(2))
+        val recap = page.posts.first().copy(isEditable = true, isOwnPost = true)
+        val owned = page.copy(posts = listOf(recap) + page.posts.drop(1))
+        val (topic, posts) = TopicMappers.toEntities(owned, now, FetchMode.AUTHENTICATED)
+        dao.upsertTopicPageWithPosts(topic, posts)
+
+        server.enqueue(MockResponse().setBody(khakhaPage(1)))
+        repo.prefetch(13, 84_540, 1)
+
+        assertEquals(FetchMode.ANONYMOUS, dao.getTopicPage(13, 84_540, 1)?.authMode)
+        val cached = repo.observeTopicPage(13, 84_540, 2).single().topic.posts.first()
+        assertEquals(1, server.requestCount)
+        assertEquals(recap.content, cached.content)
+        assertTrue(cached.isEditable)
+        assertTrue(cached.isOwnPost)
+        assertEquals(0, cached.quoteRef)
+    }
+
+    @Test
+    fun `observeCachedTopicPage still emits the same recap after writing page 1`() = runTest {
+        val repo = repository(now = Instant.parse("2026-04-26T18:00:00Z"))
+        server.enqueue(MockResponse().setBody(khakhaPage(2)))
+        repo.refreshTopicPage(13, 84_540, 2)
+        val neighbour = repo.observeCachedTopicPage(13, 84_540, 2)
+        val before = requireNotNull(neighbour.first()).topic.posts.first()
+        assertEquals(0, before.quoteRef)
+
+        server.enqueue(MockResponse().setBody(khakhaPage(1)))
+        repo.refreshTopicPage(13, 84_540, 1)
+
+        // Re-subscribe: distinctUntilChanged filters invalidations of unchanged page metadata.
+        assertEquals(before, requireNotNull(neighbour.first()).topic.posts.first())
+        assertEquals(2, server.requestCount)
     }
 
     @Test
@@ -640,6 +728,12 @@ class TopicRepositoryImplTest {
         flagRefreshCadence = flagRefreshCadence,
     )
 
+    // Both captures live together in :core:parser. Support module and repository working directories.
+    private fun khakhaPage(page: Int): String {
+        val path = "parser/src/test/resources/fixtures/topic_khakha_page_$page.html"
+        return listOf(File("..", path), File("core", path)).first { it.isFile }.readText()
+    }
+
     private fun fixtureHtml(name: String): String {
         return requireNotNull(javaClass.getResource("/fixtures/$name")) {
             "Fixture not found: $name"
@@ -808,6 +902,10 @@ class TopicRepositoryImplTest {
 
         override suspend fun setFunnyEmptyState(enabled: Boolean) = Unit
 
+        override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> = MutableStateFlow(false)
+
+        override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) = Unit
+
         override fun observeStartScreen(): Flow<StartScreenPreference> =
             MutableStateFlow(StartScreenPreference())
 
@@ -842,7 +940,14 @@ class TopicRepositoryImplTest {
 
         override suspend fun setAppLauncherIcon(icon: AppLauncherIcon) = Unit
 
-        // #973 — the block-GIF display profile is irrelevant to TopicRepository; stubbed at the M default.
+        private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
+
+        override fun observeNeighbourImagePreload() = neighbourImagePreload
+
+        override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+            neighbourImagePreload.value = mode
+        }
+
         override fun observePostImageMaxWidth(): Flow<PostImageMaxWidth> =
             MutableStateFlow(PostImageMaxWidth.DEFAULT)
 

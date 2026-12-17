@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -259,6 +260,9 @@ data class SettingsState(
     val isUpdatingFlagsAutoRefresh: Boolean = false,
     val flagsAutoRefreshError: Boolean = false,
     val flagsAutoRefreshTouchedLocally: Boolean = false,
+    val flagsScrollTopOnTopicReturn: Boolean = false,
+    val isUpdatingFlagsScrollTopOnTopicReturn: Boolean = false,
+    val flagsScrollTopOnTopicReturnError: Boolean = false,
     // Reading display presets (#287). Same optimistic-flip machinery as the theme controls (both
     // are enums, so the bespoke shape): the value is the displayed selection, `isUpdating*` gates
     // the control while DataStore writes, `*Error` surfaces a persist failure, `*TouchedLocally`
@@ -282,6 +286,10 @@ data class SettingsState(
     val isUpdatingPostImageMaxWidth: Boolean = false,
     val postImageMaxWidthError: Boolean = false,
     val postImageMaxWidthTouchedLocally: Boolean = false,
+
+    val neighbourImagePreload: NeighbourImagePreload = NeighbourImagePreload.DEFAULT,
+    val isUpdatingNeighbourImagePreload: Boolean = false,
+    val neighbourImagePreloadError: Boolean = false,
     // #985 — coins des images de contenu (ROUNDED 8 dp par défaut).
     val postImageCorners: PostImageCorners = PostImageCorners.DEFAULT,
     val isUpdatingPostImageCorners: Boolean = false,
@@ -456,6 +464,9 @@ data class SettingsState(
     // #378 — flags auto-refresh, gated only by its own write.
     val canToggleFlagsAutoRefresh: Boolean
         get() = !isUpdatingFlagsAutoRefresh
+
+    val canToggleFlagsScrollTopOnTopicReturn: Boolean
+        get() = !isUpdatingFlagsScrollTopOnTopicReturn
 
     // #287 — the reading-density / font-scale selectors are each gated only by their own write.
     val canChangeDisplayDensity: Boolean
@@ -649,6 +660,8 @@ sealed interface SettingsIntent {
     // toggles: the boolean is the desired post-flip state.
     data class FlagsAutoRefreshChanged(val enabled: Boolean) : SettingsIntent
 
+    data class FlagsScrollTopOnTopicReturnChanged(val enabled: Boolean) : SettingsIntent
+
     // #287 — reading display presets. `density` / `scale` are the desired selections, applied
     // optimistically with revert-on-failure, like ThemeModeChanged.
     data class DisplayDensityChanged(val density: DisplayDensity) : SettingsIntent
@@ -661,6 +674,8 @@ sealed interface SettingsIntent {
 
     // #991 — maximum fImage width for content images, applied optimistically like display density.
     data class PostImageMaxWidthChanged(val width: PostImageMaxWidth) : SettingsIntent
+
+    data class NeighbourImagePreloadChanged(val mode: NeighbourImagePreload) : SettingsIntent
 
     /** #985 — l'utilisateur choisit le rayon des coins des images de contenu. */
     data class PostImageCornersChanged(val corners: PostImageCorners) : SettingsIntent

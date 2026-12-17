@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -20,10 +21,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import fr.forumhfr.redface2.core.ui.R
+import coil3.PlatformContext
 import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
+import fr.forumhfr.redface2.core.ui.R
+import fr.forumhfr.redface2.core.ui.post.LocalPostMediaDiskCachePolicy
+import fr.forumhfr.redface2.core.ui.post.PostMediaDiskCachePolicy
+import fr.forumhfr.redface2.core.ui.post.coilPolicy
+import fr.forumhfr.redface2.core.ui.post.privateHandoff
 
 /**
  * Square (rounded-corner) avatar used in post headers and the account menu badge.
@@ -45,7 +53,7 @@ fun RedfaceUserAvatar(
     avatarUrl: String?,
     author: String,
     modifier: Modifier = Modifier,
-    size: Dp = DEFAULT_SIZE,
+    size: Dp = DEFAULT_AVATAR_SIZE,
     // Overrides the TalkBack announcement when the avatar does not represent a single named
     // person — e.g. a multi-recipient MP conversation, where `author` is a UI label like
     // "Interlocuteurs multiples" and "Avatar de Interlocuteurs multiples" would read wrong.
@@ -78,9 +86,10 @@ fun RedfaceUserAvatar(
     }
 
     SubcomposeAsyncImage(
-        model = ImageRequest.Builder(LocalPlatformContext.current)
-            .data(avatarUrl)
-            .build(),
+        model = avatarRequest(
+            LocalPlatformContext.current, avatarUrl, LocalPostMediaDiskCachePolicy.current,
+            with(LocalDensity.current) { size.roundToPx() },
+        ),
         contentDescription = avatarContentDescription,
         modifier = modifier
             .size(size)
@@ -133,5 +142,19 @@ private fun AvatarPlaceholder(
     }
 }
 
-private val DEFAULT_SIZE: Dp = 40.dp
+internal fun avatarRequest(
+    context: PlatformContext,
+    url: String,
+    policy: PostMediaDiskCachePolicy,
+    sizePx: Int,
+): ImageRequest = ImageRequest.Builder(context)
+    .data(url)
+    .diskCachePolicy(policy.coilPolicy)
+    .privateHandoff(policy, url, "avatar:$sizePx")
+    .size(sizePx.coerceAtLeast(1))
+    .scale(Scale.FILL)
+    .precision(Precision.INEXACT)
+    .build()
+
+internal val DEFAULT_AVATAR_SIZE: Dp = 40.dp
 private val AVATAR_CORNER_RADIUS: Dp = 8.dp

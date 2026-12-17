@@ -53,6 +53,14 @@ data class PrivateMessageThreadUiState(
      * the screen applies and compare-and-clears it through the ViewModel.
      */
     val pageLanding: PrivateMessagePageLanding? = null,
+    /** Changes even if a rapid A → B → A is conflated before the next composition. */
+    val sessionGeneration: Int = 0,
+    /** Owner of the rendered content, stable through cache → network and acknowledgement. */
+    val pageGeneration: Int = 0,
+    /** Only while waiting for the first emission of a different page. */
+    val pendingPage: Int? = null,
+    /** Same owner from pager selection through first content, placement and revalidation. */
+    val stepGeneration: Int? = null,
     /**
      * #612 — participant roster sheet state. Lazily loaded (only when the user opens the sheet, never
      * on screen entry) and cached for the life of the screen. See [Roster].

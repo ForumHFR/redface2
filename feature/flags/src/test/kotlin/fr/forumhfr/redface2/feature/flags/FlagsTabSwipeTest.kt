@@ -53,8 +53,35 @@ class FlagsTabSwipeTest {
         assertNull(swipeTargetIndex(currentIndex = 0, tabCount = 0, forward = true))
     }
 
-    // #660 — Shared Axis X slide direction for the committed tab transition. A swipe carries an
-    // authoritative direction (handles the cyclic wrap, #663); a tap falls back to the tabs' order.
+    @Test
+    fun `physical neighbours wrap with and without DT and reject a removed tab`() {
+        val standard = flagTabs(withDt = false)
+        val extended = flagTabs(withDt = true)
+        assertEquals(listOf(FlagTab.Cyan, FlagTab.Red, FlagTab.Favorite, FlagTab.Super), standard)
+        assertEquals(FlagTab.Super, standard.neighbour(FlagTab.Favorite, true))
+        assertEquals(FlagTab.Favorite, standard.neighbour(FlagTab.Super, false))
+        assertNull(standard.neighbour(FlagTab.Dt, true))
+        assertEquals(FlagTab.Dt, extended.neighbour(FlagTab.Favorite, true))
+        assertEquals(FlagTab.Dt, extended.neighbour(FlagTab.Super, false))
+        for (tabs in listOf(standard, extended)) {
+            assertEquals(FlagTab.Cyan, tabs.neighbour(FlagTab.Super, true))
+            assertEquals(FlagTab.Super, tabs.neighbour(FlagTab.Cyan, false))
+        }
+    }
+
+    @Test
+    fun `only the matching payload can replace a labelled skeleton`() {
+        val empty = FlagsListUiState.Success(FlagsContent.Flat(emptyList()))
+        val failure = FlagsListUiState.Failure(IllegalStateException())
+        assertTrue(resolveFlagPreview(FlagTab.Red, failure).skeleton)
+        assertTrue(resolveFlagPreview(FlagTab.Red, FlagsListUiState.Loading).skeleton)
+        assertEquals(empty.content, resolveFlagPreview(FlagTab.Super, empty).flags)
+        assertTrue(resolveFlagPreview(FlagTab.Dt, empty).skeleton)
+        val dt = resolveFlagPreview(FlagTab.Dt, empty, DtListUiState.NoUnread)
+        assertNull(dt.flags)
+        assertEquals(DtListUiState.NoUnread, dt.dt)
+        assertNull(resolveFlagPreview(FlagTab.Cyan, empty, DtListUiState.NoUnread).dt)
+    }
 
     @Test
     fun `a forward swipe slides forward even when it wraps last to first`() {

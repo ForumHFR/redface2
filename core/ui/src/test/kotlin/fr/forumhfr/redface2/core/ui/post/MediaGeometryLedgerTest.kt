@@ -44,6 +44,25 @@ class MediaGeometryLedgerTest {
     }
 
     @Test
+    fun `only a matching probe proves a GIF static and animation evidence survives later writes`() {
+        val ledger = MediaAttemptLedger()
+        val cache = DefaultIntrinsicMediaSizeCache()
+        val still = probe.copy(animation = ProbeAnimation.STATIC)
+        val animated = probe.copy(animation = ProbeAnimation.ANIMATED)
+        ledger.acceptGeometry(url, 0, probe, MediaAttemptKind.PROBE, cache)
+        ledger.acceptGeometry(url, 0, still.copy(mimeType = "image/webp"), MediaAttemptKind.PROBE, cache)
+        ledger.acceptGeometry(url, 0, still, MediaAttemptKind.PAINTER, cache)
+        assertEquals(probe, cache.get(url))
+        ledger.acceptGeometry(url, 0, still, MediaAttemptKind.PROBE, cache)
+        ledger.acceptGeometry(url, 0, painter, MediaAttemptKind.PAINTER, cache)
+        assertEquals(still, cache.get(url))
+        ledger.acceptGeometry(url, 0, animated, MediaAttemptKind.PROBE, cache)
+        ledger.acceptGeometry(url, 0, still, MediaAttemptKind.PROBE, cache)
+        assertEquals(animated, cache.get(url))
+        assertEquals(ProbeAnimation.ANIMATED, ledger.geometryOf(url)?.animation)
+    }
+
+    @Test
     fun `painter first keeps dimensions and provenance while reliable probe enriches mime`() {
         val ledger = MediaAttemptLedger()
         ledger.acceptGeometry(url, 0, painter, MediaAttemptKind.PAINTER)

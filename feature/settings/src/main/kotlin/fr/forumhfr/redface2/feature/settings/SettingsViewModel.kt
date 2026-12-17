@@ -14,6 +14,7 @@ import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -243,6 +244,11 @@ class SettingsViewModel @Inject constructor(
             apply = { state, value -> state.copy(flagsAutoRefresh = value) },
         )
         observePreference(
+            flow = userPreferencesRepository.observeFlagsScrollTopOnTopicReturn(),
+            isLocked = { it.isUpdatingFlagsScrollTopOnTopicReturn },
+            apply = { state, value -> state.copy(flagsScrollTopOnTopicReturn = value) },
+        )
+        observePreference(
             flow = userPreferencesRepository.observeDisplayDensity(),
             isLocked = { it.isUpdatingDisplayDensity },
             apply = { state, value -> state.copy(displayDensity = value) },
@@ -270,6 +276,11 @@ class SettingsViewModel @Inject constructor(
             flow = userPreferencesRepository.observePostImageMaxWidth(),
             isLocked = { it.isUpdatingPostImageMaxWidth },
             apply = { state, value -> state.copy(postImageMaxWidth = value) },
+        )
+        observePreference(
+            flow = userPreferencesRepository.observeNeighbourImagePreload(),
+            isLocked = { it.isUpdatingNeighbourImagePreload },
+            apply = { state, value -> state.copy(neighbourImagePreload = value) },
         )
         // #985 — coins des images de contenu (enum), même forme de collecte que leur largeur.
         observePreference(
@@ -436,6 +447,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.ConfirmBeforePostingChanged -> updateConfirmBeforePosting(intent.enabled)
             is SettingsIntent.QuoteCardsEnabledChanged -> updateQuoteCardsEnabled(intent.enabled)
             is SettingsIntent.FlagsAutoRefreshChanged -> updateFlagsAutoRefresh(intent.enabled)
+            is SettingsIntent.FlagsScrollTopOnTopicReturnChanged -> updateFlagsScrollTopOnTopicReturn(intent.enabled)
             is SettingsIntent.DisplayDensityChanged -> updateDisplayDensity(intent.density)
             is SettingsIntent.FontScaleChanged -> updateFontScale(intent.scale)
             is SettingsIntent.AppLauncherIconChanged -> selectAppLauncherIcon(intent.icon)
@@ -448,6 +460,7 @@ class SettingsViewModel @Inject constructor(
                         appLauncherIconError = true,
                     )
                 }
+            is SettingsIntent.NeighbourImagePreloadChanged -> updateNeighbourImagePreload(intent.mode)
             is SettingsIntent.PostImageMaxWidthChanged -> updatePostImageMaxWidth(intent.width)
             is SettingsIntent.PostImageCornersChanged -> updatePostImageCorners(intent.corners)
             is SettingsIntent.SmileyPickerDecorationChanged ->
@@ -941,6 +954,34 @@ class SettingsViewModel @Inject constructor(
             throw cancelled
         } catch (_: Exception) {
             _state.update { it.copy(isUpdatingAppLauncherIcon = false, appLauncherIconError = true) }
+        }
+    }
+
+    private fun updateNeighbourImagePreload(mode: NeighbourImagePreload) {
+        val previous = _state.value
+        if (previous.isUpdatingNeighbourImagePreload || previous.neighbourImagePreload == mode) return
+        _state.update {
+            it.copy(
+                neighbourImagePreload = mode,
+                isUpdatingNeighbourImagePreload = true,
+                neighbourImagePreloadError = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                userPreferencesRepository.setNeighbourImagePreload(mode)
+                _state.update { it.copy(isUpdatingNeighbourImagePreload = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _state.update {
+                    it.copy(
+                        neighbourImagePreload = previous.neighbourImagePreload,
+                        isUpdatingNeighbourImagePreload = false,
+                        neighbourImagePreloadError = true,
+                    )
+                }
+            }
         }
     }
 
@@ -1848,6 +1889,30 @@ class SettingsViewModel @Inject constructor(
                 }
             },
             persist = userPreferencesRepository::setFlagsAutoRefresh,
+        )
+    }
+
+    private fun updateFlagsScrollTopOnTopicReturn(desired: Boolean) {
+        val state = _state.value
+        if (!state.canToggleFlagsScrollTopOnTopicReturn) return
+        val previous = state.flagsScrollTopOnTopicReturn
+        updateBooleanPreference(
+            desired = desired,
+            optimistic = {
+                it.copy(
+                    flagsScrollTopOnTopicReturn = desired,
+                    isUpdatingFlagsScrollTopOnTopicReturn = true,
+                    flagsScrollTopOnTopicReturnError = false,
+                )
+            },
+            onSettled = { state, result ->
+                state.copy(
+                    flagsScrollTopOnTopicReturn = if (result.isSuccess) desired else previous,
+                    isUpdatingFlagsScrollTopOnTopicReturn = false,
+                    flagsScrollTopOnTopicReturnError = result.isFailure,
+                )
+            },
+            persist = userPreferencesRepository::setFlagsScrollTopOnTopicReturn,
         )
     }
 

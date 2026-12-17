@@ -151,7 +151,7 @@ class IntrinsicMediaProbeTest {
             val imageLoader = ImageLoader.Builder(context).components { add(AnimatedImageDecoder.Factory()) }.build()
             try {
                 val metadata = checkNotNull(measureIntrinsicMediaSize(file.absolutePath, context, imageLoader))
-                assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif"), metadata)
+                assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif", ProbeAnimation.ANIMATED), metadata)
                 val target = contentMediaDecodeTarget(
                     metadata.size, true, PostMediaDiskCachePolicy.ENABLED, ContentMediaConstraints(1024, 600f, 3f),
                 )
@@ -292,7 +292,7 @@ class IntrinsicMediaProbeTest {
         // dimensions. MIME is metadata only; it never participates in content sizing.
         val file = gifFile(".gif")
         val metadata = measureIntrinsicMediaSize(file.absolutePath, context, loader())
-        assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif"), metadata)
+        assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif", ProbeAnimation.STATIC), metadata)
     }
 
     @Test
@@ -302,7 +302,7 @@ class IntrinsicMediaProbeTest {
         // under a .jpg name still reports image/gif.
         val file = gifFile(".jpg")
         val metadata = measureIntrinsicMediaSize(file.absolutePath, context, loader())
-        assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif"), metadata)
+        assertEquals(IntrinsicMediaMetadata(IntSize(1, 1), "image/gif", ProbeAnimation.STATIC), metadata)
     }
 
     @Test

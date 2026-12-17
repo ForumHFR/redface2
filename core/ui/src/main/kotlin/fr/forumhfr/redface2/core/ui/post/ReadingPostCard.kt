@@ -42,7 +42,7 @@ import fr.forumhfr.redface2.core.ui.theme.egoHighlightColors
  *
  * [mediaDiskCachePolicy] is host context, not a property that the global Coil loader can infer.
  * Public-topic callers keep the default; private-message callers disable disk reads and writes for
- * every media request made by the body and signature, including intrinsic-size probes (#1096).
+ * every media request made by the header, body and signature, including intrinsic-size probes (#1096).
  */
 @Composable
 // LongParameterList: post + mandatory identity + presentation, then independent host seams.
@@ -95,7 +95,11 @@ fun ReadingPostCard(
         containerColorOverride = postContainerColor,
         flatBottomEdge = presentation.flatBottomEdge,
         border = border,
-        header = { identity(moderationHeaderColors) },
+        header = {
+            CompositionLocalProvider(LocalPostMediaDiskCachePolicy provides mediaDiskCachePolicy) {
+                identity(moderationHeaderColors)
+            }
+        },
         badges = badges?.let { badgesContent ->
             {
                 ReadingPostContentProvider(moderationColors) {
@@ -126,6 +130,7 @@ fun ReadingPostCard(
                             }
                         }
                         CompositionLocalProvider(
+                            LocalFoldPath provides "${LocalFoldPath.current}/${post.numreponse}/body",
                             LocalPostImageActions provides imageActions,
                             LocalEgoQuotePseudo provides presentation.egoQuoteCanonicalPseudo,
                         ) {
@@ -153,6 +158,7 @@ fun ReadingPostCard(
                                 val signatureContentColor = signatureColors?.onBody
                                     ?: MaterialTheme.colorScheme.onSurface
                                 CompositionLocalProvider(
+                                    LocalFoldPath provides "${LocalFoldPath.current}/${post.numreponse}/signature",
                                     LocalIgnoreInlineColors provides true,
                                     LocalReadingContentColors provides signatureColors,
                                     LocalContentColor provides signatureContentColor,

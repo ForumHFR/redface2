@@ -43,7 +43,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -162,15 +164,9 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     )
 
     private data class ArmedPageLanding(
-        val landing: PendingPageLanding,
+        val landing: PrivateMessagePageLanding,
         val owner: PageLandingOwner,
     )
-
-    private sealed interface PendingPageLanding {
-        data class CitedMessage(val numreponse: Int) : PendingPageLanding
-        data class Anchor(val anchor: PrivateMessageScrollAnchor) : PendingPageLanding
-        data object Top : PendingPageLanding
-    }
 
     private sealed interface LandingRequest {
         data object None : LandingRequest
@@ -271,22 +267,42 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
 
     fun selectPage(page: Int, departureAnchor: PrivateMessageScrollAnchor? = null) {
         val current = _state.value
-        if (page !in 1..current.totalPages || page == current.page) return
-        departureAnchor?.let(::reportPageAnchor)
-        load(page, LandingRequest.RestoreOrTop)
+        if (page !in 1..current.totalPages || page == (current.pendingPage ?: current.page)) return
+        val content = current.mode as? PrivateMessageThreadUiState.Mode.Content
+        if (page == current.page && content != null && content.source != PrivateMessageThreadPage.Source.NETWORK) {
+            // B cancelled A's mandatory revalidation. Resume it without arming another scroll:
+            // A may still be waiting for placement, or its landing may already be acknowledged.
+            load(page, LandingRequest.None, pageStep = true)
+        } else if (page == current.page) {
+            // A -> B -> A before B emitted. A is already validated. Revoke B synchronously.
+            landingGeneration++
+            activeLoadOwner = null
+            pendingPageLanding = null
+            loadJob?.cancel()
+            _state.update { it.copy(pendingPage = null, stepGeneration = null, isRefreshing = false) }
+        } else {
+            if (current.pendingPage == null) departureAnchor?.let(::reportPageAnchor)
+            load(page, LandingRequest.RestoreOrTop)
+        }
     }
 
-    /**
-     * Gesture-time cache probe for the conditional slide-out. The repository captures and validates
-     * its current generation inside this call; retaining a page number in UI state would reopen the
-     * stale-generation race closed by the session cache.
-     */
-    fun isPageWarm(page: Int): Boolean {
+    /** Only the two neighbouring slots are observed. No selection, landing or write is armed here. */
+    internal fun observePagePreview(page: Int): Flow<ThreadPreviewSource?> {
+        val current = _state.value
         val account = authenticatedPseudo
-        return when {
-            account == null -> false
-            page < 1 -> false
-            else -> repository.isPrivateMessageThreadPageWarm(account, request.threadId, page)
+        val neighbours = adjacentPages(current.pendingPage ?: current.page, current.totalPages)
+        if (account == null || page !in neighbours) return flowOf(null)
+        val session = current.sessionGeneration
+        return repository.observePrivateMessageThreadPreview(account, request.threadId, page).map { snapshot ->
+            val thread = snapshot?.thread
+            val sameOwner = session == _state.value.sessionGeneration && account == authenticatedPseudo
+            val samePage = thread?.threadId == request.threadId && thread.page == page
+            if (sameOwner && samePage && snapshot.isCurrent.value) {
+                val landing = resolveThreadLanding(landingGeneration, account, page, pageAnchors[page])
+                ThreadPreviewSource(snapshot, landing)
+            } else {
+                null
+            }
         }
     }
 
@@ -579,6 +595,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         _state.value = PrivateMessageThreadUiState.initial(request)
             .copy(
                 mode = nextMode,
+                sessionGeneration = landingGeneration,
                 fullWidthPosts = fullWidthPosts,
                 showSignatures = showSignatures,
                 postHeaderEmphasis = postHeaderEmphasis,
@@ -624,9 +641,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             val owner = PageLandingOwner(generation, account, page)
             if (!isCurrentLandingOwner(owner)) return@launch
             pendingPageLanding = ArmedPageLanding(
-                landing = pageAnchors[page]
-                    ?.let { anchor -> PendingPageLanding.Anchor(anchor) }
-                    ?: PendingPageLanding.Top,
+                landing = resolveThreadLanding(generation, account, page, pageAnchors[page]),
                 owner = owner,
             )
             activeLoadOwner = owner
@@ -638,7 +653,12 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         }
     }
 
-    private fun load(page: Int, landingRequest: LandingRequest, editEventId: Long? = null) {
+    private fun load(
+        page: Int,
+        landingRequest: LandingRequest,
+        editEventId: Long? = null,
+        pageStep: Boolean = landingRequest == LandingRequest.RestoreOrTop && editEventId == null,
+    ) {
         val account = authenticatedPseudo
         if (account == null) {
             clearPrivateState()
@@ -651,18 +671,23 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         val owner = PageLandingOwner(++landingGeneration, account, page)
         val pending = when (landingRequest) {
             LandingRequest.None -> null
-            LandingRequest.RestoreOrTop -> pageAnchors[page]
-                ?.let { anchor -> PendingPageLanding.Anchor(anchor) }
-                ?: PendingPageLanding.Top
-            is LandingRequest.CitedMessage -> PendingPageLanding.CitedMessage(
-                landingRequest.numreponse,
+            LandingRequest.RestoreOrTop -> resolveThreadLanding(owner.generation, account, page, pageAnchors[page])
+            is LandingRequest.CitedMessage -> PrivateMessagePageLanding.CitedMessage(
+                owner.generation, account, page, landingRequest.numreponse,
             )
         }
         pendingPageLanding = pending?.let { ArmedPageLanding(it, owner) }
-        // Cancels any suspending landing for the previous owner immediately. The current content
-        // may remain visible during the fetch; its aligned page is still safe to capture until a
-        // target emission atomically changes both `page` and `pageLanding`.
-        _state.update { it.copy(pageLanding = null) }
+        // A new destination cancels a cited jump even on a cold miss. A same-page editor
+        // refresh must still preserve a swipe's unacknowledged landing before first layout.
+        _state.update { current ->
+            current.copy(
+                pendingPage = page.takeUnless { it == current.page },
+                stepGeneration = owner.generation.takeIf { pageStep },
+                pageLanding = current.pageLanding?.takeUnless {
+                    page != current.page && it is PrivateMessagePageLanding.CitedMessage
+                },
+            )
+        }
         activeLoadOwner = owner
         loadJob = viewModelScope.launch {
             try {
@@ -736,17 +761,10 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         PrivateMessageThreadUiState.Mode.Content(
             thread = thread,
             source = source,
-            hiddenNumreponses = computeHiddenNumreponses(thread.messages),
+            hiddenNumreponses = hiddenMessageIds(thread.messages, blockedCanonicals),
             blockedQuoteAuthors = blockedCanonicals,
             staffByPseudo = staffByPseudo,
         )
-
-    private fun computeHiddenNumreponses(messages: List<Post>): Set<Int> {
-        if (blockedCanonicals.isEmpty()) return emptySet()
-        return messages.asSequence()
-            .filter { message -> canonicalizePseudo(message.author) in blockedCanonicals }
-            .mapTo(mutableSetOf()) { message -> message.numreponse }
-    }
 
     private suspend fun fetchPage(owner: PageLandingOwner) {
         // Snapshot of the session that issued this fetch — savePosition is sealed to it (#462).
@@ -779,6 +797,8 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                     it.copy(
                         mode = contentMode(thread, loadedPage.source),
                         page = thread.page,
+                        pendingPage = null,
+                        pageGeneration = owner.generation,
                         totalPages = thread.totalPages,
                         isRefreshing = loadedPage.source != PrivateMessageThreadPage.Source.NETWORK,
                         // The landing and the first target Content emission are one atomic state
@@ -803,13 +823,8 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             // from #1086: expose the existing generic retry path instead of leaving Loading (or the
             // refresh indicator) forever. If the owner changed, the auth collector owns the reset and
             // the replacement load; never turn that genuine cross-account refusal into a fake error.
-            if (
-                !hasEmittedPage &&
-                isCurrentLandingOwner(owner) &&
-                isCurrentLoadOwner(owner.account)
-            ) {
-                clearPageLanding(owner)
-                surfaceLoadFailure(hasContent, HfrErrorKind.Other)
+            if (_state.value.isRefreshing || !hasEmittedPage) {
+                finishIncompleteLoad(owner, hasContent, hasEmittedPage)
             }
         } catch (cancellation: CancellationException) {
             // Deliberately does NOT clear isRefreshing: a cancellation only comes from a
@@ -834,6 +849,13 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         }
     }
 
+    /** A refused final response must also unlock a page already rendered from RAM or disk. */
+    private suspend fun finishIncompleteLoad(owner: PageLandingOwner, hasContent: Boolean, emitted: Boolean) {
+        if (!isCurrentLoadOwner(owner.account) || !isCurrentLandingOwner(owner)) return
+        if (!emitted) clearPageLanding(owner)
+        surfaceLoadFailure(hasContent, HfrErrorKind.Other)
+    }
+
     private fun landOnDisplayedMessage(thread: PrivateMessageThread, numreponse: Int) {
         val account = authenticatedPseudo ?: return
         val activeOwner = activeLoadOwner
@@ -843,59 +865,32 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         val owner = if (supersedesCrossPageLoad) {
             loadJob?.cancel()
             activeLoadOwner = null
-            _state.update { current -> current.copy(isRefreshing = false) }
+            _state.update { current -> current.copy(isRefreshing = false, pendingPage = null) }
             PageLandingOwner(++landingGeneration, account, thread.page)
         } else {
             activeOwner
                 ?.takeIf { candidate -> candidate.account == account }
                 ?: PageLandingOwner(landingGeneration, account, thread.page)
         }
-        pendingPageLanding = ArmedPageLanding(PendingPageLanding.CitedMessage(numreponse), owner)
-        val landing = pageLandingFor(thread, owner) ?: return
+        val landing = PrivateMessagePageLanding.CitedMessage(owner.generation, account, thread.page, numreponse)
+        pendingPageLanding = ArmedPageLanding(landing, owner)
         _state.update { current -> current.copy(pageLanding = landing) }
     }
 
-    /**
-     * Resolves the one armed landing against the page HFR actually rendered. This runs BEFORE the
-     * Content state update for both cache and network emissions. A parsed out-of-bounds fallback
-     * cannot receive an anchor saved for the requested page; it falls back to top. A cited target
-     * stays explicit even when absent from a cache snapshot, so the screen can wait for terminal
-     * revalidation without applying an intermediate top scroll.
-     */
+    /** A correction from HFR is a new arrival, even after the cache landing was acknowledged. */
     private fun pageLandingFor(
         thread: PrivateMessageThread,
         loadOwner: PageLandingOwner,
     ): PrivateMessagePageLanding? {
-        val armed = pendingPageLanding
-            ?.takeIf { landing -> landing.owner == loadOwner }
-            ?: return null
-        val parsedPage = thread.page
-        return when (val landing = armed.landing) {
-            is PendingPageLanding.CitedMessage -> PrivateMessagePageLanding.CitedMessage(
-                generation = loadOwner.generation,
-                account = loadOwner.account,
-                page = parsedPage,
-                numreponse = landing.numreponse,
+        val armed = pendingPageLanding?.takeIf { it.owner == loadOwner }?.landing
+        val current = _state.value
+        return when {
+            armed is PrivateMessagePageLanding.CitedMessage -> armed.copy(page = thread.page)
+            armed != null && armed.page == thread.page -> armed
+            current.page != thread.page || armed != null -> resolveThreadLanding(
+                loadOwner.generation, loadOwner.account, thread.page, pageAnchors[thread.page],
             )
-            is PendingPageLanding.Anchor -> if (parsedPage == loadOwner.page) {
-                PrivateMessagePageLanding.Anchor(
-                    generation = loadOwner.generation,
-                    account = loadOwner.account,
-                    page = parsedPage,
-                    anchor = landing.anchor,
-                )
-            } else {
-                PrivateMessagePageLanding.Top(
-                    generation = loadOwner.generation,
-                    account = loadOwner.account,
-                    page = parsedPage,
-                )
-            }
-            PendingPageLanding.Top -> PrivateMessagePageLanding.Top(
-                generation = loadOwner.generation,
-                account = loadOwner.account,
-                page = parsedPage,
-            )
+            else -> current.pageLanding
         }
     }
 
@@ -929,12 +924,13 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             // #351 — the page on screen stays put (it is still valid); the screen surfaces
             // a one-shot Toast instead of swapping a readable conversation for an Error
             // placeholder. Initial loads (nothing on screen) keep the Error + Retry path.
-            _state.update { it.copy(isRefreshing = false) }
+            _state.update { it.copy(isRefreshing = false, pendingPage = null) }
             _effects.send(PrivateMessageThreadEffect.RefreshFailed)
         } else {
             _state.update {
                 it.copy(
                     mode = PrivateMessageThreadUiState.Mode.Error(kind),
+                    pendingPage = null,
                     isRefreshing = false,
                 )
             }
@@ -1101,3 +1097,11 @@ internal fun adjacentPages(page: Int, totalPages: Int): List<Int> = buildList {
  */
 internal fun buildDesktopUri(threadId: Int, page: Int, numreponse: Int): String =
     "/forum2.php?config=hfr.inc&cat=prive&post=$threadId&page=$page#t$numreponse"
+
+/** Use a single blacklist snapshot for both top-level messages and nested quotes on either pane. */
+internal fun hiddenMessageIds(messages: List<Post>, blocked: Set<String>): Set<Int> {
+    if (blocked.isEmpty()) return emptySet()
+    return messages.asSequence()
+        .filter { message -> canonicalizePseudo(message.author) in blocked }
+        .mapTo(mutableSetOf()) { message -> message.numreponse }
+}

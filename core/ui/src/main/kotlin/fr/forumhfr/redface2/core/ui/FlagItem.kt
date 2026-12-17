@@ -113,7 +113,8 @@ fun FlagItem(
     )
 }
 
-private fun FlagMetadata.withSubcategory(subcatName: String?): FlagMetadata {
+/** Append the local subcategory to the author segment for both active and passive flag rows. */
+fun FlagMetadata.withSubcategory(subcatName: String?): FlagMetadata {
     val cleanSubcat = subcatName?.takeIf { it.isNotBlank() } ?: return this
     val cleanStart = start.takeIf { it.isNotBlank() }
     return copy(start = listOfNotNull(cleanStart, cleanSubcat).joinToString(" · "))
@@ -162,12 +163,34 @@ fun ForumListRow(
     } else {
         Modifier.clickable(onClick = onClick)
     }
+    ForumListRowContent(
+        title = title,
+        metadata = metadata,
+        modifier = modifier.then(rowInteraction),
+        emphasized = emphasized,
+        leading = leading,
+        trailing = trailing,
+        contentDescription = contentDescription,
+    )
+}
+
+/** Visual row shared with passive previews. No gesture, focus target or action is installed here. */
+@Composable
+@Suppress("LongParameterList") // Visual slots mirror ForumListRow.
+fun ForumListRowContent(
+    title: String,
+    metadata: FlagMetadata,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    contentDescription: String? = null,
+) {
     // #287 — listing-row vertical rhythm from the density preset (Comfort = 10 dp, the lot A value).
     val m = LocalDisplayMetrics.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(rowInteraction)
             // #603 — IntrinsicSize.Min lets a fillMaxHeight leading marker (the STRIPE « barre de
             // couleur ») span the row's content height (1- or 2-line title) instead of a fixed 32 dp
             // that fell short on 2-line titles. Per-row intrinsic pass, negligible cost.

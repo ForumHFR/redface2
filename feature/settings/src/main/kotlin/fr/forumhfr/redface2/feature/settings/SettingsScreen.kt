@@ -501,6 +501,11 @@ internal fun buildSettingsCatalogue(
                     stringResource(R.string.settings_display_font_scale_small),
                     stringResource(R.string.settings_display_font_scale_medium),
                     stringResource(R.string.settings_display_font_scale_large),
+                    stringResource(R.string.settings_neighbour_images_title),
+                    stringResource(R.string.settings_neighbour_images_hint),
+                    stringResource(R.string.settings_neighbour_images_never),
+                    stringResource(R.string.settings_neighbour_images_wifi),
+                    stringResource(R.string.settings_neighbour_images_always),
                     stringResource(R.string.settings_display_post_image_max_width_title),
                     stringResource(R.string.settings_display_post_image_max_width_90),
                     stringResource(R.string.settings_display_post_image_max_width_95),
@@ -604,6 +609,16 @@ internal fun buildSettingsCatalogue(
                 errorRes = R.string.settings_flags_auto_refresh_persist_failed
                     .takeIf { state.flagsAutoRefreshError },
                 onCheckedChange = { onIntent(SettingsIntent.FlagsAutoRefreshChanged(it)) },
+            ),
+            toggleRow(
+                id = "flags_scroll_top_on_topic_return",
+                title = stringResource(R.string.settings_flags_scroll_top_on_topic_return_title),
+                description = stringResource(R.string.settings_flags_scroll_top_on_topic_return_description),
+                checked = state.flagsScrollTopOnTopicReturn,
+                enabled = state.canToggleFlagsScrollTopOnTopicReturn,
+                errorRes = R.string.settings_flags_scroll_top_on_topic_return_persist_failed
+                    .takeIf { state.flagsScrollTopOnTopicReturnError },
+                onCheckedChange = { onIntent(SettingsIntent.FlagsScrollTopOnTopicReturnChanged(it)) },
             ),
             toggleRow(
                 id = "flags_funny_empty_state",

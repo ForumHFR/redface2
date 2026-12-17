@@ -368,6 +368,8 @@ enum class FlagType {
 
 ## Topics et Posts
 
+La clé Room `(cat, post, page, numreponse)` sépare le dernier message d’une page de sa copie en tête de la suivante, qui conserve l’en-tête du rappel et `quoteRef = 0`.
+
 ```kotlin
 data class Topic(
     val cat: Int,
@@ -386,7 +388,7 @@ data class Topic(
 }
 
 data class Post(
-    val numreponse: Int,                 // unique par (cat), PAS globalement — clé composite (cat, numreponse) au niveau base
+    val numreponse: Int,                 // unique par catégorie sur HFR
     val author: String,
     val date: Instant,                   // parsé depuis "dd-MM-yyyy à HH:mm:ss"
     val content: PostContent,            // AST sémantique, rendu par PostRenderer (cf. ADR-011)

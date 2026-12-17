@@ -41,9 +41,7 @@ internal object TopicMappers {
             subcat = topic.subcat,
             canReply = topic.canReply,
         )
-        val postEntities = topic.posts.map { post ->
-            post.toEntity(topic.cat, topic.post, fetchedAt, authMode)
-        }
+        val postEntities = topic.posts.map { it.toEntity(topicEntity) }
         return topicEntity to postEntities
     }
 
@@ -79,14 +77,10 @@ internal object TopicMappers {
         null
     }
 
-    private fun Post.toEntity(
-        cat: Int,
-        postId: Int,
-        fetchedAt: Instant,
-        authMode: FetchMode,
-    ): PostEntity = PostEntity(
-        cat = cat,
-        post = postId,
+    private fun Post.toEntity(topic: TopicEntity): PostEntity = PostEntity(
+        cat = topic.cat,
+        post = topic.post,
+        page = topic.page,
         numreponse = numreponse,
         author = author,
         date = date,
@@ -96,8 +90,8 @@ internal object TopicMappers {
         isOwnPost = isOwnPost,
         quotedAuthors = quotedAuthors,
         postIndex = postIndex,
-        fetchedAt = fetchedAt,
-        authMode = authMode,
+        fetchedAt = topic.fetchedAt,
+        authMode = topic.authMode,
         quoteRef = quoteRef,
         profileId = profileId,
         editedAt = editedAt,

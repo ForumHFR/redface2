@@ -25,6 +25,7 @@ import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -1494,6 +1495,17 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `scrolling to the top on topic return defaults to false and persists both values`() = runTest(dispatcher) {
+        assertFalse(repository.observeFlagsScrollTopOnTopicReturn().first())
+
+        repository.setFlagsScrollTopOnTopicReturn(true)
+        assertTrue(repositoryWith(dataStore).observeFlagsScrollTopOnTopicReturn().first())
+
+        repository.setFlagsScrollTopOnTopicReturn(false)
+        assertFalse(repositoryWith(dataStore).observeFlagsScrollTopOnTopicReturn().first())
+    }
+
+    @Test
     fun `observeConfirmBeforePosting defaults to false then persists true and false`() = runTest(dispatcher) {
         // #312 — publishing stays one-tap by default; the guard is strictly opt-in.
         repository.observeConfirmBeforePosting().test {
@@ -1838,6 +1850,43 @@ class DataStoreUserPreferencesRepositoryTest {
             assertEquals(stored, dataStore.data.first()[key])
             repository.setPostImageMaxWidth(PostImageMaxWidth.DEFAULT)
         }
+    }
+
+    @Test
+    fun `neighbour images default to unmetered and round trip every mode`() = runTest(dispatcher) {
+        assertEquals(NeighbourImagePreload.UNMETERED, repository.observeNeighbourImagePreload().first())
+        for (mode in NeighbourImagePreload.entries) {
+            repository.setNeighbourImagePreload(mode)
+            assertEquals(mode.name, dataStore.data.first()[stringPreferencesKey("neighbour_image_preload")])
+            assertEquals(mode, repository.observeNeighbourImagePreload().first())
+        }
+        dataStore.edit { it[stringPreferencesKey("neighbour_image_preload")] = "unknown" }
+        assertEquals(NeighbourImagePreload.UNMETERED, repository.observeNeighbourImagePreload().first())
+    }
+
+    @Test
+    fun `a failed initial neighbour image read defaults to never`() = runTest(dispatcher) {
+        val unreadable = object : DataStore<Preferences> by dataStore {
+            override val data = flow<Preferences> { throw IOException("read failure") }
+        }
+
+        assertEquals(NeighbourImagePreload.NEVER, repositoryWith(unreadable).observeNeighbourImagePreload().first())
+    }
+
+    @Test
+    fun `an unreadable neighbour image preference disables preloading even after always`() = runTest(dispatcher) {
+        val unreadable = object : DataStore<Preferences> by dataStore {
+            override val data = flow {
+                val key = stringPreferencesKey("neighbour_image_preload")
+                emit(preferencesOf(key to NeighbourImagePreload.ALWAYS.name))
+                throw IOException("read failure")
+            }
+        }
+
+        assertEquals(
+            listOf(NeighbourImagePreload.ALWAYS, NeighbourImagePreload.NEVER),
+            repositoryWith(unreadable).observeNeighbourImagePreload().toList(),
+        )
     }
 
     @Test

@@ -13,4 +13,5 @@ import androidx.compose.ui.unit.IntSize
 internal data class IntrinsicMediaMetadata(
     val size: IntSize,
     val mimeType: String?,
+    val animation: ProbeAnimation = ProbeAnimation.UNKNOWN,
 )

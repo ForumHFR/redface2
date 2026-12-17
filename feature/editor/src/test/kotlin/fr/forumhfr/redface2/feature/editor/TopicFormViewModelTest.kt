@@ -31,6 +31,7 @@ import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -4673,6 +4674,10 @@ class TopicFormViewModelTest {
 
         override suspend fun setFunnyEmptyState(enabled: Boolean) = Unit
 
+        override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> = MutableStateFlow(false)
+
+        override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) = Unit
+
         override fun observeStartScreen(): Flow<StartScreenPreference> =
             MutableStateFlow(StartScreenPreference())
 
@@ -4708,7 +4713,14 @@ class TopicFormViewModelTest {
 
         override suspend fun setAppLauncherIcon(icon: AppLauncherIcon) = Unit
 
-        // #973 — the block-GIF display profile is irrelevant to the topic form; stubbed at the M default.
+        private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
+
+        override fun observeNeighbourImagePreload() = neighbourImagePreload
+
+        override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+            neighbourImagePreload.value = mode
+        }
+
         override fun observePostImageMaxWidth(): Flow<PostImageMaxWidth> =
             MutableStateFlow(PostImageMaxWidth.DEFAULT)
 

@@ -3,18 +3,57 @@ package fr.forumhfr.redface2.feature.flags
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 internal data class FlagScrollEffectParams(
     val selectedTab: FlagTab,
     val renderedTab: FlagTab,
     val tabUnreadFilter: Pair<FlagTab, Boolean>,
     val recallListToTop: Boolean,
+    val returningTab: FlagTab?,
 )
+
+/**
+ * #546 — after a tab switch or an opt-in topic return, the cache may be visible before new rows arrive.
+ * Forget the previous first key before the new data is measured, only if the reader is still at
+ * rest at the top. A late refresh must not cancel a drag or move a reader who has scrolled away.
+ */
+@Composable
+internal fun KeepFlagLandingAtTop(body: FlagsBodyState, list: LazyListState?) {
+    // Track the actual body switch, including a picker selection before measurement. A route
+    // mount alone does not count as a switch.
+    var previousTab by remember { mutableStateOf(body.selectedTab) }
+    val switched = remember(body.selectedTab) { previousTab != body.selectedTab }
+    SideEffect { previousTab = body.selectedTab }
+    val keepAtTop = switched || body.keepTopicReturnAtTop
+    if (!keepAtTop || list == null || body.searchQuery.isNotBlank()) return
+
+    val first = body.firstRowKey() ?: return
+    var previous by remember(list) { mutableStateOf(first) }
+    SideEffect {
+        if (previous != first && !list.isScrollInProgress && !list.canScrollBackward) {
+            list.requestScrollToItem(0)
+        }
+        previous = first
+    }
+}
+
+private fun FlagsBodyState.firstRowKey(): Any? {
+    if (selectedTab == FlagTab.Dt) {
+        return (dtListState as? DtListUiState.Content)?.items?.firstOrNull()?.threadId
+    }
+    return when (val content = (flagsState as? FlagsListUiState.Success)?.content) {
+        is FlagsContent.Flat -> content.rows.firstOrNull()?.let { it.cat to it.topicId }
+        is FlagsContent.Grouped -> content.sections.firstOrNull()?.catId
+        null -> null
+    }
+}
 
 /**
  * #603 audit fix — drives the per-tab scroll effects (filter-flip reset #385 + landing recall #546)
@@ -32,16 +71,41 @@ internal fun FlagScrollEffects(
     listState: LazyListState?,
     onRecallConsumed: () -> Unit,
 ) {
-    if (params.selectedTab != params.renderedTab) return
-    listState?.let { state ->
-        if (params.tabUnreadFilter.first == params.renderedTab) {
-            FilterFlipScrollResetEffect(tabUnreadFilter = params.tabUnreadFilter, listState = state)
+    val ready = params.selectedTab == params.renderedTab
+    if (ready && listState != null && params.tabUnreadFilter.first == params.renderedTab) {
+        FilterFlipScrollResetEffect(tabUnreadFilter = params.tabUnreadFilter, listState = listState)
+    }
+    // Consume a reversal's one-shot recall even if the payload lags behind the spring.
+    // Waiting for it could replay the recall after the returning reader has been unlocked.
+    if (params.selectedTab == params.returningTab || (ready && listState == null)) {
+        LaunchedEffect(params.recallListToTop) {
+            if (params.recallListToTop) onRecallConsumed()
         }
-        RecallListToTopEffect(recall = params.recallListToTop, listState = state, onConsumed = onRecallConsumed)
+    } else if (ready && listState != null) {
+        RecallListToTopEffect(recall = params.recallListToTop, listState = listState, onConsumed = onRecallConsumed)
     }
-    LaunchedEffect(params.recallListToTop, listState) {
-        if (params.recallListToTop && listState == null) onRecallConsumed()
+}
+
+/** Reset the origin's list on commit and let it follow prepends while it stays at the top. */
+@Composable
+internal fun rememberTopicReturnTab(
+    viewModel: FlagsViewModel,
+    isCurrentRoute: Boolean,
+    account: String?,
+    listStates: FlagTabListStates,
+): FlagTab? {
+    if (!isCurrentRoute) return null
+    val recall by viewModel.topicReturnRecall.collectAsStateWithLifecycle()
+    val origin = recall?.takeIf { it.account == account }
+    var returnedTab by remember(viewModel, account) { mutableStateOf<FlagTab?>(null) }
+    if (origin != null) {
+        SideEffect {
+            listStates.forTab(origin.tab)?.requestScrollToItem(0)
+            returnedTab = origin.tab
+            viewModel.consumeTopicReturnRecall(origin)
+        }
     }
+    return origin?.tab ?: returnedTab
 }
 
 /**
@@ -106,8 +170,8 @@ private const val RECALL_TO_TOP_FRAMES = 3
  * refresh prepends freshly-surfaced flags and a held scroll position would leave them off-screen
  * (« faut scroller vers le haut », tinc/Lt Ripley). Driven by a one-shot [recall] signal (consumed via
  * [onConsumed] once handled) rather than a replayable counter, so a rotation / route recreation does not
- * replay a stale scroll. Return-from-topic refreshes never raise it. Extracted off FlagsRoute (matching
- * the other *Effect helpers) to keep that screen under the detekt cyclomatic-complexity threshold.
+ * replay a stale scroll. Topic returns use [KeepFlagLandingAtTop] for late prepends.
+ * Extracted off FlagsRoute to keep the screen under the detekt cyclomatic-complexity threshold.
  */
 @Composable
 private fun RecallListToTopEffect(recall: Boolean, listState: LazyListState, onConsumed: () -> Unit) {

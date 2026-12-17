@@ -14,6 +14,7 @@ internal data class MediaGeometry(
     val size: IntSize,
     val provenance: MediaAttemptKind,
     val mimeType: String?,
+    val animation: ProbeAnimation = ProbeAnimation.UNKNOWN,
 )
 
 /**
@@ -98,13 +99,21 @@ internal class MediaAttemptLedger(
         val known = entry.geometry
         val reliableMime = metadata.mimeType.takeIf { provenance == MediaAttemptKind.PROBE }
         if (known != null) logDisagreements(known, metadata.size, reliableMime, provenance)
+        val animation = if (provenance == MediaAttemptKind.PROBE) metadata.animation else ProbeAnimation.UNKNOWN
         val geometry = if (known == null) {
-            MediaGeometry(metadata.size, provenance, reliableMime)
+            MediaGeometry(metadata.size, provenance, reliableMime, animation)
         } else {
-            known.copy(mimeType = known.mimeType ?: reliableMime)
+            // Only a matching header can prove a GIF static. Never lose evidence of animation.
+            val merged = when {
+                animation == ProbeAnimation.ANIMATED -> animation
+                known.animation != ProbeAnimation.UNKNOWN -> known.animation
+                known.mimeType == null || known.mimeType == reliableMime -> animation
+                else -> ProbeAnimation.UNKNOWN
+            }
+            known.copy(mimeType = known.mimeType ?: reliableMime, animation = merged)
         }
         entries[url] = entry.copy(geometry = geometry, probe = AxisState.Succeeded)
-        cache?.putSuccess(url, IntrinsicMediaMetadata(geometry.size, geometry.mimeType))
+        cache?.putSuccess(url, IntrinsicMediaMetadata(geometry.size, geometry.mimeType, geometry.animation))
         true
     }
 
@@ -141,6 +150,9 @@ internal class MediaAttemptLedger(
         val failed = entries[url]?.axis(kind) as? AxisState.Failed ?: return false
         return nowMillis - failed.atMillis < failureTtlMillis
     }
+
+    fun hasFreshFailure(url: String, nowMillis: Long): Boolean =
+        isFailedFresh(url, MediaAttemptKind.PROBE, nowMillis) || isFailedFresh(url, MediaAttemptKind.PAINTER, nowMillis)
 
     /** True when [kind] settled as a success — terminal, drives the "render from cache" branch. */
     fun hasSucceeded(url: String, kind: MediaAttemptKind): Boolean =

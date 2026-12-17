@@ -26,6 +26,7 @@ import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
@@ -762,6 +763,20 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         }
     }
 
+    override fun observeFlagsScrollTopOnTopicReturn(): Flow<Boolean> =
+        dataStore.data
+            .map { prefs -> prefs[KEY_FLAGS_SCROLL_TOP_ON_TOPIC_RETURN] ?: false }
+            .distinctUntilChanged()
+            .catch { emit(false) }
+
+    override suspend fun setFlagsScrollTopOnTopicReturn(enabled: Boolean) {
+        persist {
+            dataStore.edit { prefs ->
+                prefs[KEY_FLAGS_SCROLL_TOP_ON_TOPIC_RETURN] = enabled
+            }
+        }
+    }
+
     override fun observeStartScreen(): Flow<StartScreenPreference> =
         dataStore.data
             .map(::readStartScreen)
@@ -867,6 +882,22 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             dataStore.edit { prefs ->
                 prefs[KEY_APP_LAUNCHER_ICON] = icon.name
             }
+        }
+    }
+
+    override fun observeNeighbourImagePreload(): Flow<NeighbourImagePreload> =
+        dataStore.data
+            .map { prefs ->
+                NeighbourImagePreload.entries.firstOrNull { it.name == prefs[KEY_NEIGHBOUR_IMAGE_PRELOAD] }
+                    ?: NeighbourImagePreload.DEFAULT
+            }
+            .distinctUntilChanged()
+            // An unreadable preference may hide an explicit opt-out.
+            .catch { emit(NeighbourImagePreload.NEVER) }
+
+    override suspend fun setNeighbourImagePreload(mode: NeighbourImagePreload) {
+        persist {
+            dataStore.edit { it[KEY_NEIGHBOUR_IMAGE_PRELOAD] = mode.name }
         }
     }
 
@@ -1439,6 +1470,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val KEY_FLAGS_GLYPH_STYLE = stringPreferencesKey("flags_glyph_style")
         // #662 — « états vides humoristiques » opt-in (smiley empty state instead of the sober icon).
         val KEY_FLAGS_FUNNY_EMPTY_STATE = booleanPreferencesKey("flags_funny_empty_state")
+        val KEY_FLAGS_SCROLL_TOP_ON_TOPIC_RETURN = booleanPreferencesKey("flags_scroll_top_on_topic_return")
         // #309 — per-tab display override. The master switch plus one nullable key per FlagType for
         // each toggle; absence of a per-type key means « fall back to the global value ». Keys are
         // derived from the stable enum name (cyan/red/favorite), e.g. `flags_group_by_category_cyan`.
@@ -1541,6 +1573,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val KEY_FONT_SCALE = stringPreferencesKey("font_scale")
         // #326 — selected manifest activity-alias (AppLauncherIcon.name), defensively parsed.
         val KEY_APP_LAUNCHER_ICON = stringPreferencesKey("app_launcher_icon")
+        val KEY_NEIGHBOUR_IMAGE_PRELOAD = stringPreferencesKey("neighbour_image_preload")
         // #991 — post content image max width (PostImageMaxWidth.name, defensively parsed).
         val KEY_POST_IMAGE_MAX_WIDTH = stringPreferencesKey("post_image_max_width")
         // #985 — post content image corners (PostImageCorners.name, defensively parsed).

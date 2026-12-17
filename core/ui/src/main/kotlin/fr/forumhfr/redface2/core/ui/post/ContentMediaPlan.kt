@@ -7,9 +7,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
+import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import kotlin.math.ceil
 
 /** Physical display caps of one occurrence, independent of its cold/exact box and MIME. */
@@ -17,6 +21,21 @@ internal data class ContentMediaConstraints(
     val maxWidthPx: Int,
     val maxHeightPx: Float,
     val contentCeiling: Float = 1f,
+)
+
+internal fun Density.inlineMediaConstraints(widthPx: Float, width: PostImageMaxWidth): ContentMediaConstraints =
+    ContentMediaConstraints(
+        inlineImageMaxWidthPx(widthPx, width, INLINE_IMAGE_HORIZONTAL_PADDING.roundToPx() * 2),
+        INLINE_IMAGE_MAX_HEIGHT_SP.sp.toPx(),
+        contentUpscaleCeiling(density),
+    )
+
+internal fun Density.blockMediaConstraints(
+    widthPx: Float,
+    width: PostImageMaxWidth,
+    blockCapDp: Float,
+): ContentMediaConstraints = ContentMediaConstraints(
+    imageMaxWidthPx(widthPx, width), blockCapDp.dp.toPx(), contentUpscaleCeiling(density),
 )
 
 /** v1.6-10 G2: independent inclusive buckets, bounded before arithmetic to avoid overflow. */

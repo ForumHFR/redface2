@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +25,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -66,7 +64,7 @@ class TopicZoomGestureTest {
 
     private lateinit var zoomState: TopicZoomState
     private lateinit var listState: LazyListState
-    private lateinit var swipeDragOffset: androidx.compose.runtime.MutableFloatState
+    private lateinit var swipe: TopicSwipeTransition
 
     /** Mounts the magnifier harness; [withSwipe] stacks the page swipe under it like TopicScreen. */
     private fun mount(
@@ -78,8 +76,7 @@ class TopicZoomGestureTest {
             val scope = rememberCoroutineScope()
             listState = remember { LazyListState() }
             zoomState = rememberTopicZoomState(pageKey = pageKey(), animationScope = scope)
-            val dragOffset = remember { mutableFloatStateOf(0f) }.also { swipeDragOffset = it }
-            val haptics = LocalHapticFeedback.current
+            swipe = rememberTopicSwipeTransition(animated = true)
             var modifier = Modifier
                 .size(360.dp, 600.dp)
                 .testTag("zoom")
@@ -87,15 +84,10 @@ class TopicZoomGestureTest {
             if (withSwipe) {
                 modifier = modifier.topicPageSwipe(
                     currentPage = 5,
-                    totalPages = { 10 },
-                    dragOffset = dragOffset,
-                    handlers = TopicSwipeHandlers(
-                        haptics = haptics,
-                        onOpenPage = onOpenPage,
-                        enabled = { !zoomState.zoomed },
-                        leftGestureInsetPx = { 0 },
-                        rightGestureInsetPx = { 0 },
-                    ),
+                    totalPages = 10,
+                    motion = swipe,
+                    onOpenPage = onOpenPage,
+                    enabled = { !zoomState.zoomed },
                 )
             }
             Box(modifier) {
@@ -313,8 +305,7 @@ class TopicZoomGestureTest {
             val scope = rememberCoroutineScope()
             listState = remember { LazyListState() }
             zoomState = rememberTopicZoomState(pageKey = 1, animationScope = scope)
-            val dragOffset = remember { mutableFloatStateOf(0f) }
-            val haptics = LocalHapticFeedback.current
+            swipe = rememberTopicSwipeTransition(animated = true)
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -323,15 +314,10 @@ class TopicZoomGestureTest {
                     .topicMagnifier(zoomState, listState)
                     .topicPageSwipe(
                         currentPage = 5,
-                        totalPages = { 10 },
-                        dragOffset = dragOffset,
-                        handlers = TopicSwipeHandlers(
-                            haptics = haptics,
-                            onOpenPage = {},
-                            enabled = { !zoomState.zoomed },
-                            leftGestureInsetPx = { 0 },
-                            rightGestureInsetPx = { 0 },
-                        ),
+                        totalPages = 10,
+                        motion = swipe,
+                        onOpenPage = {},
+                        enabled = { !zoomState.zoomed },
                     )
                     .topicDoubleTapRefresh(enabled = !zoomState.zoomed) { refreshes++ }
                     .topicZoomTransform(zoomState),
@@ -541,7 +527,7 @@ class TopicZoomGestureTest {
 
         assertEquals("all horizontal deltas still drive the pan", panBefore + 320f, zoomState.panX.floatValue, 0.001f)
         assertEquals(itemBefore, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
-        assertEquals("zoomed horizontal pan must not arm the page swipe", 0f, swipeDragOffset.floatValue, 0.001f)
+        assertEquals("zoomed horizontal pan must not arm the page swipe", 0f, swipe.offset, 0.001f)
     }
 
     @Test
@@ -625,7 +611,7 @@ class TopicZoomGestureTest {
         assertEquals(
             "the one-finger tail of a pinch must never reach the page swipe",
             0f,
-            swipeDragOffset.floatValue,
+            swipe.offset,
             0.5f,
         )
     }

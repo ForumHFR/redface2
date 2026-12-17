@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.feature.topic
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
+import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.Post
@@ -34,6 +35,8 @@ data class TopicUiState(
      * pseudo to recognise the user's own posts by author instead.
      */
     val connectedPseudo: String? = null,
+    /** Changes even on a conflated A -> B -> A round trip. */
+    val sessionGeneration: Int = 0,
     /**
      * #874 Q4 — mirrors `UserPreferencesRepository.observeTopicEgoQuoteEnabled()`. When enabled,
      * direct citations of the authenticated reader receive the EgoQuote container. Default `true`
@@ -140,6 +143,17 @@ data class TopicUiState(
      * scroll or losing an interrupted one.
      */
     val landing: Landing = Landing.None,
+    /** Last readable page while a switch has no destination content, including retry. */
+    val returnPage: Int? = null,
+    /**
+     * Invalidates even frozen panes on an account, visibility or post mutation. A new epoch
+     * recreates the screen's swipe transition and abandons any gesture in progress.
+     */
+    val previewEpoch: Long = 0,
+    /** Recompute idle projections without cancelling the pane already under the finger. */
+    val previewRevision: Long = 0,
+    /** Passive Room slots for this page only. These carry neither visit history nor anchors. */
+    val cachedNeighbours: Map<Int, TopicPageEmission> = emptyMap(),
 ) {
     /**
      * Helper used by the screen / ViewModel : `true` when the user has navigated to a
@@ -147,6 +161,20 @@ data class TopicUiState(
      * `canGoNext()` below.
      */
     val canGoPrevious: Boolean get() = request.page > 1
+
+    /**
+     * Page the pager controls and the swipe step from. A search occurrence is displayed on its
+     * own page while the canonical page stays put. Elsewhere the selected page leads, including
+     * while a switch still shows the departed page.
+     */
+    val pagerPage: Int
+        get() = (mode as? Mode.Loaded)?.takeIf { it.fromSearch }?.topic?.page ?: request.page
+
+    /** Upper bound of [pagerPage]. A search occurrence carries its own, possibly newer, total. */
+    val pagerLastPage: Int
+        get() = (mode as? Mode.Loaded)?.takeIf { it.fromSearch }?.topic?.totalPages
+            ?: availablePages.lastOrNull()
+            ?: request.page
 
     val canGoNext: Boolean
         get() = when (mode) {
@@ -163,7 +191,12 @@ data class TopicUiState(
         data object None : Landing
 
         /** Landing [id] for [page] was emitted or is waiting for a terminal page representation. */
-        data class Pending(val id: Long, val page: Int) : Landing
+        data class Pending(
+            val id: Long,
+            val page: Int,
+            /** Only a pager step can land on the rows captured by the swipe. */
+            val pageStep: Boolean = false,
+        ) : Landing
 
         /** The screen applied landing [id] for [page], including an explicit no-scroll decision. */
         data class Applied(val id: Long, val page: Int) : Landing
@@ -223,6 +256,8 @@ data class TopicUiState(
              * only falls when a canonical page actually replaces it.
              */
             val fromSearch: Boolean = false,
+            /** Display only. The actual page and its write capabilities remain in [topic]. */
+            val cachedLayout: TopicPageLayout? = null,
         ) : Mode
 
         data class Error(
@@ -560,6 +595,11 @@ sealed interface TopicEffect {
      */
     data object ScrollToTopOfResults : TopicEffect
 
+    /** Shared raw-list position contract for passive and active topic pages. */
+    sealed interface PagePosition : TopicEffect {
+        val page: Int
+    }
+
     /**
      * Issue #200 — emitted after a plain reply submit when HFR's success URL anchors
      * `#bas` instead of `#t{numreponse}`. The screen scrolls to the last post on the
@@ -570,10 +610,10 @@ sealed interface TopicEffect {
      * Gate #895 r3 — [page] scopes the landing : the screen re-validates it against the CURRENT
      * `state.request.page` and DROPS a stale effect (a buffered landing consumed after a page
      * switch must never scroll the new page — the ViewModel's atomicity cannot cover the channel
-     * and the UI consumer). [ScrollToPost] needs no scope : its numreponse lives on exactly one
-     * page, so a stale one simply resolves to « absent » on the new page.
+     * and the UI consumer). HFR can repeat the last post on the next page, so the
+     * screen also checks the delivery identity before applying a landing.
      */
-    data class ScrollToEndOfPage(val page: Int) : TopicEffect
+    data class ScrollToEndOfPage(override val page: Int) : PagePosition
 
     /**
      * #895 (étape 4) — land back on a previously visited page at the exact reading position the
@@ -582,7 +622,7 @@ sealed interface TopicEffect {
      * (revisit / #782 jump return). Unwired until the navigation switch-over (PR 2) : the
      * route-replace paths never emit it. [page] : same stale-drop contract as [ScrollToEndOfPage].
      */
-    data class ScrollToAnchor(val anchor: TopicScrollAnchor, val page: Int) : TopicEffect
+    data class ScrollToAnchor(val anchor: TopicScrollAnchor, override val page: Int) : PagePosition
 
     /**
      * #895 (étape 4) — land at the top of a freshly-switched page (no scrollTo, no saved anchor,
@@ -591,7 +631,7 @@ sealed interface TopicEffect {
      * offset (the entry, and its `LazyListState`, now survive the switch). [page] : same
      * stale-drop contract as [ScrollToEndOfPage].
      */
-    data class ScrollToTop(val page: Int) : TopicEffect
+    data class ScrollToTop(override val page: Int) : PagePosition
 
     /**
      * #1300 — the first terminal representation of [page] did not contain the pending post.

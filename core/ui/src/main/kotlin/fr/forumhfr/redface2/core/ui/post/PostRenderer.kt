@@ -37,7 +37,6 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,12 +98,9 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import coil3.size.Precision
-import coil3.size.Scale
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
+import fr.forumhfr.redface2.core.ui.pager.reserveHorizontalScroll
 import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalEgoQuotePseudo
@@ -366,11 +362,19 @@ private fun PostBlocksRenderer(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { index, block ->
             when (block) {
                 is PostBlock.Paragraph -> ParagraphBlock(block.inlines)
-                is PostBlock.Quote -> QuoteBlock(block, quoteDepth, onGoToCitedPost)
-                is PostBlock.Spoiler -> SpoilerBlock(block, quoteDepth, onGoToCitedPost)
+                is PostBlock.Quote -> CompositionLocalProvider(
+                    LocalFoldPath provides "${LocalFoldPath.current}/q$index",
+                ) {
+                    QuoteBlock(block, quoteDepth, onGoToCitedPost)
+                }
+                is PostBlock.Spoiler -> CompositionLocalProvider(
+                    LocalFoldPath provides "${LocalFoldPath.current}/s$index",
+                ) {
+                    SpoilerBlock(block, quoteDepth, onGoToCitedPost)
+                }
                 is PostBlock.Image -> ImageBlock(block)
                 is PostBlock.Fixed -> FixedBlock(block)
                 is PostBlock.CodeBlock -> CodeBlockBlock(block)
@@ -443,9 +447,7 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
     // placeholder box change.
     val allSmileyUrls = remember(inlines) { collectSmileyUrls(inlines) }
     val deadSmileyUrls: Set<String> = allSmileyUrls.filterTo(HashSet()) {
-        val now = System.currentTimeMillis()
-        ledger.isFailedFresh(it, MediaAttemptKind.PROBE, now) ||
-            ledger.isFailedFresh(it, MediaAttemptKind.PAINTER, now)
+        ledger.hasFreshFailure(it, System.currentTimeMillis())
     }
 
     // Content probes are owned by each rendered occurrence's plan (including promoted blocks).
@@ -550,14 +552,9 @@ private fun ParagraphProse(
         // so the padded inline node still fits the column, and the 200 sp inline height cap at the
         // current density × fontScale. Converted once here — the only place density is known.
         val postImageMaxWidth = LocalPostImageMaxWidth.current
-        val inlineImageHorizontalPaddingPx = with(density) {
-            INLINE_IMAGE_HORIZONTAL_PADDING.roundToPx() * 2
-        }
-        val maxImageWidthPx = with(density) {
-            inlineImageMaxWidthPx(maxWidth.toPx(), postImageMaxWidth, inlineImageHorizontalPaddingPx)
-        }
-        // Keep fractional caps through G2's ceil256 (512.2px must select 768px, not 512px).
-        val maxImageHeightPx = with(density) { INLINE_IMAGE_MAX_HEIGHT_SP.sp.toPx() }
+        val constraints = with(density) { inlineMediaConstraints(maxWidth.toPx(), postImageMaxWidth) }
+        val maxImageWidthPx = constraints.maxWidthPx
+        val maxImageHeightPx = constraints.maxHeightPx
         val inlineContent = remember(
             inlines, smileySizes, imageSizes, deadSmileyUrls,
             maxMediaWidthSp, maxImageWidthPx, maxImageHeightPx, density,
@@ -695,7 +692,7 @@ private fun FoldableQuoteBlock(
     quoteDepth: Int,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
 ) {
-    var expanded by rememberSaveable(block) { mutableStateOf(false) }
+    val (expanded, toggle) = postFold(block, "long")
     val readingColors = readingContentColors()
     QuoteFrame(
         author = block.author,
@@ -705,7 +702,8 @@ private fun FoldableQuoteBlock(
             onClickLabel = stringResource(
                 if (expanded) R.string.post_quote_collapse_label else R.string.post_quote_expand_label,
             ),
-        ) { expanded = !expanded },
+            onClick = toggle,
+        ),
     ) { containerColor ->
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -891,7 +889,7 @@ private fun QuoteFrame(
                         ),
                     )
                 }
-                .padding(start = QUOTE_ACCENT_WIDTH + 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
+                .padding(start = QUOTE_START_PADDING, top = 12.dp, end = QUOTE_END_PADDING, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             content = { content(containerColor) },
         )
@@ -899,6 +897,8 @@ private fun QuoteFrame(
 }
 
 private val QUOTE_ACCENT_WIDTH: Dp = 4.dp
+internal val QUOTE_START_PADDING = QUOTE_ACCENT_WIDTH + 12.dp
+internal val QUOTE_END_PADDING = 12.dp
 
 internal const val LONG_QUOTE_PREVIEW_TAG = "LongQuotePreview"
 
@@ -927,13 +927,13 @@ private fun CollapsedQuoteBlock(
     // must be able to ask for the deeper sub-tree on demand. We reset quoteDepth to 0 once
     // revealed so the user gets another N levels before the next collapse, instead of an
     // unbounded recursion that would defeat the depth guard entirely.
-    var revealed by rememberSaveable(block) { mutableStateOf(false) }
+    val (revealed, toggle) = postFold(block, "depth")
     val readingColors = readingContentColors()
     QuoteFrame(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable { revealed = !revealed },
+        modifier = Modifier.clickable(onClick = toggle),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -976,7 +976,7 @@ private fun CollapsedQuoteBlock(
  * #785 — placeholder for a quote whose author is black-listed, mirroring the [CollapsedQuoteBlock]
  * interaction (one-line label + « Afficher »/« Masquer », the whole frame toggles) and the shared
  * [HiddenPostCard] (the pseudo stays visible, consistent with the post-level mask).
- * The reveal is per-quote and transient (`rememberSaveable`, same lifetime as the other folds).
+ * The reveal is per-quote, with a separate key from ordinary folds.
  * Unlike [CollapsedQuoteBlock] the reveal keeps the REAL depth (`quoteDepth + 1`, like the expanded
  * render): revealing a blocked quote must not grant extra nesting levels, and a blocked citation
  * nested inside the revealed body stays masked through the recursion.
@@ -987,13 +987,13 @@ private fun BlockedQuoteBlock(
     quoteDepth: Int,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
 ) {
-    var revealed by rememberSaveable(block) { mutableStateOf(false) }
+    val (revealed, toggle) = postFold(block, "blocked")
     val readingColors = readingContentColors()
     QuoteFrame(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable { revealed = !revealed },
+        modifier = Modifier.clickable(onClick = toggle),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1033,7 +1033,7 @@ private fun SpoilerBlock(
     quoteDepth: Int,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
 ) {
-    var revealed by rememberSaveable(block) { mutableStateOf(false) }
+    val (revealed, toggle) = postFold(block, "spoiler")
     val readingColors = readingContentColors()
     val containerColor = LocalModerationHighlightColors.current?.subSurfaceContainer
         ?: spoilerContainerColor(MaterialTheme.colorScheme)
@@ -1044,7 +1044,7 @@ private fun SpoilerBlock(
         modifier = Modifier
             .testTag(POST_RENDERER_SPOILER_CONTAINER_TAG)
             .semantics { this[PostRendererContainerColorKey] = containerColor }
-            .clickable { revealed = !revealed },
+            .clickable(onClick = toggle),
     ) {
         Column(
             modifier = Modifier
@@ -1150,7 +1150,6 @@ private fun BlockImage(url: String, description: String?, linkUrl: String? = nul
     val blockDensity = LocalDensity.current
     // §3 v1.6-1 — the first measured box already uses the content ceiling. The cold slot
     // below is unchanged; neither MIME nor a wrapping link can trigger a second correction.
-    val contentCeiling = contentUpscaleCeiling(blockDensity.density)
     val postImageMaxWidth = LocalPostImageMaxWidth.current
     val imageCornerShape = cornerShapeFor(LocalPostImageCorners.current)
     // contentAlignment centres the (usually narrower-than-column, #610) exact box on its own line —
@@ -1161,9 +1160,7 @@ private fun BlockImage(url: String, description: String?, linkUrl: String? = nul
         // here and the result converted back to dp at this Compose boundary; anti-CLS: it is also
         // the reserved loading slot. Cold falls back to the deterministic §6 slot below.
         val mediaConstraints = with(blockDensity) {
-            ContentMediaConstraints(
-                imageMaxWidthPx(maxWidth.toPx(), postImageMaxWidth), capBlocDp.dp.toPx(), contentCeiling,
-            )
+            blockMediaConstraints(maxWidth.toPx(), postImageMaxWidth, capBlocDp)
         }
         val displayPx = measured?.let {
             imageDisplaySizePx(
@@ -1260,14 +1257,7 @@ private fun BlockImage(url: String, description: String?, linkUrl: String? = nul
         val decodeSize = plan.decodeSize
         val request = remember(plan, platformContext, decodeSize, animationsEnabled, mediaDiskCachePolicy) {
             decodeSize?.let {
-                ImageRequest.Builder(platformContext)
-                    .data(url)
-                    .diskCachePolicy(mediaDiskCachePolicy.coilPolicy)
-                    .crossfade(animationsEnabled)
-                    .size(it.width, it.height)
-                    .scale(Scale.FIT)
-                    .precision(Precision.INEXACT)
-                    .build()
+                contentImageRequest(platformContext, url, mediaDiskCachePolicy, it, animationsEnabled)
             }
         }
         val attempt = rememberPainterAttempt(
@@ -1552,7 +1542,11 @@ private fun MonospaceContainer(scrollHorizontally: Boolean, content: @Composable
             modifier = Modifier
                 .padding(12.dp)
                 .let { base ->
-                    if (scrollHorizontally) base.horizontalScroll(scrollState) else base.fillMaxWidth()
+                    if (scrollHorizontally) {
+                        base.reserveHorizontalScroll(scrollState).horizontalScroll(scrollState)
+                    } else {
+                        base.fillMaxWidth()
+                    }
                 },
         ) {
             content()
@@ -2152,13 +2146,7 @@ internal fun imageInlineContent(
         val decodeSize = if (isCcImage) IntSize(DECODE_BUCKET_PX, DECODE_BUCKET_PX) else plan?.decodeSize
         val request = remember(image.url, context, plan, decodeSize, mediaDiskCachePolicy) {
             decodeSize?.let {
-                ImageRequest.Builder(context)
-                    .data(image.url)
-                    .diskCachePolicy(mediaDiskCachePolicy.coilPolicy)
-                    .size(it.width, it.height)
-                    .scale(Scale.FIT)
-                    .precision(Precision.INEXACT)
-                    .build()
+                contentImageRequest(context, image.url, mediaDiskCachePolicy, it)
             }
         }
         // #831/#958 (Lot 2, §5) — the lambda of an InlineTextContent is @Composable, so the
@@ -2418,10 +2406,7 @@ internal fun smileyInlineContent(
         val context = LocalPlatformContext.current
         val mediaDiskCachePolicy = LocalPostMediaDiskCachePolicy.current
         val request = remember(url, context, mediaDiskCachePolicy) {
-            ImageRequest.Builder(context)
-                .data(url)
-                .diskCachePolicy(mediaDiskCachePolicy.coilPolicy)
-                .build()
+            smileyRequest(context, url, mediaDiskCachePolicy)
         }
         // #960 (§6, Sol P1 blocker 2) — the smiley painter obeys V2 like every media: ONE painter
         // attempt per (url, generation), the concurrent occurrences of a sprite hold an empty

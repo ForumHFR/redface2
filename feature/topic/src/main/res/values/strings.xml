@@ -20,6 +20,9 @@
     <string name="topic_loading">Chargement…</string>
     <!-- #604 — libellé du skeleton de chargement (mockup « Chargement A »), sous le loader centré. -->
     <string name="topic_loading_body">Chargement de la page demandée</string>
+    <string name="topic_swipe_page">Page %1$d</string>
+    <string name="topic_page_unavailable">Page %1$d indisponible</string>
+    <string name="topic_page_return">Revenir à la page %1$d</string>
     <!-- #379 → vague 3 (#604) — endcard calme de fin de sujet (titre + légende #379), rendue après
          le dernier post de la DERNIÈRE page. -->
     <string name="topic_end_of_topic_title">Fin du sujet</string>

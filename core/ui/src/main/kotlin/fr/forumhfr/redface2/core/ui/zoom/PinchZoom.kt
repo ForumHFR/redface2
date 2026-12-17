@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.dp
@@ -57,9 +59,8 @@ private const val FLING_BLOCKED_FRAMES = 2
 /**
  * #182/#1040 — shared magnifier state. Scale and panX are [mutableFloatStateOf] so the draw phase reads
  * them per frame without recomposition (same pattern as the swipe's dragOffset). The state lives in
- * the loaded host composition keyed on its route identity: a page or reader change resets to 1× by
- * construction (ephemeral contract — no rememberSaveable, process restore lands at 1×). The key,
- * refresh wiring, page swipe and reset chrome deliberately remain feature-owned.
+ * the reader composition. Hosts reuse it across page selections and call [cancelJobs] when the
+ * displayed page changes. Replacing the reader or restoring the process also starts at 1×.
  */
 class PinchZoomState(private val animationScope: CoroutineScope) {
     val scale = mutableFloatStateOf(1f)
@@ -123,16 +124,14 @@ class PinchZoomState(private val animationScope: CoroutineScope) {
     }
 
     /**
-     * #937 framing (Sol) — the previous page's state must not keep mutating the SHARED LazyList
-     * after `remember(pageKey)` replaced it : a 200 ms settle outliving its composition would
-     * scroll the NEW page. Called from a DisposableEffect in [rememberPinchZoomState]. The floats
-     * are also parked at rest (validation 5.5) : a cancelled mid-settle state must never be left
-     * partially animated — every other cancellation path hands control to a new pilot (engage),
-     * this one has none.
+     * Stop the old page's mutations before a 200 ms settle can scroll the new page. A cancelled
+     * settle also needs to drop any partial transform, even when the reader keeps this instance.
      */
     fun cancelJobs() {
         releaseJob?.cancel()
         stopFlingJob?.cancel()
+        releaseGesture()
+        pendingDeltaScreenPx = 0f
         scale.floatValue = 1f
         panX.floatValue = 0f
         panY.floatValue = 0f
@@ -293,28 +292,47 @@ fun rememberPinchZoomState(pageKey: Any, animationScope: CoroutineScope): PinchZ
 }
 
 /**
- * #182 — the magnifier gesture. Listens on the INITIAL pass so that, once a second pointer is
- * down, consuming the position changes starves every child/sibling detector in their Main pass:
- * the in-flight page swipe cancels into its spring-back (its own native multi-touch defense is
- * #936 — this consumption is defense in depth), the list stops scrolling, PTR never engages.
+ * #182 — attach to the stationary reader before the page detector. Both fingers must hit this
+ * observer even when the first one has already exposed the neighbouring pane. At 1x a consumed
+ * single-finger MOVE does not end observation. A second pointer cancels the drag and lets the
+ * magnifier consume movement on Initial before the list or pull-to-refresh can take it.
  * While ZOOMED, one-finger input stays transparent until movement crosses touch slop: down/up
  * pairs and long-presses keep reaching transformed child hit targets. Pan engagement is decided
  * on Main, after children: a consumed event reserves the remaining one-finger gesture for them.
  * An unclaimed pan consumes its first frame on Main and subsequent movement on Initial.
  *
- * Sits BEFORE the zoom graphicsLayer in the modifier chain (same coordinate rule as
- * the feature page swipe): centroids are read in the untransformed local space that `PinchZoomMath`
- * models. One state mutation set per pointer event.
+ * Only a visible list can own the gesture. Keep the observer in place across handoff so the
+ * adjacent page detector retains its pointer stream. [paneOffset] follows the returning page
+ * without making horizontal animation frames inputs to composition.
  */
+@Composable
 fun Modifier.pinchZoom(
     state: PinchZoomState,
     listState: LazyListState,
-): Modifier = pointerInput(state) {
+    enabled: () -> Boolean = { true },
+    paneOffset: () -> Float = { 0f },
+): Modifier {
+    val visible = enabled()
+    val offset = rememberUpdatedState(paneOffset)
+    if (visible) {
+        // The list and its reset chip can leave without a change of page key (e.g. an error).
+        DisposableEffect(state) { onDispose { state.cancelJobs() } }
+    }
+    return pointerInput(state, visible) {
+        if (visible) detectMagnifier(state, listState) { offset.value() }
+    }
+}
+
+private suspend fun PointerInputScope.detectMagnifier(
+    state: PinchZoomState,
+    listState: LazyListState,
+    paneOffset: () -> Float,
+) {
     awaitEachGesture {
         val firstDown = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         state.viewportWidthPx = size.width.toFloat()
         state.viewportHeightPx = size.height.toFloat()
-        val tracking = MagnifierGestureTracking(firstDown.position)
+        val tracking = MagnifierGestureTracking(firstDown.position, paneOffset)
         val engaged = trackMagnifierGesture(state, listState, tracking)
         state.releaseGesture()
         if (!engaged) return@awaitEachGesture
@@ -346,8 +364,8 @@ fun Modifier.pinchZoom(
 }
 
 /**
- * Transform layer of the shared magnifier. Kept separate from [pinchZoom] so a feature-owned
- * page-swipe modifier can remain between the Initial-pass pointer observer and the scaled layer.
+ * Transform layer of the shared magnifier. Only the list moves and scales. The [pinchZoom]
+ * observer stays on the viewport, outside the page translation.
  * Reads only snapshot floats in the layer block: pinch frames do not recompose the post list.
  */
 fun Modifier.pinchZoomTransform(state: PinchZoomState): Modifier = graphicsLayer {
@@ -360,7 +378,10 @@ fun Modifier.pinchZoomTransform(state: PinchZoomState): Modifier = graphicsLayer
 }
 
 /** Per-gesture tracking for slop gating and release arbitration (settle vs damped glide). */
-internal class MagnifierGestureTracking(private val firstDownPosition: Offset) {
+internal class MagnifierGestureTracking(
+    private val firstDownPosition: Offset,
+    val paneOffset: () -> Float = { 0f },
+) {
     val velocityTracker = VelocityTracker()
 
     /** Latched at the first two-pointer frame — a gesture that ever pinched never flings (Sol). */
@@ -441,7 +462,7 @@ private fun AwaitPointerEventScope.handleMagnifierFrame(
             tracking.hadPinch = true
             tracking.velocityTracker.resetTracking()
         }
-        applyPinchFrame(state, listState, event, size.width.toFloat())
+        applyPinchFrame(state, listState, event, size.width.toFloat(), tracking.paneOffset())
     } else {
         applyPanFrame(state, listState, event, size.width.toFloat(), tracking)
     }
@@ -465,7 +486,7 @@ private fun applyPanFrame(
     val scale = state.scale.floatValue
     state.panX.floatValue = panStep(state.panX.floatValue, delta.x, scale, widthPx)
     state.moveContentUp(-delta.y, listState)
-    state.lastAnchorX = change.position.x
+    state.lastAnchorX = change.position.x - tracking.paneOffset()
     state.lastAnchorY = change.position.y
 }
 
@@ -482,11 +503,14 @@ private fun applyPinchFrame(
     listState: LazyListState,
     event: PointerEvent,
     widthPx: Float,
+    paneOffset: Float,
 ) {
     // calculateZoom guards its degenerate cases, but a non-positive ratio would trip
     // pinchStep's precondition mid-gesture — neutralise it defensively.
     val zoom = event.calculateZoom().takeIf { it > 0f } ?: 1f
-    val centroid = event.calculateCentroid(useCurrent = false)
+    // Scale around the point on the moving list. The finger delta stays in viewport space:
+    // including the spring's movement in pan would count the page translation twice.
+    val centroid = event.calculateCentroid(useCurrent = false) - Offset(paneOffset, 0f)
     val pan = event.calculatePan()
     val scaleOld = state.scale.floatValue
     val panYOld = state.panY.floatValue

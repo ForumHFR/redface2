@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
+import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -178,6 +179,10 @@ fun SettingsDisplayScreen(
                 onSelected = { viewModel.submit(SettingsIntent.PostImageCornersChanged(it)) },
             )
 
+            NeighbourImagePreloadSetting(state) {
+                viewModel.submit(SettingsIntent.NeighbourImagePreloadChanged(it))
+            }
+
             SmileyPickerDecorationSetting(
                 selected = state.smileyPickerDecoration,
                 enabled = state.canChangeSmileyPickerDecoration,
@@ -301,6 +306,42 @@ private fun DisplayToggleRow(
             )
         }
         Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun NeighbourImagePreloadSetting(state: SettingsState, onSelected: (NeighbourImagePreload) -> Unit) {
+    Text(
+        text = stringResource(R.string.settings_neighbour_images_title),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+        text = stringResource(R.string.settings_neighbour_images_hint),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    RedfaceSettingsChoiceGroup(
+        options = listOf(
+            RedfaceSettingsChoice(
+                NeighbourImagePreload.NEVER,
+                stringResource(R.string.settings_neighbour_images_never),
+            ),
+            RedfaceSettingsChoice(
+                NeighbourImagePreload.UNMETERED,
+                stringResource(R.string.settings_neighbour_images_wifi),
+            ),
+            RedfaceSettingsChoice(
+                NeighbourImagePreload.ALWAYS,
+                stringResource(R.string.settings_neighbour_images_always),
+            ),
+        ),
+        selected = state.neighbourImagePreload,
+        enabled = !state.isUpdatingNeighbourImagePreload,
+        onSelected = onSelected,
+    )
+    if (state.neighbourImagePreloadError) {
+        PreferencePersistError(R.string.settings_neighbour_images_persist_failed)
     }
 }
 
