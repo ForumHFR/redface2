@@ -51,7 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -97,8 +97,8 @@ fun ForumCategoryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val favoriteAction by viewModel.favoriteAction.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
-    LaunchedEffect(viewModel, context) {
+    val resources = LocalResources.current
+    LaunchedEffect(viewModel, resources) {
         viewModel.favoriteFeedback.collect { feedback ->
             val label = when (feedback) {
                 CategoryFavoriteFeedback.Added -> R.string.category_favorite_added
@@ -106,7 +106,7 @@ fun ForumCategoryScreen(
                 CategoryFavoriteFeedback.LastPostUnavailable -> R.string.category_favorite_last_post_unavailable
                 CategoryFavoriteFeedback.AddFailed -> R.string.category_favorite_add_failed
             }
-            snackbarHostState.showSnackbar(context.getString(label))
+            snackbarHostState.showSnackbar(resources.getString(label))
         }
     }
 
