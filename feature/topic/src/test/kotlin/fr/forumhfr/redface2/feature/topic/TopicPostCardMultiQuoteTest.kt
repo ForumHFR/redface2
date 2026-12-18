@@ -1,16 +1,30 @@
 package fr.forumhfr.redface2.feature.topic
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -89,25 +103,104 @@ class TopicPostCardMultiQuoteTest {
     }
 
     @Test
-    fun `a non-quotable post keeps Citer hidden and the add affordance absent`() {
-        // onToggleMultiQuote = null mirrors the call-site gate (quoteAction null → no « + »).
-        // « Citer » is also gated out (onQuote = null), but the row still renders here via onEdit,
-        // so the absence below is a real assertion, not an empty-row artefact.
+    fun `quote actions move into the identity band and keep their callbacks and selection`() {
+        val inHeader = mutableStateOf(false)
+        val selected = mutableStateOf(false)
+        val events = mutableListOf<String>()
         composeTestRule.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 TopicPostCard(
-                    post = samplePost(),
-                    citedCount = 0,
-                    onQuote = null,
-                    onEdit = {},
-                    multiQuoteSelected = false,
-                    onToggleMultiQuote = null,
+                    post = samplePost().copy(editedAt = Instant.EPOCH),
+                    citedCount = 2,
+                    quoteActionsInHeader = inHeader.value,
+                    onQuote = { events += "quote" },
+                    onQuoteLongPress = { events += "full editor" },
+                    onEdit = { events += "edit" },
+                    multiQuoteSelected = selected.value,
+                    onToggleMultiQuote = {
+                        events += if (selected.value) "remove" else "add"
+                        selected.value = !selected.value
+                    },
                 )
             }
         }
 
+        val footer = hasAnyAncestor(hasTestTag(TOPIC_POST_ACTIONS_ROW_TAG))
+        val header = hasAnyAncestor(hasTestTag(TOPIC_POST_IDENTITY_BAND_TAG))
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        composeTestRule.onNodeWithContentDescription("Citer").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription(ADD_DESC).assert(footer).performClick()
+        composeTestRule.onNodeWithContentDescription(REMOVE_DESC).assert(footer).assertIsSelected()
+        composeTestRule.onNodeWithText("Citer").assert(footer).performClick()
+
+        composeTestRule.runOnIdle { inHeader.value = true }
+
+        composeTestRule.onNodeWithText("Citer").assertDoesNotExist()
+        composeTestRule.onNodeWithText(REMOVE_LABEL).assertDoesNotExist()
         composeTestRule.onNodeWithText(ADD_LABEL).assertDoesNotExist()
-        composeTestRule.onNodeWithContentDescription(ADD_DESC).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Modifier").assert(footer).assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("édité").assert(header).assertIsDisplayed()
+        composeTestRule.onNodeWithText("cité 2 fois").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription(REMOVE_DESC)
+            .assert(header and button)
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.onNodeWithContentDescription(ADD_DESC)
+            .assert(header and button)
+            .assertIsNotSelected()
+            .performClick()
+        val quote = composeTestRule.onNodeWithContentDescription("Citer")
+        quote.assert(header and button).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        quote.performClick()
+        quote.performTouchInput { longClick() }
+
+        assertEquals(listOf("add", "quote", "remove", "add", "quote", "full editor"), events)
+    }
+
+    @Test
+    fun `the topic header quotes a recap in a writable session and follows the existing gates`() {
+        val recap = samplePost().copy(quoteRef = 0)
+        val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(recap))
+        val initialState = TopicUiState(
+            request = TopicRequest(cat = topic.cat, post = topic.post, page = topic.page, scrollTo = null),
+            mode = TopicUiState.Mode.Loaded(topic),
+            availablePages = listOf(1, 2),
+            isAuthenticated = true,
+            quoteActionsInHeader = true,
+        )
+        val state = mutableStateOf(initialState)
+        val locators = mutableListOf<QuoteLocator>()
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                TopicPostList(
+                    state = state.value,
+                    listState = rememberLazyListState(),
+                    pollManualExpanded = null,
+                    multiQuoteSelection = emptyList(),
+                    onQuoteRequested = { locators += it.locator },
+                    onToggleMultiQuote = { locators += it.locator },
+                )
+            }
+        }
+
+        val quote = composeTestRule.onNodeWithContentDescription("Citer")
+        val add = composeTestRule.onNodeWithContentDescription(ADD_DESC)
+        quote.performClick()
+        add.performClick()
+        val locator = QuoteLocator(page = 2, numreponse = recap.numreponse, ref = 0)
+        assertEquals(listOf(locator, locator), locators)
+
+        composeTestRule.runOnIdle {
+            state.value = initialState.copy(mode = TopicUiState.Mode.Loaded(topic.copy(canReply = false)))
+        }
+        quote.assertDoesNotExist()
+        add.assertDoesNotExist()
+
+        composeTestRule.runOnIdle { state.value = initialState.copy(isAuthenticated = false) }
+        quote.assertDoesNotExist()
+        add.assertDoesNotExist()
     }
 
     private fun samplePost(): Post = Post(

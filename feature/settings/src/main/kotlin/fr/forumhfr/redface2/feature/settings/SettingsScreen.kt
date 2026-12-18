@@ -483,6 +483,7 @@ internal fun buildSettingsCatalogue(
                     "100",
                     stringResource(R.string.settings_theme_title),
                     stringResource(R.string.settings_nav_colors),
+                    stringResource(R.string.settings_quote_actions_in_header_title),
                     stringResource(R.string.settings_colors_accent_title),
                     stringResource(R.string.settings_colors_custom_label),
                     stringResource(R.string.settings_colors_system_title),

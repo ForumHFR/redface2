@@ -126,6 +126,7 @@ class PrivateMessageThreadViewModelTest {
             egoQuoteEnabled: Flow<Boolean> = MutableStateFlow(true),
             egoPostEnabled: Flow<Boolean> = MutableStateFlow(true),
             showPageFabs: Flow<Boolean> = MutableStateFlow(true),
+            quoteActionsInHeader: Flow<Boolean> = MutableStateFlow(false),
         ): UserPreferencesRepository = mockk {
             every { observeTopicFullWidthPosts() } returns fullWidthPosts
             every { observeTopicSignatures() } returns showSignatures
@@ -133,6 +134,7 @@ class PrivateMessageThreadViewModelTest {
             every { observeTopicEgoQuoteEnabled() } returns egoQuoteEnabled
             every { observeTopicEgoPostEnabled() } returns egoPostEnabled
             every { observeTopicPageFabs() } returns showPageFabs
+            every { observeQuoteActionsInHeader() } returns quoteActionsInHeader
         }
     }
 
@@ -313,27 +315,32 @@ class PrivateMessageThreadViewModelTest {
         val fullWidthPosts = MutableStateFlow(false)
         val showSignatures = MutableStateFlow(false)
         val themeColorPreferences = MutableStateFlow(ThemeColorPreferences())
+        val quoteActionsInHeader = MutableStateFlow(false)
         val viewModel = threadViewModel(
             repository = repository,
             userPreferencesRepository = userPreferences(
                 fullWidthPosts = fullWidthPosts,
                 showSignatures = showSignatures,
                 themeColorPreferences = themeColorPreferences,
+                quoteActionsInHeader = quoteActionsInHeader,
             ),
         )
 
         assertFalse(viewModel.state.value.fullWidthPosts)
         assertFalse(viewModel.state.value.showSignatures)
         assertEquals(PostHeaderEmphasis.SUBTLE, viewModel.state.value.postHeaderEmphasis)
+        assertFalse(viewModel.state.value.quoteActionsInHeader)
 
         fullWidthPosts.value = true
         showSignatures.value = true
         themeColorPreferences.value = ThemeColorPreferences(postHeaderEmphasis = PostHeaderEmphasis.VIVID)
+        quoteActionsInHeader.value = true
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value.fullWidthPosts)
         assertTrue(viewModel.state.value.showSignatures)
         assertEquals(PostHeaderEmphasis.VIVID, viewModel.state.value.postHeaderEmphasis)
+        assertTrue(viewModel.state.value.quoteActionsInHeader)
         coVerify(exactly = 1) {
             repository.getPrivateMessageThread(threadId = 42, page = 1, fallbackCorrespondent = null)
         }

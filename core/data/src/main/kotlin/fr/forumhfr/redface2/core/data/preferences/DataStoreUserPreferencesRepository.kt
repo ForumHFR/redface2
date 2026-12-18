@@ -676,6 +676,20 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         }
     }
 
+    override fun observeQuoteActionsInHeader(): Flow<Boolean> =
+        dataStore.data
+            .map { prefs -> prefs[KEY_QUOTE_ACTIONS_IN_HEADER] ?: false }
+            .distinctUntilChanged()
+            .catch { emit(false) }
+
+    override suspend fun setQuoteActionsInHeader(enabled: Boolean) {
+        persist {
+            dataStore.edit { prefs ->
+                prefs[KEY_QUOTE_ACTIONS_IN_HEADER] = enabled
+            }
+        }
+    }
+
     override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> =
         dataStore.data
             .map { prefs -> prefs[KEY_TOPIC_EGO_QUOTE_ENABLED] ?: true }
@@ -1543,6 +1557,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
 
         // #884 — render topic posts full-width / edge-to-edge (default false = historical card inset).
         val KEY_TOPIC_FULL_WIDTH_POSTS = booleanPreferencesKey("topic_full_width_posts")
+        val KEY_QUOTE_ACTIONS_IN_HEADER = booleanPreferencesKey("quote_actions_in_header")
 
         // #874 — independent EgoQuote / EgoPost switches; named separately from future style keys.
         val KEY_TOPIC_EGO_QUOTE_ENABLED = booleanPreferencesKey("topic_ego_quote_enabled")

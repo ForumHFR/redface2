@@ -3,8 +3,11 @@ package fr.forumhfr.redface2.core.ui.post
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -46,6 +49,7 @@ import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
  *  - [supportingContentColorOverride] — lets a structural two-tone band make the date explicit
  *    (white for moderation); `null` preserves the historical `onSurfaceVariant` role.
  *  - [subline] (optional) — extra line under the date; unused by the topic now, available for MP.
+ *  - [quoteActions] (optional) — icon buttons grouped with the trailing menu.
  *  - [trailing] (optional) — the `⋯` per-post menu glyph supplied by topic and MP cards; `null` for
  *    hosts without a contextual menu.
  *
@@ -85,12 +89,13 @@ fun PostIdentityHeader(
     trailing: (@Composable () -> Unit)? = null,
     dateTrailing: (@Composable () -> Unit)? = null,
     subline: (@Composable () -> Unit)? = null,
+    quoteActions: (@Composable () -> Unit)? = null,
 ) {
     val supportingContentColor =
         supportingContentColorOverride ?: MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(avatarSpacing),
+        horizontalArrangement = if (quoteActions == null) Arrangement.spacedBy(avatarSpacing) else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val avatarModifier = if (onAvatarClick != null) {
@@ -112,6 +117,10 @@ fun PostIdentityHeader(
             modifier = avatarModifier,
             contentDescriptionOverride = avatarContentDescription,
         )
+        if (quoteActions != null) {
+            // The quote buttons already include space around their glyphs; keep that width for the date.
+            Spacer(Modifier.width(avatarSpacing))
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(lineSpacing),
@@ -141,7 +150,15 @@ fun PostIdentityHeader(
                     modifier = pseudoModifier.semantics { heading() },
                 )
             }
-            if (dateTrailing != null) {
+            if (dateTrailing == null) {
+                PostIdentityDate(dateText, supportingContentColor)
+            } else if (quoteActions != null) {
+                // Let the edit marker move to the next line on narrow cards or at large font scales.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PostIdentityDate(dateText, supportingContentColor)
+                    dateTrailing()
+                }
+            } else {
                 // Date + an inline trailing marker on the SAME row (e.g. the topic's « · édité » #483),
                 // 4.dp apart — kept on one line rather than stacked, so an edited post reads exactly
                 // like the pre-shell layout. A bare [Text] is used when no trailing is supplied so the
@@ -150,24 +167,26 @@ fun PostIdentityHeader(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = dateText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = supportingContentColor,
-                    )
+                    PostIdentityDate(dateText, supportingContentColor)
                     dateTrailing()
                 }
-            } else {
-                Text(
-                    text = dateText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = supportingContentColor,
-                )
             }
             subline?.invoke()
         }
-        trailing?.invoke()
+        if (quoteActions != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                quoteActions()
+                trailing?.invoke()
+            }
+        } else {
+            trailing?.invoke()
+        }
     }
+}
+
+@Composable
+private fun PostIdentityDate(text: String, color: Color) {
+    Text(text = text, style = MaterialTheme.typography.labelMedium, color = color)
 }
 
 /** Default avatar↔identity gap. Overridable by the call-site (#351 — density stays feature-owned). */

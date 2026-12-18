@@ -139,6 +139,7 @@ internal fun SettingsColorsContent(
             SettingsColorPreview(
                 preferences = state.themeColorPreferences,
                 darkTheme = environment.effectiveDark,
+                quoteActionsInHeader = state.quoteActionsInHeader,
             )
             SettingsSectionTitle(
                 title = stringResource(R.string.settings_theme_title),
@@ -162,6 +163,7 @@ internal fun SettingsColorsContent(
                 enabled = state.canChangeThemeColors,
                 onSelected = { callbacks.onIntent(SettingsIntent.PostHeaderEmphasisChanged(it)) },
             )
+            QuoteActionsInHeaderSetting(state, callbacks.onIntent)
             SystemColorsSetting(
                 state = state,
                 environment = environment,
@@ -306,6 +308,20 @@ private fun SettingsSectionTitle(title: String, description: String) {
 }
 
 @Composable
+private fun QuoteActionsInHeaderSetting(state: SettingsState, onIntent: (SettingsIntent) -> Unit) {
+    ColorsToggleRow(
+        title = stringResource(R.string.settings_quote_actions_in_header_title),
+        description = stringResource(R.string.settings_quote_actions_in_header_description),
+        checked = state.quoteActionsInHeader,
+        enabled = !state.isUpdatingQuoteActionsInHeader,
+        onCheckedChange = { onIntent(SettingsIntent.QuoteActionsInHeaderChanged(it)) },
+    )
+    if (state.quoteActionsInHeaderError) {
+        PreferencePersistError(R.string.settings_quote_actions_in_header_persist_failed)
+    }
+}
+
+@Composable
 private fun ColorsToggleRow(
     title: String,
     description: String,
@@ -333,7 +349,12 @@ private fun ColorsToggleRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics { contentDescription = title },
+        )
     }
 }
 

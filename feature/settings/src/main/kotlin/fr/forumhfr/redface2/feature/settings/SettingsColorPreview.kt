@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActions
+import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
@@ -69,6 +71,7 @@ internal fun SettingsColorPreview(
     preferences: ThemeColorPreferences,
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
+    quoteActionsInHeader: Boolean = false,
 ) {
     RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences) {
         Surface(
@@ -90,14 +93,14 @@ internal fun SettingsColorPreview(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
-                PreviewPost(preferences.postHeaderEmphasis)
+                PreviewPost(preferences.postHeaderEmphasis, quoteActionsInHeader)
             }
         }
     }
 }
 
 @Composable
-private fun PreviewPost(postHeaderEmphasis: PostHeaderEmphasis) {
+private fun PreviewPost(postHeaderEmphasis: PostHeaderEmphasis, quoteActionsInHeader: Boolean) {
     val postContainerColor = MaterialTheme.colorScheme.surfaceContainer
     Surface(
         modifier = Modifier
@@ -112,14 +115,14 @@ private fun PreviewPost(postHeaderEmphasis: PostHeaderEmphasis) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PreviewHeader(postHeaderEmphasis)
+            PreviewHeader(postHeaderEmphasis, quoteActionsInHeader)
             PreviewBody()
         }
     }
 }
 
 @Composable
-private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis) {
+private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis, quoteActionsInHeader: Boolean) {
     val headerColors = postHeaderColors(postHeaderEmphasis)
     Surface(
         modifier = Modifier
@@ -130,21 +133,27 @@ private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis) {
         color = headerColors.containerColor,
         contentColor = headerColors.contentColor,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.settings_colors_preview_pseudo),
-                style = MaterialTheme.typography.titleSmall,
+        val pseudo = stringResource(R.string.settings_colors_preview_pseudo)
+        val date = stringResource(R.string.settings_colors_preview_date)
+        val padding = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        if (quoteActionsInHeader) {
+            PostIdentityHeader(
+                author = pseudo,
+                avatarUrl = null,
+                dateText = date,
+                modifier = padding,
+                supportingContentColorOverride = headerColors.contentColor,
+                quoteActions = { PostHeaderQuoteActions(onQuote = {}, onToggleMultiQuote = {}) },
             )
-            Text(
-                text = stringResource(R.string.settings_colors_preview_date),
-                style = MaterialTheme.typography.labelMedium,
-            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().then(padding),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = pseudo, style = MaterialTheme.typography.titleSmall)
+                Text(text = date, style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }

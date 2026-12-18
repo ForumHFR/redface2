@@ -322,6 +322,9 @@
     <string name="settings_colors_post_header_title">En-tête des messages</string>
     <string name="settings_colors_post_header_subtle">Discret</string>
     <string name="settings_colors_post_header_vivid">Vif</string>
+    <string name="settings_quote_actions_in_header_title">Citer depuis l’en-tête du message</string>
+    <string name="settings_quote_actions_in_header_description">Icônes Citer et Citation multiple à côté du pseudo, au lieu du pied du message.</string>
+    <string name="settings_quote_actions_in_header_persist_failed">Impossible d’enregistrer l’emplacement des actions de citation.</string>
 
     <!-- #595 / #883 — sous-page Couleurs : accent, RGB custom, dynamic color et tons de surface. -->
     <string name="settings_colors_persist_failed">Impossible de mémoriser les couleurs. Réessayez.</string>

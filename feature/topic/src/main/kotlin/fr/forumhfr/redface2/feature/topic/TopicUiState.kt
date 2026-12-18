@@ -98,6 +98,7 @@ data class TopicUiState(
     val fullWidthPosts: Boolean = false,
     /** Vivid/subtle identity-band colour preference, render-only like [fullWidthPosts]. */
     val postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    val quoteActionsInHeader: Boolean = false,
     /**
      * #806 — mirrors `UserPreferencesRepository.observeWritingSurfacePreset()`. Feeds
      * [writingSurfaceFor] AT TAP TIME on the three write entry points (reply FAB, « Citer »,

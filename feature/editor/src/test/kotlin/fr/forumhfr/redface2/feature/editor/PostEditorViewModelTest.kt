@@ -6696,6 +6696,10 @@ class PostEditorViewModelTest {
 
         override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
 
+        override fun observeQuoteActionsInHeader(): Flow<Boolean> = MutableStateFlow(false)
+
+        override suspend fun setQuoteActionsInHeader(enabled: Boolean) = Unit
+
         override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(true)
 
         override suspend fun setTopicEgoQuoteEnabled(enabled: Boolean) = Unit

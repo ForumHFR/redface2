@@ -103,6 +103,7 @@ import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
 import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
+import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
@@ -1587,7 +1588,7 @@ internal data class MessageQuoteCallbacks(
     val onToggleMultiQuote: (QuoteSelection) -> Unit,
 )
 
-/** Both footer actions are either derived from one MP quote gate or absent together. */
+/** Both quote actions are either derived from one MP quote gate or absent together. */
 internal data class MessageQuoteAffordances(
     val onQuote: () -> Unit,
     val onToggleMultiQuote: () -> Unit,
@@ -1744,6 +1745,7 @@ internal fun ThreadMessages(
                         egoPostHighlighted = message.numreponse in egoPostNumreponses,
                     ),
                     postHeaderEmphasis = state.postHeaderEmphasis,
+                    quoteActionsInHeader = state.quoteActionsInHeader,
                     // #1042 — same gate as the topic card (#208): a message whose page row carried no
                     // profile link ([Post.profileId] null) keeps its identity line inert.
                     onOpenProfile = message.profileId?.let { profileId ->
@@ -1856,7 +1858,7 @@ internal fun isHiddenMessage(message: Post, hidden: Set<Int>, revealed: Set<Int>
  * hosts that omit it keep every content image inert (editor previews and signatures stay unchanged).
  * [onGoToCitedPost] wires parsed quote-header targets to the thread ViewModel's page/account-scoped
  * landing. A null host keeps the shared quote header inert.
- * [quoteAffordances] supplies the footer « Citer » and direct basket-toggle actions as one nullable
+ * [quoteAffordances] supplies « Citer » and the direct basket toggle as one nullable
  * capability. The list passes both only for a writable thread and a message carrying a positive
  * server-provided `quoteRef`; hidden messages never mount this card.
  * [multiQuoteSelected] reuses the shared selected border/semantics without adding a dynamic badge.
@@ -1878,6 +1880,7 @@ internal fun MessageCard(
     staffByPseudo: Map<String, AuthorRole> = emptyMap(),
     presentation: ReadingPostCardPresentation = ReadingPostCardPresentation(),
     postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    quoteActionsInHeader: Boolean = false,
     multiQuoteSelected: Boolean = false,
     /** #1391 — MP list-owned reset signal; direct hosts keep the stable default. */
     selectionEpoch: Int = 0,
@@ -1968,6 +1971,15 @@ internal fun MessageCard(
                     onAuthorClick = onOpenProfile,
                     onAuthorClickLabel = openProfileLabel,
                     supportingContentColorOverride = supportingContentColorOverride,
+                    quoteActions = quoteAffordances.takeIf { quoteActionsInHeader }?.let { actions ->
+                        {
+                            PostHeaderQuoteActions(
+                                onQuote = actions.onQuote,
+                                onToggleMultiQuote = actions.onToggleMultiQuote,
+                                multiQuoteSelected = multiQuoteSelected,
+                            )
+                        }
+                    },
                     pseudo = if (isCreator || authorRole != null) {
                         {
                             Row(
@@ -2049,7 +2061,7 @@ internal fun MessageCard(
         } else {
             null
         },
-        footer = quoteAffordances?.let { actions ->
+        footer = quoteAffordances.takeUnless { quoteActionsInHeader }?.let { actions ->
             {
                 MessageQuoteActions(
                     actions = actions,

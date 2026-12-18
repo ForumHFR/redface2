@@ -10,6 +10,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -135,6 +139,30 @@ class SettingsColorsScreenTest {
         composeTestRule.onNodeWithText("Vif").performScrollTo().performClick()
 
         assertEquals(listOf(SettingsIntent.PostHeaderEmphasisChanged(PostHeaderEmphasis.VIVID)), intents)
+    }
+
+    @Test
+    fun `quote placement switch updates the preview header immediately`() {
+        mountWithReducer()
+
+        val toggle = composeTestRule.onNodeWithContentDescription("Citer depuis l’en-tête du message")
+        val quote = composeTestRule.onNodeWithContentDescription("Citer")
+        val multiQuote = composeTestRule.onNodeWithContentDescription("Ajouter à la citation multiple")
+        val previewHeader = hasAnyAncestor(hasTestTag(SETTINGS_COLOR_PREVIEW_HEADER_TAG))
+        quote.assertDoesNotExist()
+        multiQuote.assertDoesNotExist()
+
+        toggle.performScrollTo().assertIsOff().performClick()
+
+        toggle.assertIsOn()
+        quote.assert(previewHeader)
+        multiQuote.assert(previewHeader)
+
+        toggle.performScrollTo().performClick()
+
+        toggle.assertIsOff()
+        quote.assertDoesNotExist()
+        multiQuote.assertDoesNotExist()
     }
 
     @Test
@@ -430,6 +458,7 @@ class SettingsColorsScreenTest {
             themeColorPreferences.copy(postHeaderEmphasis = intent.emphasis),
             onPersist,
         )
+        is SettingsIntent.QuoteActionsInHeaderChanged -> copy(quoteActionsInHeader = intent.enabled)
         is SettingsIntent.LightSurfaceToneChanged -> persistForTest(
             themeColorPreferences.copy(lightSurfaceTone = intent.tone),
             onPersist,
