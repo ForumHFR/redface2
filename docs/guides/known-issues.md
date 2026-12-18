@@ -19,14 +19,13 @@ Liste de référence des limitations connues de Redface 2 et des compromis **ass
 - **Taille des smileys personnels** (#175, `0.3.26`). Les petits smileys gardent leur taille d'origine. Les plus grands sont réduits au besoin pour respecter les plafonds de taille et tenir dans la largeur du texte.
 - **Ascenseur de lecture par message** (#377). Dans un sujet ou une conversation MP, faire glisser la poignée fait sauter la liste au début de l'élément visé.
 - **Balayage des pages d'un sujet ou d'une conversation MP** (#1712, `0.76.0`). Avec les volets jointifs, le premier balayage sur une page lourde peut s'accompagner d'un à-coup. Dans un sujet, si HFR rectifie la page demandée après l'affichage du cache, la correction s'affiche sans glissement.
-- **Numéro du message dans le menu « ⋯ »** (#362, `0.8.0`). Pour consulter le numéro d'un message, ouvrez son menu.
-- **Origine mobile des messages.** Redface 2 ne signale pas explicitement les messages publiés depuis un mobile.
+- **Numéro du message** (#362, `0.8.0`). Il n'est pas affiché sur la carte du message ; il figure dans son menu « ⋯ ».
 
 ## Drapeaux et listes
 
 - **Fraîcheur du cache de drapeaux.** Le compteur de réponses et le dernier posteur affichés peuvent être périmés jusqu'au prochain rafraîchissement (cache REST + Room). Le rafraîchissement automatique (#378/#421) couvre le cas ; un écart résiduel relève de la fraîcheur, pas d'un mauvais mapping (cf. #331, #501).
-- **Réponse REST globale des drapeaux parfois partielle** (#251). L'actualisation par catégorie consulte aussi la liste des sujets récents pour récupérer les épinglés omis par les listes REST de drapeaux, quand cette lecture aboutit.
-- **Raccourci « +lus » dans « Mes sujets »** (#179, #751). Un nouvel appui sur l'onglet déjà sélectionné bascule le filtre « non-lus uniquement ». Le regroupement par catégorie dépend de son propre réglage.
+- **Sujets épinglés dans les Drapeaux** (#251). Les listes REST de drapeaux de HFR omettent les sujets épinglés. L'app les récupère par une lecture supplémentaire des sujets récents de chaque catégorie ; si cette lecture échoue, un épinglé suivi peut manquer et l'écran indique « Épinglés non chargés pour… » jusqu'à l'actualisation suivante.
+- **Raccourci « +lus » des Drapeaux** (#179, #751). Un nouvel appui sur l'onglet déjà sélectionné (Mes sujets, Lu, Favoris, DT) bascule le filtre « Non-lus uniquement ». Il ne change pas le regroupement par catégorie, qui garde son propre réglage.
 - **Catégories vides en vue groupée** (#179). La vue groupée peut afficher les catégories sans sujet dans l'onglet courant. L'option « Masquer les catégories sans non-lu » permet de retirer ces sections vides.
 
 ## Profil
@@ -64,13 +63,13 @@ Liste de référence des limitations connues de Redface 2 et des compromis **ass
 
 ## Développement et tests
 
-- **Messages de débogage dans le journal Android** (#1390). Les appels `Log.d` restent présents dans les versions bêta et de production. L'accès à logcat relève d'Android, par exemple via `adb logcat`, un rapport de bug système ou un accès root. Les traces contiennent notamment le pseudonyme saisi à la connexion et, lors de certaines erreurs réseau, l'URL de la requête.
+- **Messages de débogage dans le journal Android** (#1390). Les traces de débogage (`Log.d` compris) restent présentes dans les versions bêta et de production. Logcat ne se lit que par `adb logcat`, un rapport de bug système ou un accès root. À la connexion, le mot de passe est masqué et la valeur des cookies n'est pas écrite ; les traces contiennent en revanche le pseudonyme saisi et, lors de certaines erreurs réseau, l'URL de la requête. Un rapport de bug ou une capture logcat partagés les contiennent donc.
 - **Regex : Android utilise ICU, plus strict que la JVM.** Les accolades littérales `{` et `}` doivent être échappées hors quantificateur (dans une classe de caractères `[…]` elles sont légales, mais la convention du projet les échappe aussi) ; les tests unitaires JVM ne détectent pas cet écart de syntaxe. Le hotfix `0.59.4` ([#1414](https://github.com/ForumHFR/redface2/issues/1414)) a corrigé le motif refusé au retour du sélecteur d'images et ajouté un repli fail-closed vers `<redacted>` ; la garde `DiagnosticRedactorPatternSyntaxTest` vérifie les sources des regex du caviardage des diagnostics.
 
-## Hors de portée app
+## Hors de portée de l'app
 
-- **Écran de démarrage système** (#386). À partir d'Android 12, l'écran de démarrage affiché par Android suit le thème du système. La fenêtre de Redface 2 applique le thème choisi dans l'app dès son propre démarrage.
-- **Photo locale absente de l'index MediaStore** (#988). Dans le cas signalé sur Pixel 10 Pro sous Android 17, seul le fournisseur cloud proposait la photo, puis échouait à l'ouvrir. Depuis la bêta `0.60.0`, un résultat confirmé sans image affiche « Aucune image reçue du sélecteur » (#1420). Pour joindre la photo, choisissez « Explorateur de fichiers » dans le réglage « Sélecteur d'images ». Un redémarrage du téléphone ou une modification du fichier depuis un explorateur, comme le renommer ou le déplacer, a permis de retrouver la photo dans le sélecteur de photos.
+- **Écran de démarrage système** (#386). À partir d'Android 12, l'écran de démarrage affiché par Android suit le thème du système. Il peut donc différer du thème choisi dans l'app. La fenêtre de Redface 2 applique le thème choisi dans l'app dès son propre démarrage.
+- **Photo locale absente de l'index MediaStore** (#988). Dans le cas signalé sur Pixel 10 Pro sous Android 17, seul le fournisseur cloud proposait la photo, puis échouait à l'ouvrir. Depuis la bêta `0.60.0`, un retour vide du sélecteur affiche « Aucune image reçue du sélecteur » (#1420). Pour joindre la photo, choisissez « Explorateur de fichiers » dans le réglage « Sélecteur d'images ». Un redémarrage du téléphone ou une modification du fichier depuis un explorateur, comme le renommer ou le déplacer, a permis de retrouver la photo dans le sélecteur de photos. Désactiver l'application de médias cloud n'est pas un contournement : dans ce cas, la photo disparaissait du sélecteur.
 
 ## Messages privés et DT : compromis
 
