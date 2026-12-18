@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.core.ui.pager
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -150,7 +151,9 @@ private fun Modifier.blockPaneInput(): Modifier = pointerInput(Unit) {
 }
 
 private fun Modifier.passivePane(): Modifier =
-    focusProperties { canFocus = false }.clearAndSetSemantics { hideFromAccessibility() }
+    focusProperties { onEnter = { cancelFocusChange() } }
+        .focusGroup()
+        .clearAndSetSemantics { hideFromAccessibility() }
 
 /** Isolate passive rows from the reader's saved state, links, input and fold writes. */
 @Composable

@@ -208,8 +208,13 @@ internal fun canRevealTarget(state: TopicUiState, placed: TopicPlacement?): Bool
     }
 }
 
-private fun TopicUiState.hideReaderForFlag(): Boolean =
-    mode is TopicUiState.Mode.Loaded && (landing as? TopicUiState.Landing.Pending)?.flagRead == true
+private fun TopicUiState.hideReaderForFlag(): Boolean {
+    val loaded = mode as? TopicUiState.Mode.Loaded
+    val pending = landing as? TopicUiState.Landing.Pending
+    if (loaded == null || pending == null) return false
+    val onLandingPage = pending.page == request.page && loaded.topic.page == pending.page
+    return pending.flagRead && onLandingPage && (loaded.provisional || pending.flagEffectReady)
+}
 
 private fun TopicUiState.swipeEnabled(
     motion: TopicSwipeTransition,

@@ -10,8 +10,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.InternalComposeTracingApi
@@ -21,6 +23,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -33,6 +36,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -48,6 +52,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -143,6 +149,8 @@ class TopicLandingAlignmentComposeTest {
         var rendered: Int? = null
         var zoom: TopicZoomState? = null
         var itemCountAtPostLanding: Int? = null
+        val flagFontScale = mutableFloatStateOf(1f)
+        var markerHeightPx = 0
 
         fun select(page: Int) = alignment.selectPage(model, list, page)
     }
@@ -345,6 +353,34 @@ class TopicLandingAlignmentComposeTest {
         compose.onNodeWithText(loading).assertIsDisplayed()
     }
 
+    @Test
+    fun `a terminal reader with no deliverable flag effect remains visible`() {
+        val request = TopicRequest(13, 84_540, 2, 55, resumeFlagReading = true)
+        val pending = TopicUiState.Landing.Pending(1, 2, flagRead = true)
+        val loaded = TopicUiState.Mode.Loaded(fakeTopic(2, 3))
+        val state = mutableStateOf(
+            TopicUiState(request, loaded.copy(provisional = true), listOf(1, 2, 3), landing = pending),
+        )
+        compose.setContent {
+            RedfaceTheme {
+                TopicSwipeHost(
+                    rememberTopicSwipeTransition(animated = false),
+                    state.value,
+                    rememberLazyListState(),
+                    remember { TopicListAlignment() },
+                    peek = { null },
+                    select = {},
+                ) { _, _ -> Text("Reader") }
+            }
+        }
+
+        compose.onNodeWithText("Reader").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(mode = loaded) }
+        compose.onNodeWithText("Reader").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(landing = TopicUiState.Landing.Applied(1, 2)) }
+        compose.onNodeWithText("Reader").assertIsDisplayed()
+    }
+
     @OptIn(ExperimentalTestApi::class)
     private fun flagListPainted(): Boolean =
         compose.onNodeWithTag("flag-reader").captureToImage().asAndroidBitmap().getPixel(1, 1) == Color.Magenta.toArgb()
@@ -365,6 +401,29 @@ class TopicLandingAlignmentComposeTest {
             repository.network.complete(Unit)
         }
         assertFlagMarkerAtViewportStart(reader)
+    }
+
+    @Test
+    fun `revalidation aligns the trailing marker of a long predecessor when the last read post disappears`() {
+        val repository = FlagResumeRepository().apply {
+            val longPost = cached.posts.single()
+            val predecessor = longPost.copy(numreponse = 50)
+            val lastRead = longPost.copy(numreponse = 55)
+            provisional = cached.copy(posts = listOf(predecessor, lastRead))
+            terminal = TopicPageEmission(cached.copy(posts = listOf(predecessor)), false, fromNetwork = true)
+        }
+        val reader = mountFlagReader(repository, SavedStateHandle()).value
+        compose.runOnIdle {
+            assertEquals(55, reader.list.visiblePostKey())
+            assertTrue(reader.markerHeightPx > 0)
+            repository.network.complete(Unit)
+        }
+        compose.runOnIdle {
+            assertEquals(50, reader.list.visiblePostKey())
+            assertFalse(reader.list.canScrollForward)
+            assertTrue(reader.list.firstVisibleItemScrollOffset > reader.list.layoutInfo.viewportEndOffset)
+        }
+        compose.onNodeWithText(resumeMarkerText()).assertIsDisplayed()
     }
 
     @Test
@@ -409,6 +468,32 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
+    fun `network confirmation with the same keys keeps the measured marker aligned as the row grows`() {
+        val repository = FlagResumeRepository().apply {
+            val longLastRead = cached.posts.single().copy(numreponse = 55)
+            val page = cached.copy(posts = listOf(longLastRead) + cached.posts)
+            provisional = page
+            terminal = TopicPageEmission(page.copy(), false, fromNetwork = true)
+        }
+        val reader = mountAppliedFlagWithManualClock(repository)
+        val originalOffset = compose.runOnIdle {
+            assertMeasuredFlagMarkerAligned(reader)
+            reader.list.firstVisibleItemScrollOffset.also { repository.network.complete(Unit) }
+        }
+        compose.mainClock.advanceTimeBy(96)
+        compose.runOnIdle {
+            assertFalse((reader.model.state.value.mode as TopicUiState.Mode.Loaded).provisional)
+            // Change the real row's measured height after the cache object has been replaced.
+            reader.flagFontScale.floatValue = 1.6f
+        }
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle {
+            assertTrue(reader.list.firstVisibleItemScrollOffset > originalOffset)
+            assertMeasuredFlagMarkerAligned(reader)
+        }
+    }
+
+    @Test
     fun `network confirmation appending rows leaves the clamped cache position in place`() {
         val repository = FlagResumeRepository().apply {
             val before = cached.posts.single().copy(numreponse = 50)
@@ -418,21 +503,37 @@ class TopicLandingAlignmentComposeTest {
             val fresh = lastPage.copy(posts = listOf(before, shortAnchor) + cached.posts)
             terminal = TopicPageEmission(fresh, provisional = false, fromNetwork = true)
         }
-        val reader = mountAppliedFlagWithManualClock(repository)
+        val reader = mountAppliedFlagWithManualClock(repository, viewportHeight = 480.dp)
         val offset = compose.runOnIdle {
+            assertFalse(reader.list.canScrollForward)
             assertEquals(50, reader.list.visiblePostKey())
+            assertTrue(reader.list.layoutInfo.visibleItemsInfo.single { it.key == 55 }.offset > 0)
             reader.list.firstVisibleItemScrollOffset.also { repository.network.complete(Unit) }
         }
         compose.mainClock.advanceTimeBy(160)
         compose.runOnIdle {
+            assertTrue(reader.list.canScrollForward)
             assertEquals(50, reader.list.visiblePostKey())
             assertEquals(offset, reader.list.firstVisibleItemScrollOffset)
         }
     }
 
-    private fun mountAppliedFlagWithManualClock(repository: FlagResumeRepository): Reader {
+    private fun assertMeasuredFlagMarkerAligned(reader: Reader) {
+        assertEquals(55, reader.list.visiblePostKey())
+        val row = reader.list.layoutInfo.visibleItemsInfo.single { it.key == 55 }
+        assertTrue(row.size > reader.list.layoutInfo.viewportEndOffset)
+        assertTrue(reader.markerHeightPx > 0)
+        assertEquals(reader.markerHeightPx, row.size - reader.list.firstVisibleItemScrollOffset)
+    }
+
+    private fun mountAppliedFlagWithManualClock(
+        repository: FlagResumeRepository,
+        viewportHeight: Dp = 300.dp,
+    ): Reader {
         val allowSnap = CompletableDeferred<Unit>()
-        val reader = mountFlagReader(repository, SavedStateHandle(), allowSnap = allowSnap).value
+        val reader = mountFlagReader(
+            repository, SavedStateHandle(), allowSnap = allowSnap, viewportHeight = viewportHeight,
+        ).value
         compose.mainClock.autoAdvance = false
         compose.runOnIdle { allowSnap.complete(Unit) }
         compose.mainClock.advanceTimeUntil(1_000) { reader.model.state.value.landing is TopicUiState.Landing.Applied }
@@ -563,12 +664,13 @@ class TopicLandingAlignmentComposeTest {
         handle: SavedStateHandle,
         drag: CompletableDeferred<Unit>? = null,
         allowSnap: CompletableDeferred<Unit>? = null,
+        viewportHeight: Dp = 300.dp,
     ): MutableState<Reader> {
         val mounted = mutableStateOf(newFlagReader(repository, handle))
         compose.setContent {
             val reader = mounted.value
             key(reader.model) {
-                RedfaceTheme { FlagReaderContent(reader, drag, allowSnap) }
+                RedfaceTheme { FlagReaderContent(reader, drag, allowSnap, viewportHeight) }
             }
         }
         compose.waitForIdle()
@@ -580,6 +682,7 @@ class TopicLandingAlignmentComposeTest {
         reader: Reader,
         drag: CompletableDeferred<Unit>?,
         allowSnap: CompletableDeferred<Unit>?,
+        viewportHeight: Dp,
     ) {
         val model = reader.model
         val state by model.state.collectAsState()
@@ -598,7 +701,7 @@ class TopicLandingAlignmentComposeTest {
                             reader.alignment.awaitPage(model, page) ?: return@collectLatest
                             allowSnap.await()
                         }
-                        reader.alignment.applyPostLanding(model, list, page, effect) { 0 }
+                        reader.alignment.applyPostLanding(model, list, page, effect) { reader.markerHeightPx }
                     }
                     is TopicEffect.PagePosition -> reader.alignment.applyPosition(model, list, effect)
                     is TopicEffect.LandingResolvedWithoutScroll -> {
@@ -618,20 +721,26 @@ class TopicLandingAlignmentComposeTest {
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(300.dp).testTag("flag-reader")) {
+        Box(Modifier.fillMaxWidth().height(viewportHeight).testTag("flag-reader")) {
             TopicSwipeHost(motion, state, list, reader.alignment, model::previewForPage, reader::select) { active, _ ->
                 val loaded = active.mode as? TopicUiState.Mode.Loaded
                 SideEffect { reader.rendered = loaded?.topic?.page }
                 when (active.mode) {
-                    is TopicUiState.Mode.Loaded -> TopicPostList(
-                        active, list, pollManualExpanded = false, multiQuoteSelection = emptyList(),
-                        userScrollEnabled = true,
-                        listModifier = Modifier.drawWithContent {
-                            drawContent()
-                            // A pixel probe inside the real list, including while its rows are covered.
-                            drawRect(Color.Magenta, size = Size(4f, 4f))
-                        },
-                    )
+                    is TopicUiState.Mode.Loaded -> {
+                        val density = Density(LocalDensity.current.density, reader.flagFontScale.floatValue)
+                        CompositionLocalProvider(LocalDensity provides density) {
+                            TopicPostList(
+                                active, list, pollManualExpanded = false, multiQuoteSelection = emptyList(),
+                                userScrollEnabled = true,
+                                listModifier = Modifier.drawWithContent {
+                                    drawContent()
+                                    // A pixel probe inside the real list, including while its rows are covered.
+                                    drawRect(Color.Magenta, size = Size(4f, 4f))
+                                },
+                                onLastReadMarkerMeasured = { reader.markerHeightPx = it },
+                            )
+                        }
+                    }
                     TopicUiState.Mode.Loading -> TopicLoadingSkeleton()
                     else -> Unit
                 }

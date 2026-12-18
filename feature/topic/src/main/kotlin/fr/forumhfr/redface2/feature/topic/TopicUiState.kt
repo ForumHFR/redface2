@@ -214,8 +214,10 @@ data class TopicUiState(
             val page: Int,
             /** Only a pager step can land on the rows captured by the swipe. */
             val pageStep: Boolean = false,
-            /** Keep the entry list hidden until the flag landing is acknowledged. */
+            /** This landing may cover the entry list while it waits for rows or acknowledgement. */
             val flagRead: Boolean = false,
+            /** A flag effect is available for this id, including after a collector remounts. */
+            val flagEffectReady: Boolean = false,
         ) : Landing
 
         /** The screen applied landing [id] for [page], including an explicit no-scroll decision. */
