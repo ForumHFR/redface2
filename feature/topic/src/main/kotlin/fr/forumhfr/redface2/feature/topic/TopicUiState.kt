@@ -208,12 +208,14 @@ data class TopicUiState(
         /** No ViewModel-owned landing has to be restored by a remounted screen. */
         data object None : Landing
 
-        /** Landing [id] for [page] was emitted or is waiting for a terminal page representation. */
+        /** Landing [id] for [page] was emitted or is waiting for a suitable page representation. */
         data class Pending(
             val id: Long,
             val page: Int,
             /** Only a pager step can land on the rows captured by the swipe. */
             val pageStep: Boolean = false,
+            /** Keep the entry list hidden until the flag landing is acknowledged. */
+            val flagRead: Boolean = false,
         ) : Landing
 
         /** The screen applied landing [id] for [page], including an explicit no-scroll decision. */

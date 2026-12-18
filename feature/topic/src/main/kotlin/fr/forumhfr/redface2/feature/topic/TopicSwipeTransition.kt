@@ -21,6 +21,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -207,6 +208,9 @@ internal fun canRevealTarget(state: TopicUiState, placed: TopicPlacement?): Bool
     }
 }
 
+private fun TopicUiState.hideReaderForFlag(): Boolean =
+    mode is TopicUiState.Mode.Loaded && (landing as? TopicUiState.Landing.Pending)?.flagRead == true
+
 private fun TopicUiState.swipeEnabled(
     motion: TopicSwipeTransition,
     lifecycle: Lifecycle,
@@ -323,6 +327,8 @@ internal fun TopicSwipeHost(
         alignment.displayed = active.takeIf { covered || motion.caught == null }
     }
     val loaded = active.mode as? TopicUiState.Mode.Loaded
+    val hideReader = active.hideReaderForFlag()
+    val locked = motion.locked || hideReader
     val page = active.request.page
     val grace = active.holdsDeparture()
     DisposableEffect(zoom, state.pagerPage) {
@@ -334,17 +340,21 @@ internal fun TopicSwipeHost(
         Box(Modifier.fillMaxSize()) {
             SwipePanes(
                 horizontalChild = motion.horizontalChild,
-                modifier = Modifier.swipeLanding(motion, list.takeIf { loaded != null }).topicMagnifier(
-                    zoom, list,
-                    enabled = { loaded != null && !grace && !motion.locked },
-                    paneOffset = { motion.offset },
-                ).topicPageSwipe(
-                    motion, state.pagerPage, state.pagerLastPage,
-                    enabled = { state.swipeEnabled(motion, lifecycle, zoom) },
-                    onOpenPage = select,
-                ),
+                // Keep placement and list measurement active while the flag landing owns the screen.
+                modifier = Modifier.drawWithContent { if (!hideReader) drawContent() }
+                    .swipeLanding(motion, list.takeIf { loaded != null })
+                    .topicMagnifier(
+                        zoom, list,
+                        enabled = { loaded != null && !grace && !locked },
+                        paneOffset = { motion.offset },
+                    )
+                    .topicPageSwipe(
+                        motion, state.pagerPage, state.pagerLastPage,
+                        enabled = { state.swipeEnabled(motion, lifecycle, zoom) },
+                        onOpenPage = select,
+                    ),
                 offsetPx = { motion.drawOffset(journey) },
-                locked = motion.locked,
+                locked = locked,
                 covered = covered,
                 previewAlpha = { motion.alpha },
                 readerId = loaded?.topic?.page,
@@ -364,11 +374,18 @@ internal fun TopicSwipeHost(
                     PlacementMarker(active.placement(), alignment)
                 }
             }
-            if (loaded != null && motion.frozen == null) {
-                LazyListScrollbar(list, Modifier.align(Alignment.CenterEnd))
-            }
+            TopicReaderOverlay(list, hideReader, loaded != null, motion.frozen != null)
             motion.hint?.let { ReducedSwipeLabel(it) }
         }
+    }
+}
+
+@Composable
+private fun BoxScope.TopicReaderOverlay(list: LazyListState, hideReader: Boolean, loaded: Boolean, frozen: Boolean) {
+    if (hideReader) {
+        TopicLoadingSkeleton()
+    } else if (loaded && !frozen) {
+        LazyListScrollbar(list, Modifier.align(Alignment.CenterEnd))
     }
 }
 

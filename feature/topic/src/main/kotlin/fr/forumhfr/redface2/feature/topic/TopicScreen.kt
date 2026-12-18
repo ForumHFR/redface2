@@ -977,10 +977,15 @@ internal suspend fun TopicListAlignment.applyPostLanding(
     if (scrolled != null) {
         list.reanchorWhileMediaSettles(scrolled, landing) {
             val current = model.state.value
-            current.request.page == page && (marker == null || current.entryReadMarker == marker)
+            current.request.page == page && (marker == null ||
+                current.placement().hasFlagRows(marker, loaded.topic) && placed.hasFlagRows(marker, loaded.topic))
         }
     }
 }
+
+/** A new page representation can move or unclamp the flag's row while keeping the same marker. */
+private fun TopicPlacement?.hasFlagRows(marker: TopicUiState.EntryReadMarker, topic: Topic): Boolean =
+    this != null && entryReadMarker == marker && (mode as? TopicUiState.Mode.Loaded)?.topic === topic
 
 /**
  * #1137 — snap to measure the target, then apply the measured separator offset if needed.
@@ -2486,7 +2491,7 @@ internal fun TopicPostList(
     }
     val exactReadId = state.request.scrollTo.takeIf { state.request.forceRefresh && !state.request.resumeFlagReading }
     val leadingMarkerPost = readMarker?.takeIf { it.beforePost }?.targetId
-    PreservePositionOnResumeMarkerRemoval(listState, topic, state.landing, leadingMarkerPost)
+    PreservePositionOnResumeMarkerChange(listState, topic, state.landing, readMarker)
     // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
     // page's post authors once while building the set below. Lazy cards only consume the resulting
     // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
@@ -2785,21 +2790,29 @@ internal fun TopicPostList(
     }
 }
 
-/** When the marker itself was at the top, its successor takes its place on the next measure. */
+/** Transfer the viewport anchor if revalidation removes its post or the leading marker row. */
 @Composable
-private fun PreservePositionOnResumeMarkerRemoval(
+private fun PreservePositionOnResumeMarkerChange(
     list: LazyListState,
     topic: Topic,
     landing: TopicUiState.Landing,
-    leadingMarkerPost: Int?,
+    marker: TopicUiState.EntryReadMarker?,
 ) {
-    val previous = remember(list, topic.cat, topic.post, topic.page) { mutableStateOf<Int?>(null) }
+    val previous = remember(list, topic.cat, topic.post, topic.page) {
+        mutableStateOf<TopicUiState.EntryReadMarker?>(null)
+    }
     SideEffect {
-        val removed = previous.value?.takeIf { leadingMarkerPost == null && landing !is TopicUiState.Landing.Pending }
-        if (removed != null && list.firstVisibleItemKey() == TOPIC_RESUME_MARKER_KEY) {
-            topic.posts.itemIndex(removed)?.let { list.requestScrollToItem(it) }
+        val old = previous.value
+        if (old != null && old != marker && landing !is TopicUiState.Landing.Pending) {
+            val firstKey = list.firstVisibleItemKey()
+            val replacement = when {
+                old.exact && marker?.landingId == old.landingId && firstKey == old.targetId -> marker.targetId
+                old.beforePost && marker?.beforePost != true && firstKey == TOPIC_RESUME_MARKER_KEY -> old.targetId
+                else -> null
+            }
+            replacement?.let(topic.posts::itemIndex)?.let { list.requestScrollToItem(it) }
         }
-        previous.value = leadingMarkerPost
+        previous.value = marker
     }
 }
 

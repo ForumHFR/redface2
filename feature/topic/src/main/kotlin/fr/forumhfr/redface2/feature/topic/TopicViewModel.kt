@@ -348,7 +348,9 @@ class TopicViewModel @AssistedInject constructor(
         val page: Int,
         val initialScrollTo: Boolean = false,
     ) {
-        val pending = TopicUiState.Landing.Pending(id, page, pageStep = landing is PendingLanding.PageStep)
+        val pending = TopicUiState.Landing.Pending(
+            id, page, pageStep = landing is PendingLanding.PageStep, flagRead = landing is PendingLanding.FlagRead,
+        )
     }
 
     private data class LandingVisit(
@@ -358,7 +360,7 @@ class TopicViewModel @AssistedInject constructor(
         val applied: Boolean = false,
         val redeliver: Boolean = false,
     ) {
-        val flagRead: Boolean get() = armed.landing is PendingLanding.FlagRead
+        val flagRead: Boolean get() = armed.pending.flagRead
     }
 
     /**
@@ -377,7 +379,7 @@ class TopicViewModel @AssistedInject constructor(
      * per switch/entry, dispatched by [dispatchPendingLanding] on the first matching Loaded :
      * - [Post] → [TopicEffect.ScrollToPost] once the numreponse is on the page (stays pending only
      *   through provisional emissions of the same generation, then resolves without scrolling) ;
-     * - [FlagRead] → settle the flag anchor against the terminal foreground representation ;
+     * - [FlagRead] → use an exact cached anchor immediately, or settle a miss on the terminal page ;
      * - [PostOrBottom] → [TopicEffect.ScrollToPost] when the numreponse is on the page, else no
      *   scroll — terminal on the first Loaded either way (#974/#1243 : a submit that carried quotes
      *   resumes on the cited post when visible and otherwise preserves the reader's position) ;
@@ -1604,6 +1606,7 @@ class TopicViewModel @AssistedInject constructor(
                 returnPage = null,
                 availablePages = (1..topic.totalPages).toList(),
                 search = it.search.capturingAnchor(topic),
+                entryReadMarker = landingVisit?.marker,
             )
         }
     }
@@ -1611,9 +1614,16 @@ class TopicViewModel @AssistedInject constructor(
     /** Revalidate a delivered flag target before publishing a replacement page. */
     private fun reconcileFlagLanding(emission: TopicPageEmission) {
         if (!emission.fromNetwork || emission.provisional) return
-        val visit = landingVisit?.takeIf { it.flagRead } ?: return
-        if (visit.needsNewFlagTarget(emission.topic)) {
-            // Acknowledged reading stays put. An unapplied fallback yields to the exact target.
+        val topic = emission.topic
+        val visit = landingVisit?.takeIf { it.flagRead && it.needsNewFlagTarget(topic) } ?: return
+
+        val cachedMarker = visit.marker?.takeIf { it.exact && it.matches(topic) }
+        val wasProvisional = (_state.value.mode as? TopicUiState.Mode.Loaded)?.provisional == true
+        if (visit.applied && cachedMarker != null && wasProvisional) {
+            // Publish the replacement marker with the network rows, under the same applied visit.
+            val fallback = flagReadTarget(topic, cachedMarker.lastReadId, allowFallback = true)
+            landingVisit = visit.copy(marker = fallback?.let { cachedMarker.copy(targetId = it) })
+        } else {
             val next = visit.armed.takeUnless { visit.applied }
             armLanding(next?.landing, initialScrollTo = next?.initialScrollTo == true)
         }
@@ -1876,8 +1886,8 @@ class TopicViewModel @AssistedInject constructor(
         dispatchPendingModerationAlert(topic, armed)
         val flagRead = armed.landing as? PendingLanding.FlagRead
         if (flagRead != null) {
-            if (terminal && topic.page == armed.page) {
-                dispatchFlagReadLanding(armed, topic, flagRead.numreponse, fromNetwork)
+            if (topic.page == armed.page) {
+                dispatchFlagReadLanding(armed, topic, flagRead.numreponse, terminal, fromNetwork)
             }
         } else {
             val effect = landingEffect(armed, topic, terminal) ?: return
@@ -1885,15 +1895,25 @@ class TopicViewModel @AssistedInject constructor(
         }
     }
 
-    private fun dispatchFlagReadLanding(armed: ArmedLanding, topic: Topic, lastReadId: Int, fromNetwork: Boolean) {
+    private fun flagReadTarget(topic: Topic, lastReadId: Int, allowFallback: Boolean): Int? {
         val ids = topic.posts.asSequence().map { it.numreponse }
-        val targetId = when {
+        return when {
             lastReadId in ids -> lastReadId
-            fromNetwork -> ids.filter { it > lastReadId }.minOrNull() ?: ids.maxOrNull()
+            allowFallback -> ids.filter { it > lastReadId }.minOrNull() ?: ids.maxOrNull()
             else -> null
         }
+    }
+
+    private fun dispatchFlagReadLanding(
+        armed: ArmedLanding,
+        topic: Topic,
+        lastReadId: Int,
+        terminal: Boolean,
+        fromNetwork: Boolean,
+    ) {
+        val targetId = flagReadTarget(topic, lastReadId, allowFallback = terminal && fromNetwork)
         if (targetId == null) {
-            deliverLanding(TopicEffect.LandingResolvedWithoutScroll(armed.page), armed)
+            if (terminal) deliverLanding(TopicEffect.LandingResolvedWithoutScroll(armed.page), armed)
             return
         }
         val marker = TopicUiState.EntryReadMarker(topic.cat, topic.post, armed.page, armed.id, lastReadId, targetId)
