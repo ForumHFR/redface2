@@ -10,6 +10,7 @@ import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
 import fr.forumhfr.redface2.core.model.search.SearchCategoryScope
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchPivotCategory
 import fr.forumhfr.redface2.core.model.search.SearchRequest
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
@@ -17,14 +18,16 @@ import fr.forumhfr.redface2.core.model.search.SearchTopicResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Phase 2G-A/B (#150 partiel) — ViewModel for [SearchScreen].
@@ -34,7 +37,7 @@ import kotlinx.coroutines.launch
  * query. The submit pipeline is :
  *
  *  1. Clear any prior error, flip `isLoading=true`.
- *  2. Call [SearchRepository.search] with the user's query + scope.
+ *  2. Try to refresh the all-category pivot if needed, then load the requested listing.
  *  3. On success, populate `results`/`pivotCategories`/`selectedCategory`.
  *  4. On failure, classify the exception into an [HfrErrorKind] (#324) and
  *     surface a retry button.
@@ -66,17 +69,11 @@ class SearchViewModel @AssistedInject constructor(
     private val _effects: Channel<SearchEffect> = Channel(capacity = Channel.BUFFERED)
     val effects: Flow<SearchEffect> = _effects.receiveAsFlow()
 
-    /** The query that was last actually submitted, used by [retry]. */
-    private var lastSubmittedQuery: String? = null
+    /** The criteria that produced the listing, used by retry and pivot changes. */
+    private var lastSubmittedRequest: SearchRequest? = null
 
-    /** The category that was last actually submitted, used by [retry]. */
-    private var lastSubmittedCategory: SearchCategoryScope = SearchCategoryScope.All
-
-    /** The text scope that was last actually submitted, used by [retry] and pivot changes. */
-    private var lastSubmittedTextScope: SearchTextScope = SearchTextScope.TitlesAndPosts
-
-    /** The author filter that was last actually submitted, used by [retry] and pivot changes. */
-    private var lastSubmittedPseudo: String? = null
+    /** The all-category request behind the current pivot, including an empty pivot. */
+    private var lastPivotRequest: SearchRequest? = null
 
     private var searchJob: Job? = null
 
@@ -100,12 +97,7 @@ class SearchViewModel @AssistedInject constructor(
         // field, tap « Rechercher ») so retry/pivot/scope flows behave identically.
         val prefilled = _state.value.pseudo
         if (prefilled.isNotEmpty()) {
-            launchSearch(
-                query = "",
-                scope = SearchCategoryScope.All,
-                textScope = _state.value.textScope,
-                pseudo = prefilled,
-            )
+            launchSearch(SearchRequest(query = "", pseudo = prefilled))
         }
     }
 
@@ -113,7 +105,8 @@ class SearchViewModel @AssistedInject constructor(
         when (intent) {
             is SearchIntent.QueryChanged -> onQueryChanged(intent.query)
             is SearchIntent.PseudoChanged -> onPseudoChanged(intent.pseudo)
-            is SearchIntent.TextScopeSelected -> onTextScopeSelected(intent.scope)
+            is SearchIntent.TextScopeSelected -> onSearchOptionsChanged(textScope = intent.scope)
+            is SearchIntent.DateFilterSelected -> onSearchOptionsChanged(dateFilter = intent.filter)
             SearchIntent.Submit -> onSubmit()
             SearchIntent.Retry -> onRetry()
             is SearchIntent.CategorySelected -> onCategorySelected(intent.category)
@@ -138,6 +131,7 @@ class SearchViewModel @AssistedInject constructor(
     private inline fun invalidateDisplayedSearch(transform: (SearchUiState) -> SearchUiState) {
         searchGeneration += 1
         searchJob?.cancel()
+        lastPivotRequest = null
         _state.update {
             transform(it).copy(
                 selectedCategory = null,
@@ -151,47 +145,46 @@ class SearchViewModel @AssistedInject constructor(
     }
 
     private fun onSubmit() {
-        val trimmedQuery = _state.value.query.trim()
-        val trimmedPseudo = _state.value.pseudo.trim()
-        // HFR accepts query-only, author-only, and combined searches — but at least
-        // one of the two must be set (cf. SearchRequest.pseudo).
-        if (trimmedQuery.isEmpty() && trimmedPseudo.isEmpty()) return
-        launchSearch(
-            query = trimmedQuery,
-            scope = SearchCategoryScope.All,
-            textScope = _state.value.textScope,
-            pseudo = trimmedPseudo.takeIf { it.isNotEmpty() },
-        )
+        searchWithCriteria(_state.value, SearchCategoryScope.All)
     }
 
-    private fun onTextScopeSelected(scope: SearchTextScope) {
+    private fun onSearchOptionsChanged(
+        textScope: SearchTextScope = _state.value.textScope,
+        dateFilter: SearchDateFilter = _state.value.dateFilter,
+    ) {
         val current = _state.value
-        if (current.textScope == scope) return
-        _state.update { it.copy(textScope = scope) }
-        val query = current.query.trim()
-        val pseudo = current.pseudo.trim()
-        if (current.hasSearched && (query.isNotEmpty() || pseudo.isNotEmpty())) {
-            launchSearch(query, lastSubmittedCategory, scope, pseudo.takeIf { it.isNotEmpty() })
+        if (current.textScope == textScope && current.dateFilter == dateFilter) return
+        _state.update { it.copy(textScope = textScope, dateFilter = dateFilter) }
+        if (current.hasSearched) {
+            searchWithCriteria(_state.value, lastSubmittedRequest?.category ?: SearchCategoryScope.All)
         }
     }
 
+    private fun searchWithCriteria(state: SearchUiState, category: SearchCategoryScope) {
+        val query = state.query.trim()
+        val pseudo = state.pseudo.trim().takeIf { it.isNotEmpty() }
+        // HFR accepts query-only, author-only and combined searches.
+        if (query.isEmpty() && pseudo == null) return
+        launchSearch(
+            SearchRequest(
+                query = query,
+                category = category,
+                textScope = state.textScope,
+                pseudo = pseudo,
+                dateFilter = state.dateFilter,
+            ),
+        )
+    }
+
     private fun onRetry() {
-        val query = lastSubmittedQuery ?: return
-        launchSearch(query, lastSubmittedCategory, lastSubmittedTextScope, lastSubmittedPseudo)
+        lastSubmittedRequest?.let(::launchSearch)
     }
 
     private fun onCategorySelected(category: SearchPivotCategory) {
-        // `lastSubmittedQuery` can legitimately be "" after an author-only search ;
-        // re-scope with whatever (query, pseudo) pair the listing on screen came from.
-        val query = lastSubmittedQuery ?: _state.value.query.trim()
-        val pseudo = lastSubmittedPseudo
-        if (query.isEmpty() && pseudo.isNullOrEmpty()) return
-        launchSearch(
-            query = query,
-            scope = SearchCategoryScope.Category(id = category.id, name = category.label),
-            textScope = lastSubmittedTextScope,
-            pseudo = pseudo,
-        )
+        val request = lastSubmittedRequest ?: SearchRequest(query = _state.value.query.trim())
+        if (request.query.isEmpty() && request.pseudo.isNullOrEmpty()) return
+        val scope = SearchCategoryScope.Category(id = category.id, name = category.label)
+        launchSearch(request.copy(category = scope))
     }
 
     /**
@@ -264,25 +257,25 @@ class SearchViewModel @AssistedInject constructor(
         }
     }
 
-    private fun launchSearch(
-        query: String,
-        scope: SearchCategoryScope,
-        textScope: SearchTextScope,
-        pseudo: String? = null,
-    ) {
+    private fun launchSearch(request: SearchRequest) {
         // Cancel any in-flight search ; a newer query must take precedence.
         searchJob?.cancel()
         val generation = searchGeneration + 1
         searchGeneration = generation
-        lastSubmittedQuery = query
-        lastSubmittedCategory = scope
-        lastSubmittedTextScope = textScope
-        lastSubmittedPseudo = pseudo
+        lastSubmittedRequest = request
+        val scope = request.category as? SearchCategoryScope.Category
+        val requestedCategory = scope?.name?.let { SearchPivotCategory(scope.id, it, isSelected = true) }
+        val pivotRequest = request.copy(category = SearchCategoryScope.All)
+        val keepPivot = lastPivotRequest == pivotRequest
+        if (!keepPivot) lastPivotRequest = null
         _state.update {
             it.copy(
-                query = query,
-                pseudo = pseudo.orEmpty(),
-                textScope = textScope,
+                query = request.query,
+                pseudo = request.pseudo.orEmpty(),
+                textScope = request.textScope,
+                dateFilter = request.dateFilter,
+                selectedCategory = requestedCategory,
+                pivotCategories = if (keepPivot) it.pivotCategories else emptyList(),
                 isLoading = true,
                 errorMessage = null,
                 hasSearched = true,
@@ -292,11 +285,9 @@ class SearchViewModel @AssistedInject constructor(
             )
         }
         searchJob = viewModelScope.launch {
-            val outcome = runCatching {
-                searchRepository.search(
-                    SearchRequest(query = query, category = scope, textScope = textScope, pseudo = pseudo),
-                )
-            }
+            val scopedPivot = scope?.let { searchPivot(pivotRequest) }
+            currentCoroutineContext().ensureActive()
+            val outcome = runCatching { searchRepository.search(request) }
             val cancellation = outcome.exceptionOrNull() as? CancellationException
             if (cancellation != null) {
                 throw cancellation
@@ -304,23 +295,19 @@ class SearchViewModel @AssistedInject constructor(
             if (generation != searchGeneration) return@launch
             outcome.fold(
                 onSuccess = { page ->
+                    val pivot = if (scope == null) page.pivotCategories else scopedPivot
+                    lastPivotRequest = pivotRequest.takeIf { pivot != null }
+                    // The requested category can be absent from the pivot with the new criteria.
+                    val selectedCategory = if (scope == null) {
+                        page.selectedCategory
+                    } else {
+                        pivot?.firstOrNull { it.id == scope.id } ?: requestedCategory
+                    }
                     _state.update {
-                        // #918 — HFR omits the pivot from explicit-category responses. Keep the
-                        // categories discovered by the originating all-category search so
-                        // the user can continue switching tabs. A fresh all-category search
-                        // still replaces the pivot, including with an empty result.
-                        val pivotCategories = page.pivotCategories.ifEmpty {
-                            if (scope is SearchCategoryScope.Category) it.pivotCategories else emptyList()
-                        }
-                        val selectedCategory = when (scope) {
-                            is SearchCategoryScope.Category ->
-                                pivotCategories.firstOrNull { category -> category.id == scope.id }
-                            SearchCategoryScope.All -> page.selectedCategory
-                        }
                         it.copy(
                             isLoading = false,
                             results = page.topics,
-                            pivotCategories = pivotCategories,
+                            pivotCategories = pivot.orEmpty(),
                             selectedCategory = selectedCategory,
                             errorMessage = null,
                         )
@@ -343,6 +330,17 @@ class SearchViewModel @AssistedInject constructor(
                     }
                 },
             )
+        }
+    }
+
+    private suspend fun searchPivot(pivotRequest: SearchRequest): List<SearchPivotCategory>? {
+        // #918 — explicit-category responses have no pivot. Reuse it for the same
+        // criteria and fetch it across all categories when the criteria change.
+        if (lastPivotRequest == pivotRequest) return _state.value.pivotCategories
+        // A failed refresh leaves the pivot unknown and the scoped listing can still load.
+        return runCatching { searchRepository.search(pivotRequest).pivotCategories }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            null
         }
     }
 

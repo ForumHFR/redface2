@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.editor.EditorWriteOwner
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import fr.forumhfr.redface2.core.network.diagnostics.HfrCallTag
@@ -673,15 +674,15 @@ class HfrClient @Inject constructor(
      *                 Pass `null` for an all-categories search (encoded as an empty `cat=`).
      * - [page]      : 1-based pagination ; currently always 1 for the MVP UI but plumbed
      *                 through for the multi-page follow-up.
-     * - [date]      : the « date d'aujourd'hui » HFR's form serialises even when `daterange=2`
-     *                 (depuis le début) makes them functionally irrelevant. The repository
-     *                 computes it from an injectable [java.time.Clock] so tests are
-     *                 reproducible.
+     * - [date]      : today's date, computed by the repository from an injectable clock.
+     *                 HFR's form serialises it even for an unfiltered search.
      * - [textScope] : HFR's `titre` field (`1` titles, `3` titles + posts, `0` posts).
      * - [pseudo]    : HFR's `pseud` field — author filter. `null`/blank = no filter (encoded
      *                 as the empty `pseud=` the form always carries). Author-only searches
      *                 (empty [query]) are supported by HFR ; all-categories author searches
      *                 answer a 302 onto the multi-cat pivot, which OkHttp follows.
+     * - [dateFilter]: HFR's `daterange` field. `0` matches one day, `1` starts on the given
+     *                 day, and `2` searches the entire archive and serialises [date].
      *
      * Uses the **anonymous** client : the search endpoint is public and we don't want the
      * user's session cookies attached to a request whose URL contains the search payload
@@ -697,31 +698,13 @@ class HfrClient @Inject constructor(
         date: java.time.LocalDate,
         textScope: SearchTextScope,
         pseudo: String? = null,
+        dateFilter: SearchDateFilter = SearchDateFilter.All,
     ): String {
-        val orderSearch = if (textScope == SearchTextScope.TitlesOnly) {
-            ORDER_BY_LAST_TOPIC_REPLY
-        } else {
-            ORDER_BY_MATCHED_MESSAGE_DATE
-        }
         val url = baseUrl.newBuilder()
             .addPathSegment("forum1.php")
             .addQueryParameter("recherches", "1")
             .addQueryParameter("cat", cat?.let { "$it*hfr.inc" } ?: "")
-            .addQueryParameter("orderSearch", orderSearch)
-            .addQueryParameter("config", "hfr.inc")
-            .addQueryParameter("pseud", pseudo.orEmpty())
-            .addQueryParameter("search", query)
-            .addQueryParameter("titre", textScope.hfrTitreValue.toString())
-            .addQueryParameter("jour", date.dayOfMonth.toString())
-            .addQueryParameter("mois", date.monthValue.toString())
-            .addQueryParameter("annee", date.year.toString())
-            .addQueryParameter("resSearch", "20")
-            .addQueryParameter("daterange", "2")
-            .addQueryParameter("subcat", "0")
-            .addQueryParameter("searchtype", "1")
-            .addQueryParameter("trash", "0")
-            .addQueryParameter("trash_post", "0")
-            .addQueryParameter("moderation", "0")
+            .addTopicSearchForm(query, date, textScope, pseudo, dateFilter)
             .also { if (page > 1) it.addQueryParameter("page", page.toString()) }
             .build()
         val request = Request.Builder().url(url).get().build()
@@ -1145,8 +1128,6 @@ class HfrClient @Inject constructor(
     private companion object {
         // Prefix consumed by `docs/guides/profiling.md` — keep in lockstep with the catalogue.
         private const val TOPIC_TRACE_PREFIX = "rf2.topic"
-        private const val ORDER_BY_MATCHED_MESSAGE_DATE = "0"
-        private const val ORDER_BY_LAST_TOPIC_REPLY = "1"
         private const val ADD_FLAG_IGNORED_OWNTOPIC = "0"
 
         // 3xx — any redirect status whose Location header points at the resolved pretty URL

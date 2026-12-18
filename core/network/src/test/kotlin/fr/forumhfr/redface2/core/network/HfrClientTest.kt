@@ -4,13 +4,14 @@ import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.profile.ProfileSessionChangedException
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
+import fr.forumhfr.redface2.core.model.search.SearchTextScope
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import fr.forumhfr.redface2.core.network.cookie.CookieStore
 import fr.forumhfr.redface2.core.network.cookie.PersistentCookieJar
 import fr.forumhfr.redface2.core.network.di.NetworkModule
 import fr.forumhfr.redface2.core.network.stats.testClientListeners
-import fr.forumhfr.redface2.core.model.FlagType
-import fr.forumhfr.redface2.core.model.search.SearchTextScope
-import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
@@ -185,24 +186,36 @@ class HfrClientTest {
         val url = requireNotNull(request.requestUrl)
         assertEquals("/forum1.php", url.encodedPath)
         assertEquals("anonymous", request.headers["X-RF2-Client"])
-        assertEquals("1", url.queryParameter("recherches"))
-        assertEquals("", url.queryParameter("cat"))
-        assertEquals("0", url.queryParameter("orderSearch"))
-        assertEquals("hfr.inc", url.queryParameter("config"))
-        assertEquals("", url.queryParameter("pseud"))
-        assertEquals("kotlin coroutines", url.queryParameter("search"))
-        assertEquals("3", url.queryParameter("titre"))
-        assertEquals("22", url.queryParameter("jour"))
-        assertEquals("5", url.queryParameter("mois"))
-        assertEquals("2026", url.queryParameter("annee"))
-        assertEquals("20", url.queryParameter("resSearch"))
-        assertEquals("2", url.queryParameter("daterange"))
-        assertEquals("0", url.queryParameter("subcat"))
-        assertEquals("1", url.queryParameter("searchtype"))
-        assertEquals("0", url.queryParameter("trash"))
-        assertEquals("0", url.queryParameter("trash_post"))
-        assertEquals("0", url.queryParameter("moderation"))
-        assertNull("page=1 should use HFR's implicit first page", url.queryParameter("page"))
+        assertEquals(
+            "recherches=1&cat=&orderSearch=0&config=hfr.inc&pseud=&search=kotlin%20coroutines&titre=3" +
+                "&jour=22&mois=5&annee=2026&resSearch=20&daterange=2&subcat=0&searchtype=1" +
+                "&trash=0&trash_post=0&moderation=0",
+            url.encodedQuery,
+        )
+    }
+
+    @Test
+    fun `searchTopics encodes the date and range for searches starting on a day and on a single day`() = runTest {
+        val date = LocalDate.of(2025, 1, 9)
+        val filters = listOf(SearchDateFilter.From(date) to "1", SearchDateFilter.On(date) to "0")
+        for ((filter, expectedRange) in filters) {
+            server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>ok</body></html>"))
+
+            client.searchTopics(
+                query = "android",
+                cat = 10,
+                page = 1,
+                date = LocalDate.of(2026, 5, 22),
+                textScope = SearchTextScope.PostsOnly,
+                dateFilter = filter,
+            )
+
+            val url = requireNotNull(server.takeRequest().requestUrl)
+            assertEquals(expectedRange, url.queryParameter("daterange"))
+            assertEquals("9", url.queryParameter("jour"))
+            assertEquals("1", url.queryParameter("mois"))
+            assertEquals("2025", url.queryParameter("annee"))
+        }
     }
 
     @Test

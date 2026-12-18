@@ -1,6 +1,3 @@
-Redface 2 v0.76.0 — bêta.
-- Swipe entre les onglets des Drapeaux et entre les pages de sujet et de MP : la page suit le doigt, et les swipes s'enchaînent.
-- Sujets : pages voisines préchargées, sans marquer le drapeau comme lu.
-- Nouveau réglage « Précharger les images des pages voisines » (Réglages › Affichage).
-- Drapeaux : réglage « Revenir en haut au retour d'un sujet » (désactivé par défaut).
-- MP : la liste est découpée par mois, puis par année.
+Redface 2 v0.76.1 — dev.
+- Recherche : filtre par date (à partir d'un jour ou un jour précis).
+- Nouveau réglage « Citer depuis l'en-tête du message » (Réglages › Affichage › Couleurs, désactivé par défaut).
