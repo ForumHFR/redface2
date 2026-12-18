@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.core.model.search
 
+import java.time.LocalDate
+
 /**
  * Phase 2G-A/B (#150 partiel) — domain models for the HFR forum search.
  *
@@ -48,6 +50,7 @@ data class SearchRequest(
     val textScope: SearchTextScope = SearchTextScope.TitlesAndPosts,
     val page: Int = 1,
     val pseudo: String? = null,
+    val dateFilter: SearchDateFilter = SearchDateFilter.All,
 )
 
 /**
@@ -59,6 +62,13 @@ enum class SearchTextScope(val hfrTitreValue: Int) {
     TitlesOnly(hfrTitreValue = 1),
     TitlesAndPosts(hfrTitreValue = 3),
     PostsOnly(hfrTitreValue = 0),
+}
+
+/** Filters posts by their publication date. [From] includes the given date. */
+sealed interface SearchDateFilter {
+    data object All : SearchDateFilter
+    data class From(val date: LocalDate) : SearchDateFilter
+    data class On(val date: LocalDate) : SearchDateFilter
 }
 
 /**

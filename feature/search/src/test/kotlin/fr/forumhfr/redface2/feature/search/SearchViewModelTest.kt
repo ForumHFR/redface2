@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
 import fr.forumhfr.redface2.core.model.search.SearchCategoryScope
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchPivotCategory
 import fr.forumhfr.redface2.core.model.search.SearchRequest
 import fr.forumhfr.redface2.core.model.search.SearchResultPage
@@ -13,8 +14,10 @@ import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.search.SearchTopicResult
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifySequence
 import io.mockk.mockk
 import java.io.IOException
+import java.time.LocalDate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -330,6 +333,86 @@ class SearchViewModelTest {
                     textScope = SearchTextScope.TitlesOnly,
                 ),
             )
+        }
+    }
+
+    @Test
+    fun `date changes repeat the scoped search with its other criteria`() = runTest {
+        val pivot = SearchPivotCategory(id = 10, label = "Programmation", isSelected = false)
+        coEvery { repo.search(any()) } returns fakePage(topics = emptyList(), pivot = listOf(pivot))
+        val vm = SearchViewModel(repo, initialPseudo = null)
+        val initial = SearchRequest(query = "android", pseudo = "Marc", textScope = SearchTextScope.PostsOnly)
+        val scoped = initial.copy(category = SearchCategoryScope.Category(pivot.id, pivot.label))
+        val from = SearchDateFilter.From(LocalDate.of(2025, 1, 1))
+
+        vm.submit(SearchIntent.QueryChanged(initial.query))
+        vm.submit(SearchIntent.PseudoChanged("Marc"))
+        vm.submit(SearchIntent.TextScopeSelected(initial.textScope))
+        vm.submit(SearchIntent.Submit)
+        vm.submit(SearchIntent.CategorySelected(pivot))
+        vm.submit(SearchIntent.EditCriteria)
+        vm.submit(SearchIntent.DateFilterSelected(from))
+
+        assertEquals(from, vm.state.value.dateFilter)
+        assertTrue(vm.state.value.formCollapsed)
+
+        vm.submit(SearchIntent.DateFilterSelected(from))
+        vm.submit(SearchIntent.DateFilterSelected(SearchDateFilter.All))
+
+        assertEquals(SearchDateFilter.All, vm.state.value.dateFilter)
+        coVerifySequence {
+            repo.search(initial)
+            repo.search(scoped)
+            repo.search(scoped.copy(dateFilter = from))
+            repo.search(scoped)
+        }
+    }
+
+    @Test
+    fun `date filter follows the lifetime of the other form criteria`() = runTest {
+        coEvery { repo.search(any()) } returns fakePage(topics = emptyList(), pivot = emptyList())
+        val vm = SearchViewModel(repo, initialPseudo = null)
+        val on = SearchDateFilter.On(LocalDate.of(2025, 1, 1))
+
+        vm.submit(SearchIntent.QueryChanged("android"))
+        vm.submit(SearchIntent.DateFilterSelected(on))
+        assertEquals(on, vm.state.value.dateFilter)
+        coVerify(exactly = 0) { repo.search(any()) }
+
+        vm.submit(SearchIntent.Submit)
+        vm.submit(SearchIntent.EditCriteria)
+        assertEquals(on, vm.state.value.dateFilter)
+        coVerify(exactly = 1) { repo.search(SearchRequest(query = "android", dateFilter = on)) }
+
+        val recreated = SearchViewModel(repo, initialPseudo = null)
+        assertEquals("", recreated.state.value.query)
+        assertEquals(SearchDateFilter.All, recreated.state.value.dateFilter)
+    }
+
+    @Test
+    fun `pivot and retry reuse the submitted date filter`() = runTest {
+        val pivot = SearchPivotCategory(id = 10, label = "Programmation", isSelected = false)
+        coEvery { repo.search(any()) } returns fakePage(topics = emptyList(), pivot = listOf(pivot))
+        val vm = SearchViewModel(repo, initialPseudo = "Marc")
+        val on = SearchDateFilter.On(LocalDate.of(2024, 2, 29))
+        val initial = SearchRequest(query = "", pseudo = "Marc")
+        val scoped = initial.copy(
+            category = SearchCategoryScope.Category(pivot.id, pivot.label),
+            dateFilter = on,
+        )
+
+        vm.submit(SearchIntent.DateFilterSelected(on))
+        vm.submit(SearchIntent.CategorySelected(pivot))
+        vm.submit(SearchIntent.PseudoChanged("New draft"))
+        vm.submit(SearchIntent.DateFilterSelected(SearchDateFilter.All))
+        vm.submit(SearchIntent.Retry)
+
+        assertEquals(on, vm.state.value.dateFilter)
+        coVerifySequence {
+            repo.search(initial)
+            repo.search(initial.copy(dateFilter = on))
+            repo.search(scoped)
+            repo.search(scoped)
         }
     }
 

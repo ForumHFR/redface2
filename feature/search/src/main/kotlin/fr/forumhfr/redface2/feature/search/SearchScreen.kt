@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,10 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AssistChip
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchPivotCategory
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.search.SearchTopicResult
@@ -176,7 +178,7 @@ internal fun SearchContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // #433 — once a search is launched, the form gives the screen back to the
-                // results : a one-line criteria banner replaces the two fields + scope
+                // results : a one-line criteria banner replaces the fields and filter
                 // chips, and tapping it (or « Modifier ») re-expands the full form. The
                 // pivot chips stay visible in both modes — re-scoping is a consultation
                 // action on the CURRENT results, not an edit of the criteria.
@@ -199,6 +201,10 @@ internal fun SearchContent(
                     SearchOptions(
                         textScope = state.textScope,
                         onTextScopeSelected = { onIntent(SearchIntent.TextScopeSelected(it)) },
+                    )
+                    SearchDateOptions(
+                        dateFilter = state.dateFilter,
+                        onDateFilterSelected = { onIntent(SearchIntent.DateFilterSelected(it)) },
                     )
                 }
                 if (state.pivotCategories.isNotEmpty()) {
@@ -226,9 +232,8 @@ internal fun SearchContent(
 }
 
 /**
- * #433 — compact summary of the launched search : `« query » · par pseudo · scope`,
- * single line, the whole card is the « edit » affordance. The scope segment only
- * shows when it differs from the default (no noise on the nominal case).
+ * #433 — one-line summary of the launched search. The whole card opens the
+ * form, and only non-default filters appear in the summary.
  */
 @Composable
 private fun CollapsedCriteriaBanner(
@@ -277,6 +282,9 @@ private fun collapsedCriteriaSummary(state: SearchUiState): String {
         if (state.textScope != SearchTextScope.TitlesAndPosts) {
             add(stringResource(state.textScope.labelResId()))
         }
+        if (state.dateFilter != SearchDateFilter.All) {
+            add(state.dateFilter.label())
+        }
     }
     return parts.joinToString(separator = " · ")
 }
@@ -286,9 +294,26 @@ private fun SearchOptions(
     textScope: SearchTextScope,
     onTextScopeSelected: (SearchTextScope) -> Unit,
 ) {
+    SearchOptionChips(label = stringResource(R.string.search_scope_label)) {
+        listOf(
+            SearchTextScope.TitlesAndPosts,
+            SearchTextScope.TitlesOnly,
+            SearchTextScope.PostsOnly,
+        ).forEach { scope ->
+            FilterChip(
+                selected = scope == textScope,
+                onClick = { onTextScopeSelected(scope) },
+                label = { Text(text = stringResource(scope.labelResId())) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SearchOptionChips(label: String, content: @Composable RowScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = stringResource(R.string.search_scope_label),
+            text = label,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -297,23 +322,7 @@ private fun SearchOptions(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-        ) {
-            listOf(
-                SearchTextScope.TitlesAndPosts,
-                SearchTextScope.TitlesOnly,
-                SearchTextScope.PostsOnly,
-            ).forEach { scope ->
-                FilterChip(
-                    selected = scope == textScope,
-                    onClick = { onTextScopeSelected(scope) },
-                    label = { Text(text = stringResource(scope.labelResId())) },
-                )
-            }
-        }
-        Text(
-            text = stringResource(R.string.search_future_filters_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            content = content,
         )
     }
 }
