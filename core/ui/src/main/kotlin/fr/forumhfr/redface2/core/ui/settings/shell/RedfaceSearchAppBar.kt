@@ -29,19 +29,13 @@ import fr.forumhfr.redface2.core.ui.R
 private const val SEARCH_BAR_ELEVATED_ALPHA = 0.94f
 
 /**
- * #494 v2 — Search app bar (docked search bar M3) du shell de configuration : icône menu (hamburger,
- * rôle à définir) · champ de recherche cliquable · avatar de compte. Custom STABLE (Surface + Row +
- * pill cliquable), pas la `SearchBar`/`DockedSearchBar` `@ExperimentalMaterial3Api` : cette barre est
- * le chrome PERMANENT de la zone réglages (et un pilote app-wide), on veut le contrôle total des
- * insets edge-to-edge, du back et de l'IME sans opt-in expérimental.
+ * Docked search app bar for settings with a menu button, a search pill and an account avatar.
+ * The bar uses stable Compose primitives to control edge-to-edge insets and delegates search
+ * to the host, which manages results, back handling and the IME.
  *
- * Edge-to-edge : la barre applique `statusBarsPadding()` pour se loger sous la status bar transparente.
- * Le pill ouvre la recherche ([onSearchClick]) ; le filtrage/résultats vivent au niveau du shell.
- *
- * [elevated] pilote l'effet « contenu sous la barre » (idiome M3) : au repos la barre est `surface`
- * (continue avec le contenu) ; quand du contenu scrolle DESSOUS, elle prend la teinte `surfaceContainer`
- * + une ombre fine. Le shell la superpose à la liste (Box + `contentPadding` haut) et passe
- * `elevated = listState.canScrollBackward`. Transition tonale animée (pas de flou : non-standard M3).
+ * The bar applies `statusBarsPadding()` and opens search via [onSearchClick]. The settings home
+ * overlays the bar on the list and passes `listState.canScrollBackward` as [elevated] to animate
+ * the surface tint and shadow as soon as the list scrolls.
  */
 @Composable
 @Suppress("LongParameterList") // Top-bar API : placeholder + 2 a11y labels + 2 callbacks + elevated + avatar.
