@@ -18,13 +18,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -82,7 +85,7 @@ fun SwipePanes(
                         translationX = if (covered) 0f else paneX(offset(), readerSide)
                         clip = true
                     }
-                    .then(if (locked) Modifier.passivePane() else Modifier),
+                    .readerPaneFocus(locked),
             ) {
                 CompositionLocalProvider(LocalHorizontalScrollClaim provides horizontalChild, content = current)
             }
@@ -101,7 +104,7 @@ fun SwipePanes(
                             clip = true
                         }
                         .background(MaterialTheme.colorScheme.surface)
-                        .passivePane(),
+                        .paneFocusAndSemantics(locked = true),
                 ) {
                     SwipeReadingPreview(pane.content)
                 }
@@ -150,10 +153,21 @@ private fun Modifier.blockPaneInput(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent() }
 }
 
-private fun Modifier.passivePane(): Modifier =
-    focusProperties { onEnter = { cancelFocusChange() } }
+@Composable
+private fun Modifier.readerPaneFocus(locked: Boolean): Modifier {
+    val focusManager = LocalFocusManager.current
+    var hasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(locked) {
+        if (locked && hasFocus) focusManager.clearFocus(force = true)
+    }
+    // Keep the focus group attached across the lock so it observes focus already in the reader.
+    return onFocusChanged { hasFocus = it.hasFocus }.paneFocusAndSemantics(locked)
+}
+
+private fun Modifier.paneFocusAndSemantics(locked: Boolean): Modifier =
+    focusProperties { onEnter = { if (locked) cancelFocusChange() } }
         .focusGroup()
-        .clearAndSetSemantics { hideFromAccessibility() }
+        .then(if (locked) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
 
 /** Isolate passive rows from the reader's saved state, links, input and fold writes. */
 @Composable
