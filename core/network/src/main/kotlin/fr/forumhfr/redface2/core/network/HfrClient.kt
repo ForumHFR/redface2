@@ -815,7 +815,8 @@ class HfrClient @Inject constructor(
             .addQueryParameter("subcat", context.subcat?.toString().orEmpty())
             .build()
         val request = Request.Builder().url(url).get().build()
-        return mutationNoRedirect.newDiagnosticCall(request).executeAuthenticatedHtml(checkLoginRedirect = true)
+        return mutationNoRedirect.newDiagnosticCall(request)
+            .executeAuthenticatedHtml(loginRedirect = Response::addFlagLoginRedirect)
     }
 
     /**
@@ -895,7 +896,8 @@ class HfrClient @Inject constructor(
             .addPathSegment("profil-$userId.htm")
             .build()
         val request = Request.Builder().url(url).tag(ProfileRead::class.java, ProfileRead(session)).get().build()
-        return authenticatedNoRedirect.newDiagnosticCall(request).executeAuthenticatedHtml(checkLoginRedirect = true)
+        return authenticatedNoRedirect.newDiagnosticCall(request)
+            .executeAuthenticatedHtml(loginRedirect = Response::profileLoginRedirect)
     }
 
     /**
@@ -1043,13 +1045,11 @@ class HfrClient @Inject constructor(
      */
     private suspend fun Call.executeAuthenticatedHtml(
         tracePrefix: String? = null,
-        checkLoginRedirect: Boolean = false,
+        loginRedirect: ((Response) -> HttpUrl?)? = null,
         onRead: (Response) -> Unit = {},
     ): String =
         executeCancellable(ioDispatcher, tracePrefix) { response ->
-            if (checkLoginRedirect) {
-                response.hfrLoginRedirect()?.let { throw SessionExpiredException(it.toString()) }
-            }
+            loginRedirect?.invoke(response)?.let { throw SessionExpiredException(it.toString()) }
             if (!response.isSuccessful) {
                 // #324 — typed so the read screens can tell a 5xx outage from a local
                 // network cut (cf. core.domain.error.classifyHfrError).
@@ -1081,12 +1081,15 @@ class HfrClient @Inject constructor(
 
 }
 
-private fun Response.hfrLoginRedirect(): HttpUrl? {
-    if (!isRedirect) return null
+private fun Response.profileLoginRedirect(): HttpUrl? =
+    if (code == 302) sameOriginRedirectTarget()?.takeIf { it.encodedPath == "/login.php" } else null
+
+private fun Response.addFlagLoginRedirect(): HttpUrl? =
+    if (code in 302..303) sameOriginRedirectTarget()?.takeIf(HttpUrl::isLoginUrl) else null
+
+private fun Response.sameOriginRedirectTarget(): HttpUrl? {
     val origin = request.url
-    return header("Location")?.let(origin::resolve)?.takeIf { target ->
-        target.hasSameOrigin(origin) && target.isLoginUrl()
-    }
+    return header("Location")?.let(origin::resolve)?.takeIf { it.hasSameOrigin(origin) }
 }
 
 private fun HttpUrl.isLoginUrl(): Boolean =

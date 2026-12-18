@@ -201,8 +201,8 @@ private fun categoryTopicActions(
         )
     }
 
-    // Keep consuming long presses during the operation, including the initial favourite check.
-    return if (state.canCreateTopic) {
+    // Keep consuming long presses during the operation, even if the session ends.
+    return if (state.canCreateTopic || favorite.action == CategoryFavoriteAction.Adding) {
         { pressed -> if (canOpen) selectedTopicId = pressed.topicId }
     } else {
         null

@@ -1514,7 +1514,7 @@ Si la meta description HTML `Pages : N` est absente ou malformée, utiliser `UNK
 
 ### `postsPerPage` configurable
 
-Le nombre de posts par page du lecteur authentifié est un **réglage utilisateur HFR** (`editprofil.php?page=3`). Le parser lit la valeur depuis la page de paramètres à la connexion et la stocke dans `UserSettings.postsPerPage`. Pour estimer la dernière page du HTML anonyme, l'action #297 utilise les 40 messages par page observés le 18/12/2026 et vérifie le résultat dans le pager HTML. Le budget de deux GET anonymes inclut la redirection éventuelle vers l'URL canonique.
+Le nombre de posts par page du lecteur authentifié est un **réglage utilisateur HFR** (`editprofil.php?page=3`). Le parser lit la valeur depuis la page de paramètres à la connexion et la stocke dans `UserSettings.postsPerPage`. Pour estimer la dernière page du HTML anonyme, l'action #297 utilise les 40 messages par page observés le 18/12/2026 et vérifie le résultat dans le pager HTML.
 
 ---
 
