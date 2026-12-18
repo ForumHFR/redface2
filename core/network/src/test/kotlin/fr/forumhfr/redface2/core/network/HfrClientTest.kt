@@ -514,14 +514,26 @@ class HfrClientTest {
     }
 
     @Test
-    fun `addFlag raises SessionExpired when HFR serves the login form`() = runTest {
+    fun `addFlag surfaces session expiry without requesting the login page`() = runTest {
         server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login.php"))
-        server.enqueue(MockResponse().setResponseCode(200).setBody("<html>login</html>"))
+        server.enqueue(MockResponse().setResponseCode(200))
         val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
 
         val error = runCatching { client.addFlag(context) }.exceptionOrNull()
 
         assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `addFlag never follows an HTTP redirect to the topic`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/forum2.php?cat=23&post=35395"))
+        server.enqueue(MockResponse().setResponseCode(404))
+        val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
+
+        assertTrue(runCatching { client.addFlag(context) }.isFailure)
+        assertEquals(1, server.requestCount)
+        assertEquals("/user/addflag.php", server.takeRequest().requestUrl?.encodedPath)
     }
 
     @Test

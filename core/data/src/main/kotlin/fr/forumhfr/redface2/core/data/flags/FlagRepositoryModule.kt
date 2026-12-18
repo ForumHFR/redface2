@@ -5,6 +5,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import fr.forumhfr.redface2.core.domain.flags.FavoritePositionResolver
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.parser.write.FlagAddResponseParser
 import fr.forumhfr.redface2.core.parser.write.FlagDeleteResponseParser
@@ -29,6 +30,9 @@ abstract class FlagRepositoryModule {
     @Binds
     @Singleton
     abstract fun bindFlagRepository(impl: DefaultFlagRepository): FlagRepository
+
+    @Binds
+    internal abstract fun bindFavoritePositionResolver(impl: AnonymousFavoritePositionResolver): FavoritePositionResolver
 }
 
 @Module

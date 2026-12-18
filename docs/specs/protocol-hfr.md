@@ -246,9 +246,15 @@ Côté code : `HfrClient.removeFlag(cat, subcat, topicId, type, page)` construit
 
 `/user/addflag.php?config=hfr.inc&cat={cat}&post={topicId}&numreponse={position}&page={page}&ref={index}&p=1&sondage=0&owntopic={N}&subcat={subcat}` (GET authentifié, lien « Mettre un favori sur cette position » de chaque post en vue topic).
 
-**`addflag.php` ne pose QUE des favoris.** Testé en live avec `owntopic=0/1/2/3` : les quatre renvoient « Favori positionné avec succès » **et** le recoupement REST confirme que le topic atterrit dans le bucket `favorites/` (jamais `read/`). **`owntopic` est donc ignoré par addflag** — il ne sert pas à choisir le type. Effet de bord observé : poser un favori fait aussi entrer le topic dans `participated/` (cyan), retiré par le même `delflag`.
+**`addflag.php` pose uniquement des favoris.** Les essais du 28/05/2026 avec `owntopic=0/1/2/3` ont tous renvoyé « Favori positionné avec succès » et placé le sujet dans le bucket `favorites/`. HFR ignore `owntopic`. Effet de bord observé lors de ces essais : poser un favori fait aussi entrer le sujet dans `participated/` (cyan), retiré par le même `delflag` (non remesuré le 18/12/2026).
 
 Conséquence : **les drapeaux CYAN (participé) et RED (lu) sont automatiques** — posés par HFR au 1er post (cyan) ou à la lecture (red), **pas via une URL**. Il n'existe aucun moyen de les (re)poser par requête.
+
+Mesure du **18/12/2026** (#297), sur un compte réglé à 40 messages par page, toutes les requêtes servies par un même frontal de HFR :
+
+- HFR enregistre exactement le message indiqué par `numreponse` dans `last_post_read_id` et son rang dans le sujet entier dans `last_position`. Les messages suivants restent non lus. En posant le favori sur le dernier message, le sujet apparaît lu jusqu'au prochain message.
+- Des valeurs volontairement erronées de `page` et `ref` ont donné le même message, le même rang et la même page dans le REST et dans `forum1f.php`. HFR calcule la position à partir de `numreponse`. L'app transmet la page et le rang observés dans le HTML anonyme pour l'action depuis le listing.
+- Le succès renvoie HTTP 200 avec « Favori positionné avec succès », sans en-tête `Location`. La réponse contient un `meta refresh` vers la liste de la sous-catégorie. La pose se termine à la lecture de cette réponse.
 
 ### API REST : lecture seule pour les drapeaux (vérifié live 2026-05-28)
 
@@ -1506,7 +1512,7 @@ Si la meta description HTML `Pages : N` est absente ou malformée, utiliser `UNK
 
 ### `postsPerPage` configurable
 
-Le nombre de posts par page est un **réglage utilisateur HFR** (`editprofil.php?page=3`), pas une constante. Ne **jamais** hardcoder 40 dans le code. Le parser lit la valeur depuis la page de paramètres à la connexion et la stocke dans `UserSettings.postsPerPage`.
+Le nombre de posts par page du lecteur authentifié est un **réglage utilisateur HFR** (`editprofil.php?page=3`). Le parser lit la valeur depuis la page de paramètres à la connexion et la stocke dans `UserSettings.postsPerPage`. Pour estimer la dernière page du HTML anonyme, l'action #297 utilise les 40 messages par page observés le 18/12/2026 et vérifie le résultat dans le pager HTML. Le budget de deux GET anonymes inclut la redirection éventuelle vers l'URL canonique.
 
 ---
 
@@ -1610,7 +1616,7 @@ Pour un corps qui commence par un objet JSON, la lecture de l’enveloppe s’ar
 
   Indépendant de `is_read` : un sujet drapeau cyan peut être lu (`is_read = true`, `hasUnread = false`) ou non lu — les deux axes coexistent dans `TopicSummary`.
 
-- `last_post_read_id` ≠ « premier non lu » : `last_post_read_id` est l'**id du dernier post lu** par l'utilisateur dans ce topic. Le legacy HTML `forum1f.php` exposait au contraire un `#t{numreponse}` pointant le **premier post non lu**. Redface 2 (Phase 1D-1) consomme `last_post_read_id` tel quel via `Flag.lastPostReadId` et l'utilise comme ancre de scroll en deep link — re-ancrer le lecteur sur le dernier post lu est suffisamment proche de l'UX « où je m'étais arrêté » sans inférer un premier-non-lu que le payload REST n'expose pas.
+- `last_post_read_id` est l'identifiant du **dernier message lu**. D'après la mesure du **18/12/2026** (#297), après une pose par `addflag.php`, le fragment `#t{numreponse}` du lien de favori dans `forum1f.php` désigne le message sur lequel le favori vient d'être posé. Si le sujet est lu, la ligne observée n'affiche aucun lien de drapeau. Le comportement après déplacement par lecture et celui des autres types de drapeau restent à vérifier. Redface 2 utilise `Flag.lastPostReadId` comme ancre de reprise.
 - `tns3` filename avatar : nom du fichier, le préfixe d'URL est à reconstituer côté UI.
 
 ---

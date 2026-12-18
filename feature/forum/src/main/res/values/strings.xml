@@ -64,4 +64,13 @@
         <item quantity="one">Masquer %1$d sujet épinglé</item>
         <item quantity="other">Masquer %1$d sujets épinglés</item>
     </plurals>
+    <string name="category_topic_actions">Actions du sujet</string>
+    <string name="category_favorite_last_post">Favori sur le dernier message</string>
+    <string name="category_favorite_move_title">Déplacer le favori ?</string>
+    <string name="category_favorite_move_message">Le favori existant sera déplacé sur le dernier message du sujet.</string>
+    <string name="category_favorite_move_confirm">Déplacer</string>
+    <string name="category_favorite_move_cancel">Annuler</string>
+    <string name="category_favorite_added">Favori posé sur le dernier message.</string>
+    <string name="category_favorite_last_post_unavailable">Impossible de trouver le dernier message sans ouvrir le sujet.</string>
+    <string name="category_favorite_add_failed">Impossible de poser le favori.</string>
 </resources>

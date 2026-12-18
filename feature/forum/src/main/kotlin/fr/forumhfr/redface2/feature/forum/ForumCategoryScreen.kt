@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.feature.forum
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,27 +20,39 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +93,26 @@ fun ForumCategoryScreen(
         creationCallback = { factory -> factory.create(request) },
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val favoriteAction by viewModel.favoriteAction.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    var actionsTopic by remember { mutableStateOf<TopicSummary?>(null) }
+    val canOpenTopicActions = state.canCreateTopic && favoriteAction == CategoryFavoriteAction.Idle
+
+    LaunchedEffect(viewModel, context) {
+        viewModel.favoriteFeedback.collect { feedback ->
+            val label = when (feedback) {
+                CategoryFavoriteFeedback.Added -> R.string.category_favorite_added
+                CategoryFavoriteFeedback.LastPostUnavailable -> R.string.category_favorite_last_post_unavailable
+                CategoryFavoriteFeedback.AddFailed -> R.string.category_favorite_add_failed
+            }
+            snackbarHostState.showSnackbar(context.getString(label))
+        }
+    }
+
+    LaunchedEffect(canOpenTopicActions, state.selectedSubcat, state.page, state.flagFilter) {
+        actionsTopic = null
+    }
 
     // #1130 — system/gesture back leaves the search mode first (clearing the query) instead of
     // popping the category route, mirroring the settings search shell. Disabled when the search
@@ -99,6 +132,7 @@ fun ForumCategoryScreen(
         ),
         onOpenTopic = onOpenTopic,
         onCreateTopic = onCreateTopic,
+        snackbarHostState = snackbarHostState,
         callbacks = ForumCategoryCallbacks(
             onSelectSubcategory = viewModel::selectSubcategory,
             onSelectFlagFilter = viewModel::selectFlagFilter,
@@ -109,8 +143,61 @@ fun ForumCategoryScreen(
             onSelectPage = viewModel::selectPage,
             onSetMenusCollapsed = viewModel::setMenusCollapsed,
             onSetStickyTopicsCollapsed = viewModel::setStickyTopicsCollapsed,
+            onTopicActions = if (canOpenTopicActions) ({ actionsTopic = it }) else null,
         ),
     )
+
+    actionsTopic?.takeIf { canOpenTopicActions }?.let { topic ->
+        CategoryTopicActionsSheet(
+            topic = topic,
+            onDismiss = { actionsTopic = null },
+            onFavorite = {
+                actionsTopic = null
+                viewModel.requestFavoriteOnLastPost(topic)
+            },
+        )
+    }
+
+    if (state.canCreateTopic && favoriteAction is CategoryFavoriteAction.ConfirmingMove) {
+        AlertDialog(
+            onDismissRequest = viewModel::cancelMoveFavorite,
+            title = { Text(stringResource(R.string.category_favorite_move_title)) },
+            text = { Text(stringResource(R.string.category_favorite_move_message)) },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmMoveFavorite) {
+                    Text(stringResource(R.string.category_favorite_move_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelMoveFavorite) {
+                    Text(stringResource(R.string.category_favorite_move_cancel))
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryTopicActionsSheet(
+    topic: TopicSummary,
+    onDismiss: () -> Unit,
+    onFavorite: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Text(
+            text = topic.title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+        )
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.category_favorite_last_post)) },
+            modifier = Modifier.clickable(role = Role.Button, onClick = onFavorite),
+        )
+    }
 }
 
 /**
@@ -130,6 +217,7 @@ internal data class ForumCategoryCallbacks(
     val onSelectPage: (Int) -> Unit = {},
     val onSetMenusCollapsed: (Boolean) -> Unit = {},
     val onSetStickyTopicsCollapsed: (Boolean) -> Unit = {},
+    val onTopicActions: ((TopicSummary) -> Unit)? = null,
 )
 
 /**
@@ -156,6 +244,7 @@ internal fun ForumCategoryContent(
     onOpenTopic: (TopicSummary) -> Unit,
     onCreateTopic: (cat: Int, subcat: Int?) -> Unit,
     callbacks: ForumCategoryCallbacks,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     // #482 — hoisted so the FAB can collapse to icon-only once the listing is scrolled
     // (Azgor: the extended FAB is "presque envahissant"). Shared with the LazyColumn below.
@@ -170,6 +259,7 @@ internal fun ForumCategoryContent(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         floatingActionButton = {
             if (state.canCreateTopic) {
                 val createTopicLabel = stringResource(R.string.category_create_topic)
@@ -211,6 +301,7 @@ internal fun ForumCategoryContent(
                     filteredTopics = state.filteredTopics,
                     searchQuery = state.searchQuery,
                     onOpenTopic = onOpenTopic,
+                    onTopicActions = callbacks.onTopicActions,
                     onRetry = callbacks.onRefresh,
                     onSelectPage = callbacks.onSelectPage,
                     currentPage = state.page,
@@ -248,6 +339,7 @@ private fun TopicsBody(
     filteredTopics: List<TopicSummary>,
     searchQuery: String,
     onOpenTopic: (TopicSummary) -> Unit,
+    onTopicActions: ((TopicSummary) -> Unit)?,
     onRetry: () -> Unit,
     onSelectPage: (Int) -> Unit,
     currentPage: Int,
@@ -316,6 +408,7 @@ private fun TopicsBody(
                             topic = topic,
                             highlighted = matchesHighlightedTitle(topic, highlightTitle),
                             onClick = { onOpenTopic(topic) },
+                            onLongClick = onTopicActions?.let { { it(topic) } },
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
@@ -332,6 +425,7 @@ private fun TopicsBody(
                                 topic = topic,
                                 highlighted = matchesHighlightedTitle(topic, highlightTitle),
                                 onClick = { onOpenTopic(topic) },
+                                onLongClick = onTopicActions?.let { { it(topic) } },
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
@@ -341,6 +435,7 @@ private fun TopicsBody(
                             topic = topic,
                             highlighted = matchesHighlightedTitle(topic, highlightTitle),
                             onClick = { onOpenTopic(topic) },
+                            onLongClick = onTopicActions?.let { { it(topic) } },
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
@@ -402,6 +497,7 @@ private fun TopicRow(
     topic: TopicSummary,
     highlighted: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
 ) {
     // #206 workaround — tint the freshly-created topic's row with the same M3 role the
     // topic reader uses to highlight a target post (`secondaryContainer`, cf.
@@ -439,7 +535,11 @@ private fun TopicRow(
                 Modifier
             },
         )
-        .clickable(onClick = onClick)
+        .combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = stringResource(R.string.category_topic_actions),
+        )
         .padding(horizontal = 24.dp, vertical = m.listRowVertical)
     Row(
         modifier = rowModifier,

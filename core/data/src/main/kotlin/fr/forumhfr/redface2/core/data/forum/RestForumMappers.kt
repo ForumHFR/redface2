@@ -21,8 +21,7 @@ import kotlin.math.max
  *   href is missing / malformed, never as the canonical truth.
  * - `lastReadPage` is parsed from `links.posts.href?page=N` (the auth payload
  *   already points to the page of the last read post). `last_position` is the
- *   per-post index inside that page, **not** a page number — see ADR-003 and
- *   the `rest_cat23_participated.source.txt` capture notes.
+ *   1-based position of that post in the whole topic (#638, #297).
  * - Authenticated-only fields stay nullable so anonymous responses round-trip cleanly.
  *
  * Functions are pure; tests live in `core/data/src/test/.../RestForumMappersTest.kt`

@@ -17,6 +17,7 @@ import fr.forumhfr.redface2.core.network.qualifiers.AuthenticatedClient
 import fr.forumhfr.redface2.core.network.qualifiers.HfrBaseUrl
 import fr.forumhfr.redface2.core.network.qualifiers.MutationClient
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -38,8 +39,8 @@ class HfrClient @Inject constructor(
     @param:HfrBaseUrl private val baseUrl: HttpUrl,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
-    // ED-168: editor writes share cookies/diagnostics, but never follow or replay a POST.
-    private val editorWrite = mutation.newBuilder()
+    // ED-168 / #297: explicit writes share cookies and diagnostics without following redirects.
+    private val mutationNoRedirect = mutation.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -60,42 +61,56 @@ class HfrClient @Inject constructor(
         useAuth: Boolean = true,
         onSessionRead: ((String) -> Unit)? = null,
     ): String {
-        val url = baseUrl.newBuilder()
-            .addPathSegment("forum2.php")
-            .addQueryParameter("config", "hfr.inc")
-            .addQueryParameter("cat", cat.toString())
-            .addQueryParameter("post", post.toString())
-            .addQueryParameter("page", page.toString())
-            .build()
-
-        val request = Request.Builder().url(url).get().build()
+        val url = topicPageUrl(cat, post, page)
         return if (useAuth) {
             // Authenticated read: an expired session would otherwise be parsed silently as an
             // empty topic. executeAuthenticatedHtml() raises SessionExpiredException so the
             // caller can surface a reconnect CTA instead of a misleading empty screen. The
             // `rf2.topic` prefix scopes the trace sections to the topic feature only — other
             // callers (MP list, …) opt out of tracing by omitting the prefix.
+            val request = Request.Builder().url(url).get().build()
             authenticated.newDiagnosticCall(request).executeAuthenticatedHtml(tracePrefix = TOPIC_TRACE_PREFIX) {
                 // The wire request includes the cookies selected by OkHttp for this response.
                 it.networkResponse?.request?.hfrCookieOwner()?.let { owner -> onSessionRead?.invoke(owner) }
             }
         } else {
-            // `rf2.topic.network` covers DNS + connect + TLS + headers (the part OkHttp returns
-            // before we touch the body). `rf2.topic.body_read` covers the bytes-on-the-wire
-            // pull from the response body. Splitting them lets a profiler tell a slow handshake
-            // apart from a slow body download. The auth branch above wires the same prefix into
-            // `executeAuthenticatedHtml`.
-            // `executeCancellable` owns both the IO hop and the coroutine -> Call.cancel bridge,
-            // regardless of the caller's context (cf. PR #162 v43 — repository layer forgot the
-            // hop and triggered `NetworkOnMainThreadException`).
-            anonymous.newDiagnosticCall(request).executeCancellable(tracePrefix = TOPIC_TRACE_PREFIX) { response ->
-                if (!response.isSuccessful) {
-                    // #324 — typed so the read screens can tell a 5xx outage from a
-                    // local network cut (cf. core.domain.error.classifyHfrError).
-                    throw HfrServerException(response.code, url.toString())
-                }
-                trace("$TOPIC_TRACE_PREFIX.body_read") { response.body.string() }
+            readAnonymousTopicPage(url, anonymous)
+        }
+    }
+
+    /**
+     * A cookie-free topic reader for one lookup. The network budget includes HTTP redirects
+     * from the legacy URL to HFR's canonical topic URL.
+     */
+    fun anonymousTopicPageReader(cat: Int, post: Int, maxRequests: Int): suspend (page: Int) -> String {
+        val remaining = AtomicInteger(maxRequests)
+        val boundedClient = anonymous.newBuilder()
+            .retryOnConnectionFailure(false)
+            .addNetworkInterceptor { chain ->
+                if (remaining.getAndDecrement() <= 0) throw IOException("Anonymous topic request limit reached")
+                chain.proceed(chain.request())
             }
+            .build()
+        return { page ->
+            if (remaining.get() <= 0) throw IOException("Anonymous topic request limit reached")
+            readAnonymousTopicPage(topicPageUrl(cat, post, page), boundedClient)
+        }
+    }
+
+    private fun topicPageUrl(cat: Int, post: Int, page: Int): HttpUrl = baseUrl.newBuilder()
+        .addPathSegment("forum2.php")
+        .addQueryParameter("config", "hfr.inc")
+        .addQueryParameter("cat", cat.toString())
+        .addQueryParameter("post", post.toString())
+        .addQueryParameter("page", page.toString())
+        .build()
+
+    private suspend fun readAnonymousTopicPage(url: HttpUrl, client: OkHttpClient): String {
+        val request = Request.Builder().url(url).get().build()
+        // Separate connection/headers from reading the body for the topic profiler (#117).
+        return client.newDiagnosticCall(request).executeCancellable(tracePrefix = TOPIC_TRACE_PREFIX) { response ->
+            if (!response.isSuccessful) throw HfrServerException(response.code, url.toString())
+            trace("$TOPIC_TRACE_PREFIX.body_read") { response.body.string() }
         }
     }
 
@@ -354,7 +369,7 @@ class HfrClient @Inject constructor(
      * classification.
      *
      * `hash_check` is **never** logged, including on transport errors. Reply and quote submissions
-     * are non-idempotent: [editorWrite] disables redirects and retries, and
+     * are non-idempotent: [mutationNoRedirect] disables redirects and retries, and
      * [OneShotFormBody] blocks HTTP follow-up replays (ED-168).
      */
     suspend fun submitReply(formBody: FormBody): String {
@@ -618,13 +633,13 @@ class HfrClient @Inject constructor(
     private suspend fun postEditorForm(url: HttpUrl, formBody: FormBody): String = withContext(ioDispatcher) {
         val owner = currentCoroutineContext()[EditorWriteOwner] ?: EditorWriteOwner(
             editorCookieOwner(
-                editorWrite.cookieJar.loadForRequest(url).filter { it.name == "md_user" }.map { it.value },
+                mutationNoRedirect.cookieJar.loadForRequest(url).filter { it.name == "md_user" }.map { it.value },
             ),
         )
-        if (editorWrite.networkInterceptors.none { it is EditorWriteOwnerInterceptor }) owner.emissionUnobserved()
+        if (mutationNoRedirect.networkInterceptors.none { it is EditorWriteOwnerInterceptor }) owner.emissionUnobserved()
         val request = Request.Builder().url(url).post(OneShotFormBody(formBody))
             .tag(EditorWriteOwner::class.java, owner).build()
-        editorWrite.newDiagnosticCall(request).executeAuthenticatedHtml()
+        mutationNoRedirect.newDiagnosticCall(request).executeAuthenticatedHtml()
     }
 
     /**
@@ -809,9 +824,8 @@ class HfrClient @Inject constructor(
      * &page={page}&ref={ref}&p=1&sondage=0&owntopic={ignored}&subcat={subcat}`
      *
      * - [context.ref][FlagAddContext.ref] is the 1-based rank of the post inside its page,
-     *   not a `numreponse` and not a global counter. The app forwards the parsed value
-     *   verbatim because the `(numreponse, page, ref)` trio anchors the favourite on a
-     *   specific position.
+     *   as parsed from the page. HFR uses `numreponse` as the anchor and recalculates
+     *   the position independently of `page` and `ref` (#297).
      * - [FlagAddContext.subcat] is nullable. As with [removeFlag], a missing sub-category
      *   is serialised as an empty `subcat=`.
      *
@@ -839,7 +853,7 @@ class HfrClient @Inject constructor(
             .addQueryParameter("subcat", context.subcat?.toString().orEmpty())
             .build()
         val request = Request.Builder().url(url).get().build()
-        return mutation.newDiagnosticCall(request).executeAuthenticatedHtml()
+        return mutationNoRedirect.newDiagnosticCall(request).executeAuthenticatedHtml(checkLoginRedirect = true)
     }
 
     /**

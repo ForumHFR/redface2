@@ -5,9 +5,9 @@ package fr.forumhfr.redface2.core.model.write
  * favourite (#986).
  *
  * `addflag.php` only creates favourites : cyan/read drapeaux are HFR side-effects, not a
- * caller-selected type. The full `(cat, subcat, topicId, page, numreponse, ref)` tuple
- * must come from the same parsed topic page. In particular, [ref] is the 1-based rank of
- * the post inside [page], not a `numreponse` and not a global counter.
+ * caller-selected type. HFR anchors on [numreponse]. Pass the parsed [page] and [ref]
+ * of that post for consistency with the web reader. [ref] is the 1-based rank inside
+ * [page]. The category and subcategory can come from the listing for an anonymous page.
  */
 data class FlagAddContext(
     val cat: Int,

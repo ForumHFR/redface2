@@ -8,6 +8,8 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
+import fr.forumhfr.redface2.core.domain.flags.FavoritePositionResolver
+import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
@@ -18,21 +20,25 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
 import fr.forumhfr.redface2.core.domain.stats.recordSafely
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Category
+import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -40,13 +46,16 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * ViewModel for the per-category screen. Uses [CategoryRequest] (assisted-injected by
@@ -78,6 +87,8 @@ class CategoryViewModel @AssistedInject constructor(
     private val forumRepository: ForumRepository,
     authRepository: AuthRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val favoritePositionResolver: FavoritePositionResolver,
+    private val flagRepository: FlagRepository,
     private val networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
 ) : ViewModel() {
 
@@ -102,6 +113,12 @@ class CategoryViewModel @AssistedInject constructor(
     // empty field is a valid state.
     private val search: MutableStateFlow<SearchSlice> = MutableStateFlow(SearchSlice(query = "", active = false))
     private val isRefreshing: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    private val listRefreshMutex = Mutex()
+
+    private val _favoriteAction = MutableStateFlow<CategoryFavoriteAction>(CategoryFavoriteAction.Idle)
+    internal val favoriteAction = _favoriteAction.asStateFlow()
+    private val _favoriteFeedback = Channel<CategoryFavoriteFeedback>(Channel.BUFFERED)
+    internal val favoriteFeedback = _favoriteFeedback.receiveAsFlow()
 
     // Null until each shared repository cache is hydrated; observed for anonymous sessions too.
     private val menusCollapsed = MutableStateFlow<Boolean?>(null)
@@ -335,6 +352,11 @@ class CategoryViewModel @AssistedInject constructor(
             }
             .launchIn(viewModelScope)
 
+        authState.onEach { auth ->
+            val confirmation = _favoriteAction.value as? CategoryFavoriteAction.ConfirmingMove
+            if (confirmation != null && confirmation.session != auth) cancelMoveFavorite()
+        }.launchIn(viewModelScope)
+
         // #1132 — hydrate the flag filter from the persisted preference, resolved against the FIRST
         // real auth state (not the `null` placeholder). Authenticated → the stored value; anonymous →
         // a LOCAL ALL that never touches DataStore (an anonymous session has no flags and must not
@@ -558,6 +580,62 @@ class CategoryViewModel @AssistedInject constructor(
         CategoryFlagFilter.FAVORITES -> FlagFilterBucket.FAVORITES
     }
 
+    fun requestFavoriteOnLastPost(topic: TopicSummary) {
+        val session = authState.value as? AuthState.Authenticated
+        if (session == null || _favoriteAction.value != CategoryFavoriteAction.Idle) return
+        val current = activeTopic(topic) ?: return
+        if (current.flagType == FlagType.FAVORITE) {
+            _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(current, session)
+        } else {
+            addFavoriteOnLastPost(current, session)
+        }
+    }
+
+    fun cancelMoveFavorite() {
+        if (_favoriteAction.value is CategoryFavoriteAction.ConfirmingMove) {
+            _favoriteAction.value = CategoryFavoriteAction.Idle
+        }
+    }
+
+    fun confirmMoveFavorite() {
+        val confirmation = _favoriteAction.value as? CategoryFavoriteAction.ConfirmingMove ?: return
+        val topic = activeTopic(confirmation.topic)
+        if (authState.value == confirmation.session && topic != null) {
+            addFavoriteOnLastPost(topic, confirmation.session)
+        } else {
+            cancelMoveFavorite()
+        }
+    }
+
+    private fun activeTopic(topic: TopicSummary): TopicSummary? {
+        val (_, content) = displayedList?.takeIf { it.first == listKey() } ?: return null
+        return content.topics.firstOrNull { it.cat == topic.cat && it.topicId == topic.topicId }
+    }
+
+    private fun addFavoriteOnLastPost(topic: TopicSummary, session: AuthState.Authenticated) {
+        // Claim the action before launching so even two events in the same frame can only send once.
+        _favoriteAction.value = CategoryFavoriteAction.Adding
+        viewModelScope.launch {
+            try {
+                val context = runCatching { favoritePositionResolver.resolveLastPost(topic).getOrThrow() }
+                (context.exceptionOrNull() as? CancellationException)?.let { throw it }
+                if (authState.value != session) return@launch
+                val feedback = if (context.isSuccess) {
+                    val result = runCatching { flagRepository.addFlag(context.getOrThrow()).getOrThrow() }
+                    (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+                    if (result.isSuccess) CategoryFavoriteFeedback.Added else CategoryFavoriteFeedback.AddFailed
+                } else {
+                    CategoryFavoriteFeedback.LastPostUnavailable
+                }
+                if (authState.value != session) return@launch
+                _favoriteFeedback.send(feedback)
+                if (feedback == CategoryFavoriteFeedback.Added) refreshActiveTopicList()
+            } finally {
+                _favoriteAction.value = CategoryFavoriteAction.Idle
+            }
+        }
+    }
+
     /**
      * Triggers a network refresh of the subcategories AND the current topic list.
      * Toggles [isRefreshing] for the duration so the PullToRefresh indicator stays
@@ -570,26 +648,25 @@ class CategoryViewModel @AssistedInject constructor(
             isRefreshing.value = true
             try {
                 forumRepository.refreshSubcategories(request.cat)
-                if (flagFilter.value == CategoryFlagFilter.ALL) {
-                    val key = listKey()
-                    manualRefreshKey = key
-                    manualRefreshPage = null
-                    forumRepository.refreshTopicList(cat = request.cat, subcat = key.subcat, page = key.page)
-                } else {
-                    // #455 — re-fetch through [flagFilterJob] (NOT inline) so a concurrent
-                    // selectFlagFilter / subcat change can cancel it: an inline fetch had no
-                    // handle and could clobber flagFilterTopics out of order (review #455).
-                    // join() keeps [isRefreshing] bracketing the round-trip.
-                    flagFilterJob?.cancel()
-                    manualRefreshKey = listKey()
-                    manualRefreshPage = null
-                    val job = viewModelScope.launch { fetchFlagFilter(keepContent = true) }
-                    flagFilterJob = job
-                    job.join()
-                }
+                refreshActiveTopicList()
             } finally {
                 isRefreshing.value = false
             }
+        }
+    }
+
+    private suspend fun refreshActiveTopicList() = listRefreshMutex.withLock {
+        val key = listKey()
+        manualRefreshKey = key
+        manualRefreshPage = null
+        if (key.filter == CategoryFlagFilter.ALL) {
+            forumRepository.refreshTopicList(cat = request.cat, subcat = key.subcat, page = key.page)
+        } else {
+            // #455 — retain the job handle so selection changes can cancel a stale bucket fetch.
+            flagFilterJob?.cancel()
+            val job = viewModelScope.launch { fetchFlagFilter(keepContent = true) }
+            flagFilterJob = job
+            job.join()
         }
     }
 
