@@ -111,9 +111,10 @@ import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.model.AuthState
-import fr.forumhfr.redface2.core.model.pageToOpen
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.boundedLastReadPage
+import fr.forumhfr.redface2.core.model.pageToOpen
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
 import fr.forumhfr.redface2.core.ui.FlagItem
 import fr.forumhfr.redface2.core.ui.FlagItemDivider
@@ -177,7 +178,7 @@ internal val LocalFlagsContentTopPadding = compositionLocalOf { 0.dp }
 // + the account slot.
 @Suppress("LongParameterList")
 fun FlagsRoute(
-    onOpenFlag: (flag: Flag, page: Int) -> Unit,
+    onOpenFlag: (flag: Flag, page: Int, resumeReading: Boolean) -> Unit,
     // #15 — open the reply editor for a topic (long-press sheet « Poster un message »). Defaulted so
     // existing call sites / previews compile; the real host wires it to a PostEditorRoute(Reply).
     onReplyFlag: (flag: Flag) -> Unit = {},
@@ -573,7 +574,8 @@ fun FlagsRoute(
                                             // the last of its page (thony94 / MisterDams). The sheet still
                                             // offers the explicit « resume » / « last page » choices.
                                             viewModel.onFlagOpened()
-                                            onOpenFlag(flag, flag.pageToOpen())
+                                            val page = flag.pageToOpen()
+                                            onOpenFlag(flag, page, page == flag.boundedLastReadPage())
                                         },
                                         onRefresh = viewModel::refresh,
                                         onPullRefresh = viewModel::pullRefresh,
@@ -629,10 +631,10 @@ fun FlagsRoute(
     FlagActionsSheetHost(
         flag = sheetFlag,
         superFavoriteTopics = superFavoriteTopics,
-        onOpen = { flag, page ->
+        onOpen = { flag, page, resumeReading ->
             sheetFlag = null
             viewModel.onFlagOpened()
-            onOpenFlag(flag, page)
+            onOpenFlag(flag, page, resumeReading)
         },
         onReply = { flag ->
             sheetFlag = null
@@ -2277,7 +2279,7 @@ internal fun DtEmptyState(noUnread: Boolean, funny: Boolean, preview: Boolean = 
 private fun FlagActionsSheetHost(
     flag: Flag?,
     superFavoriteTopics: Set<SuperFavoriteTopic>,
-    onOpen: (flag: Flag, page: Int) -> Unit,
+    onOpen: (flag: Flag, page: Int, resumeReading: Boolean) -> Unit,
     onReply: (Flag) -> Unit,
     onToggleSuperFavorite: (Flag) -> Unit,
     onRemove: (Flag) -> Unit,
@@ -2290,7 +2292,7 @@ private fun FlagActionsSheetHost(
         isSuperFavorite = superFavoriteTopics.any { it.matches(flag) },
         actions = FlagSheetActions(
             // #676 v2 — the sheet decides which page (resume / first-unread / last); the host just navigates.
-            onOpen = { page -> onOpen(flag, page) },
+            onOpen = { page, resumeReading -> onOpen(flag, page, resumeReading) },
             onReply = { onReply(flag) },
             onToggleSuperFavorite = { onToggleSuperFavorite(flag) },
             onRemove = { onRemove(flag) },

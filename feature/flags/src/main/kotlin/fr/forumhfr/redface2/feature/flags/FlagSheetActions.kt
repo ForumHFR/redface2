@@ -6,10 +6,10 @@ package fr.forumhfr.redface2.feature.flags
  *
  * #676 v2 — [onOpen] now carries the target page so the sheet can offer distinct navigation actions
  * (resume at the last-read page, jump to the first unread page, open the last page) without leaking
- * those UI variants into the parent: the parent only needs to know which page to navigate to.
+ * those UI variants into the parent. The resume bit carries the intent across REST page bounds.
  */
 data class FlagSheetActions(
-    val onOpen: (page: Int) -> Unit,
+    val onOpen: (page: Int, resumeReading: Boolean) -> Unit,
     // #15 — open the reply editor for this topic (HFR appends at the end, so the host opens it on the
     // last page). « Aller à une page » reuses [onOpen] with the page picked in the in-sheet dialog.
     val onReply: () -> Unit,

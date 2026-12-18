@@ -12,10 +12,7 @@ data class TopicRequest(
      * that would otherwise serve a followed topic stale. Ordinary in-app navigation
      * leaves it `false` to keep back-nav snappy.
      *
-     * ⚠️ #600 (vague 3) piggybacks on this flag as the « last read » discriminator
-     * (`shouldShowLastReadMarker`): the flag tap is its ONLY producer today, and the only
-     * navigation whose [scrollTo] means « last read post ». Adding another producer of
-     * `forceRefresh=true` requires giving the marker its own dedicated field first.
+     * Flag navigation sets [scrollTo] only for an entry that resumes at the last-read post.
      */
     val forceRefresh: Boolean = false,
     /**

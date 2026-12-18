@@ -331,9 +331,8 @@ class TopicViewModel @AssistedInject constructor(
      * non-suspending `trySend`, so a newer owner can never be blindly erased. A same-page re-own
      * (Retry / refresh / search takeover) re-tags the landing instead of dropping it
      * ([becomePageOwner]).
-     * [ArmedLanding.initialScrollTo] marks the INITIAL route `scrollTo` : its dispatch or its
-     * supersession persists [KEY_SCROLL_TO_CONSUMED] (Sol point 5 : `route.scrollTo` is
-     * exclusively an ENTRY intention, never replayed after process death).
+     * [ArmedLanding.initialScrollTo] marks the one-shot route target. Flag entries persist
+     * consumption on acknowledgement so an interrupted landing can resume after process death.
      */
     private var pendingLanding: ArmedLanding? = null
     private var nextLandingId: Long = 0
@@ -371,6 +370,7 @@ class TopicViewModel @AssistedInject constructor(
      * per switch/entry, dispatched by [dispatchPendingLanding] on the first matching Loaded :
      * - [Post] → [TopicEffect.ScrollToPost] once the numreponse is on the page (stays pending only
      *   through provisional emissions of the same generation, then resolves without scrolling) ;
+     * - [FlagRead] → settle the flag anchor against the terminal foreground representation ;
      * - [PostOrBottom] → [TopicEffect.ScrollToPost] when the numreponse is on the page, else no
      *   scroll — terminal on the first Loaded either way (#974/#1243 : a submit that carried quotes
      *   resumes on the cited post when visible and otherwise preserves the reader's position) ;
@@ -381,15 +381,9 @@ class TopicViewModel @AssistedInject constructor(
      * - [Top] → [TopicEffect.ScrollToTop] (default landing of a fresh page).
      */
     private sealed interface PendingLanding {
-        /**
-         * [lastRead] (#1137) — `true` ONLY for the entry landing of a flag tap (#231 `forceRefresh`
-         * + route `scrollTo`), whose target is the reader's last-read post : the screen may then
-         * align on the « Dernier message lu » marker. Every other producer (cited jump, search hit,
-         * post-submit) lands to READ the post and leaves the default. The semantics travel WITH the
-         * landing, never re-derived from `request` (which keeps forceRefresh/scrollTo across in-VM
-         * navigations, #953/F4 — a same-page jump to that very numreponse must land top-of-post).
-         */
-        data class Post(val numreponse: Int, val lastRead: Boolean = false) : PendingLanding
+        data class Post(val numreponse: Int) : PendingLanding
+        data class FlagRead(val numreponse: Int) : PendingLanding
+        data object Stay : PendingLanding
         data class PostOrBottom(val numreponse: Int) : PendingLanding
         data class PostOrTop(val numreponse: Int) : PendingLanding
         data class Anchor(val anchor: TopicScrollAnchor) : PendingLanding
@@ -464,15 +458,19 @@ class TopicViewModel @AssistedInject constructor(
         }
         // The entry landing (armed by the chosen load path AFTER it takes ownership — arming
         // before the ownership bump would tag it with a stale generation).
+        val restoredAnchor = canonicalPage?.let { pageAnchors[it] }
+        val flagRead = request.forceRefresh && request.scrollTo != null
         val entryLanding: PendingLanding? = when {
-            // #1137 — the flag tap (#231's forceRefresh) is the ONE entry whose scrollTo is the
-            // last-read post ; a deep link / search entry lands to read the post.
-            initialScrollTo != null -> PendingLanding.Post(initialScrollTo, lastRead = request.forceRefresh)
-            // Process restore : land back on the persisted reading position, if any.
-            canonicalPage != null -> pageAnchors[request.page]?.let { PendingLanding.Anchor(it) }
+            flagRead && restoredAnchor != null -> {
+                savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
+                PendingLanding.Anchor(restoredAnchor)
+            }
+            flagRead && initialScrollTo != null -> PendingLanding.FlagRead(initialScrollTo)
+            initialScrollTo != null -> PendingLanding.Post(initialScrollTo)
+            restoredAnchor != null -> PendingLanding.Anchor(restoredAnchor)
             else -> null
         }
-        val entryLandingIsScrollTo = initialScrollTo != null
+        val entryLandingIsScrollTo = initialScrollTo != null && entryLanding !is PendingLanding.Anchor
         when {
             // #750 — email deep link: `page` is a lie (always 1), resolve the real one first.
             untrustedPageTarget -> resolveScrollToPageThenLoad(entryLanding, entryLandingIsScrollTo)
@@ -1266,7 +1264,7 @@ class TopicViewModel @AssistedInject constructor(
         // #221 — explicit refresh also retries a cold-start offline miss. Repository TTL and
         // single-flight keep this effectively free while the directory is fresh/in flight.
         loadStaff()
-        becomePageOwner()
+        becomePageOwner(revalidatingVisit = true)
         _state.update { it.copy(refreshKind = TopicRefreshKind.Manual) }
         // Gate Sol PR1 r2 (bloquant 1) — same ownership guard as every other async producer :
         // a reply landing after a page switch must never write over the new owner's page.
@@ -1276,9 +1274,9 @@ class TopicViewModel @AssistedInject constructor(
                 val topic = topicRepository.refreshTopicPage(request.cat, request.post, request.page)
                 ensureActive()
                 if (generation != ownerGeneration) return@launch
-                publishPage(topic)
+                publishPage(TopicPageEmission(topic, provisional = false, fromNetwork = true))
                 recordPageVisit()
-                dispatchPendingLanding(topic, terminal = true)
+                dispatchPendingLanding(topic, terminal = true, fromNetwork = true)
                 recordSnapshot(topic)
                 // A manual refresh resumes reading. Mutation refreshes only update the snapshot.
                 maybeSchedulePrefetch(topic.totalPages)
@@ -1407,7 +1405,7 @@ class TopicViewModel @AssistedInject constructor(
      * ownership BEFORE arming its landing and activating a snapshot — the collect it then starts
      * must not bump the generation a second time.
      */
-    private fun becomePageOwner() {
+    private fun becomePageOwner(revalidatingVisit: Boolean = false) {
         takeOverFromSearch()
         // A refresh can replace a load before its first emission and never start another trace.
         endFirstContentSectionIfNeeded()
@@ -1424,6 +1422,16 @@ class TopicViewModel @AssistedInject constructor(
         pendingLanding = pendingLanding
             ?.takeIf { it.page == request.page }
             ?.copy(generation = ownerGeneration)
+        // Same-visit revalidation can re-arm an interrupted flag against the new response.
+        val interruptedFlag = deliveredLanding?.armed?.landing as? PendingLanding.FlagRead
+        if (interruptedFlag != null) {
+            armLanding(
+                if (revalidatingVisit) interruptedFlag else PendingLanding.Stay,
+                initialScrollTo = revalidatingVisit,
+            )
+        } else if (!revalidatingVisit) {
+            _state.update { it.copy(entryReadMarker = null) }
+        }
     }
 
     /**
@@ -1448,7 +1456,7 @@ class TopicViewModel @AssistedInject constructor(
         // Any internal navigation supersedes the entry alert, even before its page has loaded.
         if (!initialScrollTo) pendingModerationAlertFor = null
         val previous = pendingLanding
-        if (previous?.initialScrollTo == true && !initialScrollTo) {
+        if (currentLanding()?.initialScrollTo == true && !initialScrollTo) {
             savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
         }
         val hadOutstandingLanding = previous != null || deliveredLanding != null
@@ -1466,12 +1474,13 @@ class TopicViewModel @AssistedInject constructor(
         val armed = pendingLanding
         _state.update { current ->
             val applied = current.landing as? TopicUiState.Landing.Applied
+            val next = current.copy(entryReadMarker = null)
             when {
-                armed != null -> current.copy(landing = armed.pending)
-                hadOutstandingLanding -> current.copy(landing = TopicUiState.Landing.None)
+                armed != null -> next.copy(landing = armed.pending)
+                hadOutstandingLanding -> next.copy(landing = TopicUiState.Landing.None)
                 applied != null && applied.page != request.page ->
-                    current.copy(landing = TopicUiState.Landing.None)
-                else -> current
+                    next.copy(landing = TopicUiState.Landing.None)
+                else -> next
             }
         }
     }
@@ -1497,7 +1506,8 @@ class TopicViewModel @AssistedInject constructor(
         if (showLoading) {
             _state.update { it.copy(mode = TopicUiState.Mode.Loading) }
         }
-        val effectiveForceRefresh = refreshMissingPost || needsForceRefresh()
+        val effectiveForceRefresh = refreshMissingPost || needsForceRefresh() ||
+            pendingLanding?.landing is PendingLanding.FlagRead
         // F4 — belt over the job cancellation : a page switch bumps the owner generation, so an
         // emission raced from the previous owner can never write over the new page.
         val generation = ownerGeneration
@@ -1555,7 +1565,7 @@ class TopicViewModel @AssistedInject constructor(
                         }
                     }
                     maybeSchedulePrefetch(topic.totalPages)
-                    dispatchPendingLanding(topic, terminal = !emission.provisional)
+                    dispatchPendingLanding(topic, terminal = !emission.provisional, fromNetwork = emission.fromNetwork)
                 }
             grace?.cancel()
             finishPageLoad(generation, received, settleRetainedPageOnCompletion)
@@ -1589,6 +1599,11 @@ class TopicViewModel @AssistedInject constructor(
                 returnPage = null,
                 availablePages = (1..topic.totalPages).toList(),
                 search = it.search.capturingAnchor(topic),
+                entryReadMarker = it.entryReadMarker?.takeIf { marker ->
+                    val anchorFoundAgain = emission.fromNetwork && !marker.exact &&
+                        topic.posts.any { post -> post.numreponse == marker.lastReadId }
+                    marker.matches(topic) && !anchorFoundAgain
+                },
             )
         }
     }
@@ -1601,7 +1616,7 @@ class TopicViewModel @AssistedInject constructor(
         updateCanonicalPage(page)
         val landing = when (val previous = intent?.landing) {
             is PendingLanding.Post, is PendingLanding.PostOrTop, is PendingLanding.PostOrBottom,
-            is PendingLanding.PageStep -> previous
+            is PendingLanding.FlagRead, is PendingLanding.PageStep -> previous
             else -> pageAnchors[page]?.let { PendingLanding.Anchor(it) } ?: PendingLanding.Top
         }
         armLanding(landing, initialScrollTo = intent?.initialScrollTo == true)
@@ -1826,7 +1841,7 @@ class TopicViewModel @AssistedInject constructor(
      * survives a transient representation; the first terminal one resolves it without scrolling
      * or falls back to top, respectively.
      */
-    private fun dispatchPendingLanding(topic: Topic, terminal: Boolean) {
+    private fun dispatchPendingLanding(topic: Topic, terminal: Boolean, fromNetwork: Boolean = false) {
         // Gate Sol PR1 (bloquant 2) — refuse a stale pair : a dispatch reached from an untagged
         // path (same-page jump, snapshot activation) may run after a newer navigation replaced
         // the owner ; the armed landing knows who it belongs to.
@@ -1834,15 +1849,37 @@ class TopicViewModel @AssistedInject constructor(
             ?.takeIf { it.generation == ownerGeneration && it.page == request.page }
             ?: return
         dispatchPendingModerationAlert(topic, armed)
-        val effect = landingEffect(armed, topic, terminal) ?: return
-        deliverLanding(effect, armed)
+        val flagRead = armed.landing as? PendingLanding.FlagRead
+        if (flagRead != null) {
+            if (terminal && topic.page == armed.page) {
+                dispatchFlagReadLanding(armed, topic, flagRead.numreponse, fromNetwork)
+            }
+        } else {
+            val effect = landingEffect(armed, topic, terminal) ?: return
+            deliverLanding(effect, armed)
+        }
+    }
+
+    private fun dispatchFlagReadLanding(armed: ArmedLanding, topic: Topic, lastReadId: Int, fromNetwork: Boolean) {
+        val ids = topic.posts.asSequence().map { it.numreponse }
+        val targetId = when {
+            lastReadId in ids -> lastReadId
+            fromNetwork -> ids.filter { it > lastReadId }.minOrNull() ?: ids.maxOrNull()
+            else -> null
+        }
+        if (targetId == null) {
+            deliverLanding(TopicEffect.LandingResolvedWithoutScroll(armed.page), armed)
+            return
+        }
+        val marker = TopicUiState.EntryReadMarker(topic.cat, topic.post, armed.page, armed.id, lastReadId, targetId)
+        deliverLanding(TopicEffect.ScrollToPost(targetId, lastRead = !marker.beforePost), armed, marker)
     }
 
     private fun landingEffect(armed: ArmedLanding, topic: Topic, terminal: Boolean): TopicEffect? =
         when (val landing = armed.landing) {
             is PendingLanding.Post -> when {
                 topic.posts.any { post -> post.numreponse == landing.numreponse } ->
-                    TopicEffect.ScrollToPost(landing.numreponse, lastRead = landing.lastRead)
+                    TopicEffect.ScrollToPost(landing.numreponse)
                 terminal -> TopicEffect.LandingResolvedWithoutScroll(armed.page)
                 else -> null
             }
@@ -1860,6 +1897,8 @@ class TopicViewModel @AssistedInject constructor(
             is PendingLanding.Anchor -> TopicEffect.ScrollToAnchor(landing.anchor, armed.page)
             PendingLanding.Bottom -> TopicEffect.ScrollToEndOfPage(armed.page)
             PendingLanding.Top -> TopicEffect.ScrollToTop(armed.page)
+            PendingLanding.Stay -> TopicEffect.LandingResolvedWithoutScroll(armed.page)
+            is PendingLanding.FlagRead -> null // Resolved against foreground provenance above.
         }
 
     private fun postOrTopLandingEffect(
@@ -1887,14 +1926,20 @@ class TopicViewModel @AssistedInject constructor(
      * newer owner cannot interleave between the owner check and consumption. A full buffer leaves
      * the landing pending for the next terminal representation.
      */
-    private fun deliverLanding(effect: TopicEffect, armed: ArmedLanding) {
+    private fun deliverLanding(
+        effect: TopicEffect,
+        armed: ArmedLanding,
+        marker: TopicUiState.EntryReadMarker? = null,
+    ) {
         val delivery = DeliveredLanding(effect, armed)
         deliveredLanding = delivery
         redeliverableLandingId = null
+        if (marker != null) _state.update { it.copy(entryReadMarker = marker) }
         if (_effects.trySend(effect).isSuccess) {
             consumeLanding(armed)
         } else if (deliveredLanding === delivery) {
             deliveredLanding = null
+            if (marker != null) _state.update { it.copy(entryReadMarker = null) }
         }
     }
 
@@ -1926,7 +1971,7 @@ class TopicViewModel @AssistedInject constructor(
     private fun consumeLanding(armed: ArmedLanding) {
         if (pendingLanding?.id != armed.id) return
         pendingLanding = null
-        if (armed.initialScrollTo) {
+        if (armed.initialScrollTo && armed.landing !is PendingLanding.FlagRead) {
             savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
         }
     }
@@ -2027,8 +2072,12 @@ class TopicViewModel @AssistedInject constructor(
      * [TopicUiState.Landing.Applied] then lets a remounted composition restore its local alignment
      * gate without replaying the one-shot scroll.
      */
-    fun onLandingApplied(effect: TopicEffect) {
+    fun onLandingApplied(effect: TopicEffect, anchor: TopicScrollAnchor? = null) {
         val armed = validatedAppliedLanding(effect) ?: return
+        if (armed.landing is PendingLanding.FlagRead) {
+            anchor?.let(::reportPageAnchor)
+            savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
+        }
         deliveredLanding = null
         redeliverableLandingId = null
         _state.update { current ->
@@ -2669,6 +2718,7 @@ class TopicViewModel @AssistedInject constructor(
      */
     private fun refreshAfterDelete() {
         becomePageOwner()
+        if (pendingLanding?.landing is PendingLanding.FlagRead) armLanding(PendingLanding.Stay)
         // The list is removed below. A delivered effect may still be waiting for placement.
         deliveredLanding?.armed?.let { armLanding(it.landing, it.initialScrollTo) }
         _state.update { it.copy(mode = TopicUiState.Mode.Loading) }

@@ -538,16 +538,9 @@ fun TopicScreen(
                         if (index >= 0) {
                             // +1 because the LazyColumn header card occupies item 0.
                             val target = index + 1
-                            // #1137 — a flag-tap landing (`effect.lastRead`, set by the ViewModel's
-                            // entry producer only) whose post overflows the viewport puts the TOP of
-                            // the « Dernier message lu » marker on the landing line instead of the
-                            // top of the post : the marker and the first unread post are on screen,
-                            // the already-read post one swipe up. A post that fits keeps the
-                            // historical top-of-post landing, and so does every other ScrollToPost
-                            // producer (cited jump, search hit, deep link, post-submit) — even when
-                            // its numreponse is the one the marker sits on : the reader was sent
-                            // there to READ that post. The flag is read off the EFFECT, not `request`
-                            // (which keeps forceRefresh/scrollTo across in-VM navigations, #953/F4).
+                            val marker = viewModel.state.value.entryReadMarker
+                            // #1137/#394 — a trailing separator can align below a long post.
+                            // A leading resume separator lands at the start of its item.
                             val landing = if (effect.lastRead) {
                                 LandingAlignment.LastReadMarker { lastReadMarkerHeightPx.intValue }
                             } else {
@@ -555,12 +548,13 @@ fun TopicScreen(
                             }
                             lazyListState.landOn(target, landing)
                             if (viewModel.state.value.request.page != page) return@launch
+                            if (!loadedMode.fromSearch && !viewModel.ownsLanding(effect)) return@launch
                             // Gate r1/r2 — aligned only AFTER the scroll actually applied (a
                             // suspension or disposal mid-landing must keep persists blocked) ; the
                             // #197 re-anchor below only re-pins the same target, the position keeps
                             // describing this page.
                             alignment.onLandingApplied(page)
-                            viewModel.onLandingApplied(effect)
+                            viewModel.onLandingApplied(effect, currentAnchor())
                             // #197 — block images above the target grow from 160dp to up to 480dp
                             // once Coil decodes them, shifting the offset *after* this one-shot
                             // scroll and leaving the target off-screen on a cold image cache. Keep
@@ -568,13 +562,14 @@ fun TopicScreen(
                             // replacement, or a newer scroll effect; bounded by a frame budget).
                             // #1137 — the re-pins re-apply the SAME alignment, re-decided every frame.
                             lazyListState.reanchorWhileMediaSettles(target, landing) {
-                                viewModel.state.value.request.page == page
+                                val current = viewModel.state.value
+                                current.request.page == page && (marker == null || current.entryReadMarker == marker)
                             }
                         } else {
                             // Gate r2 — not-found : the no-scroll DECISION is the landing application
                             // (the content is this page, at a position the user now owns).
                             alignment.onLandingApplied(page)
-                            viewModel.onLandingApplied(effect)
+                            viewModel.onLandingApplied(effect, currentAnchor())
                         }
                     }
                 }
@@ -596,7 +591,7 @@ fun TopicScreen(
                         alignment.awaitPage(viewModel, effect.page) ?: return@launch
                         if (viewModel.ownsLanding(effect)) {
                             alignment.onLandingApplied(effect.page)
-                            viewModel.onLandingApplied(effect)
+                            viewModel.onLandingApplied(effect, currentAnchor())
                         }
                     }
                 }
@@ -2507,7 +2502,12 @@ internal fun TopicPostList(
     // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
     // Marked by tinting ONLY its identity band with tertiaryContainer (XaTriX: the left-rail attempt was
     // ugly; the old card+band double tint stays removed) — one subtle band, no layout shift.
-    val highlight = state.request.scrollTo
+    val readMarker = state.entryReadMarker?.takeIf { it.matches(topic) && it.landingId == state.placement().landingId }
+    val highlight = if (state.request.forceRefresh) {
+        readMarker?.takeIf { it.exact }?.targetId
+    } else {
+        state.request.scrollTo
+    }
     // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
     // page's post authors once while building the set below. Lazy cards only consume the resulting
     // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
@@ -2657,14 +2657,9 @@ internal fun TopicPostList(
             // #509 — a blacklisted author's post is replaced by a collapsed placeholder (the post is
             // kept in the list to preserve index/anchor/numreponse invariants), until the reader taps
             // « Afficher ». The placeholder exposes no quote/edit/menu action by design (decision #1).
-            // Vague 3 (#600) — traversing « Dernier message lu » separator BELOW the last-read post
-            // (mockup « Lecture A »). Rendered INSIDE this post's item (a Column, not an extra list
-            // item) so every index-based scroll computation stays untouched (lead item + posts.size
-            // invariants). Gated on forceRefresh: #231 sets it ONLY on a drapeau/flag tap — the one
-            // navigation whose scrollTo semantically IS « last read ». A quote jump / deep link
-            // (forceRefresh=false) keeps the #104 band tint alone; the amber arrival flash (#200)
-            // is a third, independent layer.
-            val showLastReadMarker = shouldShowLastReadMarker(state.request, post.numreponse)
+            // Keep the separator inside its post's item so saved anchors keep their indices.
+            val marker = readMarker?.takeIf { it.targetId == post.numreponse }
+            val trailingMarker = marker?.takeUnless { it.beforePost }
             // #983 — the flat shell's closing hairline is drawn only at an ordinary post → ordinary
             // post boundary: everywhere else the NEXT element brings its own boundary (the separator's
             // 2.dp rules, a placeholder's card border, a closing island's border) and the two traits
@@ -2674,8 +2669,10 @@ internal fun TopicPostList(
             // trailing post declares NONE rather than guessing which island will close the list.
             val nextPost = topic.posts.getOrNull(index + 1)
             val followingKind = when {
-                showLastReadMarker -> TopicFollowingKind.NON_POST
+                trailingMarker != null -> TopicFollowingKind.NON_POST
                 nextPost == null -> TopicFollowingKind.NONE
+                readMarker?.beforePost == true && readMarker.targetId == nextPost.numreponse ->
+                    TopicFollowingKind.NON_POST
                 isHiddenPost(nextPost, hiddenNumreponses, revealedHiddenPosts) ->
                     TopicFollowingKind.NON_POST
                 else -> TopicFollowingKind.POST
@@ -2688,6 +2685,9 @@ internal fun TopicPostList(
                 PostCardShellFlatBottomEdge.NONE
             }
             Column(verticalArrangement = topicPostChildrenArrangement(state.fullWidthPosts)) {
+                if (marker?.beforePost == true) {
+                    LastReadMarker(Modifier.separatorPadding(state.fullWidthPosts), resume = true)
+                }
                 if (isHiddenPost(post, hiddenNumreponses, revealedHiddenPosts)) {
                     HiddenPostCard(
                         author = post.author,
@@ -2738,7 +2738,7 @@ internal fun TopicPostList(
                         egoPostHighlighted = post.numreponse in egoPostNumreponses,
                     )
                 }
-                if (showLastReadMarker) {
+                if (trailingMarker != null) {
                     // #983 — the separator owns its own symmetric vertical rhythm in full-width
                     // (no container adds a gap there), and stays edge to edge like the posts it cuts
                     // through — it is a rule, not an island card.
@@ -2750,6 +2750,7 @@ internal fun TopicPostList(
                         modifier = Modifier
                             .onSizeChanged { onLastReadMarkerMeasured(it.height) }
                             .separatorPadding(state.fullWidthPosts),
+                        resume = !trailingMarker.exact,
                     )
                 }
             }
@@ -2828,7 +2829,7 @@ internal fun Modifier.topicDoubleTapRefresh(
 // #983 — [modifier] carries the separator's own vertical rhythm in full-width mode
 // (`Modifier.separatorPadding`): no container inserts a gap there, so the marker must be symmetric
 // on its own. It stays traversing (no horizontal inset) — cf. separatorPadding's KDoc.
-internal fun LastReadMarker(modifier: Modifier = Modifier) {
+internal fun LastReadMarker(modifier: Modifier = Modifier, resume: Boolean = false) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -2841,7 +2842,7 @@ internal fun LastReadMarker(modifier: Modifier = Modifier) {
             color = ruleColor,
         )
         Text(
-            text = stringResource(R.string.topic_last_read_marker),
+            text = stringResource(if (resume) R.string.topic_resume_marker else R.string.topic_last_read_marker),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
@@ -4467,15 +4468,6 @@ internal fun shouldShowEditAction(
 // #292 — « Supprimer » shares the « Modifier » gate: HFR exposes deletion through the same edit
 // form, so any post the user can edit, they can delete. The first-post exclusion (deleting it would
 // remove the whole topic) is applied at the call site by position, not here.
-// #600 (vague 3) — « Dernier message lu » separator gate. `forceRefresh` is #231's flag-tap
-// marker: the ONE navigation whose scrollTo is semantically « last read » (the flag handler only
-// sets scrollTo when resuming at the last-read page). Since #895, pagination and citation jumps
-// happen in-VM and can preserve these request fields instead of rebuilding the route. This gate is
-// intentionally unchanged for the beta; #953/F4 tracks the marker that can therefore outlive its
-// landing. If forceRefresh ever grows another producer, give this semantic its own field first.
-internal fun shouldShowLastReadMarker(request: TopicRequest, numreponse: Int): Boolean =
-    request.forceRefresh && request.scrollTo == numreponse
-
 // #509 → #983 — a post renders as the collapsed blacklist placeholder while its author is hidden
 // AND the reader has not revealed it. Extracted because #983 needs the same predicate on the NEXT
 // post (a placeholder is an island, so the post above it must not draw its hairline), and two

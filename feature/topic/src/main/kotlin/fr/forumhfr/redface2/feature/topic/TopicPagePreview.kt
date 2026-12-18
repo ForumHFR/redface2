@@ -85,7 +85,11 @@ internal fun TopicPreviewPane(
     }
     CompositionLocalProvider(LocalBlockedQuoteAuthors provides preview.loaded.blockedQuoteAuthors) {
         TopicPostList(
-            state = source.copy(request = source.request.copy(page = preview.page), mode = preview.loaded),
+            state = source.copy(
+                request = source.request.copy(page = preview.page),
+                mode = preview.loaded,
+                entryReadMarker = null,
+            ),
             listState = list,
             pollManualExpanded = pollManualExpanded,
             multiQuoteSelection = multiQuoteSelection,

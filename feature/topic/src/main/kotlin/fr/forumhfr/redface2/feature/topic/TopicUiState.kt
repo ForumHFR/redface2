@@ -143,6 +143,7 @@ data class TopicUiState(
      * scroll or losing an interrupted one.
      */
     val landing: Landing = Landing.None,
+    val entryReadMarker: EntryReadMarker? = null,
     /** Last readable page while a switch has no destination content, including retry. */
     val returnPage: Int? = null,
     /**
@@ -184,6 +185,22 @@ data class TopicUiState(
 
     /** #335 — compatibility/readability projection used only by the pull-to-refresh spinner. */
     val isRefreshing: Boolean get() = refreshKind == TopicRefreshKind.Manual
+
+    /** The flag entry's marker belongs to one landing on one effective topic page. */
+    data class EntryReadMarker(
+        val cat: Int,
+        val topicId: Int,
+        val page: Int,
+        val landingId: Long,
+        val lastReadId: Int,
+        val targetId: Int,
+    ) {
+        val exact: Boolean get() = targetId == lastReadId
+        val beforePost: Boolean get() = targetId > lastReadId
+
+        internal fun matches(topic: Topic): Boolean =
+            cat == topic.cat && topicId == topic.post && page == topic.page
+    }
 
     /** #1300 — observable handshake for one page landing, scoped by a monotonic id and its page. */
     sealed interface Landing {
@@ -578,13 +595,9 @@ sealed interface TopicEffect {
      * page, so the screen can blindly trust `numreponse` and resolve the index from
      * the current `Topic.posts` list.
      *
-     * [lastRead] (#1137) — `true` when this landing is the ENTRY of a flag tap : `numreponse` is
-     * the reader's last-read post, rendered with the « Dernier message lu » marker, and the screen
-     * may align on that marker when the post overflows the viewport. Decided by the PRODUCER, never
-     * re-derived from the request on the screen side : the request keeps `forceRefresh`/`scrollTo`
-     * across in-VM navigations (#953/F4), so a same-page cited jump or a search hit targeting the
-     * very same `numreponse` would otherwise be mistaken for a last-read landing — those land
-     * top-of-post (`false`, the default).
+     * [lastRead] (#1137/#394) enables alignment on a separator below the target if it overflows
+     * the viewport. The flag entry producer sets it for an exact match or a predecessor. A
+     * successor has its resume separator above the post and uses the default top alignment.
      */
     data class ScrollToPost(val numreponse: Int, val lastRead: Boolean = false) : TopicEffect
 

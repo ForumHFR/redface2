@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.domain.media.PostImageSaver
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
@@ -185,6 +186,50 @@ class TopicLandingAlignmentComposeTest {
         compose.waitForIdle()
         reader.alignment.onLandingApplied(2)
         return reader
+    }
+
+    @Test
+    fun `resume separator precedes a long successor and stays out of the neighbour pane`() {
+        val successor = Post(
+            60, "Successor", Instant.EPOCH,
+            PostContent(List(40) { PostBlock.Paragraph(listOf(PostInline.Text("Long unread post"))) }),
+            null, false, false, emptyList(), null,
+        )
+        val page = fakeTopic(2, 3, posts = listOf(successor))
+        val active = TopicUiState(
+            request = TopicRequest(page.cat, page.post, page.page, scrollTo = 55, forceRefresh = true),
+            mode = TopicUiState.Mode.Loaded(page),
+            availablePages = (1..3).toList(),
+            landing = TopicUiState.Landing.Applied(1, page.page),
+            entryReadMarker = TopicUiState.EntryReadMarker(page.cat, page.post, page.page, 1, 55, 60),
+        )
+        val neighbour = TopicPagePreview(TopicUiState.Mode.Loaded(page.copy(page = 3)), TopicScrollAnchor(1, 0))
+        val showNeighbour = mutableStateOf(false)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val resume = context.getString(R.string.topic_resume_marker)
+        val lastRead = context.getString(R.string.topic_last_read_marker)
+        compose.setContent {
+            RedfaceTheme {
+                Box(Modifier.fillMaxWidth().height(300.dp)) {
+                    if (showNeighbour.value) {
+                        TopicPreviewPane(neighbour, active)
+                    } else {
+                        TopicPostList(active, rememberLazyListState(1), null, emptyList())
+                    }
+                }
+            }
+        }
+
+        compose.onAllNodesWithText(resume).assertCountEquals(1)
+        val marker = compose.onNodeWithText(resume).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val author = compose.onNodeWithText("Successor").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(marker.bottom <= author.top)
+        compose.onNodeWithText(lastRead).assertDoesNotExist()
+
+        compose.runOnIdle { showNeighbour.value = true }
+        compose.onNodeWithText("Successor").assertIsDisplayed()
+        compose.onNodeWithText(resume).assertDoesNotExist()
+        compose.onNodeWithText(lastRead).assertDoesNotExist()
     }
 
     private fun turn(dx: Float = -400f) {

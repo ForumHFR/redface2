@@ -9,7 +9,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
 /** The same landing id may span a cache miss for the cited post and a different network list. */
-internal data class TopicPlacement(val page: Int, val landingId: Long?, val mode: TopicUiState.Mode)
+internal data class TopicPlacement(
+    val page: Int,
+    val landingId: Long?,
+    val mode: TopicUiState.Mode,
+    val entryReadMarker: TopicUiState.EntryReadMarker?,
+)
 
 /** A step can use the measured rows of the exact same landing even if revalidation overtook
  * the spring. Post jumps still require the exact content in which the post was found.
@@ -26,7 +31,7 @@ internal fun TopicUiState.placement(): TopicPlacement {
         is TopicUiState.Landing.Applied -> phase.id
         TopicUiState.Landing.None -> null
     }
-    return TopicPlacement(request.page, id, mode)
+    return TopicPlacement(request.page, id, mode, entryReadMarker)
 }
 
 /**

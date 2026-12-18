@@ -2396,9 +2396,7 @@ private fun RedfaceNavHost(
                     isCurrentRoute = currentBackStack.value.lastOrNull() == FlagsListRoute,
                     fromTabSwitch = flagsTabArrivalPending,
                     onTabSwitchConsumed = onFlagsTabArrivalConsumed,
-                    // #676 v2 — [page] is chosen by the caller: row tap + sheet « Ouvrir » resume at
-                    // lastReadPage, « 1er non-lu » jumps to lastReadPage+1, « dernière page » to totalPages.
-                    onOpenFlag = { flag, page ->
+                    onOpenFlag = { flag, page, resumeReading ->
                         // #762 — seed the title cache from the row so the topic's top bar shows
                         // the real title during the very first load (the cache was otherwise only
                         // fed by onTitleLoaded AFTER a page parse, i.e. from the second page on).
@@ -2408,15 +2406,10 @@ private fun RedfaceNavHost(
                                 cat = flag.cat,
                                 post = flag.topicId,
                                 page = page,
-                                // REST `last_post_read_id` is the LAST post the user read. Anchoring the
-                                // reader there only makes sense when RESUMING at the last-read page; for
-                                // « 1er non-lu » / « dernière page » we want the top of that other page,
-                                // so the anchor is dropped unless page == lastReadPage. HFR numreponse
-                                // fits in Int (largest observed ~10M), so the toInt() narrowing is safe.
+                                // #394 — a clamped resume still carries the original REST anchor.
                                 scrollTo = flag.lastPostReadId
-                                    ?.takeIf { it in 1L..Int.MAX_VALUE.toLong() }
-                                    ?.toInt()
-                                    ?.takeIf { page == flag.lastReadPage },
+                                    ?.takeIf { resumeReading && it in 1L..Int.MAX_VALUE.toLong() }
+                                    ?.toInt(),
                                 // #231 — a flag open means « catch up on new posts » → refresh
                                 // past the 60s snappy-cache TTL (the cached page is still shown
                                 // instantly first). Avoids landing on a stale followed topic.
