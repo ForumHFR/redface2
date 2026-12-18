@@ -127,7 +127,29 @@ internal fun SearchContent(
     topBarActions: @Composable (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
 ) {
-    val pivotListState = rememberLazyListState()
+    val selectedPivotId = state.selectedCategory?.id
+    val selectedPivotIndex = state.pivotCategories.indexOfFirst { it.id == selectedPivotId }
+    // Both form modes share the scroll position for the current search pivot.
+    val pivotListState = key(
+        state.query,
+        state.pseudo,
+        state.textScope,
+        state.dateFilter,
+        state.pivotCategories.isEmpty(),
+    ) {
+        rememberLazyListState(initialFirstVisibleItemIndex = selectedPivotIndex.coerceAtLeast(0))
+    }
+    LaunchedEffect(pivotListState, state.pivotCategories, selectedPivotId) {
+        if (selectedPivotIndex < 0) return@LaunchedEffect
+
+        val layout = pivotListState.layoutInfo
+        val selectedChipIsVisible = layout.visibleItemsInfo.any { item ->
+            item.key == selectedPivotId &&
+                item.offset >= layout.viewportStartOffset &&
+                item.offset + item.size <= layout.viewportEndOffset
+        }
+        if (!selectedChipIsVisible) pivotListState.requestScrollToItem(selectedPivotIndex)
+    }
     Surface(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface,

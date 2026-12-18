@@ -91,13 +91,16 @@ class SearchContentTest {
     }
 
     @Test
-    fun `the last pivot chip stays visible when opening and collapsing the form`() {
-        val categories = (1..12).map { SearchPivotCategory(it, "Category $it", isSelected = it == 12) }
-        val selected = categories.last()
+    fun `the pivot keeps its scroll across form modes and reveals the selection after a new search`() {
+        val hardware = SearchPivotCategory(1, "Hardware", isSelected = true)
+        val discussions = SearchPivotCategory(12, "Discussions", isSelected = false)
+        val categories = listOf(hardware) +
+            (2..11).map { SearchPivotCategory(it, "Category $it", isSelected = false) } +
+            discussions
         val state = mutableStateOf(
             SearchUiState(
                 query = "android",
-                selectedCategory = selected,
+                selectedCategory = hardware,
                 pivotCategories = categories,
                 hasSearched = true,
                 formCollapsed = true,
@@ -108,12 +111,14 @@ class SearchContentTest {
                 SearchContent(
                     state = state.value,
                     onIntent = { intent ->
-                        val collapsed = when (intent) {
-                            SearchIntent.EditCriteria -> false
-                            SearchIntent.CategorySelected(selected) -> true
+                        state.value = when (intent) {
+                            SearchIntent.EditCriteria -> state.value.copy(formCollapsed = false)
+                            SearchIntent.CategorySelected(discussions) -> state.value.copy(
+                                selectedCategory = discussions,
+                                formCollapsed = true,
+                            )
                             else -> error("Unexpected intent: $intent")
                         }
-                        state.value = state.value.copy(formCollapsed = collapsed)
                     },
                     onOpenTopic = {},
                 )
@@ -122,10 +127,16 @@ class SearchContentTest {
 
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
             .performScrollToIndex(categories.lastIndex)
-        val lastChip = compose.onNodeWithText(selected.label).assertIsDisplayed()
+        val lastChip = compose.onNodeWithText(discussions.label).assertIsDisplayed()
         compose.onNodeWithText("Modifier").performClick()
         lastChip.assertIsDisplayed().performClick()
         compose.onNodeWithText("Modifier").assertIsDisplayed()
         lastChip.assertIsDisplayed()
+
+        // A fast global search can replace the result without rendering the loading state.
+        compose.runOnIdle {
+            state.value = state.value.copy(query = "kotlin", selectedCategory = hardware)
+        }
+        compose.onNodeWithText(hardware.label).assertIsDisplayed()
     }
 }
