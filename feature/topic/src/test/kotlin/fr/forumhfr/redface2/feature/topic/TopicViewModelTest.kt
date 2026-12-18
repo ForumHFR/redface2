@@ -2374,6 +2374,105 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `search form recovery supersedes an unacknowledged fallback even after remount`() = runTest {
+        val missing = fakeTopic(2, 5, posts = listOf(fakePost(60)))
+        val fresh = missing.copy(
+            posts = listOf(fakePost(55), fakePost(60)),
+            searchForm = TopicSearchForm("tok", SAMPLE_POST, SAMPLE_CAT, firstnum = 55),
+        )
+        val repository = FakeTopicRepository(emptyList(), refreshTopicsToReturn = listOf(fresh)).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(missing, provisional = false, fromNetwork = true)) }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Authenticated("xaat")),
+        )
+        lateinit var fallback: TopicEffect
+        model.effects.test {
+            fallback = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), fallback)
+            assertFalse(requireNotNull(model.state.value.entryReadMarker).exact)
+            assertTrue(model.ownsLanding(fallback))
+
+            model.send(TopicIntent.OpenSearch)
+            assertEquals(fresh.posts, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts)
+            assertFalse(model.ownsLanding(fallback))
+            model.onLandingApplied(fallback)
+            assertTrue(model.state.value.landing is TopicUiState.Landing.Pending)
+            cancelAndIgnoreRemainingEvents()
+        }
+        model.effects.test {
+            val exact = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), exact)
+            assertTrue(requireNotNull(model.state.value.entryReadMarker).exact)
+            assertTrue(model.ownsLanding(exact))
+            model.onLandingApplied(exact)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `an account switch invalidates an unacknowledged fallback and its redelivery`() = runTest {
+        val missing = fakeTopic(2, 5, posts = listOf(fakePost(60)))
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(missing, provisional = false, fromNetwork = true)) }
+        }
+        val auth = FakeAuthRepository(AuthState.Authenticated("first"))
+        val model = topicViewModel(flagResumeRequest(2, 55), repository, auth)
+
+        lateinit var fallback: TopicEffect
+        model.effects.test {
+            fallback = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), fallback)
+            assertTrue(model.ownsLanding(fallback))
+            assertEquals(60, model.state.value.entryReadMarker?.targetId)
+        }
+        auth.emit(AuthState.Authenticated("second"))
+        assertEquals("second", model.state.value.connectedPseudo)
+        assertEquals(1, model.state.value.sessionGeneration)
+        assertFalse(model.ownsLanding(fallback))
+        assertNull(model.state.value.entryReadMarker)
+
+        model.effects.test {
+            val resolution = awaitItem()
+            assertEquals(TopicEffect.LandingResolvedWithoutScroll(2), resolution)
+            model.onLandingApplied(resolution)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `an account switch before the flag response blocks the old account fallback`() = runTest {
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(55), fakePost(60)))
+        val missing = cached.copy(posts = listOf(fakePost(60)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    emit(TopicPageEmission(cached, provisional = true))
+                    networkReady.await()
+                    emit(TopicPageEmission(missing, provisional = false, fromNetwork = true))
+                }
+            }
+        }
+        val auth = FakeAuthRepository(AuthState.Authenticated("first"))
+        val handle = SavedStateHandle()
+        val model = topicViewModel(flagResumeRequest(2, 55), repository, auth, savedStateHandle = handle)
+
+        model.effects.test {
+            assertTrue(model.state.value.landing is TopicUiState.Landing.Pending)
+            expectNoEvents()
+            auth.emit(AuthState.Authenticated("second"))
+            assertEquals(1, model.state.value.sessionGeneration)
+            networkReady.complete(Unit)
+            assertEquals(TopicEffect.LandingResolvedWithoutScroll(2), awaitItem())
+            assertEquals(missing.posts, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts)
+            assertNull(model.state.value.entryReadMarker)
+            assertEquals(true, handle.get<Boolean>("topic.scrollToConsumed"))
+            expectNoEvents()
+        }
+    }
+
+    @Test
     fun `process restore retries a flag until acknowledgement then restores its saved position`() = runTest {
         val request = flagResumeRequest(2, 55)
         val page = fakeTopic(2, 5, posts = listOf(fakePost(50), fakePost(60)))

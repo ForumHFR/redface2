@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -371,15 +372,6 @@ fun TopicScreen(
         active = immersiveNavBarRevealActive,
         onScrollFacts = onImmersiveNavBarScroll,
     )
-    // #895 étape 4 — the reader's CURRENT position, read at call time from the screen-owned
-    // LazyListState (raw index/offset, header-aware — same shape as the #307 disposal save).
-    // Departure anchors for the page engine are always captured tap-time (#782 rationale).
-    val currentAnchor = {
-        TopicScrollAnchor(
-            index = lazyListState.firstVisibleItemIndex,
-            offset = lazyListState.firstVisibleItemScrollOffset,
-        )
-    }
     // Gate r1 (PR 2) — the list-alignment marker : a switch swaps the CONTENT before its landing
     // moves the POSITION, and inside that window the canonical page already points to the new
     // page. Every position persist below (settle report, disposal save, tap-time departure
@@ -397,8 +389,8 @@ fun TopicScreen(
     // never be reused as a tap-time anchor.
     val alignedDepartureAnchor = {
         val current = viewModel.state.value
-        currentAnchor().takeIf {
-            alignment.shouldPersist(current)
+        current.takeIf(alignment::shouldPersist)?.let {
+            lazyListState.readingAnchor(alignment.placed ?: it.placement())
         }
     }
     // #782 / #895 étape 4 — unwind ONE quote jump on back while the in-VM chain is non-empty ;
@@ -538,10 +530,7 @@ fun TopicScreen(
                 is TopicEffect.LandingResolvedWithoutScroll -> {
                     scrollLandingJob = launch {
                         alignment.awaitPage(viewModel, effect.page) ?: return@launch
-                        if (viewModel.ownsLanding(effect)) {
-                            alignment.onLandingApplied(effect.page)
-                            viewModel.onLandingApplied(effect, currentAnchor())
-                        }
+                        alignment.acknowledge(viewModel, lazyListState, effect, effect.page)
                     }
                 }
                 TopicEffect.RefreshFailed -> {
@@ -966,23 +955,26 @@ internal suspend fun TopicListAlignment.applyPostLanding(
     effect: TopicEffect.ScrollToPost,
     markerHeightPx: () -> Int,
 ) {
-    val loaded = awaitPage(model, page) ?: return
-    if (!loaded.fromSearch && !model.ownsLanding(effect)) return
-    // The header occupies item 0. A missing target resolves at the reader's current position.
-    val target = loaded.topic.posts.indexOfFirst { it.numreponse == effect.numreponse } + 1
+    val loaded = awaitPage(model, page)
+        ?.takeIf { it.fromSearch || model.ownsLanding(effect) }
+        ?: return
     val marker = model.state.value.entryReadMarker
+    // A leading marker occupies the slot immediately before the successor. Land on the marker
+    // so the start of the post and the reason for resuming are both visible.
+    val target = loaded.topic.posts.itemIndex(effect.numreponse)
     val landing = if (effect.lastRead) {
         LandingAlignment.LastReadMarker(markerHeightPx)
     } else {
         LandingAlignment.TopOfPost
     }
-    val scrolled = target > 0 && list.landOn(target, landing)
-    if (model.state.value.request.page != page || (!loaded.fromSearch && !model.ownsLanding(effect))) return
-    onLandingApplied(page)
-    model.onLandingApplied(effect, TopicScrollAnchor(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset))
+    val scrolled = target?.takeIf { list.landOn(it, landing) }
+    val stillOnPage = model.state.value.request.page == page && (loaded.fromSearch || model.ownsLanding(effect))
+    if (!stillOnPage) return
+    if (loaded.fromSearch) onLandingApplied(page)
+    acknowledge(model, list, effect, page)
     // #197 — repin only a successful snap while media settles. An interrupted snap yields to the reader.
-    if (scrolled) {
-        list.reanchorWhileMediaSettles(target, landing) {
+    if (scrolled != null) {
+        list.reanchorWhileMediaSettles(scrolled, landing) {
             val current = model.state.value
             current.request.page == page && (marker == null || current.entryReadMarker == marker)
         }
@@ -1071,7 +1063,10 @@ private fun TopicScrollRestorationEffects(
 ) {
     LaunchedEffect(Unit) {
         val landed = state.first {
-            it.request.page != request.page || it.mode is TopicUiState.Mode.Loaded
+            val loaded = it.mode as? TopicUiState.Mode.Loaded
+            it.request.page != request.page || loaded?.let { mode ->
+                restoreScrollAnchor?.canRestoreOn(mode.topic.posts, terminal = !mode.provisional) != false
+            } == true
         }
         if (landed.request.page == request.page && landed.mode is TopicUiState.Mode.Loaded &&
             landed.landing == TopicUiState.Landing.None
@@ -1081,7 +1076,8 @@ private fun TopicScrollRestorationEffects(
                 // anchor when the route carries a scrollTo (FollowScrollTo wins), so this branch
                 // and the ScrollToPost landing are mutually exclusive.
                 restoreScrollAnchor != null -> {
-                    lazyListState.scrollToItem(restoreScrollAnchor.index, restoreScrollAnchor.offset)
+                    val anchor = restoreScrollAnchor.resolve(landed.mode.topic.posts)
+                    lazyListState.scrollToItem(anchor.index, anchor.offset)
                     alignment.onLandingApplied(request.page)
                 }
                 // Gate r3 — a TRUE default-top start only : with a route scrollTo the ScrollToPost
@@ -1104,10 +1100,7 @@ private fun TopicScrollRestorationEffects(
             if (aligned) {
                 onScrollAnchorSaved(
                     departed.request.page,
-                    TopicScrollAnchor(
-                        index = lazyListState.firstVisibleItemIndex,
-                        offset = lazyListState.firstVisibleItemScrollOffset,
-                    ),
+                    lazyListState.readingAnchor(alignment.placed ?: departed.placement()),
                 )
             }
         }
@@ -2491,6 +2484,8 @@ internal fun TopicPostList(
         state.request.scrollTo
     }
     val exactReadId = state.request.scrollTo.takeIf { state.request.forceRefresh && !state.request.resumeFlagReading }
+    val leadingMarkerPost = readMarker?.takeIf { it.beforePost }?.targetId
+    PreservePositionOnResumeMarkerRemoval(listState, topic, state.landing, leadingMarkerPost)
     // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
     // page's post authors once while building the set below. Lazy cards only consume the resulting
     // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
@@ -2547,11 +2542,9 @@ internal fun TopicPostList(
             // indicator live in the top app bar (tappable page pill → picker sheet), « Répondre »
             // in the bottom FAB cluster (#283), « Modifier le premier message » in the first
             // post's « … » menu (Phase 2D #148 gates unchanged), and the scrollTo indicator is
-            // gone (the amber highlight on arrival is the affordance). This LEAD slot must keep
-            // occupying index 0 unconditionally: every index-based scroll computation
-            // (ScrollToPost's `index + 1`, end-of-page `posts.size`, saved anchors #307, the
-            // re-anchor steps #412) assumes exactly one item before the posts — a poll-less topic
-            // renders it zero-size instead of dropping it.
+            // gone (the amber highlight on arrival is the affordance). The poll slot stays at
+            // index 0 even without a poll. Post indices start at 1, with the leading resume
+            // marker taking the successor's slot only during the flag landing.
             topic.poll?.let { poll ->
                 TopicPollCard(
                     poll = poll,
@@ -2586,13 +2579,7 @@ internal fun TopicPostList(
                 )
             }
         }
-        // #983 — indexed so a post can tell what FOLLOWS it (cf. TopicFollowingKind below). The key
-        // is unchanged (numreponse), so Lazy's item identity — and every #307/#412 anchor that
-        // depends on it — is untouched.
-        itemsIndexed(
-            items = topic.posts,
-            key = { _, post -> post.numreponse },
-        ) { index, post ->
+        val postRow: @Composable LazyItemScope.(Int, Post) -> Unit = { index, post ->
             // « Citer » is enabled whenever the topic is postable — the `bddpost`
             // reply form was present (#213, same gate as Reply). It does NOT depend
             // on parsing a per-post quote link: HFR identifies the cited post by
@@ -2640,7 +2627,6 @@ internal fun TopicPostList(
             // #509 — a blacklisted author's post is replaced by a collapsed placeholder (the post is
             // kept in the list to preserve index/anchor/numreponse invariants), until the reader taps
             // « Afficher ». The placeholder exposes no quote/edit/menu action by design (decision #1).
-            // Keep the separator inside its post's item so saved anchors keep their indices.
             val marker = readMarker?.takeIf { it.targetId == post.numreponse }
             val trailingMarker = marker?.beforePost == false || exactReadId == post.numreponse
             // #983 — the flat shell's closing hairline is drawn only at an ordinary post → ordinary
@@ -2668,9 +2654,6 @@ internal fun TopicPostList(
                 PostCardShellFlatBottomEdge.NONE
             }
             Column(verticalArrangement = topicPostChildrenArrangement(state.fullWidthPosts)) {
-                if (marker?.beforePost == true) {
-                    LastReadMarker(Modifier.separatorPadding(state.fullWidthPosts), resume = true)
-                }
                 if (isHiddenPost(post, hiddenNumreponses, revealedHiddenPosts)) {
                     HiddenPostCard(
                         author = post.author,
@@ -2738,6 +2721,19 @@ internal fun TopicPostList(
                 }
             }
         }
+        val split = leadingMarkerPost?.let(topic.posts::itemIndex)?.minus(1)
+        if (split == null) {
+            itemsIndexed(topic.posts, key = { _, post -> post.numreponse }, itemContent = postRow)
+        } else {
+            itemsIndexed(topic.posts.subList(0, split), key = { _, post -> post.numreponse }, itemContent = postRow)
+            item(key = TOPIC_RESUME_MARKER_KEY) {
+                LastReadMarker(Modifier.separatorPadding(state.fullWidthPosts), resume = true)
+            }
+            itemsIndexed(
+                topic.posts.subList(split, topic.posts.size),
+                key = { _, post -> post.numreponse },
+            ) { index, post -> postRow(split + index, post) }
+        }
         // #379 — explicit end-of-topic marker after the last post of the LAST page. The
         // « page X/Y » counter (#284) lets the reader deduce it; this says it. Reflects the
         // LOADED page (same contract as the counter): replies posted since the fetch surface
@@ -2784,6 +2780,24 @@ internal fun TopicPostList(
                 )
             }
         }
+    }
+}
+
+/** When the marker itself was at the top, its successor takes its place on the next measure. */
+@Composable
+private fun PreservePositionOnResumeMarkerRemoval(
+    list: LazyListState,
+    topic: Topic,
+    landing: TopicUiState.Landing,
+    leadingMarkerPost: Int?,
+) {
+    val previous = remember(list, topic.cat, topic.post, topic.page) { mutableStateOf<Int?>(null) }
+    SideEffect {
+        val removed = previous.value?.takeIf { leadingMarkerPost == null && landing !is TopicUiState.Landing.Pending }
+        if (removed != null && list.firstVisibleItemKey() == TOPIC_RESUME_MARKER_KEY) {
+            topic.posts.itemIndex(removed)?.let { list.requestScrollToItem(it) }
+        }
+        previous.value = leadingMarkerPost
     }
 }
 
