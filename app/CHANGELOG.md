@@ -16,6 +16,20 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.2` — `internal` (dev) — 2026-12-18
+
+Forum ([#297](https://github.com/ForumHFR/redface2/issues/297)) :
+- Connecté, un appui long sur un sujet dans la liste d'une catégorie ouvre une feuille d'actions avec « Favori sur le dernier message ». Le favori est posé sur le dernier message sans ouvrir le sujet, donc sans le marquer comme lu. Le dernier message est trouvé sans session ; un favori existant est vérifié juste avant et déplacé seulement après « Déplacer le favori ? ».
+
+Sujets ([#394](https://github.com/ForumHFR/redface2/issues/394)) :
+- En ouvrant un sujet depuis un drapeau sur la page du dernier message lu, si ce message a été supprimé, la page s'ouvre sur le message suivant, ou à défaut sur le dernier message de la page, avec un séparateur « Reprise de lecture », au lieu du haut de page sans repère.
+
+Réglages ([#554](https://github.com/ForumHFR/redface2/issues/554)) :
+- Au retour d'une rubrique, la liste des Réglages reprend sa position, y compris en fin de liste.
+
+Technique ([#625](https://github.com/ForumHFR/redface2/issues/625), [#1104](https://github.com/ForumHFR/redface2/issues/1104)) :
+- Composable `ScrollToTopOnPageChange` sans appelant supprimé ; `hiltViewModel` importé depuis son nouveau paquet ; dernier draft de conception CD retiré du dépôt (il reste dans l'historique git).
+
 ## `0.76.1` — `internal` (dev) — 2026-12-18
 
 Recherche ([#290](https://github.com/ForumHFR/redface2/issues/290)) :
