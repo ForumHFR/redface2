@@ -90,7 +90,7 @@ fun Flag.pageToOpen(): Int {
     // and the pre-#638 `flagFirstUnreadPage` bounded its result with `coerceIn(1, totalPages)`.
     // Without it, that row would open a page beyond the last one (code review #1026).
     val lastPage = totalPages.coerceAtLeast(1)
-    val current = lastReadPage.coerceIn(1, lastPage)
+    val current = boundedLastReadPage()
     val position = lastPosition ?: 0
     val divides = position > 0 && postsPerPage > 0 && position % postsPerPage == 0
     // A 1-based global index lands on a page boundary exactly when it divides the page size — but
@@ -103,3 +103,6 @@ fun Flag.pageToOpen(): Int {
     val advances = hasUnread && lastReadPage < totalPages && stoppedAtPageEnd
     return if (advances) (current + 1).coerceAtMost(lastPage) else current
 }
+
+/** The resume page bounded by the current REST page count. */
+fun Flag.boundedLastReadPage(): Int = lastReadPage.coerceIn(1, totalPages.coerceAtLeast(1))

@@ -1654,6 +1654,7 @@ class TopicViewModelTest {
 
         viewModel.effects.test {
             assertEquals(TopicEffect.LandingResolvedWithoutScroll(page = 1), awaitItem())
+            assertNull(viewModel.state.value.entryReadMarker)
             expectNoEvents()
             cancelAndIgnoreRemainingEvents()
         }
@@ -2012,22 +2013,28 @@ class TopicViewModelTest {
             totalPages = 3,
             posts = listOf(fakePost(numreponse = 777, isEditable = true)),
         )
-        val refreshed = fakeTopic(page = 2, totalPages = 3, title = "refreshed")
+        val refreshed = fakeTopic(page = 2, totalPages = 3, title = "refreshed", posts = listOf(fakePost(778)))
         val repository = FakeTopicRepository(
             flowsToReturn = listOf(flow { emit(loaded) }),
             refreshTopicsToReturn = listOf(refreshed),
         )
         val deleteRepo = FakeDeletePostRepository(DeletePostResult.Success(deletedWholeTopic = false))
         val viewModel = topicViewModel(
-            request = topicRequest(page = 2),
+            request = flagResumeRequest(page = 2, scrollTo = 777),
             topicRepository = repository,
             authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
             deletePostRepository = deleteRepo,
         )
 
         viewModel.effects.test {
+            val entry = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(777, lastRead = true), entry)
+            viewModel.onLandingApplied(entry)
             viewModel.send(TopicIntent.DeletePost(777))
             assertEquals(TopicEffect.PostDeleted, awaitItem())
+            runCurrent()
+            assertNull(viewModel.state.value.entryReadMarker)
+            expectNoEvents()
             cancelAndIgnoreRemainingEvents()
         }
         assertEquals(1, deleteRepo.calls.size)
@@ -2191,18 +2198,370 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `a flag missing from cache lands exactly once on the network anchor`() =
+        assertFlagEntryWaitsForNetwork(cachedHasAnchor = false)
+
+    @Test
+    fun `a flag present in cache lands exactly once on the network successor`() =
+        assertFlagEntryWaitsForNetwork(cachedHasAnchor = true)
+
+    private fun assertFlagEntryWaitsForNetwork(cachedHasAnchor: Boolean) = runTest {
+        val missing = fakeTopic(2, 5, posts = listOf(fakePost(50), fakePost(60)))
+        val exact = missing.copy(posts = listOf(fakePost(55), fakePost(60)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    emit(TopicPageEmission(if (cachedHasAnchor) exact else missing, provisional = true))
+                    networkReady.await()
+                    emit(TopicPageEmission(if (cachedHasAnchor) missing else exact, false, fromNetwork = true))
+                }
+            }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            expectNoEvents()
+            assertNull(model.state.value.entryReadMarker)
+            networkReady.complete(Unit)
+            val target = if (cachedHasAnchor) 60 else 55
+            assertEquals(TopicEffect.ScrollToPost(target, lastRead = !cachedHasAnchor), awaitItem())
+            val marker = requireNotNull(model.state.value.entryReadMarker)
+            assertEquals(target, marker.targetId)
+            assertEquals(cachedHasAnchor, marker.beforePost)
+            assertEquals(!cachedHasAnchor, marker.exact)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a clamped response cannot resurrect a resume superseded by an applied citation`() = runTest {
+        val cached = fakeTopic(3, 3, posts = listOf(fakePost(70)))
+        val corrected = fakeTopic(2, 2, posts = listOf(fakePost(60), fakePost(70)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    emit(TopicPageEmission(cached, provisional = true))
+                    networkReady.await()
+                    emit(TopicPageEmission(corrected, provisional = false, fromNetwork = true))
+                }
+            }
+        }
+        val model = topicViewModel(flagResumeRequest(3, 55), repository, FakeAuthRepository(AuthState.Anonymous))
+        model.effects.test {
+            model.goToPost(3, 70)
+            val citation = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(70), citation)
+            model.onLandingApplied(citation)
+
+            networkReady.complete(Unit)
+            assertEquals(TopicEffect.ScrollToTop(2), awaitItem())
+            assertEquals(2, model.state.value.request.page)
+            assertNull(model.state.value.entryReadMarker)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `terminal offline cache resolves a missing flag without claiming a resume point`() = runTest {
+        val repository = FakeTopicRepository(listOf(flow { emit(fakeTopic(2, 5, posts = listOf(fakePost(60)))) }))
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.LandingResolvedWithoutScroll(2), effect)
+            assertNull(model.state.value.entryReadMarker)
+            model.onLandingApplied(effect)
+            assertTrue(model.state.value.landing is TopicUiState.Landing.Applied)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a clamped network page uses its last predecessor including a repeated boundary post`() = runTest {
+        val boundary = fakePost(50).copy(quoteRef = 40)
+        val previousPage = fakeTopic(1, 2, posts = listOf(fakePost(49), boundary))
+        val recap = boundary.copy(quoteRef = 0)
+        val effectivePage = fakeTopic(2, 2, posts = listOf(recap))
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { page, _ ->
+                val response = if (page == 1) previousPage else effectivePage
+                flowOf(TopicPageEmission(response, provisional = false, fromNetwork = true))
+            }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(3, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            val landing = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(50, lastRead = true), landing)
+            assertEquals(2, model.state.value.request.page)
+            assertEquals(recap, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts.first())
+            val marker = requireNotNull(model.state.value.entryReadMarker)
+            assertTrue(marker.matches(effectivePage))
+            assertEquals(50, marker.targetId)
+            assertFalse(marker.exact)
+            assertFalse(marker.beforePost)
+            assertEquals(3, repository.calls.single().third)
+            model.onLandingApplied(landing)
+
+            model.switchToPage(1)
+            assertEquals(TopicEffect.ScrollToEndOfPage(1), awaitItem())
+            assertEquals(boundary, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts.last())
+            assertNull(model.state.value.entryReadMarker)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `an empty network page settles the flag landing without a marker`() = runTest {
+        val page = fakeTopic(2, 5, posts = emptyList())
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(page, false, fromNetwork = true)) }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            assertEquals(TopicEffect.LandingResolvedWithoutScroll(2), awaitItem())
+            assertNull(model.state.value.entryReadMarker)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `refresh finding the flag anchor again clears the fallback without a second landing`() = runTest {
+        val missing = fakeTopic(2, 5, posts = listOf(fakePost(60)))
+        val exact = missing.copy(posts = listOf(fakePost(55), fakePost(60)))
+        val repository = FakeTopicRepository(emptyList(), refreshTopicsToReturn = listOf(exact)).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(missing, false, fromNetwork = true)) }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), effect)
+            requireNotNull(model.state.value.entryReadMarker)
+            val anchor = TopicScrollAnchor(1, 23)
+            model.onLandingApplied(effect, anchor)
+            val applied = model.state.value.landing
+            model.send(TopicIntent.Refresh)
+            assertNull(model.state.value.entryReadMarker)
+            assertEquals(applied, model.state.value.landing)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `fetching a search form clears the resume marker when it finds the original anchor`() = runTest {
+        val missing = fakeTopic(2, 5, posts = listOf(fakePost(60)))
+        val fresh = missing.copy(
+            posts = listOf(fakePost(55), fakePost(60)),
+            searchForm = TopicSearchForm(hashCheck = "tok", topicId = SAMPLE_POST, cat = SAMPLE_CAT, firstnum = 55),
+        )
+        val repository = FakeTopicRepository(emptyList(), refreshTopicsToReturn = listOf(fresh)).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(missing, provisional = false, fromNetwork = true)) }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Authenticated("xaat")),
+        )
+        model.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), effect)
+            model.onLandingApplied(effect)
+            val applied = model.state.value.landing
+            assertFalse(requireNotNull(model.state.value.entryReadMarker).exact)
+
+            model.send(TopicIntent.OpenSearch)
+            assertEquals(fresh.posts, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts)
+            assertTrue(model.state.value.canSearchInTopic)
+            assertNull(model.state.value.entryReadMarker)
+            assertEquals(applied, model.state.value.landing)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `search form recovery supersedes an unacknowledged fallback even after remount`() = runTest {
+        val missing = fakeTopic(2, 5, posts = listOf(fakePost(60)))
+        val fresh = missing.copy(
+            posts = listOf(fakePost(55), fakePost(60)),
+            searchForm = TopicSearchForm("tok", SAMPLE_POST, SAMPLE_CAT, firstnum = 55),
+        )
+        val repository = FakeTopicRepository(emptyList(), refreshTopicsToReturn = listOf(fresh)).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(missing, provisional = false, fromNetwork = true)) }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Authenticated("xaat")),
+        )
+        lateinit var fallback: TopicEffect
+        model.effects.test {
+            fallback = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), fallback)
+            assertFalse(requireNotNull(model.state.value.entryReadMarker).exact)
+            assertTrue(model.ownsLanding(fallback))
+
+            model.send(TopicIntent.OpenSearch)
+            assertEquals(fresh.posts, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts)
+            assertFalse(model.ownsLanding(fallback))
+            model.onLandingApplied(fallback)
+            assertTrue(model.state.value.landing is TopicUiState.Landing.Pending)
+            cancelAndIgnoreRemainingEvents()
+        }
+        model.effects.test {
+            val exact = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), exact)
+            assertTrue(requireNotNull(model.state.value.entryReadMarker).exact)
+            assertTrue(model.ownsLanding(exact))
+            model.onLandingApplied(exact)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `an account switch invalidates an unacknowledged fallback and its redelivery`() = runTest {
+        val missing = fakeTopic(2, 5, posts = listOf(fakePost(60)))
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(missing, provisional = false, fromNetwork = true)) }
+        }
+        val auth = FakeAuthRepository(AuthState.Authenticated("first"))
+        val model = topicViewModel(flagResumeRequest(2, 55), repository, auth)
+
+        lateinit var fallback: TopicEffect
+        model.effects.test {
+            fallback = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), fallback)
+            assertTrue(model.ownsLanding(fallback))
+            assertEquals(60, model.state.value.entryReadMarker?.targetId)
+        }
+        auth.emit(AuthState.Authenticated("second"))
+        assertEquals("second", model.state.value.connectedPseudo)
+        assertEquals(1, model.state.value.sessionGeneration)
+        assertFalse(model.ownsLanding(fallback))
+        assertNull(model.state.value.entryReadMarker)
+
+        model.effects.test {
+            val resolution = awaitItem()
+            assertEquals(TopicEffect.LandingResolvedWithoutScroll(2), resolution)
+            model.onLandingApplied(resolution)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `an account switch before the flag response blocks the old account fallback`() = runTest {
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(55), fakePost(60)))
+        val missing = cached.copy(posts = listOf(fakePost(60)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    emit(TopicPageEmission(cached, provisional = true))
+                    networkReady.await()
+                    emit(TopicPageEmission(missing, provisional = false, fromNetwork = true))
+                }
+            }
+        }
+        val auth = FakeAuthRepository(AuthState.Authenticated("first"))
+        val handle = SavedStateHandle()
+        val model = topicViewModel(flagResumeRequest(2, 55), repository, auth, savedStateHandle = handle)
+
+        model.effects.test {
+            assertTrue(model.state.value.landing is TopicUiState.Landing.Pending)
+            expectNoEvents()
+            auth.emit(AuthState.Authenticated("second"))
+            assertEquals(1, model.state.value.sessionGeneration)
+            networkReady.complete(Unit)
+            assertEquals(TopicEffect.LandingResolvedWithoutScroll(2), awaitItem())
+            assertEquals(missing.posts, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts)
+            assertNull(model.state.value.entryReadMarker)
+            assertEquals(true, handle.get<Boolean>("topic.scrollToConsumed"))
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `process restore retries a flag until acknowledgement then restores its saved position`() = runTest {
+        val request = flagResumeRequest(2, 55)
+        val page = fakeTopic(2, 5, posts = listOf(fakePost(50), fakePost(60)))
+        val handle = SavedStateHandle()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(page, false, fromNetwork = true)) }
+        }
+        fun recreate() = topicViewModel(
+            request, repository, FakeAuthRepository(AuthState.Anonymous), savedStateHandle = handle,
+        )
+        val entry = recreate()
+        entry.effects.test { assertEquals(TopicEffect.ScrollToPost(60), awaitItem()) }
+        val retried = recreate()
+        assertEquals(true, repository.lastForceRefresh)
+        val anchor = TopicScrollAnchor(2, 21)
+        retried.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), effect)
+            retried.onLandingApplied(effect, anchor)
+        }
+        val restored = recreate()
+        assertEquals(false, repository.lastForceRefresh)
+        restored.effects.test {
+            assertEquals(TopicEffect.ScrollToAnchor(anchor, 2), awaitItem())
+            assertNull(restored.state.value.entryReadMarker)
+            expectNoEvents()
+        }
+    }
+
+    @Test
     fun `a flag-tap entry lands with lastRead so the screen may align on the marker (#1137)`() = runTest {
         val target = 55
         val page = fakeTopic(2, 5, posts = listOf(fakePost(target)))
         val viewModel = topicViewModel(
-            request = topicRequest(page = 2, scrollTo = target).copy(forceRefresh = true),
+            request = flagResumeRequest(page = 2, scrollTo = target),
             topicRepository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(page) })),
             authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
         )
 
         viewModel.effects.test {
             assertEquals(TopicEffect.ScrollToPost(target, lastRead = true), awaitItem())
+            assertTrue(requireNotNull(viewModel.state.value.entryReadMarker).exact)
             cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `an explicit flag page uses the cached exact anchor without falling back after revalidation`() = runTest {
+        val page = fakeTopic(2, 5, posts = listOf(fakePost(55), fakePost(60)))
+        val fresh = page.copy(posts = listOf(fakePost(60)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    emit(TopicPageEmission(page, provisional = true))
+                    networkReady.await()
+                    emit(TopicPageEmission(fresh, provisional = false, fromNetwork = true))
+                }
+            }
+        }
+        val model = topicViewModel(
+            topicRequest(2, 55, forceRefresh = true), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+        model.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), effect)
+            assertTrue(assertMode<TopicUiState.Mode.Loaded>(model.state.value).provisional)
+            model.onLandingApplied(effect)
+            networkReady.complete(Unit)
+            assertEquals(fresh.posts, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts)
+            assertNull(model.state.value.entryReadMarker)
+            expectNoEvents()
         }
     }
 
@@ -2216,7 +2575,7 @@ class TopicViewModelTest {
         val page = fakeTopic(2, 5, posts = listOf(fakePost(target), fakePost(56)))
         val repository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(page) }))
         val viewModel = topicViewModel(
-            request = topicRequest(page = 2, scrollTo = target).copy(forceRefresh = true),
+            request = flagResumeRequest(page = 2, scrollTo = target),
             topicRepository = repository,
             authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
         )
@@ -4296,24 +4655,23 @@ class TopicViewModelTest {
     @Test
     fun `a remounted flag landing persists the current anchor before a page round trip (#1300)`() = runTest {
         val target = 220
+        val successor = 225
         val entryAnchor = TopicScrollAnchor(index = 2, offset = 8)
         val currentAnchor = TopicScrollAnchor(index = 14, offset = 31)
-        val repository = FakeTopicRepository(
-            flowsToReturn = listOf(
-                flow { emit(fakeTopic(2, 3, posts = listOf(fakePost(target)))) },
-                flow { emit(fakeTopic(3, 3)) },
-                flow { emit(fakeTopic(2, 3, posts = listOf(fakePost(target)))) },
-            ),
-        )
+        val repository = FakeTopicRepository(emptyList())
+        repository.observeResponder = { page, _ ->
+            val topic = fakeTopic(page, 3, posts = listOf(fakePost(successor)))
+            flowOf(TopicPageEmission(topic, provisional = false, fromNetwork = true))
+        }
         val viewModel = topicViewModel(
-            request = topicRequest(page = 2, scrollTo = target, forceRefresh = true),
+            request = flagResumeRequest(page = 2, scrollTo = target),
             topicRepository = repository,
             authRepository = FakeAuthRepository(AuthState.Anonymous),
         )
 
         viewModel.effects.test {
             val entryLanding = awaitItem()
-            assertEquals(TopicEffect.ScrollToPost(target, lastRead = true), entryLanding)
+            assertEquals(TopicEffect.ScrollToPost(successor), entryLanding)
             val firstComposition = TopicListAlignment().apply { onLandingApplied(page = 2) }
             viewModel.onLandingApplied(entryLanding)
             if (firstComposition.shouldPersist(canonicalPage = 2, isLoaded = true)) {
@@ -4342,6 +4700,7 @@ class TopicViewModelTest {
 
             viewModel.switchToPage(2)
             assertEquals(TopicEffect.ScrollToAnchor(currentAnchor, 2), awaitItem())
+            assertNull(viewModel.state.value.entryReadMarker)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -4349,20 +4708,22 @@ class TopicViewModelTest {
     @Test
     fun `an unacknowledged landing is redelivered to the next collector (#1300)`() = runTest {
         val target = 220
+        val successor = 225
         val viewModel = topicViewModel(
-            request = topicRequest(page = 2, scrollTo = target, forceRefresh = true),
-            topicRepository = FakeTopicRepository(
-                flowsToReturn = listOf(
-                    flow { emit(fakeTopic(2, 3, posts = listOf(fakePost(target)))) },
-                ),
-            ),
+            request = flagResumeRequest(page = 2, scrollTo = target),
+            topicRepository = FakeTopicRepository(emptyList()).apply {
+                observeResponder = { _, _ ->
+                    val page = fakeTopic(2, 3, posts = listOf(fakePost(successor)))
+                    flowOf(TopicPageEmission(page, false, fromNetwork = true))
+                }
+            },
             authRepository = FakeAuthRepository(AuthState.Anonymous),
         )
         lateinit var interruptedLanding: TopicEffect
 
         viewModel.effects.test {
             interruptedLanding = awaitItem()
-            assertEquals(TopicEffect.ScrollToPost(target, lastRead = true), interruptedLanding)
+            assertEquals(TopicEffect.ScrollToPost(successor), interruptedLanding)
             assertTrue(viewModel.state.value.landing is TopicUiState.Landing.Pending)
             cancelAndIgnoreRemainingEvents()
         }
@@ -4373,6 +4734,31 @@ class TopicViewModelTest {
             viewModel.onLandingApplied(redeliveredLanding)
             assertTrue(viewModel.state.value.landing is TopicUiState.Landing.Applied)
             cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `returning to the entry page invalidates an unacknowledged resume effect`() = runTest {
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { page, _ ->
+                val loaded = fakeTopic(page, 3, posts = listOf(fakePost(60)))
+                flowOf(TopicPageEmission(loaded, provisional = false, fromNetwork = true))
+            }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            val interrupted = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), interrupted)
+            model.switchToPage(3)
+            assertEquals(TopicEffect.ScrollToTop(3), awaitItem())
+            model.switchToPage(2)
+            assertEquals(TopicEffect.ScrollToEndOfPage(2), awaitItem())
+            assertFalse(model.ownsLanding(interrupted))
+            assertNull(model.state.value.entryReadMarker)
+            expectNoEvents()
         }
     }
 
@@ -8035,6 +8421,9 @@ class TopicViewModelTest {
         moderationAlertFor = moderationAlertFor,
     )
 
+    private fun flagResumeRequest(page: Int, scrollTo: Int): TopicRequest =
+        topicRequest(page, scrollTo, forceRefresh = true).copy(resumeFlagReading = true)
+
     // ──────────────────────────────────────────────────────────────────────
     // #750 — untrusted-page resolution before the first load (email deep links)
     // ──────────────────────────────────────────────────────────────────────
@@ -9697,9 +10086,14 @@ internal fun fakeTopic(
 )
 
 /** Share the existing domain fakes with Compose tests of the real ViewModel-to-presenter path. */
-internal fun submitFeedbackTestViewModel(repository: TopicRepository, searchResult: Topic? = null) = TopicViewModel(
-    request = TopicRequest(cat = 13, post = 84_540, page = 2, scrollTo = null),
-    savedStateHandle = SavedStateHandle(),
+internal fun submitFeedbackTestViewModel(
+    repository: TopicRepository,
+    searchResult: Topic? = null,
+    request: TopicRequest = TopicRequest(cat = 13, post = 84_540, page = 2, scrollTo = null),
+    savedStateHandle: SavedStateHandle = SavedStateHandle(),
+) = TopicViewModel(
+    request = request,
+    savedStateHandle = savedStateHandle,
     topicRepository = repository,
     authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
     userPreferencesRepository = FakeUserPreferencesRepository(),

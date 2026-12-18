@@ -52,7 +52,7 @@ class FlagActionsSheetTest {
                     categoryName = "Discussions",
                     isSuperFavorite = false,
                     actions = FlagSheetActions(
-                        onOpen = {},
+                        onOpen = { _, _ -> },
                         onReply = {},
                         onToggleSuperFavorite = {},
                         onRemove = {},
@@ -81,7 +81,7 @@ class FlagActionsSheetTest {
                     categoryName = "Catégorie 0",
                     isSuperFavorite = true,
                     actions = FlagSheetActions(
-                        onOpen = {},
+                        onOpen = { _, _ -> },
                         onReply = {},
                         onToggleSuperFavorite = { toggleSuperFavoriteCalls += 1 },
                         onRemove = { removeFlagCalls += 1 },
@@ -111,7 +111,7 @@ class FlagActionsSheetTest {
                     categoryName = "Discussions",
                     isSuperFavorite = true,
                     actions = FlagSheetActions(
-                        onOpen = {},
+                        onOpen = { _, _ -> },
                         onReply = {},
                         onToggleSuperFavorite = { toggleSuperFavoriteCalls += 1 },
                         onRemove = { removeFlagCalls += 1 },
@@ -153,7 +153,30 @@ class FlagActionsSheetTest {
         compose.onNodeWithText("+1 à lire", substring = true).assertDoesNotExist()
     }
 
-    private fun showFlag(flag: Flag) {
+    @Test
+    fun `bounded resume and explicit last page carry different intentions`() {
+        val opens = mutableListOf<Pair<Int, Boolean>>()
+        showFlag(flag().copy(totalPages = 5, lastReadPage = 7)) { page, resume -> opens += page to resume }
+
+        compose.onNodeWithText("Ouvrir").performClick()
+        compose.onNodeWithText("Ouvrir à la dernière page").performClick()
+
+        compose.runOnIdle { assertEquals(listOf(5 to true, 5 to false), opens) }
+    }
+
+    @Test
+    fun `first unread on the next page drops the resume intention`() {
+        val opens = mutableListOf<Pair<Int, Boolean>>()
+        showFlag(flag().copy(totalPages = 60, lastReadPage = 59, lastPosition = 2360)) { page, resume ->
+            opens += page to resume
+        }
+
+        compose.onNodeWithText("1er non-lu").performClick()
+
+        compose.runOnIdle { assertEquals(listOf(60 to false), opens) }
+    }
+
+    private fun showFlag(flag: Flag, onOpen: (Int, Boolean) -> Unit = { _, _ -> }) {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 FlagActionsSheet(
@@ -161,7 +184,7 @@ class FlagActionsSheetTest {
                     categoryName = "Discussions",
                     isSuperFavorite = false,
                     actions = FlagSheetActions(
-                        onOpen = {},
+                        onOpen = onOpen,
                         onReply = {},
                         onToggleSuperFavorite = {},
                         onRemove = {},

@@ -100,7 +100,7 @@ class TopicRepositoryImpl @Inject constructor(
             userPreferencesRepository.observeIgnoreTopicCache().first()
         }
         if (ignoreTopicCache) {
-            emit(TopicPageEmission(fetchAndPersist(cat, post, page, FetchMode.AUTHENTICATED), provisional = false))
+            emit(fetchForegroundPage(cat, post, page))
             return@flow
         }
 
@@ -134,7 +134,7 @@ class TopicRepositoryImpl @Inject constructor(
             // needs a structural change here). CancellationException is rethrown to
             // keep structured concurrency semantics intact.
             try {
-                emit(TopicPageEmission(fetchAndPersist(cat, post, page, FetchMode.AUTHENTICATED), provisional = false))
+                emit(fetchForegroundPage(cat, post, page))
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") refreshError: Exception) {
@@ -145,9 +145,16 @@ class TopicRepositoryImpl @Inject constructor(
                 emit(cachedPage.copy(provisional = false))
             }
         } else {
-            emit(TopicPageEmission(fetchAndPersist(cat, post, page, FetchMode.AUTHENTICATED), provisional = false))
+            emit(fetchForegroundPage(cat, post, page))
         }
     }
+
+    private suspend fun fetchForegroundPage(cat: Int, post: Int, page: Int): TopicPageEmission =
+        TopicPageEmission(
+            refreshTopicPage(cat, post, page),
+            provisional = false,
+            fromNetwork = true,
+        )
 
     override suspend fun refreshTopicPage(cat: Int, post: Int, page: Int): Topic =
         fetchAndPersist(cat, post, page, FetchMode.AUTHENTICATED)

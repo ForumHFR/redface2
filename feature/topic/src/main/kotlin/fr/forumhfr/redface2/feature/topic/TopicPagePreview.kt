@@ -70,7 +70,8 @@ internal fun resolveTopicPreview(
 ): TopicPagePreview? {
     val topic = loaded.topic
     if (loaded.fromSearch || topic.page != landing.page) return null
-    return TopicPagePreview(loaded, landing.position(topic.posts.size) ?: TopicScrollAnchor(0, 0))
+    val position = landing.position(topic.posts.size)?.resolve(topic.posts) ?: TopicScrollAnchor(0, 0)
+    return TopicPagePreview(loaded, position)
 }
 
 @Composable
@@ -85,7 +86,11 @@ internal fun TopicPreviewPane(
     }
     CompositionLocalProvider(LocalBlockedQuoteAuthors provides preview.loaded.blockedQuoteAuthors) {
         TopicPostList(
-            state = source.copy(request = source.request.copy(page = preview.page), mode = preview.loaded),
+            state = source.copy(
+                request = source.request.copy(page = preview.page),
+                mode = preview.loaded,
+                entryReadMarker = null,
+            ),
             listState = list,
             pollManualExpanded = pollManualExpanded,
             multiQuoteSelection = multiQuoteSelection,

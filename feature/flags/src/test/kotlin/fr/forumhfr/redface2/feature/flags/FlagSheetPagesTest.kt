@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.feature.flags
 
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.boundedLastReadPage
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -39,10 +40,10 @@ class FlagSheetPagesTest {
     )
 
     @Test
-    fun `last-read page is never below 1`() {
-        assertEquals(1, flagLastReadPage(0))
-        assertEquals(1, flagLastReadPage(-3))
-        assertEquals(7, flagLastReadPage(7))
+    fun `resume page stays within the REST bounds`() {
+        assertEquals(1, flag(lastReadPage = -3, totalPages = 7, hasUnread = false).boundedLastReadPage())
+        assertEquals(7, flag(lastReadPage = 7, totalPages = 9, hasUnread = false).boundedLastReadPage())
+        assertEquals(5, flag(lastReadPage = 7, totalPages = 5, hasUnread = false).boundedLastReadPage())
     }
 
     @Test

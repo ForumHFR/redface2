@@ -1,6 +1,8 @@
 package fr.forumhfr.redface2.feature.topic
 
 import android.content.Context
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -8,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.DisposableEffect
@@ -17,6 +20,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -36,9 +40,11 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.domain.media.PostImageSaver
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
@@ -185,6 +191,221 @@ class TopicLandingAlignmentComposeTest {
         compose.waitForIdle()
         reader.alignment.onLandingApplied(2)
         return reader
+    }
+
+    @Test
+    fun `resume separator precedes a long successor and stays out of the neighbour pane`() {
+        val successor = Post(
+            60, "Successor", Instant.EPOCH,
+            PostContent(List(40) { PostBlock.Paragraph(listOf(PostInline.Text("Long unread post"))) }),
+            null, false, false, emptyList(), null,
+        )
+        val page = fakeTopic(2, 3, posts = listOf(successor))
+        val active = TopicUiState(
+            request = TopicRequest(
+                page.cat, page.post, page.page, scrollTo = 55, forceRefresh = true, resumeFlagReading = true,
+            ),
+            mode = TopicUiState.Mode.Loaded(page),
+            availablePages = (1..3).toList(),
+            landing = TopicUiState.Landing.Applied(1, page.page),
+            entryReadMarker = TopicUiState.EntryReadMarker(page.cat, page.post, page.page, 1, 55, 60),
+        )
+        val neighbour = TopicPagePreview(TopicUiState.Mode.Loaded(page.copy(page = 3)), TopicScrollAnchor(1, 0))
+        val showNeighbour = mutableStateOf(false)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val resume = context.getString(R.string.topic_resume_marker)
+        val lastRead = context.getString(R.string.topic_last_read_marker)
+        compose.setContent {
+            RedfaceTheme {
+                Box(Modifier.fillMaxWidth().height(300.dp)) {
+                    if (showNeighbour.value) {
+                        TopicPreviewPane(neighbour, active)
+                    } else {
+                        TopicPostList(active, rememberLazyListState(1), null, emptyList())
+                    }
+                }
+            }
+        }
+
+        compose.onAllNodesWithText(resume).assertCountEquals(1)
+        val marker = compose.onNodeWithText(resume).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val author = compose.onNodeWithText("Successor").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(marker.bottom <= author.top)
+        compose.onNodeWithText(lastRead).assertDoesNotExist()
+
+        compose.runOnIdle { showNeighbour.value = true }
+        compose.onNodeWithText("Successor").assertIsDisplayed()
+        compose.onNodeWithText(resume).assertDoesNotExist()
+        compose.onNodeWithText(lastRead).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a user scroll winning the resume snap still acknowledges the landing`() {
+        val repository = FlagResumeRepository()
+        val drag = CompletableDeferred<Unit>()
+        val handle = SavedStateHandle()
+        val reader = mountFlagReader(repository, handle, drag).value
+
+        compose.runOnIdle {
+            assertTrue(reader.list.isScrollInProgress)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Pending)
+            repository.network.complete(Unit)
+        }
+        compose.runOnIdle {
+            assertTrue(reader.list.isScrollInProgress)
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            assertTrue(reader.alignment.shouldPersist(reader.model.state.value))
+            assertEquals(0, handle.get<Int>("topic.anchorIndex"))
+            drag.complete(Unit)
+        }
+    }
+
+    @Test
+    fun `returning to a long successor keeps the same line after the separator disappears`() {
+        val repository = FlagResumeRepository().apply { network.complete(Unit) }
+        val reader = mountFlagReader(repository, SavedStateHandle()).value
+        val line = "Unread line 10"
+
+        compose.onNodeWithText(resumeMarkerText()).assertIsDisplayed()
+        scrollInsideSuccessor(reader)
+        val before = compose.onNodeWithText(line).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+
+        visitNeighbourAndReturn(reader, repository)
+        compose.onNodeWithText(resumeMarkerText()).assertDoesNotExist()
+        val after = compose.onNodeWithText(line).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        assertEquals(before, after, 1f)
+    }
+
+    @Test
+    fun `process restore keeps the successor when a refresh reintroduces the anchor after a page round trip`() {
+        val repository = FlagResumeRepository().apply { network.complete(Unit) }
+        val handle = SavedStateHandle()
+        val mounted = mountFlagReader(repository, handle)
+        val reader = mounted.value
+
+        compose.onNodeWithText(resumeMarkerText()).assertIsDisplayed()
+        scrollInsideSuccessor(reader)
+        visitNeighbourAndReturn(reader, repository)
+        compose.onNodeWithText(resumeMarkerText()).assertDoesNotExist()
+
+        var offset = 0
+        compose.runOnIdle {
+            assertEquals(1, reader.list.firstVisibleItemIndex)
+            assertEquals(60, reader.list.visiblePostKey())
+            offset = reader.list.firstVisibleItemScrollOffset
+            assertTrue(offset > 0)
+            reader.model.send(TopicIntent.Refresh)
+        }
+        compose.runOnIdle {
+            // LazyColumn keeps the keyed row in place even on the broken revision.
+            assertEquals(2, reader.list.firstVisibleItemIndex)
+            assertEquals(60, reader.list.visiblePostKey())
+            assertEquals(offset, reader.list.firstVisibleItemScrollOffset)
+            val restored = SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) })
+            reader.model.viewModelScope.cancel()
+            mounted.value = newFlagReader(repository, restored)
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(2, 3, 2, 2), repository.visits)
+            assertEquals(60, mounted.value.list.visiblePostKey())
+            assertEquals(offset, mounted.value.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    private fun LazyListState.visiblePostKey() =
+        layoutInfo.visibleItemsInfo.first { it.index == firstVisibleItemIndex }.key
+
+    private fun resumeMarkerText(): String =
+        ApplicationProvider.getApplicationContext<Context>().getString(R.string.topic_resume_marker)
+
+    private fun scrollInsideSuccessor(reader: Reader) {
+        compose.runOnIdle {
+            reader.model.viewModelScope.launch { reader.list.scrollBy(390f) }
+        }
+        compose.runOnIdle { assertEquals(60, reader.list.visiblePostKey()) }
+    }
+
+    private fun visitNeighbourAndReturn(reader: Reader, repository: FlagResumeRepository) {
+        compose.runOnIdle { reader.select(3) }
+        compose.runOnIdle {
+            assertEquals(3, reader.rendered)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            reader.select(2)
+        }
+        compose.runOnIdle {
+            assertEquals(2, reader.rendered)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            assertEquals(listOf(2, 3, 2), repository.visits)
+        }
+    }
+
+    private fun newFlagReader(repository: FlagResumeRepository, handle: SavedStateHandle): Reader {
+        val topic = repository.cached
+        val request = TopicRequest(
+            topic.cat, topic.post, topic.page, scrollTo = 55, forceRefresh = true, resumeFlagReading = true,
+        )
+        val model = submitFeedbackTestViewModel(repository, request = request, savedStateHandle = handle)
+        models += model
+        return Reader(model)
+    }
+
+    private fun mountFlagReader(
+        repository: FlagResumeRepository,
+        handle: SavedStateHandle,
+        drag: CompletableDeferred<Unit>? = null,
+    ): MutableState<Reader> {
+        val mounted = mutableStateOf(newFlagReader(repository, handle))
+        compose.setContent {
+            val reader = mounted.value
+            key(reader.model) {
+                RedfaceTheme { FlagReaderContent(reader, drag) }
+            }
+        }
+        compose.waitForIdle()
+        return mounted
+    }
+
+    @Composable
+    private fun FlagReaderContent(reader: Reader, drag: CompletableDeferred<Unit>?) {
+        val model = reader.model
+        val state by model.state.collectAsState()
+        val list = rememberLazyListState()
+        reader.list = list
+        val motion = rememberTopicSwipeTransition(animated = false)
+        TopicLandingAlignmentEffect(
+            state.landing, state.request.page, state.mode is TopicUiState.Mode.Loaded, reader.alignment,
+        )
+        LaunchedEffect(model) {
+            model.effects.collect { effect ->
+                when (effect) {
+                    is TopicEffect.ScrollToPost -> {
+                        val page = model.state.value.request.page
+                        launch { reader.alignment.applyPostLanding(model, list, page, effect) { 0 } }
+                    }
+                    is TopicEffect.PagePosition -> launch { reader.alignment.applyPosition(model, list, effect) }
+                    else -> Unit
+                }
+            }
+        }
+        LaunchedEffect(model) { reader.alignment.reportReadingPosition(model, list) }
+        LaunchedEffect(list, drag) {
+            if (drag != null) {
+                list.scroll(MutatePriority.UserInput) {
+                    scrollBy(19f)
+                    drag.await()
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(300.dp)) {
+            TopicSwipeHost(motion, state, list, reader.alignment, model::previewForPage, reader::select) { active, _ ->
+                val loaded = active.mode as? TopicUiState.Mode.Loaded
+                SideEffect { reader.rendered = loaded?.topic?.page }
+                if (loaded != null) {
+                    TopicPostList(active, list, pollManualExpanded = false, multiQuoteSelection = emptyList())
+                }
+            }
+        }
     }
 
     private fun turn(dx: Float = -400f) {
@@ -1872,6 +2093,45 @@ class TopicLandingAlignmentComposeTest {
         }
         assertEquals(TopicScrollAnchor(index = 7, offset = 19), swipeDeparture)
     }
+}
+
+private class FlagResumeRepository : TopicRepository {
+    val network = CompletableDeferred<Unit>()
+    val visits = mutableListOf<Int>()
+    private val successor = Post(
+        60, "Successor", Instant.EPOCH,
+        PostContent(List(45) { PostBlock.Paragraph(listOf(PostInline.Text("Unread line $it"))) }),
+        null, false, false, emptyList(), null,
+    )
+    val cached = fakeTopic(
+        2, 3, posts = listOf(successor),
+        poll = Poll("Question", listOf(PollOption("Option", 1, 100f)), false, 1, true),
+    )
+    private var current = cached
+
+    override fun observeTopicPage(cat: Int, post: Int, page: Int, forceRefresh: Boolean) = flow {
+        visits += page
+        if (page == cached.page) {
+            if (forceRefresh) {
+                emit(TopicPageEmission(current.copy(title = "Cached"), provisional = true))
+                network.await()
+            }
+            emit(TopicPageEmission(current, provisional = false, fromNetwork = true))
+        } else {
+            emit(TopicPageEmission(fakeTopic(page, 3, posts = listOf(successor.copy(numreponse = 80))), false))
+        }
+    }
+
+    override suspend fun refreshTopicPage(cat: Int, post: Int, page: Int): Topic {
+        check(page == cached.page)
+        current = cached.copy(posts = listOf(successor.copy(numreponse = 55), successor))
+        return current
+    }
+
+    override suspend fun getCitingPosts(cat: Int, post: Int, numreponse: Int): Result<List<Post>> =
+        error("Unexpected citing post request")
+
+    override suspend fun prefetch(cat: Int, post: Int, page: Int) = Unit
 }
 
 private class MissingPostLandingRepository : TopicRepository {
