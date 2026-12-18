@@ -700,35 +700,11 @@ class HfrClient @Inject constructor(
         pseudo: String? = null,
         dateFilter: SearchDateFilter = SearchDateFilter.All,
     ): String {
-        val orderSearch = if (textScope == SearchTextScope.TitlesOnly) {
-            ORDER_BY_LAST_TOPIC_REPLY
-        } else {
-            ORDER_BY_MATCHED_MESSAGE_DATE
-        }
-        val (pivotDate, dateRange) = when (dateFilter) {
-            SearchDateFilter.All -> date to "2"
-            is SearchDateFilter.From -> dateFilter.date to "1"
-            is SearchDateFilter.On -> dateFilter.date to "0"
-        }
         val url = baseUrl.newBuilder()
             .addPathSegment("forum1.php")
             .addQueryParameter("recherches", "1")
             .addQueryParameter("cat", cat?.let { "$it*hfr.inc" } ?: "")
-            .addQueryParameter("orderSearch", orderSearch)
-            .addQueryParameter("config", "hfr.inc")
-            .addQueryParameter("pseud", pseudo.orEmpty())
-            .addQueryParameter("search", query)
-            .addQueryParameter("titre", textScope.hfrTitreValue.toString())
-            .addQueryParameter("jour", pivotDate.dayOfMonth.toString())
-            .addQueryParameter("mois", pivotDate.monthValue.toString())
-            .addQueryParameter("annee", pivotDate.year.toString())
-            .addQueryParameter("resSearch", "20")
-            .addQueryParameter("daterange", dateRange)
-            .addQueryParameter("subcat", "0")
-            .addQueryParameter("searchtype", "1")
-            .addQueryParameter("trash", "0")
-            .addQueryParameter("trash_post", "0")
-            .addQueryParameter("moderation", "0")
+            .addTopicSearchForm(query, date, textScope, pseudo, dateFilter)
             .also { if (page > 1) it.addQueryParameter("page", page.toString()) }
             .build()
         val request = Request.Builder().url(url).get().build()
@@ -1152,8 +1128,6 @@ class HfrClient @Inject constructor(
     private companion object {
         // Prefix consumed by `docs/guides/profiling.md` — keep in lockstep with the catalogue.
         private const val TOPIC_TRACE_PREFIX = "rf2.topic"
-        private const val ORDER_BY_MATCHED_MESSAGE_DATE = "0"
-        private const val ORDER_BY_LAST_TOPIC_REPLY = "1"
         private const val ADD_FLAG_IGNORED_OWNTOPIC = "0"
 
         // 3xx — any redirect status whose Location header points at the resolved pretty URL
