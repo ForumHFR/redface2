@@ -7,6 +7,8 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
+import fr.forumhfr.redface2.core.domain.coroutines.ApplicationScope
+import fr.forumhfr.redface2.core.domain.coroutines.awaitDetached
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.flags.FavoritePositionResolver
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
@@ -20,14 +22,15 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
 import fr.forumhfr.redface2.core.domain.stats.recordSafely
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Category
-import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -56,6 +59,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+class CategoryFavoriteDependencies @Inject constructor(
+    internal val positions: FavoritePositionResolver,
+    internal val flags: FlagRepository,
+    @param:ApplicationScope internal val externalScope: CoroutineScope,
+)
 
 /**
  * ViewModel for the per-category screen. Uses [CategoryRequest] (assisted-injected by
@@ -87,8 +96,7 @@ class CategoryViewModel @AssistedInject constructor(
     private val forumRepository: ForumRepository,
     authRepository: AuthRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
-    private val favoritePositionResolver: FavoritePositionResolver,
-    private val flagRepository: FlagRepository,
+    private val favorites: CategoryFavoriteDependencies,
     private val networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
 ) : ViewModel() {
 
@@ -583,11 +591,18 @@ class CategoryViewModel @AssistedInject constructor(
     fun requestFavoriteOnLastPost(topic: TopicSummary) {
         val session = authState.value as? AuthState.Authenticated
         if (session == null || _favoriteAction.value != CategoryFavoriteAction.Idle) return
-        val current = activeTopic(topic) ?: return
-        if (current.flagType == FlagType.FAVORITE) {
-            _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(current, session)
-        } else {
-            addFavoriteOnLastPost(current, session)
+        if (activeTopic(topic) == null) return
+        runFavoriteAction {
+            // #986 — the row may predate a favourite placed from another filter or the reader.
+            val existing = runCatching { favorites.flags.resolveFavorite(topic.cat, topic.topicId).getOrThrow() }
+            (existing.exceptionOrNull() as? CancellationException)?.let { throw it }
+            val current = activeTopic(topic) ?: return@runFavoriteAction
+            if (authState.value != session) return@runFavoriteAction
+            when (existing.getOrNull()) {
+                true -> _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(current, session)
+                false -> addFavoriteOnLastPost(current, session)
+                null -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
+            }
         }
     }
 
@@ -601,7 +616,7 @@ class CategoryViewModel @AssistedInject constructor(
         val confirmation = _favoriteAction.value as? CategoryFavoriteAction.ConfirmingMove ?: return
         val topic = activeTopic(confirmation.topic)
         if (authState.value == confirmation.session && topic != null) {
-            addFavoriteOnLastPost(topic, confirmation.session)
+            runFavoriteAction { addFavoriteOnLastPost(topic, confirmation.session) }
         } else {
             cancelMoveFavorite()
         }
@@ -612,27 +627,42 @@ class CategoryViewModel @AssistedInject constructor(
         return content.topics.firstOrNull { it.cat == topic.cat && it.topicId == topic.topicId }
     }
 
-    private fun addFavoriteOnLastPost(topic: TopicSummary, session: AuthState.Authenticated) {
-        // Claim the action before launching so even two events in the same frame can only send once.
+    private fun runFavoriteAction(action: suspend () -> Unit) {
+        // Claim the action before launching, including while checking the existing favourite.
         _favoriteAction.value = CategoryFavoriteAction.Adding
         viewModelScope.launch {
             try {
-                val context = runCatching { favoritePositionResolver.resolveLastPost(topic).getOrThrow() }
-                (context.exceptionOrNull() as? CancellationException)?.let { throw it }
-                if (authState.value != session) return@launch
-                val feedback = if (context.isSuccess) {
-                    val result = runCatching { flagRepository.addFlag(context.getOrThrow()).getOrThrow() }
-                    (result.exceptionOrNull() as? CancellationException)?.let { throw it }
-                    if (result.isSuccess) CategoryFavoriteFeedback.Added else CategoryFavoriteFeedback.AddFailed
-                } else {
-                    CategoryFavoriteFeedback.LastPostUnavailable
-                }
-                if (authState.value != session) return@launch
-                _favoriteFeedback.send(feedback)
-                if (feedback == CategoryFavoriteFeedback.Added) refreshActiveTopicList()
+                action()
             } finally {
-                _favoriteAction.value = CategoryFavoriteAction.Idle
+                if (_favoriteAction.value == CategoryFavoriteAction.Adding) {
+                    _favoriteAction.value = CategoryFavoriteAction.Idle
+                }
             }
+        }
+    }
+
+    private suspend fun addFavoriteOnLastPost(topic: TopicSummary, session: AuthState.Authenticated) {
+        val position = runCatching { favorites.positions.resolveLastPost(topic).getOrThrow() }
+        (position.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (authState.value != session) return
+        val context = position.getOrNull()
+        if (context == null) {
+            _favoriteFeedback.send(CategoryFavoriteFeedback.LastPostUnavailable)
+            return
+        }
+
+        currentCoroutineContext().ensureActive()
+        val flags = favorites.flags
+        val result = runCatching {
+            // #1144 — keep the mutation and its cache reconciliation alive after navigation.
+            favorites.externalScope.awaitDetached { flags.addFlag(context) }.getOrThrow()
+        }
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (authState.value == session) {
+            _favoriteFeedback.send(
+                if (result.isSuccess) CategoryFavoriteFeedback.Added else CategoryFavoriteFeedback.AddFailed,
+            )
+            if (result.isSuccess) refreshActiveTopicList()
         }
     }
 

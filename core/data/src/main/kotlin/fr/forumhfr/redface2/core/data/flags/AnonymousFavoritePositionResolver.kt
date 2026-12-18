@@ -5,7 +5,7 @@ import fr.forumhfr.redface2.core.domain.flags.FavoritePositionResolver
 import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.model.TopicSummary
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
-import fr.forumhfr.redface2.core.network.HfrClient
+import fr.forumhfr.redface2.core.network.AnonymousTopicPageReader
 import fr.forumhfr.redface2.core.parser.HfrParser
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -13,7 +13,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 internal class AnonymousFavoritePositionResolver @Inject constructor(
-    private val client: HfrClient,
+    private val reader: AnonymousTopicPageReader,
     private val parser: HfrParser,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : FavoritePositionResolver {
@@ -22,10 +22,9 @@ internal class AnonymousFavoritePositionResolver @Inject constructor(
         runCatching {
             // replyCount excludes the opening post. The REST page count uses its own page size.
             val estimatedPage = topic.replyCount / ANONYMOUS_POSTS_PER_PAGE + 1
-            val read = client.anonymousTopicPageReader(topic.cat, topic.topicId, maxRequests = MAX_ANONYMOUS_REQUESTS)
-            val first = parsePage(topic, estimatedPage, read(estimatedPage))
+            val first = readPage(topic, estimatedPage)
             val last = if (first.totalPages > first.page) {
-                parsePage(topic, first.totalPages, read(first.totalPages))
+                readPage(topic, first.totalPages)
             } else {
                 first
             }
@@ -37,18 +36,20 @@ internal class AnonymousFavoritePositionResolver @Inject constructor(
             val rank = latest?.quoteRef?.takeIf { it > 0 }
             check(latest != null && rank != null) { "Latest post has no positive rank" }
             check(last.posts.none { (it.quoteRef ?: 0) > rank }) { "Last post has an inconsistent rank" }
+            val globalRank = (last.page - 1L) * ANONYMOUS_POSTS_PER_PAGE + rank
+            val listedPostCount = topic.replyCount + 1L
+            check(globalRank >= listedPostCount) { "Latest post is older than the topic listing" }
             FlagAddContext(topic.cat, topic.subcat, topic.topicId, last.page, latest.numreponse, rank)
         }.onFailure { if (it is CancellationException) throw it }
     }
 
-    private fun parsePage(topic: TopicSummary, page: Int, html: String): Topic =
-        parser.parseTopicPage(html).also { parsed ->
+    private suspend fun readPage(topic: TopicSummary, page: Int): Topic =
+        parser.parseTopicPage(reader.readPage(topic.cat, topic.topicId, page)).also { parsed ->
             check(parsed.cat == topic.cat && parsed.post == topic.topicId) { "Unexpected anonymous topic" }
             check(parsed.page == page) { "Unexpected anonymous topic page" }
         }
 
     private companion object {
         const val ANONYMOUS_POSTS_PER_PAGE = 40
-        const val MAX_ANONYMOUS_REQUESTS = 2
     }
 }

@@ -143,8 +143,6 @@ class ForumCategoryContentInsetsTest {
                     ForumCategoryContent(
                         state = contentState().copy(menusCollapsed = collapsed, stickyTopicsCollapsed = collapsed),
                         highlightTitle = null,
-                        onOpenTopic = {},
-                        onCreateTopic = { _, _ -> },
                         callbacks = ForumCategoryCallbacks(),
                     )
                     if (simulateBars) {

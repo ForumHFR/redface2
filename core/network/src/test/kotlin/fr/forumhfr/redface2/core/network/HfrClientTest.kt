@@ -514,8 +514,19 @@ class HfrClientTest {
     }
 
     @Test
-    fun `addFlag surfaces session expiry without requesting the login page`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login.php"))
+    fun `addFlag surfaces a 302 to the login page without following it`() =
+        assertAddFlagLoginRedirect(302, "/login.php")
+
+    @Test
+    fun `addFlag surfaces a 303 to the login page without following it`() =
+        assertAddFlagLoginRedirect(303, "/login.php")
+
+    @Test
+    fun `addFlag surfaces a 302 to login validation without following it`() =
+        assertAddFlagLoginRedirect(302, "/login_validation.php")
+
+    private fun assertAddFlagLoginRedirect(status: Int, location: String) = runTest {
+        server.enqueue(MockResponse().setResponseCode(status).addHeader("Location", location))
         server.enqueue(MockResponse().setResponseCode(200))
         val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
 

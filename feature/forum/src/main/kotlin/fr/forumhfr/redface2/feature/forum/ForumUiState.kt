@@ -117,7 +117,7 @@ internal sealed interface CategoryFavoriteAction {
     data object Adding : CategoryFavoriteAction
 }
 
-internal enum class CategoryFavoriteFeedback { Added, LastPostUnavailable, AddFailed }
+internal enum class CategoryFavoriteFeedback { Added, FavoriteStateUnavailable, LastPostUnavailable, AddFailed }
 
 /**
  * Pure helper kept top-level so it can be tested without spinning up a ViewModel.

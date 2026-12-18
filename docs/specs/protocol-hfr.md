@@ -256,6 +256,8 @@ Mesure du **18/12/2026** (#297), sur un compte réglé à 40 messages par page, 
 - Des valeurs volontairement erronées de `page` et `ref` ont donné le même message, le même rang et la même page dans le REST et dans `forum1f.php`. HFR calcule la position à partir de `numreponse`. L'app transmet la page et le rang observés dans le HTML anonyme pour l'action depuis le listing.
 - Le succès renvoie HTTP 200 avec « Favori positionné avec succès », sans en-tête `Location`. La réponse contient un `meta refresh` vers la liste de la sous-catégorie. La pose se termine à la lecture de cette réponse.
 
+Depuis le listing, l’app vérifie via le REST si un favori existe déjà et demande une confirmation avant de le déplacer. Elle lit au plus deux pages anonymes du sujet, avec deux redirections de même origine au maximum par page. Le rang global du dernier message trouvé doit atteindre le nombre de messages indiqué dans le listing.
+
 ### API REST : lecture seule pour les drapeaux (vérifié live 2026-05-28)
 
 Les mutations de drapeaux **ne sont pas possibles via `/webservices/rest_api.php`**. `POST` / `PUT` / `DELETE` sur `…/topics/{id}/flags/favorites/` ou `…/topics/{id}/` renvoient **HTTP 200 mais `{"error":true,"error_code":501,"error_description":"unknow resource identifier"}`** et ne mutent rien (le bucket reste inchangé). C'est la confirmation empirique d'ADR-003 : le REST couvre le **browsing/lecture** des drapeaux, les mutations passent obligatoirement par `addflag.php` / `delflag.php` (HTML).

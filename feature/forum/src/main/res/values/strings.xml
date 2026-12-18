@@ -71,6 +71,7 @@
     <string name="category_favorite_move_confirm">Déplacer</string>
     <string name="category_favorite_move_cancel">Annuler</string>
     <string name="category_favorite_added">Favori posé sur le dernier message.</string>
+    <string name="category_favorite_state_unavailable">Impossible de vérifier si ce sujet a déjà un favori.</string>
     <string name="category_favorite_last_post_unavailable">Impossible de trouver le dernier message sans ouvrir le sujet.</string>
     <string name="category_favorite_add_failed">Impossible de poser le favori.</string>
 </resources>

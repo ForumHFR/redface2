@@ -32,7 +32,9 @@ abstract class FlagRepositoryModule {
     abstract fun bindFlagRepository(impl: DefaultFlagRepository): FlagRepository
 
     @Binds
-    internal abstract fun bindFavoritePositionResolver(impl: AnonymousFavoritePositionResolver): FavoritePositionResolver
+    internal abstract fun bindFavoritePositionResolver(
+        impl: AnonymousFavoritePositionResolver,
+    ): FavoritePositionResolver
 }
 
 @Module

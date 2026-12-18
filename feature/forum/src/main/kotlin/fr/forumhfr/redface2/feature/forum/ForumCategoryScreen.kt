@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -45,6 +46,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,22 +98,16 @@ fun ForumCategoryScreen(
     val favoriteAction by viewModel.favoriteAction.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
-    var actionsTopic by remember { mutableStateOf<TopicSummary?>(null) }
-    val canOpenTopicActions = state.canCreateTopic && favoriteAction == CategoryFavoriteAction.Idle
-
     LaunchedEffect(viewModel, context) {
         viewModel.favoriteFeedback.collect { feedback ->
             val label = when (feedback) {
                 CategoryFavoriteFeedback.Added -> R.string.category_favorite_added
+                CategoryFavoriteFeedback.FavoriteStateUnavailable -> R.string.category_favorite_state_unavailable
                 CategoryFavoriteFeedback.LastPostUnavailable -> R.string.category_favorite_last_post_unavailable
                 CategoryFavoriteFeedback.AddFailed -> R.string.category_favorite_add_failed
             }
             snackbarHostState.showSnackbar(context.getString(label))
         }
-    }
-
-    LaunchedEffect(canOpenTopicActions, state.selectedSubcat, state.page, state.flagFilter) {
-        actionsTopic = null
     }
 
     // #1130 — system/gesture back leaves the search mode first (clearing the query) instead of
@@ -130,10 +126,16 @@ fun ForumCategoryScreen(
             selectedSubcat = state.selectedSubcat,
             page = state.page,
         ),
-        onOpenTopic = onOpenTopic,
-        onCreateTopic = onCreateTopic,
         snackbarHostState = snackbarHostState,
+        favorite = CategoryFavoriteControls(
+            action = favoriteAction,
+            onRequest = viewModel::requestFavoriteOnLastPost,
+            onConfirmMove = viewModel::confirmMoveFavorite,
+            onCancelMove = viewModel::cancelMoveFavorite,
+        ),
         callbacks = ForumCategoryCallbacks(
+            onOpenTopic = onOpenTopic,
+            onCreateTopic = onCreateTopic,
             onSelectSubcategory = viewModel::selectSubcategory,
             onSelectFlagFilter = viewModel::selectFlagFilter,
             onQueryChange = viewModel::updateSearchQuery,
@@ -143,37 +145,67 @@ fun ForumCategoryScreen(
             onSelectPage = viewModel::selectPage,
             onSetMenusCollapsed = viewModel::setMenusCollapsed,
             onSetStickyTopicsCollapsed = viewModel::setStickyTopicsCollapsed,
-            onTopicActions = if (canOpenTopicActions) ({ actionsTopic = it }) else null,
         ),
     )
+}
 
-    actionsTopic?.takeIf { canOpenTopicActions }?.let { topic ->
+internal data class CategoryFavoriteControls(
+    val action: CategoryFavoriteAction = CategoryFavoriteAction.Idle,
+    val onRequest: (TopicSummary) -> Unit = {},
+    val onConfirmMove: () -> Unit = {},
+    val onCancelMove: () -> Unit = {},
+)
+
+@Composable
+private fun categoryTopicActions(
+    state: CategoryUiState,
+    favorite: CategoryFavoriteControls,
+): ((TopicSummary) -> Unit)? {
+    var selectedTopicId by rememberSaveable(state.cat, state.selectedSubcat, state.page, state.flagFilter) {
+        mutableStateOf<Int?>(null)
+    }
+    val canOpen = state.canCreateTopic && favorite.action == CategoryFavoriteAction.Idle
+    LaunchedEffect(canOpen) {
+        if (!canOpen) selectedTopicId = null
+    }
+
+    val topic = selectedTopicId?.takeIf { canOpen }?.let { id ->
+        state.filteredTopics.firstOrNull { it.topicId == id }
+    }
+    if (topic != null) {
         CategoryTopicActionsSheet(
             topic = topic,
-            onDismiss = { actionsTopic = null },
+            onDismiss = { selectedTopicId = null },
             onFavorite = {
-                actionsTopic = null
-                viewModel.requestFavoriteOnLastPost(topic)
+                selectedTopicId = null
+                favorite.onRequest(topic)
             },
         )
     }
 
-    if (state.canCreateTopic && favoriteAction is CategoryFavoriteAction.ConfirmingMove) {
+    if (state.canCreateTopic && favorite.action is CategoryFavoriteAction.ConfirmingMove) {
         AlertDialog(
-            onDismissRequest = viewModel::cancelMoveFavorite,
+            onDismissRequest = favorite.onCancelMove,
             title = { Text(stringResource(R.string.category_favorite_move_title)) },
             text = { Text(stringResource(R.string.category_favorite_move_message)) },
             confirmButton = {
-                TextButton(onClick = viewModel::confirmMoveFavorite) {
+                TextButton(onClick = favorite.onConfirmMove) {
                     Text(stringResource(R.string.category_favorite_move_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::cancelMoveFavorite) {
+                TextButton(onClick = favorite.onCancelMove) {
                     Text(stringResource(R.string.category_favorite_move_cancel))
                 }
             },
         )
+    }
+
+    // Keep consuming long presses during the operation, including the initial favourite check.
+    return if (state.canCreateTopic) {
+        { pressed -> if (canOpen) selectedTopicId = pressed.topicId }
+    } else {
+        null
     }
 }
 
@@ -208,6 +240,8 @@ private fun CategoryTopicActionsSheet(
  */
 @Suppress("LongParameterList") // One state-hoisted action per independent control on the surface.
 internal data class ForumCategoryCallbacks(
+    val onOpenTopic: (TopicSummary) -> Unit = {},
+    val onCreateTopic: (cat: Int, subcat: Int?) -> Unit = { _, _ -> },
     val onSelectSubcategory: (Int?) -> Unit = {},
     val onSelectFlagFilter: (CategoryFlagFilter) -> Unit = {},
     val onQueryChange: (String) -> Unit = {},
@@ -217,7 +251,6 @@ internal data class ForumCategoryCallbacks(
     val onSelectPage: (Int) -> Unit = {},
     val onSetMenusCollapsed: (Boolean) -> Unit = {},
     val onSetStickyTopicsCollapsed: (Boolean) -> Unit = {},
-    val onTopicActions: ((TopicSummary) -> Unit)? = null,
 )
 
 /**
@@ -241,11 +274,11 @@ internal data class ForumCategoryCallbacks(
 internal fun ForumCategoryContent(
     state: CategoryUiState,
     highlightTitle: String?,
-    onOpenTopic: (TopicSummary) -> Unit,
-    onCreateTopic: (cat: Int, subcat: Int?) -> Unit,
     callbacks: ForumCategoryCallbacks,
+    favorite: CategoryFavoriteControls = CategoryFavoriteControls(),
     snackbarHostState: SnackbarHostState? = null,
 ) {
+    val onTopicActions = categoryTopicActions(state, favorite)
     // #482 — hoisted so the FAB can collapse to icon-only once the listing is scrolled
     // (Azgor: the extended FAB is "presque envahissant"). Shared with the LazyColumn below.
     val listState = rememberLazyListState()
@@ -264,7 +297,7 @@ internal fun ForumCategoryContent(
             if (state.canCreateTopic) {
                 val createTopicLabel = stringResource(R.string.category_create_topic)
                 ExtendedFloatingActionButton(
-                    onClick = { onCreateTopic(state.cat, state.selectedSubcat) },
+                    onClick = { callbacks.onCreateTopic(state.cat, state.selectedSubcat) },
                     expanded = fabExpanded,
                     text = { Text(text = createTopicLabel) },
                     // Material 3 takes the accessible label from the icon, even when expanded.
@@ -300,8 +333,8 @@ internal fun ForumCategoryContent(
                     listState = listState,
                     filteredTopics = state.filteredTopics,
                     searchQuery = state.searchQuery,
-                    onOpenTopic = onOpenTopic,
-                    onTopicActions = callbacks.onTopicActions,
+                    onOpenTopic = callbacks.onOpenTopic,
+                    onTopicActions = onTopicActions,
                     onRetry = callbacks.onRefresh,
                     onSelectPage = callbacks.onSelectPage,
                     currentPage = state.page,
@@ -403,15 +436,7 @@ private fun TopicsBody(
                 if (filteredTopics.isEmpty()) {
                     item { TopicsEmpty(searchQuery = searchQuery) }
                 } else if (filterActive) {
-                    items(filteredTopics, key = TopicSummary::topicId) { topic ->
-                        TopicRow(
-                            topic = topic,
-                            highlighted = matchesHighlightedTitle(topic, highlightTitle),
-                            onClick = { onOpenTopic(topic) },
-                            onLongClick = onTopicActions?.let { { it(topic) } },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
+                    categoryTopicRows(filteredTopics, highlightTitle, onOpenTopic, onTopicActions)
                 } else {
                     if (showStickyHeader) {
                         item(key = "sticky_header") {
@@ -420,25 +445,9 @@ private fun TopicsBody(
                         }
                     }
                     if (!stickyCollapsed) {
-                        items(sections.sticky, key = TopicSummary::topicId) { topic ->
-                            TopicRow(
-                                topic = topic,
-                                highlighted = matchesHighlightedTitle(topic, highlightTitle),
-                                onClick = { onOpenTopic(topic) },
-                                onLongClick = onTopicActions?.let { { it(topic) } },
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
+                        categoryTopicRows(sections.sticky, highlightTitle, onOpenTopic, onTopicActions)
                     }
-                    items(sections.regular, key = TopicSummary::topicId) { topic ->
-                        TopicRow(
-                            topic = topic,
-                            highlighted = matchesHighlightedTitle(topic, highlightTitle),
-                            onClick = { onOpenTopic(topic) },
-                            onLongClick = onTopicActions?.let { { it(topic) } },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
+                    categoryTopicRows(sections.regular, highlightTitle, onOpenTopic, onTopicActions)
                 }
                 if (showPager) {
                     item(key = "pager") {
@@ -451,6 +460,23 @@ private fun TopicsBody(
                 }
             }
         }
+    }
+}
+
+private fun LazyListScope.categoryTopicRows(
+    topics: List<TopicSummary>,
+    highlightTitle: String?,
+    onOpenTopic: (TopicSummary) -> Unit,
+    onTopicActions: ((TopicSummary) -> Unit)?,
+) {
+    items(topics, key = TopicSummary::topicId) { topic ->
+        TopicRow(
+            topic = topic,
+            highlighted = matchesHighlightedTitle(topic, highlightTitle),
+            onClick = { onOpenTopic(topic) },
+            onLongClick = onTopicActions?.let { { it(topic) } },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 

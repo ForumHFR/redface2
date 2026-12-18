@@ -2,7 +2,7 @@ package fr.forumhfr.redface2.core.data.flags
 
 import fr.forumhfr.redface2.core.model.TopicSummary
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
-import fr.forumhfr.redface2.core.network.HfrClient
+import fr.forumhfr.redface2.core.network.AnonymousTopicPageReader
 import fr.forumhfr.redface2.core.parser.HfrParser
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -33,10 +33,9 @@ class AnonymousFavoritePositionResolverTest {
             override fun loadForRequest(url: HttpUrl): List<Cookie> = listOf(session)
             override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
         }
-        val anonymous = OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES).build()
-        val authenticated = anonymous.newBuilder().cookieJar(cookieJar).build()
+        val client = OkHttpClient.Builder().cookieJar(cookieJar).build()
         resolver = AnonymousFavoritePositionResolver(
-            client = HfrClient(authenticated, anonymous, authenticated, baseUrl, Dispatchers.Unconfined),
+            reader = AnonymousTopicPageReader(client, baseUrl, Dispatchers.Unconfined),
             parser = HfrParser(),
             ioDispatcher = Dispatchers.Unconfined,
         )
@@ -66,6 +65,24 @@ class AnonymousFavoritePositionResolverTest {
     }
 
     @Test
+    fun `a terminal page with fewer posts than the listing is rejected`() = runTest {
+        enqueueFixture("topic_dev_p75_msgicon.html")
+        val topic = summary(cat = 23, subcat = 550, id = 35_421, replies = 2_987, restPages = 75)
+
+        assertTrue(resolver.resolveLastPost(topic).isFailure)
+        assertAnonymousTopicPages(75)
+    }
+
+    @Test
+    fun `a newer anonymous terminal page can include more posts than the listing`() = runTest {
+        enqueueFixture("topic_dev_p75_msgicon.html")
+        val topic = summary(cat = 23, subcat = 550, id = 35_421, replies = 2_985, restPages = 75)
+
+        assertEquals(FlagAddContext(23, 550, 35_421, 75, 2_800_343, 27), resolver.resolveLastPost(topic).getOrThrow())
+        assertAnonymousTopicPages(75)
+    }
+
+    @Test
     fun `the anonymous pager gets one correction and a nonterminal response fails safely`() = runTest {
         enqueueFixture("topic_khakha_page_2.html")
         // The archive has no capture of page 152. Simulate HFR returning page 146 instead.
@@ -77,25 +94,67 @@ class AnonymousFavoritePositionResolverTest {
     }
 
     @Test
-    fun `the canonical redirect consumes one of the two anonymous requests`() = runTest {
-        val canonicalPath = "/hfr/Discussions/Viepratique/unique-defequer-serenite-sujet_84540_2.htm"
+    fun `canonical redirects leave room to request the corrected page`() = runTest {
+        val canonicalPrefix = "/hfr/Discussions/Viepratique/unique-defequer-serenite-sujet_84540_"
         server.enqueue(
             MockResponse().setResponseCode(301)
-                .addHeader("Location", canonicalPath)
+                .addHeader("Location", "${canonicalPrefix}2.htm")
                 .addHeader("Set-Cookie", "md_user=Unexpected; Path=/"),
         )
         enqueueFixture("topic_khakha_page_2.html")
-        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse().setResponseCode(301).addHeader("Location", "${canonicalPrefix}152.htm"))
+        // The archive has no capture of page 152. A different page must still fail safely.
+        enqueueFixture("topic_khakha_page_146.html")
         val topic = summary(cat = 13, subcat = 422, id = 84_540, replies = 79, restPages = 2)
 
         assertTrue(resolver.resolveLastPost(topic).isFailure)
-        assertEquals(2, server.requestCount)
-        val legacyRequest = server.takeRequest()
-        val canonicalRequest = server.takeRequest()
-        assertEquals("/forum2.php", legacyRequest.requestUrl?.encodedPath)
-        assertEquals(canonicalPath, canonicalRequest.requestUrl?.encodedPath)
-        assertNull(legacyRequest.getHeader("Cookie"))
-        assertNull(canonicalRequest.getHeader("Cookie"))
+        assertEquals(4, server.requestCount)
+        for (page in listOf(2, 152)) {
+            val legacyRequest = server.takeRequest()
+            val canonicalRequest = server.takeRequest()
+            assertEquals("/forum2.php", legacyRequest.requestUrl?.encodedPath)
+            assertEquals(page.toString(), legacyRequest.requestUrl?.queryParameter("page"))
+            assertEquals("$canonicalPrefix$page.htm", canonicalRequest.requestUrl?.encodedPath)
+            assertNull(legacyRequest.getHeader("Cookie"))
+            assertNull(canonicalRequest.getHeader("Cookie"))
+        }
+    }
+
+    @Test
+    fun `an anonymous read follows up to two same origin redirects`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(301).addHeader("Location", "/intermediate"))
+        server.enqueue(MockResponse().setResponseCode(301).addHeader("Location", "/canonical"))
+        enqueueFixture("topic_page_single.html")
+        val topic = summary(cat = 1, subcat = 253, id = 999_395, replies = 13, restPages = 1)
+
+        assertEquals(FlagAddContext(1, 253, 999_395, 1, 9_763_604, 14), resolver.resolveLastPost(topic).getOrThrow())
+        assertEquals(3, server.requestCount)
+        assertEquals("/forum2.php", server.takeRequest().requestUrl?.encodedPath)
+        assertEquals("/intermediate", server.takeRequest().requestUrl?.encodedPath)
+        assertEquals("/canonical", server.takeRequest().requestUrl?.encodedPath)
+    }
+
+    @Test
+    fun `an anonymous read refuses a third redirect`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(301).addHeader("Location", "/canonical")) }
+        enqueueFixture("topic_page_single.html")
+        val topic = summary(cat = 1, subcat = 253, id = 999_395, replies = 13, restPages = 1)
+
+        assertTrue(resolver.resolveLastPost(topic).isFailure)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `an anonymous read never follows a redirect to another host`() = runTest {
+        val localUrl = server.url("/canonical")
+        val otherHost = if (localUrl.host == "localhost") "127.0.0.1" else "localhost"
+        val target = localUrl.newBuilder().host(otherHost).build()
+        server.enqueue(MockResponse().setResponseCode(301).addHeader("Location", target.toString()))
+        enqueueFixture("topic_page_single.html")
+        val topic = summary(cat = 1, subcat = 253, id = 999_395, replies = 13, restPages = 1)
+
+        assertTrue(resolver.resolveLastPost(topic).isFailure)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

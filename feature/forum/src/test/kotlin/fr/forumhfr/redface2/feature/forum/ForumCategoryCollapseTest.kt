@@ -264,8 +264,6 @@ class ForumCategoryCollapseTest {
                     ForumCategoryContent(
                         state = state,
                         highlightTitle = null,
-                        onOpenTopic = {},
-                        onCreateTopic = { _, _ -> },
                         callbacks = ForumCategoryCallbacks(
                             onSetMenusCollapsed = { state = state.copy(menusCollapsed = it) },
                             onSetStickyTopicsCollapsed = { state = state.copy(stickyTopicsCollapsed = it) },
