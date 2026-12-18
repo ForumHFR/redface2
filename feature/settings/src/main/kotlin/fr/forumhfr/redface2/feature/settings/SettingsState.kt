@@ -166,6 +166,9 @@ data class SettingsState(
     val isUpdatingFullWidthPosts: Boolean = false,
     val fullWidthPostsError: Boolean = false,
     val fullWidthPostsTouchedLocally: Boolean = false,
+    val quoteActionsInHeader: Boolean = false,
+    val isUpdatingQuoteActionsInHeader: Boolean = false,
+    val quoteActionsInHeaderError: Boolean = false,
     // #874 — independent EgoQuote / EgoPost topic highlights. Both default TRUE; each follows the
     // same optimistic-flip and in-flight hydration guard as the neighbouring reading preferences.
     val egoQuoteEnabled: Boolean = true,
@@ -595,6 +598,8 @@ sealed interface SettingsIntent {
 
     /** #884 — afficher les posts en pleine largeur (bord à bord, sans encart). */
     data class FullWidthPostsChanged(val enabled: Boolean) : SettingsIntent
+
+    data class QuoteActionsInHeaderChanged(val enabled: Boolean) : SettingsIntent
 
     /** #874 — highlight quotes that reproduce a post authored by the connected user. */
     data class EgoQuoteChanged(val enabled: Boolean) : SettingsIntent

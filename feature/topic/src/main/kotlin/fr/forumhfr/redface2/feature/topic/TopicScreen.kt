@@ -134,6 +134,7 @@ import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
 import fr.forumhfr.redface2.core.ui.post.PostCardShellFlatBottomEdge
+import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
@@ -2730,6 +2731,7 @@ internal fun TopicPostList(
                         // #884 — « posts en pleine largeur »: boundary-less card, full bleed.
                         flat = state.fullWidthPosts,
                         postHeaderEmphasis = state.postHeaderEmphasis,
+                        quoteActionsInHeader = quoteAction != null && state.quoteActionsInHeader,
                         // #983 — who closes this post's bottom edge (derived above).
                         flatBottomEdge = flatBottomEdge,
                         // #874 — Q4 and P1 are independent: an own post carrying an auto-citation
@@ -3376,6 +3378,7 @@ internal fun TopicPostCard(
     flat: Boolean = false,
     /** #595 nuit F — optional vivid accent identity band; default keeps historical subtle tint. */
     postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    quoteActionsInHeader: Boolean = false,
     /**
      * #983 — forwarded to [ReadingPostCard]: whether this flat post draws its own closing hairline, or
      * draws none — because what follows brings its own boundary (separator rule, island border), or
@@ -3420,14 +3423,14 @@ internal fun TopicPostCard(
     onCitedBadgeClick: (Post) -> Unit = {},
     /**
      * #436 — true when this post sits in the multi-quote basket (#291). Marks the card with a
-     * primary border and flips the footer toggle to « ✓ Cité », so the selection is visible without
+     * primary border and flips the toggle to a check mark, so the selection is visible without
      * opening the per-post menu (dev feedback by Dintr-un lemn). The dynamic « Ajouté à la citation »
      * pill was DROPPED (#882 P1): it grew the card on every tap and shifted the whole content below
      * it — the border + button flip + TalkBack `selected` state carry the signal without layout shift.
      */
     multiQuoteSelected: Boolean = false,
     /**
-     * #436 — toggles this post in/out of the multi-quote basket directly from the card footer
+     * #436 — toggles this post in/out of the multi-quote basket directly from the card
      * (RF1 quote+/quote- parity), without opening the « … » menu. Null under the same gate as
      * « Citer » (a non-postable topic has nothing to quote), so the « + » action and « Citer »
      * appear together or not at all. The same [multiQuoteSelected] flag drives the glyph/label
@@ -3457,10 +3460,10 @@ internal fun TopicPostCard(
             staffByPseudo = staffByPseudo,
         )
     }
-    // #436 — the per-post actions row (Citer / Modifier / multi-quote) is gated as a unit. Computed
-    // once so the shared card receives either the whole footer or null; its body then owns the card's
-    // bottom padding only in the null branch, keeping the body↔card gap at m.cardBodyBottom.
-    val hasFooter = onQuote != null || onEdit != null || onToggleMultiQuote != null
+    val footerQuote = onQuote.takeUnless { quoteActionsInHeader }
+    val footerMultiQuote = onToggleMultiQuote.takeUnless { quoteActionsInHeader }
+    // The edit action stays in the footer. When the footer is absent, the body supplies bottom padding.
+    val hasFooter = onEdit != null || footerQuote != null || footerMultiQuote != null
     // #882 P1 — only the STABLE citation-count pill gates the badges strip now: the dynamic
     // « Ajouté à la citation » pill is gone, so multi-quote selection never grows the card.
     val hasBadges = citedCount > 0
@@ -3526,6 +3529,13 @@ internal fun TopicPostCard(
                     onOpenProfile = onOpenProfile,
                     onOpenMenu = onOpenMenu,
                     supportingContentColorOverride = supportingContentColorOverride,
+                    quoteActions = topicHeaderQuoteActions(
+                        enabled = quoteActionsInHeader,
+                        onQuote = onQuote,
+                        onToggleMultiQuote = onToggleMultiQuote,
+                        multiQuoteSelected = multiQuoteSelected,
+                        onQuoteLongPress = onQuoteLongPress,
+                    ),
                     // #1070 — share the body gutter while keeping the band's own vertical spacing.
                     modifier = Modifier.padding(
                         horizontal = m.cardBodyHorizontal,
@@ -3552,10 +3562,10 @@ internal fun TopicPostCard(
         footer = if (hasFooter) {
             {
                 TopicPostActions(
-                    onQuote = onQuote,
+                    onQuote = footerQuote,
                     onQuoteLongPress = onQuoteLongPress,
                     onEdit = onEdit,
-                    onToggleMultiQuote = onToggleMultiQuote,
+                    onToggleMultiQuote = footerMultiQuote,
                     multiQuoteSelected = multiQuoteSelected,
                     // Reinjected paddings (#351/#882 P1): the actions row keeps the body gutters
                     // but NO vertical margins any more — the 48 dp M3 touch target of its buttons
@@ -3574,6 +3584,25 @@ internal fun TopicPostCard(
 
 internal const val TOPIC_POST_IDENTITY_BAND_TAG = "TopicPostIdentityBand"
 
+private fun topicHeaderQuoteActions(
+    enabled: Boolean,
+    onQuote: (() -> Unit)?,
+    onToggleMultiQuote: (() -> Unit)?,
+    multiQuoteSelected: Boolean,
+    onQuoteLongPress: (() -> Unit)?,
+): (@Composable () -> Unit)? {
+    if (!enabled || (onQuote == null && onToggleMultiQuote == null)) return null
+    return {
+        PostHeaderQuoteActions(
+            onQuote = onQuote,
+            onToggleMultiQuote = onToggleMultiQuote,
+            multiQuoteSelected = multiQuoteSelected,
+            onQuoteLongPress = onQuoteLongPress,
+            quoteLongPressLabel = stringResource(R.string.topic_post_quote_full_editor),
+        )
+    }
+}
+
 /**
  * #351/#201/#208/#221/#362/#476/#483 — the topic post card's identity line, on the shared
  * [PostIdentityHeader]. A thin adapter: it maps the [Post] fields to the primitive's slots and reinjects
@@ -3581,7 +3610,7 @@ internal const val TOPIC_POST_IDENTITY_BAND_TAG = "TopicPostIdentityBand"
  * pseudo, date, optional `⋯` trailing — lives in `:core:ui`; the topic-specific bits stay here:
  *  - `pseudo` slot — the pseudo (gold-sheen [CreatorPseudoText] for an RF2 creator #221, plain
  *    ellipsised text otherwise), tappable to open the profile (#208);
- *  - `dateTrailing` slot — the compact « · édité » marker (#483) when the post was edited;
+ *  - `dateIcon` and `dateTrailing` slots — the mood icon (#340) and the edit marker (#483);
  *  - `trailing` slot — the per-post `⋯` contextual-menu glyph (#362).
  * Profile-tap labels/min-size and the pseudo's no-min-size convention come from the primitive.
  */
@@ -3595,6 +3624,7 @@ private fun TopicPostIdentityHeader(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     supportingContentColorOverride: Color? = null,
+    quoteActions: (@Composable () -> Unit)? = null,
 ) {
     // Phase 2 finish (#208) — tapping the avatar OR the author pseudo opens the profile bottom sheet
     // when `onOpenProfile` is non-null (the date stays inert: review feedback I6). The min-size on the
@@ -3613,6 +3643,7 @@ private fun TopicPostIdentityHeader(
         onAvatarClick = onOpenProfile,
         onAvatarClickLabel = openProfileLabel,
         supportingContentColorOverride = supportingContentColorOverride,
+        quoteActions = quoteActions,
         // #208 — the avatar carries the 48dp-compliant tap target; the pseudo is a convenience tap at
         // its natural text height (the primitive omits the min-size box on the supplied pseudo slot).
         pseudo = {
@@ -3661,29 +3692,17 @@ private fun TopicPostIdentityHeader(
                 authorRole?.let { AuthorRolePill(role = it) }
             }
         },
-        // #340/#483 — one existing dateTrailing slot owns both optional markers. The mood comes
-        // first, then « · édité », so the visual order remains date → icon → edited without adding
-        // another slot to the shared identity primitive.
-        dateTrailing = if (post.msgIcon != null || post.editedAt != null) {
+        dateIcon = post.msgIcon?.let { msgIcon -> { PostMoodIcon(n = msgIcon) } },
+        dateTrailing = if (post.editedAt != null) {
             {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    post.msgIcon?.let { msgIcon -> PostMoodIcon(n = msgIcon) }
-                    if (post.editedAt != null) {
-                        val editedLabel = stringResource(R.string.topic_post_edited_inline)
-                        Text(
-                            // « · » is a decorative separator — TalkBack reads the contentDescription
-                            // (« édité »), so the dot is never vocalised.
-                            text = "· $editedLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = supportingContentColorOverride
-                                ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { contentDescription = editedLabel },
-                        )
-                    }
-                }
+                val editedLabel = stringResource(R.string.topic_post_edited_inline)
+                Text(
+                    // The content description lets TalkBack skip the decorative dot.
+                    text = "· $editedLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = supportingContentColorOverride ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { contentDescription = editedLabel },
+                )
             }
         } else {
             null

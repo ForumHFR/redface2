@@ -27,6 +27,7 @@ data class PrivateMessageThreadUiState(
     val showSignatures: Boolean = false,
     /** Vivid/subtle identity-band colour preference, render-only like [showSignatures]. */
     val postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    val quoteActionsInHeader: Boolean = false,
     /** #1050 — shared #874 EgoQuote preference, independent from [egoPostEnabled]; render-only. */
     val egoQuoteEnabled: Boolean = true,
     /** #1050 — shared #874 EgoPost preference, independent from [egoQuoteEnabled]; render-only. */

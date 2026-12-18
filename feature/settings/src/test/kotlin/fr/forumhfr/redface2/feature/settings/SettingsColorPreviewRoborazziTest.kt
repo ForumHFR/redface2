@@ -2,7 +2,7 @@ package fr.forumhfr.redface2.feature.settings
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
@@ -112,7 +112,7 @@ class SettingsColorPreviewRoborazziTest {
         composeTestRule.setContent {
             SettingsColorPreview(preferences = preferences, darkTheme = darkTheme)
         }
-        composeTestRule.onNodeWithContentDescription(SETTINGS_COLOR_PREVIEW_TAG)
+        composeTestRule.onNodeWithTag(SETTINGS_COLOR_PREVIEW_TAG)
             .captureRoboImage(filePath = "src/test/screenshots/$name.png")
     }
 

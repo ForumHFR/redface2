@@ -1377,6 +1377,27 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `quote actions default to the footer and persist both placements`() = runTest(dispatcher) {
+        val key = booleanPreferencesKey("quote_actions_in_header")
+        val freshRepository = repositoryWith(dataStore)
+        assertFalse(freshRepository.observeQuoteActionsInHeader().first())
+
+        freshRepository.observeQuoteActionsInHeader().test {
+            assertFalse(awaitItem())
+            repository.setQuoteActionsInHeader(true)
+            assertTrue(awaitItem())
+            assertEquals(true, dataStore.data.first()[key])
+            assertTrue(repositoryWith(dataStore).observeQuoteActionsInHeader().first())
+
+            repository.setQuoteActionsInHeader(false)
+            assertFalse(awaitItem())
+            assertEquals(false, dataStore.data.first()[key])
+            assertFalse(repositoryWith(dataStore).observeQuoteActionsInHeader().first())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `EgoQuote defaults to true and persists independently from EgoPost`() = runTest(dispatcher) {
         assertTrue(repository.observeTopicEgoQuoteEnabled().first())
         assertTrue(repository.observeTopicEgoPostEnabled().first())

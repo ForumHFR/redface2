@@ -47,7 +47,8 @@ import org.robolectric.annotation.GraphicsMode
  *     ./scripts/docker-dev.sh ./gradlew :feature:messages:testDebugUnitTest \
  *         --tests '*MessageCardRoborazziTest*' --console=plain --no-daemon
  *
- * Output: `feature/messages/src/test/screenshots/message_card_identity_states.png`.
+ * Outputs under `feature/messages/src/test/screenshots/`: `message_card_identity_states.png`,
+ * `message_card_quote_header_light.png`, and `message_card_quote_header_dark.png`.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
@@ -96,6 +97,47 @@ class MessageCardRoborazziTest {
         composeTestRule.onRoot().captureRoboImage(
             filePath = "src/test/screenshots/message_card_identity_states.png",
         )
+    }
+
+    @Test
+    fun quoteHeaderLight() = captureQuoteHeader(darkTheme = false, fileName = "message_card_quote_header_light.png")
+
+    @Test
+    fun quoteHeaderDark() = captureQuoteHeader(darkTheme = true, fileName = "message_card_quote_header_dark.png")
+
+    private fun captureQuoteHeader(darkTheme: Boolean, fileName: String) {
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = darkTheme, amoledTheme = false, dynamicColor = false) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val quoteActions = MessageQuoteAffordances(onQuote = {}, onToggleMultiQuote = {})
+                        MessageCard(
+                            message = sampleMessage(1, "NuageBleu", RECEIVED_BODY).copy(quoteRef = 1),
+                            quoteActionsInHeader = true,
+                            quoteAffordances = quoteActions,
+                            onOpenProfile = {},
+                            onOpenMenu = {},
+                        )
+                        MessageCard(
+                            message = sampleMessage(2, "PlumeVerte", METADATA_BODY).copy(
+                                editedAt = Instant.parse("2026-08-02T14:30:00Z"),
+                                citedCount = 3,
+                                quoteRef = 2,
+                            ),
+                            quoteActionsInHeader = true,
+                            quoteAffordances = quoteActions,
+                            multiQuoteSelected = true,
+                            onOpenProfile = {},
+                            onOpenMenu = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/$fileName")
     }
 
     private fun sampleMessage(

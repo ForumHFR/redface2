@@ -174,6 +174,11 @@ class SettingsViewModel @Inject constructor(
             apply = { state, value -> state.copy(fullWidthPosts = value) },
         )
         observePreference(
+            flow = userPreferencesRepository.observeQuoteActionsInHeader(),
+            isLocked = { it.isUpdatingQuoteActionsInHeader },
+            apply = { state, value -> state.copy(quoteActionsInHeader = value) },
+        )
+        observePreference(
             flow = userPreferencesRepository.observeTopicEgoQuoteEnabled(),
             isLocked = { it.isUpdatingEgoQuote },
             apply = { state, value -> state.copy(egoQuoteEnabled = value) },
@@ -412,6 +417,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.CustomAccentHexChanged -> updateCustomAccentHex(intent.text)
             SettingsIntent.CustomAccentHexCommitted -> commitCustomAccentHex()
             is SettingsIntent.PostHeaderEmphasisChanged -> updatePostHeaderEmphasis(intent.emphasis)
+            is SettingsIntent.QuoteActionsInHeaderChanged -> updateQuoteActionsInHeader(intent.enabled)
             is SettingsIntent.LightSurfaceToneChanged -> updateLightSurfaceTone(intent.tone)
             is SettingsIntent.DarkSurfaceToneChanged -> updateDarkSurfaceTone(intent.tone)
             is SettingsIntent.DynamicColorEnabledChanged -> updateDynamicColor(intent.enabled)
@@ -1461,6 +1467,29 @@ class SettingsViewModel @Inject constructor(
                 }
             },
             persist = userPreferencesRepository::setTopicFullWidthPosts,
+        )
+    }
+
+    private fun updateQuoteActionsInHeader(desired: Boolean) {
+        val previous = _state.value.quoteActionsInHeader
+        if (_state.value.isUpdatingQuoteActionsInHeader || previous == desired) return
+        updateBooleanPreference(
+            desired = desired,
+            optimistic = {
+                it.copy(
+                    quoteActionsInHeader = desired,
+                    isUpdatingQuoteActionsInHeader = true,
+                    quoteActionsInHeaderError = false,
+                )
+            },
+            onSettled = { state, result ->
+                state.copy(
+                    quoteActionsInHeader = if (result.isSuccess) desired else previous,
+                    isUpdatingQuoteActionsInHeader = false,
+                    quoteActionsInHeaderError = result.isFailure,
+                )
+            },
+            persist = userPreferencesRepository::setQuoteActionsInHeader,
         )
     }
 

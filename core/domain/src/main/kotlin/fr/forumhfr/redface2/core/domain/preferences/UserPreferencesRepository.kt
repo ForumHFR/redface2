@@ -402,6 +402,12 @@ interface UserPreferencesRepository {
     /** Persists [observeTopicFullWidthPosts]. Default `false` until the first call. */
     suspend fun setTopicFullWidthPosts(enabled: Boolean)
 
+    /** Moves quote actions into the identity band in topics and private messages. Defaults to false. */
+    fun observeQuoteActionsInHeader(): Flow<Boolean>
+
+    /** Persists [observeQuoteActionsInHeader]. */
+    suspend fun setQuoteActionsInHeader(enabled: Boolean)
+
     /**
      * #874 — whether top-level quotes authored by the connected user receive the EgoQuote
      * highlight in topic posts. Default `true`; users can disable this independently from

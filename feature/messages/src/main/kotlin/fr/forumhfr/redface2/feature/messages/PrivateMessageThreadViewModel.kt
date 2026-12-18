@@ -250,6 +250,9 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                 _state.update { it.copy(postHeaderEmphasis = preferences.postHeaderEmphasis) }
             }
             .launchIn(viewModelScope)
+        userPreferencesRepository.observeQuoteActionsInHeader()
+            .onEach { enabled -> _state.update { it.copy(quoteActionsInHeader = enabled) } }
+            .launchIn(viewModelScope)
         // #1050 — the two #874 Ego preferences are deliberately independent flows (a message can
         // keep its EgoPost background while an auto-quote inside keeps its own EgoQuote marker).
         userPreferencesRepository.observeTopicEgoQuoteEnabled()
@@ -555,7 +558,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
 
     /**
      * Purges everything owned by the previous session: the in-flight jobs, the cached roster form
-     * and the whole UI state — only the five render-only preferences survive the reset (they are
+     * and the whole UI state — only the render-only preferences survive the reset (they are
      * not session data); the blacklist collector and its cached snapshot do not. This is the single
      * purge path for the three session exits of the architecture contract (anonymous, logout,
      * session change): the anonymous/logout callers keep
@@ -569,6 +572,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         val fullWidthPosts = _state.value.fullWidthPosts
         val showSignatures = _state.value.showSignatures
         val postHeaderEmphasis = _state.value.postHeaderEmphasis
+        val quoteActionsInHeader = _state.value.quoteActionsInHeader
         val egoQuoteEnabled = _state.value.egoQuoteEnabled
         val egoPostEnabled = _state.value.egoPostEnabled
         val showPageFabs = _state.value.showPageFabs
@@ -599,6 +603,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                 fullWidthPosts = fullWidthPosts,
                 showSignatures = showSignatures,
                 postHeaderEmphasis = postHeaderEmphasis,
+                quoteActionsInHeader = quoteActionsInHeader,
                 egoQuoteEnabled = egoQuoteEnabled,
                 egoPostEnabled = egoPostEnabled,
                 showPageFabs = showPageFabs,

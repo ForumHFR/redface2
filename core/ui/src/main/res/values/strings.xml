@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="post_header_quote">Citer</string>
+    <string name="post_header_multi_quote_add">Ajouter à la citation multiple</string>
+    <string name="post_header_multi_quote_remove">Retirer de la citation multiple</string>
+
     <string name="editor_submission_uncertain">Envoi incertain</string>
     <string name="editor_submission_draft_write_failed">Brouillon non écrit</string>
     <string name="post_mood_icon_description">Ton du message</string>

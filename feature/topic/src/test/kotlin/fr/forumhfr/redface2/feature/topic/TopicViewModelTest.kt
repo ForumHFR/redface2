@@ -1939,6 +1939,23 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `quote placement tracks the preference while reading a topic`() = runTest {
+        val preferences = FakeUserPreferencesRepository()
+        val viewModel = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(fakeTopic(1, 1)) })),
+            authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
+            userPreferencesRepository = preferences,
+        )
+        assertFalse(viewModel.state.value.quoteActionsInHeader)
+
+        preferences.setQuoteActionsInHeader(true)
+        runCurrent()
+
+        assertTrue(viewModel.state.value.quoteActionsInHeader)
+    }
+
+    @Test
     fun `state keeps the two Ego preferences independent (#874)`() = runTest {
         val quoteOnly = topicViewModel(
             request = topicRequest(page = 1),
@@ -10252,6 +10269,14 @@ internal class FakeUserPreferencesRepository(
     override fun observeTopicFullWidthPosts(): Flow<Boolean> = MutableStateFlow(topicFullWidthPosts)
 
     override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
+
+    private val quoteActionsInHeader = MutableStateFlow(false)
+
+    override fun observeQuoteActionsInHeader(): Flow<Boolean> = quoteActionsInHeader
+
+    override suspend fun setQuoteActionsInHeader(enabled: Boolean) {
+        quoteActionsInHeader.value = enabled
+    }
 
     override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(topicEgoQuoteEnabled)
 

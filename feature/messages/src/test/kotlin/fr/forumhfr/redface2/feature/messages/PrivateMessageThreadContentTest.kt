@@ -27,11 +27,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyDescendant
@@ -760,34 +764,56 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `visible message with server ref exposes both footer quote actions from one gate`() {
-        var quotedMessage: Post? = null
-        var toggledSelection: QuoteSelection? = null
-        val state = contentState(
-            messages = listOf(message(101, "Alice", "Message citable").copy(quoteRef = 4)),
-            canReply = true,
-        )
+    fun `quote actions move between footer and header and send identical message coordinates`() {
+        val post = message(101, "Alice", "Message citable").copy(quoteRef = 4)
+        val state = mutableStateOf(contentState(messages = listOf(post), canReply = true))
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        val quotedMessages = mutableListOf<Post>()
+        val toggledSelections = mutableListOf<QuoteSelection>()
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 PrivateMessageThreadContent(
-                    state = state,
+                    state = state.value,
                     isMultiRecipientHint = false,
                     callbacks = NO_OP_CALLBACKS.copy(
-                        onQuote = { quotedMessage = it },
-                        onToggleMultiQuote = { toggledSelection = it },
+                        onQuote = { quotedMessages += it },
+                        onToggleMultiQuote = { selection ->
+                            toggledSelections += selection
+                            basket.value = if (selection in basket.value) emptyList() else listOf(selection)
+                        },
                     ),
+                    presentation = PrivateMessageThreadPresentation(multiQuoteSelections = basket.value),
                 )
             }
         }
 
-        compose.onNodeWithContentDescription("Ajouter à la citation multiple")
-            .assertIsDisplayed()
-            .performClick()
-        compose.onNodeWithText("Citer").assertIsDisplayed().performClick()
+        val body = compose.onNodeWithText("Message citable")
+        val footerQuote = compose.onNodeWithText("Citer")
+        val headerQuote = compose.onNodeWithContentDescription("Citer")
+        val add = compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION)
+        val remove = compose.onNodeWithContentDescription("Retirer de la citation multiple")
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        headerQuote.assertDoesNotExist()
+        assertTrue(footerQuote.fetchSemanticsNode().boundsInRoot.top >= body.fetchSemanticsNode().boundsInRoot.bottom)
+        compose.onNodeWithText("+ Citer").assertIsDisplayed()
+        add.assertIsNotSelected().performClick()
+        remove.assertIsSelected()
+        footerQuote.performClick()
 
-        assertEquals(101, quotedMessage?.numreponse)
-        assertEquals(4, quotedMessage?.quoteRef)
-        assertEquals(QuoteLocator(page = 1, numreponse = 101, ref = 4), toggledSelection?.locator)
+        compose.runOnIdle { state.value = state.value.copy(quoteActionsInHeader = true) }
+
+        footerQuote.assertDoesNotExist()
+        compose.onNodeWithText("✓ Cité").assertDoesNotExist()
+        compose.onNodeWithText("+ Citer").assertDoesNotExist()
+        assertTrue(headerQuote.fetchSemanticsNode().boundsInRoot.bottom <= body.fetchSemanticsNode().boundsInRoot.top)
+        headerQuote.assert(button).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        remove.assert(button).assertIsSelected().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            .performClick()
+        add.assert(button).assertIsNotSelected().performClick()
+
+        assertEquals(listOf(post, post), quotedMessages)
+        val locator = QuoteLocator(page = 1, numreponse = 101, ref = 4)
+        assertEquals(listOf(locator, locator, locator), toggledSelections.map { it.locator })
     }
 
     @Test
@@ -974,16 +1000,19 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `missing ref and hidden message expose neither footer quote action`() {
+    fun `missing ref recap and hidden message expose neither quote action`() {
         val state = contentState(
             messages = listOf(
+                message(103, "Charles", "Rappel visible").copy(quoteRef = 0),
                 message(101, "Alice", "Visible sans rang"),
                 message(102, "Bob", "Masqué avec rang").copy(quoteRef = 2),
             ),
             hiddenNumreponses = setOf(102),
             blockedQuoteAuthors = setOf("bob"),
+            page = 2,
+            totalPages = 2,
             canReply = true,
-        )
+        ).copy(quoteActionsInHeader = true)
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 PrivateMessageThreadContent(
@@ -996,17 +1025,20 @@ class PrivateMessageThreadContentTest {
 
         compose.onNodeWithText("Visible sans rang").assertIsDisplayed()
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
+        compose.onNodeWithText("Rappel visible").assertIsDisplayed()
         compose.onNodeWithText("Citer").assertDoesNotExist()
         compose.onNodeWithText("+ Citer").assertDoesNotExist()
         compose.onNodeWithText("✓ Cité").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Citer").assertDoesNotExist()
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).assertDoesNotExist()
     }
 
     @Test
-    fun `read only thread exposes neither footer quote action despite a positive ref`() {
+    fun `read only thread exposes neither quote action despite a positive ref`() {
         val state = contentState(
             messages = listOf(message(101, "Alice", "Lecture seule").copy(quoteRef = 4)),
             canReply = false,
-        )
+        ).copy(quoteActionsInHeader = true)
         mountState(
             state = state,
             callbacks = NO_OP_CALLBACKS.copy(onQuote = {}, onToggleMultiQuote = {}),
@@ -1014,6 +1046,8 @@ class PrivateMessageThreadContentTest {
 
         compose.onNodeWithText("Citer").assertDoesNotExist()
         compose.onNodeWithText("+ Citer").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Citer").assertDoesNotExist()
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).assertDoesNotExist()
     }
 
     @Test

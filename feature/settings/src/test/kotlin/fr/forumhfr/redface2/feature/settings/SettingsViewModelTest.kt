@@ -974,6 +974,26 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `quote placement persists and reverts when saving fails`() = runTest {
+        val viewModel = newViewModel()
+        assertFalse(viewModel.state.value.quoteActionsInHeader)
+
+        viewModel.submit(SettingsIntent.QuoteActionsInHeaderChanged(true))
+
+        assertTrue(viewModel.state.value.quoteActionsInHeader)
+        assertFalse(viewModel.state.value.isUpdatingQuoteActionsInHeader)
+        assertTrue(repository.observeQuoteActionsInHeader().first())
+
+        repository.failOnQuoteActionsInHeaderSet = true
+        viewModel.submit(SettingsIntent.QuoteActionsInHeaderChanged(false))
+
+        assertTrue(viewModel.state.value.quoteActionsInHeader)
+        assertFalse(viewModel.state.value.isUpdatingQuoteActionsInHeader)
+        assertTrue(viewModel.state.value.quoteActionsInHeaderError)
+        assertTrue(repository.observeQuoteActionsInHeader().first())
+    }
+
+    @Test
     fun `theme colour update reverts and raises the error flag on persist failure`() = runTest {
         repository.failOnThemeColorPreferencesSet = true
         val viewModel = newViewModel()
@@ -2955,6 +2975,16 @@ class SettingsViewModelTest {
 
         fun emitFullWidthPosts(value: Boolean) {
             fullWidthPosts.value = value
+        }
+
+        private val quoteActionsInHeader = MutableStateFlow(false)
+        var failOnQuoteActionsInHeaderSet = false
+
+        override fun observeQuoteActionsInHeader(): Flow<Boolean> = quoteActionsInHeader
+
+        override suspend fun setQuoteActionsInHeader(enabled: Boolean) {
+            check(!failOnQuoteActionsInHeaderSet) { "boom" }
+            quoteActionsInHeader.value = enabled
         }
 
         private val egoQuoteEnabled = MutableStateFlow(true)
