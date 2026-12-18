@@ -18,8 +18,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import fr.forumhfr.redface2.core.model.search.SearchDateFilter
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -28,7 +30,7 @@ import java.util.Locale
 internal fun SearchDateOptions(
     dateFilter: SearchDateFilter,
     onDateFilterSelected: (SearchDateFilter) -> Unit,
-    today: LocalDate = LocalDate.now(),
+    clock: Clock = Clock.systemUTC(),
 ) {
     var pendingMode by remember { mutableStateOf<DateSelectionMode?>(null) }
     val fromFilter = dateFilter as? SearchDateFilter.From
@@ -51,6 +53,8 @@ internal fun SearchDateOptions(
         )
     }
     pendingMode?.let { mode ->
+        // Read the HFR date on each opening, even if the form stayed open across midnight.
+        val today = remember(mode) { LocalDate.now(clock.withZone(hfrTimeZone)) }
         SearchDatePicker(
             initialDate = (fromFilter?.date ?: onFilter?.date ?: today).coerceAtMost(today),
             today = today,
@@ -134,6 +138,7 @@ internal fun SearchDateFilter.label(): String = when (this) {
 
 private fun LocalDate.utcMidnightMillis(): Long = atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
 
+private val hfrTimeZone = ZoneId.of("Europe/Paris")
 private val searchDateFormat = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.FRANCE)
 
 private enum class DateSelectionMode { From, On }

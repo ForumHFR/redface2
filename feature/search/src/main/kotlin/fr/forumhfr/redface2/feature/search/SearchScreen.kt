@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -177,58 +179,82 @@ internal fun SearchContent(
                     .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // #433 — once a search is launched, the form gives the screen back to the
-                // results : a one-line criteria banner replaces the fields and filter
-                // chips, and tapping it (or « Modifier ») re-expands the full form. The
-                // pivot chips stay visible in both modes — re-scoping is a consultation
-                // action on the CURRENT results, not an edit of the criteria.
+                // #433 — keep the criteria banner and pivot above the scrolling
+                // results once the form is collapsed.
                 if (state.formCollapsed) {
                     CollapsedCriteriaBanner(
                         state = state,
                         onEdit = { onIntent(SearchIntent.EditCriteria) },
                     )
-                } else {
-                    SearchField(
-                        query = state.query,
-                        pseudo = state.pseudo,
-                        // HFR accepts query-only, author-only, and combined searches.
-                        isSubmitEnabled = !state.isLoading &&
-                            (state.query.isNotBlank() || state.pseudo.isNotBlank()),
-                        onQueryChange = { onIntent(SearchIntent.QueryChanged(it)) },
-                        onPseudoChange = { onIntent(SearchIntent.PseudoChanged(it)) },
-                        onSubmit = { onIntent(SearchIntent.Submit) },
-                    )
-                    SearchOptions(
-                        textScope = state.textScope,
-                        onTextScopeSelected = { onIntent(SearchIntent.TextScopeSelected(it)) },
-                    )
-                    SearchDateOptions(
-                        dateFilter = state.dateFilter,
-                        onDateFilterSelected = { onIntent(SearchIntent.DateFilterSelected(it)) },
-                    )
+                    PivotChips(state, onSelect = { onIntent(SearchIntent.CategorySelected(it)) })
+                    HorizontalDivider()
                 }
-                if (state.pivotCategories.isNotEmpty()) {
-                    PivotChips(
-                        pivot = state.pivotCategories,
-                        selected = state.selectedCategory,
-                        onSelect = { onIntent(SearchIntent.CategorySelected(it)) },
-                    )
-                }
-                HorizontalDivider()
-                // `Modifier.weight(1f)` is required so the inner `LazyColumn` (in
-                // `ResultsList`) gets a bounded vertical constraint. Without it, the
-                // child `LazyColumn` measures with `Constraints.Infinity` and Compose
-                // throws `IllegalStateException: Vertically scrollable component was
-                // measured with an infinite max constraints`.
-                SearchBody(
+                SearchListing(
                     state = state,
-                    onRetry = { onIntent(SearchIntent.Retry) },
+                    onIntent = onIntent,
                     onOpenTopic = onOpenTopic,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
     }
+}
+
+@Composable
+private fun SearchListing(
+    state: SearchUiState,
+    onIntent: (SearchIntent) -> Unit,
+    onOpenTopic: (SearchTopicResult) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val resultPadding = if (!state.isLoading && state.errorMessage == null && state.results.isNotEmpty()) 4.dp else 0.dp
+    // Opening the form or launching a search starts at the top. The expanded form
+    // shares the result list's vertical scroll, including on compact screens.
+    key(state.formCollapsed, state.formCollapsed && state.isLoading) {
+        LazyColumn(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(
+                top = if (state.formCollapsed) resultPadding else 0.dp,
+                bottom = resultPadding,
+            ),
+        ) {
+            if (!state.formCollapsed) {
+                item {
+                    Column(
+                        modifier = Modifier.padding(bottom = 4.dp + resultPadding),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SearchForm(state, onIntent)
+                        PivotChips(state, onSelect = { onIntent(SearchIntent.CategorySelected(it)) })
+                        HorizontalDivider()
+                    }
+                }
+            }
+            searchBody(state, onRetry = { onIntent(SearchIntent.Retry) }, onOpenTopic = onOpenTopic)
+        }
+    }
+}
+
+@Composable
+private fun SearchForm(state: SearchUiState, onIntent: (SearchIntent) -> Unit) {
+    SearchField(
+        query = state.query,
+        pseudo = state.pseudo,
+        // HFR accepts query-only, author-only, and combined searches.
+        isSubmitEnabled = !state.isLoading && (state.query.isNotBlank() || state.pseudo.isNotBlank()),
+        onQueryChange = { onIntent(SearchIntent.QueryChanged(it)) },
+        onPseudoChange = { onIntent(SearchIntent.PseudoChanged(it)) },
+        onSubmit = { onIntent(SearchIntent.Submit) },
+    )
+    SearchOptions(
+        textScope = state.textScope,
+        onTextScopeSelected = { onIntent(SearchIntent.TextScopeSelected(it)) },
+    )
+    SearchDateOptions(
+        dateFilter = state.dateFilter,
+        onDateFilterSelected = { onIntent(SearchIntent.DateFilterSelected(it)) },
+    )
 }
 
 /**
@@ -284,6 +310,9 @@ private fun collapsedCriteriaSummary(state: SearchUiState): String {
         }
         if (state.dateFilter != SearchDateFilter.All) {
             add(state.dateFilter.label())
+        }
+        state.selectedCategory?.let { selected ->
+            if (state.pivotCategories.none { it.id == selected.id }) add(selected.label)
         }
     }
     return parts.joinToString(separator = " · ")
@@ -370,10 +399,11 @@ private fun SearchField(
 
 @Composable
 private fun PivotChips(
-    pivot: List<SearchPivotCategory>,
-    selected: SearchPivotCategory?,
+    state: SearchUiState,
     onSelect: (SearchPivotCategory) -> Unit,
 ) {
+    if (state.pivotCategories.isEmpty()) return
+
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
         Text(
             text = stringResource(R.string.search_pivot_label),
@@ -393,7 +423,7 @@ private fun PivotChips(
                 .fillMaxWidth()
                 .heightIn(min = 40.dp),
         ) {
-            items(items = pivot, key = { it.id }) { entry ->
+            items(items = state.pivotCategories, key = { it.id }) { entry ->
                 AssistChip(
                     onClick = { onSelect(entry) },
                     label = {
@@ -404,7 +434,7 @@ private fun PivotChips(
                         )
                     },
                     modifier = Modifier.sizeIn(maxWidth = 220.dp),
-                    colors = if (entry.id == selected?.id) {
+                    colors = if (entry.id == state.selectedCategory?.id) {
                         AssistChipDefaults.assistChipColors(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                             labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -418,29 +448,31 @@ private fun PivotChips(
     }
 }
 
-@Composable
-private fun SearchBody(
+private fun LazyListScope.searchBody(
     state: SearchUiState,
     onRetry: () -> Unit,
     onOpenTopic: (SearchTopicResult) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     when {
-        state.isLoading -> LoadingState(modifier = modifier)
-        state.errorMessage != null -> ErrorState(kind = state.errorMessage, onRetry = onRetry, modifier = modifier)
-        !state.hasSearched -> IdleState(modifier = modifier)
-        state.results.isEmpty() -> EmptyState(modifier = modifier)
-        else -> ResultsList(results = state.results, onOpenTopic = onOpenTopic, modifier = modifier)
+        state.isLoading -> item {
+            LoadingState(modifier = if (state.formCollapsed) Modifier.fillParentMaxHeight() else Modifier)
+        }
+        state.errorMessage != null -> item { ErrorState(kind = state.errorMessage, onRetry = onRetry) }
+        !state.hasSearched -> item { IdleState() }
+        state.results.isEmpty() -> item { EmptyState() }
+        // Topic IDs are unique within each HFR category.
+        else -> items(items = state.results, key = { "${it.cat}_${it.topicId}" }) { result ->
+            SearchResultCard(result = result, onClick = { onOpenTopic(result) })
+        }
     }
 }
 
 @Composable
-private fun IdleState(modifier: Modifier = Modifier) {
+private fun IdleState() {
     Text(
         text = stringResource(R.string.search_idle_hint),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier,
     )
 }
 
@@ -466,21 +498,20 @@ private fun LoadingState(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EmptyState(modifier: Modifier = Modifier) {
+private fun EmptyState() {
     Text(
         text = stringResource(R.string.search_empty),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier,
     )
 }
 
 @Composable
-private fun ErrorState(kind: HfrErrorKind, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun ErrorState(kind: HfrErrorKind, onRetry: () -> Unit) {
     // #324 — shared :core:ui labels for an HFR 5xx outage / a connectivity cut;
     // Other keeps the feature's generic message.
     val messageResId = kind.sharedLabelResOrNull() ?: R.string.search_error_unknown
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = stringResource(messageResId),
             style = MaterialTheme.typography.bodyMedium,
@@ -488,26 +519,6 @@ private fun ErrorState(kind: HfrErrorKind, onRetry: () -> Unit, modifier: Modifi
         )
         TextButton(onClick = onRetry) {
             Text(stringResource(R.string.search_retry))
-        }
-    }
-}
-
-@Composable
-private fun ResultsList(
-    results: List<SearchTopicResult>,
-    onOpenTopic: (SearchTopicResult) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(vertical = 4.dp),
-        // Composite key (cat, topicId) — `topicId` alone is unique per HFR cat, so
-        // two pivot categories COULD theoretically expose the same id (extremely
-        // rare in practice but the parser doesn't guarantee uniqueness across cats).
-        modifier = modifier,
-    ) {
-        items(items = results, key = { "${it.cat}_${it.topicId}" }) { result ->
-            SearchResultCard(result = result, onClick = { onOpenTopic(result) })
         }
     }
 }
