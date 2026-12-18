@@ -16,6 +16,15 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.1` — `internal` (dev) — 2026-12-18
+
+Recherche ([#290](https://github.com/ForumHFR/redface2/issues/290)) :
+- Nouveau filtre Date dans le formulaire : Toutes dates (par défaut), « À partir du… » ou « Le… », avec un calendrier qui n'offre pas de date future (heure de Paris). Les catégories proposées après une recherche suivent les critères en cours, date comprise ; une catégorie choisie reste sélectionnée, et la recherche dans cette catégorie aboutit même si la recherche globale échoue.
+- Le formulaire déplié défile avec les résultats : ses champs restent atteignables en paysage et au-dessus du clavier.
+
+Sujets et MP ([#480](https://github.com/ForumHFR/redface2/issues/480)) :
+- Nouveau réglage « Citer depuis l'en-tête du message », dans Réglages › Couleurs, désactivé par défaut. Activé, « Citer » et « Citation multiple » quittent le pied du message et deviennent deux icônes à côté du pseudo, avec les mêmes conditions d'affichage ; « Modifier » reste au pied. Désactivé, rien ne change.
+
 ## `0.76.0` — `open` (bêta) — 2026-12-17
 
 Promotion bêta du lot développé en dev de `0.75.0` à `0.75.6`, depuis la précédente bêta `0.74.0`. Le détail par version dev figure dans les entrées ci-dessous. Contenu :

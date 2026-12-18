@@ -1,6 +1,3 @@
-Redface 2 v0.76.0 — beta.
-- Swipe between Flags tabs and topic or private message pages: the page follows your finger, and swipes chain.
-- Topics: neighbouring pages preloaded without marking the flag as read.
-- New "Précharger les images des pages voisines" setting (preload neighbouring images, Réglages › Affichage).
-- Flags: "Revenir en haut au retour d'un sujet" setting (back to top on topic return, off by default).
-- Private messages: list split by month, then by year.
+Redface 2 v0.76.1 — dev.
+- Search: filter by date (from a day, or a single day).
+- New "Citer depuis l'en-tête du message" setting (quote from the post header, Réglages › Couleurs, off by default).
