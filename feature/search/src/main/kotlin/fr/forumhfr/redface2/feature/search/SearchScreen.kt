@@ -139,8 +139,9 @@ internal fun SearchContent(
     ) {
         rememberLazyListState(initialFirstVisibleItemIndex = selectedPivotIndex.coerceAtLeast(0))
     }
-    LaunchedEffect(pivotListState, state.pivotCategories, selectedPivotId) {
-        if (selectedPivotIndex < 0) return@LaunchedEffect
+    // Resubmitting the same criteria can collapse the form without a visible loading state.
+    LaunchedEffect(pivotListState, state.pivotCategories, selectedPivotId, state.formCollapsed) {
+        if (!state.formCollapsed || selectedPivotIndex < 0) return@LaunchedEffect
 
         val layout = pivotListState.layoutInfo
         val selectedChipIsVisible = layout.visibleItemsInfo.any { item ->

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -155,5 +156,48 @@ class SearchContentTest {
             state.value = state.value.copy(query = "kotlin", selectedCategory = hardware)
         }
         compose.onNodeWithText(hardware.label).assertIsDisplayed()
+    }
+
+    @Test
+    fun `resubmitting the same global search reveals the scrolled away selection`() {
+        val hardware = SearchPivotCategory(1, "Hardware", isSelected = true)
+        val categories = listOf(hardware) +
+            (2..12).map { SearchPivotCategory(it, "Category $it", isSelected = false) }
+        val state = mutableStateOf(
+            SearchUiState(
+                query = "android",
+                selectedCategory = hardware,
+                pivotCategories = categories,
+                hasSearched = true,
+                formCollapsed = true,
+            ),
+        )
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                SearchContent(
+                    state = state.value,
+                    onIntent = { intent ->
+                        state.value = when (intent) {
+                            SearchIntent.EditCriteria -> state.value.copy(formCollapsed = false)
+                            // Deliver the identical result directly, skipping the loading frame.
+                            SearchIntent.Submit -> state.value.copy(formCollapsed = true)
+                            else -> error("Unexpected intent: $intent")
+                        }
+                    },
+                    onOpenTopic = {},
+                )
+            }
+        }
+
+        val selectedChip = compose.onNodeWithText(hardware.label).assertIsDisplayed()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .performTouchInput { swipeLeft() }
+        selectedChip.assertIsNotDisplayed()
+
+        compose.onNodeWithText("Modifier").performClick()
+        selectedChip.assertIsNotDisplayed()
+        compose.onNodeWithText("Rechercher").performClick()
+        compose.onNodeWithText("Modifier").assertIsDisplayed()
+        selectedChip.assertIsDisplayed()
     }
 }
