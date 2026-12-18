@@ -1,5 +1,9 @@
 package fr.forumhfr.redface2.core.ui.post
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -18,13 +22,16 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * #351 — contract of [PostIdentityHeader]: the author/date always render; the default pseudo is a
@@ -62,6 +69,43 @@ class PostIdentityHeaderTest {
         // falls back to the initial-letter placeholder — its TalkBack announcement carries the author.
         composeTestRule.onNodeWithText("MonPseudo").assertIsDisplayed()
         composeTestRule.onNodeWithText("12/06/2026 10:00:00").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `edited metadata uses two lines with header quotes on a narrow card`() {
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                PostIdentityHeader(
+                    author = "PlumeVerte",
+                    avatarUrl = null,
+                    dateText = "01/08/2026 12:15:00",
+                    // Private-message inset plus the standard header gutter.
+                    modifier = Modifier.padding(horizontal = 28.dp),
+                    onAvatarClick = {},
+                    quoteActions = { Box(Modifier.size(width = 96.dp, height = 48.dp)) },
+                    trailing = { Box(Modifier.size(48.dp)) },
+                    dateTrailing = { Text("· édité", style = MaterialTheme.typography.labelMedium) },
+                )
+            }
+        }
+
+        val dateLines = textLineTops("01/08/2026")
+        val timeLines = textLineTops("12:15:00")
+        val editLine = textLineTops("· édité").single()
+        assertEquals(timeLines.last(), editLine, 0f)
+        assertTrue(dateLines.first() < editLine)
+        assertEquals(2, (dateLines + timeLines + editLine).distinct().size)
+    }
+
+    private fun textLineTops(text: String): List<Float> {
+        val node = composeTestRule.onNodeWithText(text, substring = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        val readLayout = requireNotNull(node.config[SemanticsActions.GetTextLayoutResult].action)
+        assertTrue(readLayout(layouts))
+        val layout = layouts.single()
+        return List(layout.lineCount) { node.boundsInRoot.top + layout.getLineTop(it) }
     }
 
     @Test

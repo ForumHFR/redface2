@@ -55,6 +55,8 @@ class TopicQuoteHeaderRoborazziTest {
                             onQuote = {},
                             onToggleMultiQuote = {},
                             onEdit = null,
+                            onOpenProfile = {},
+                            onOpenMenu = {},
                         )
                         TopicPostCard(
                             post = post(2, "PlumeVerte").copy(editedAt = Instant.parse("2026-08-02T14:30:00Z")),
@@ -63,6 +65,8 @@ class TopicQuoteHeaderRoborazziTest {
                             onQuote = {},
                             onToggleMultiQuote = {},
                             onEdit = {},
+                            onOpenProfile = {},
+                            onOpenMenu = {},
                             multiQuoteSelected = true,
                         )
                     }

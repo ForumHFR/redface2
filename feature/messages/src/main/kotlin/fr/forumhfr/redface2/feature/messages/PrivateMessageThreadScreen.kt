@@ -1745,7 +1745,7 @@ internal fun ThreadMessages(
                         egoPostHighlighted = message.numreponse in egoPostNumreponses,
                     ),
                     postHeaderEmphasis = state.postHeaderEmphasis,
-                    quoteActionsInHeader = state.quoteActionsInHeader,
+                    quoteActionsInHeader = quoteAffordances != null && state.quoteActionsInHeader,
                     // #1042 — same gate as the topic card (#208): a message whose page row carried no
                     // profile link ([Post.profileId] null) keeps its identity line inert.
                     onOpenProfile = message.profileId?.let { profileId ->

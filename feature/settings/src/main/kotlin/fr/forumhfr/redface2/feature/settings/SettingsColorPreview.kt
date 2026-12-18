@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
-import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActions
+import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActionsPreview
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
@@ -43,6 +43,7 @@ import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 internal const val SETTINGS_COLOR_PREVIEW_TAG = "settings_color_preview"
 internal const val SETTINGS_COLOR_PREVIEW_POST_TAG = "settings_color_preview_post"
 internal const val SETTINGS_COLOR_PREVIEW_HEADER_TAG = "settings_color_preview_header"
+internal const val SETTINGS_COLOR_PREVIEW_HEADER_QUOTE_ACTIONS_TAG = "settings_color_preview_header_quote_actions"
 internal const val SETTINGS_COLOR_PREVIEW_QUOTE_TAG = "settings_color_preview_quote"
 internal const val SETTINGS_COLOR_PREVIEW_SPOILER_TAG = "settings_color_preview_spoiler"
 internal val SettingsColorPreviewPostContainerColorKey = SemanticsPropertyKey<Color>(
@@ -74,11 +75,13 @@ internal fun SettingsColorPreview(
     quoteActionsInHeader: Boolean = false,
 ) {
     RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences) {
+        val previewDescription = stringResource(R.string.settings_colors_preview_description)
         Surface(
             modifier = modifier
                 .fillMaxWidth()
+                .testTag(SETTINGS_COLOR_PREVIEW_TAG)
                 .semantics {
-                    contentDescription = SETTINGS_COLOR_PREVIEW_TAG
+                    contentDescription = previewDescription
                 },
             color = MaterialTheme.colorScheme.background,
             shape = MaterialTheme.shapes.medium,
@@ -143,7 +146,9 @@ private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis, quoteActionsIn
                 dateText = date,
                 modifier = padding,
                 supportingContentColorOverride = headerColors.contentColor,
-                quoteActions = { PostHeaderQuoteActions(onQuote = {}, onToggleMultiQuote = {}) },
+                quoteActions = {
+                    PostHeaderQuoteActionsPreview(Modifier.testTag(SETTINGS_COLOR_PREVIEW_HEADER_QUOTE_ACTIONS_TAG))
+                },
             )
         } else {
             Row(

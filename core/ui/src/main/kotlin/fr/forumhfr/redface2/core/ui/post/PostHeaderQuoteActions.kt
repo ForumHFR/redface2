@@ -40,10 +40,12 @@ fun PostHeaderQuoteActions(
             )
             QuoteActionIcon(
                 icon = if (multiQuoteSelected) R.drawable.ic_quote_selected else R.drawable.ic_quote_add,
-                label = label,
-                interaction = Modifier
+                modifier = Modifier
                     .clickable(role = Role.Button, onClick = onToggleMultiQuote)
-                    .semantics { selected = multiQuoteSelected },
+                    .semantics {
+                        selected = multiQuoteSelected
+                        contentDescription = label
+                    },
             )
         }
         if (onQuote != null) {
@@ -57,23 +59,28 @@ fun PostHeaderQuoteActions(
             } else {
                 Modifier.clickable(role = Role.Button, onClick = onQuote)
             }
-            QuoteActionIcon(
-                icon = R.drawable.ic_editor_quote,
-                label = stringResource(R.string.post_header_quote),
-                interaction = interaction,
-            )
+            val label = stringResource(R.string.post_header_quote)
+            QuoteActionIcon(R.drawable.ic_editor_quote, interaction.semantics { contentDescription = label })
         }
     }
 }
 
+/** Illustrates the placement of the quote actions in the colour settings preview. */
 @Composable
-private fun QuoteActionIcon(icon: Int, label: String, interaction: Modifier) {
+fun PostHeaderQuoteActionsPreview(modifier: Modifier = Modifier) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        QuoteActionIcon(R.drawable.ic_quote_add)
+        QuoteActionIcon(R.drawable.ic_editor_quote)
+    }
+}
+
+@Composable
+private fun QuoteActionIcon(icon: Int, modifier: Modifier = Modifier) {
     Box(
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .then(interaction)
-            .semantics { contentDescription = label },
+            .then(modifier),
         contentAlignment = Alignment.Center,
     ) {
         Icon(painter = painterResource(icon), contentDescription = null)

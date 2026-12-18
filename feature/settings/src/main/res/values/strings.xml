@@ -329,6 +329,7 @@
     <!-- #595 / #883 — sous-page Couleurs : accent, RGB custom, dynamic color et tons de surface. -->
     <string name="settings_colors_persist_failed">Impossible de mémoriser les couleurs. Réessayez.</string>
     <string name="settings_colors_preview_title">Aperçu</string>
+    <string name="settings_colors_preview_description">Aperçu des couleurs des messages</string>
     <string name="settings_colors_preview_pseudo">XaTriX</string>
     <string name="settings_colors_preview_date">Aujourd\'hui, 15:32</string>
     <string name="settings_colors_preview_body">Un message de démonstration avec les surfaces de lecture.</string>

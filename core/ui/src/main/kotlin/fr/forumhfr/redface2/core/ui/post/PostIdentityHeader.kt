@@ -44,8 +44,9 @@ import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
  *    that a slot which forgets the marker silently loses heading navigation — guards:
  *    `PostIdentityHeaderTest` (contract, both directions) plus one exactly-one-heading assert per
  *    production variant (`TopicPostCardFullWidthTest`, `MessageCardShellSmokeTest`).
- *  - [dateTrailing] (optional) — a marker on the SAME row as the date, to its right (the topic's
- *    and MP's data-driven `· édité`, #483/#1051); `null` keeps the date as a plain single line.
+ *  - [dateTrailing] (optional) — the topic's and MP's data-driven `· édité` marker (#483/#1051).
+ *  - [dateIcon] (optional) — the topic's mood icon (#340). With header quotes, the date and icon
+ *    can wrap as a group ahead of the time and edit marker. [dateText] uses a space before its time.
  *  - [supportingContentColorOverride] — lets a structural two-tone band make the date explicit
  *    (white for moderation); `null` preserves the historical `onSurfaceVariant` role.
  *  - [subline] (optional) — extra line under the date; unused by the topic now, available for MP.
@@ -90,6 +91,7 @@ fun PostIdentityHeader(
     dateTrailing: (@Composable () -> Unit)? = null,
     subline: (@Composable () -> Unit)? = null,
     quoteActions: (@Composable () -> Unit)? = null,
+    dateIcon: (@Composable () -> Unit)? = null,
 ) {
     val supportingContentColor =
         supportingContentColorOverride ?: MaterialTheme.colorScheme.onSurfaceVariant
@@ -150,27 +152,13 @@ fun PostIdentityHeader(
                     modifier = pseudoModifier.semantics { heading() },
                 )
             }
-            if (dateTrailing == null) {
-                PostIdentityDate(dateText, supportingContentColor)
-            } else if (quoteActions != null) {
-                // Let the edit marker move to the next line on narrow cards or at large font scales.
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PostIdentityDate(dateText, supportingContentColor)
-                    dateTrailing()
-                }
-            } else {
-                // Date + an inline trailing marker on the SAME row (e.g. the topic's « · édité » #483),
-                // 4.dp apart — kept on one line rather than stacked, so an edited post reads exactly
-                // like the pre-shell layout. A bare [Text] is used when no trailing is supplied so the
-                // common case (MP, non-edited post) stays byte-identical to a single date line.
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PostIdentityDate(dateText, supportingContentColor)
-                    dateTrailing()
-                }
-            }
+            PostIdentityMetadata(
+                dateText = dateText,
+                color = supportingContentColor,
+                wrapGroups = quoteActions != null,
+                dateIcon = dateIcon,
+                dateTrailing = dateTrailing,
+            )
             subline?.invoke()
         }
         if (quoteActions != null) {
@@ -180,6 +168,47 @@ fun PostIdentityHeader(
             }
         } else {
             trailing?.invoke()
+        }
+    }
+}
+
+@Composable
+private fun PostIdentityMetadata(
+    dateText: String,
+    color: Color,
+    wrapGroups: Boolean,
+    dateIcon: (@Composable () -> Unit)?,
+    dateTrailing: (@Composable () -> Unit)?,
+) {
+    val spacing = Arrangement.spacedBy(4.dp)
+    when {
+        dateIcon == null && dateTrailing == null -> PostIdentityDate(dateText, color)
+        wrapGroups -> {
+            val date = dateText.substringBeforeLast(' ')
+            val time = dateText.substringAfterLast(' ', missingDelimiterValue = "")
+            FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) {
+                    PostIdentityDate(date, color)
+                    dateIcon?.invoke()
+                }
+                // Wrap the time and marker together whenever they fit. At larger font scales the
+                // group itself can wrap so both remain readable.
+                FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) {
+                    if (time.isNotEmpty()) PostIdentityDate(time, color)
+                    dateTrailing?.invoke()
+                }
+            }
+        }
+        else -> Row(horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) {
+            PostIdentityDate(dateText, color)
+            if (dateIcon == null) {
+                dateTrailing?.invoke()
+            } else {
+                Row(horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) {
+                    dateIcon()
+                    dateTrailing?.invoke()
+                }
+            }
         }
     }
 }

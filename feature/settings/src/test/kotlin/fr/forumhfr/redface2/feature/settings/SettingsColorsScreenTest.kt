@@ -7,12 +7,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -142,27 +145,31 @@ class SettingsColorsScreenTest {
     }
 
     @Test
-    fun `quote placement switch updates the preview header immediately`() {
+    fun `quote placement switch updates the preview with decorative header icons`() {
         mountWithReducer()
 
         val toggle = composeTestRule.onNodeWithContentDescription("Citer depuis l’en-tête du message")
-        val quote = composeTestRule.onNodeWithContentDescription("Citer")
-        val multiQuote = composeTestRule.onNodeWithContentDescription("Ajouter à la citation multiple")
-        val previewHeader = hasAnyAncestor(hasTestTag(SETTINGS_COLOR_PREVIEW_HEADER_TAG))
-        quote.assertDoesNotExist()
-        multiQuote.assertDoesNotExist()
+        val previewHeader = hasTestTag(SETTINGS_COLOR_PREVIEW_HEADER_TAG)
+        val icons = composeTestRule.onNodeWithTag(SETTINGS_COLOR_PREVIEW_HEADER_QUOTE_ACTIONS_TAG)
+        icons.assertDoesNotExist()
 
         toggle.performScrollTo().assertIsOff().performClick()
 
         toggle.assertIsOn()
-        quote.assert(previewHeader)
-        multiQuote.assert(previewHeader)
+        val headerDescendant = hasAnyAncestor(previewHeader)
+        val interactive = hasClickAction() or SemanticsMatcher.keyIsDefined(SemanticsProperties.Role) or
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.Focused)
+        icons.assert(headerDescendant)
+        composeTestRule.onAllNodes(
+            headerDescendant and interactive,
+            useUnmergedTree = true,
+        ).assertCountEquals(0)
+        composeTestRule.onNodeWithContentDescription("Aperçu des couleurs des messages").assertExists()
 
         toggle.performScrollTo().performClick()
 
         toggle.assertIsOff()
-        quote.assertDoesNotExist()
-        multiQuote.assertDoesNotExist()
+        icons.assertDoesNotExist()
     }
 
     @Test

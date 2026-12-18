@@ -118,6 +118,7 @@ class MessageCardRoborazziTest {
                             message = sampleMessage(1, "NuageBleu", RECEIVED_BODY).copy(quoteRef = 1),
                             quoteActionsInHeader = true,
                             quoteAffordances = quoteActions,
+                            onOpenProfile = {},
                             onOpenMenu = {},
                         )
                         MessageCard(
@@ -129,6 +130,7 @@ class MessageCardRoborazziTest {
                             quoteActionsInHeader = true,
                             quoteAffordances = quoteActions,
                             multiQuoteSelected = true,
+                            onOpenProfile = {},
                             onOpenMenu = {},
                         )
                     }
