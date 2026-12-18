@@ -93,6 +93,7 @@ import fr.forumhfr.redface2.R
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
@@ -386,7 +387,21 @@ data class TopicRoute(
     val resolveScrollToPage: Boolean = false,
     /** #293 — open this post's moderation alert on entry; default preserves older saved stacks. */
     val moderationAlertFor: Int? = null,
+    /** #394 — the flag action permits a nearby landing if the last-read post was deleted. */
+    val resumeFlagReading: Boolean = false,
 ) : RedfaceNavKey
+
+internal fun flagTopicRoute(flag: Flag, page: Int, resumeReading: Boolean): TopicRoute = TopicRoute(
+    cat = flag.cat,
+    post = flag.topicId,
+    page = page,
+    // A clamped resume keeps the original anchor. An explicit page keeps it only on lastReadPage.
+    scrollTo = flag.lastPostReadId
+        ?.takeIf { (resumeReading || page == flag.lastReadPage) && it in 1L..Int.MAX_VALUE.toLong() }
+        ?.toInt(),
+    forceRefresh = true,
+    resumeFlagReading = resumeReading,
+)
 
 @Serializable
 data class PostEditorRoute(
@@ -2401,21 +2416,7 @@ private fun RedfaceNavHost(
                         // the real title during the very first load (the cache was otherwise only
                         // fed by onTitleLoaded AFTER a page parse, i.e. from the second page on).
                         topicTitleNavState.onTitleLoaded(flag.cat, flag.topicId, flag.title)
-                        backStack.add(
-                            TopicRoute(
-                                cat = flag.cat,
-                                post = flag.topicId,
-                                page = page,
-                                // #394 — a clamped resume still carries the original REST anchor.
-                                scrollTo = flag.lastPostReadId
-                                    ?.takeIf { resumeReading && it in 1L..Int.MAX_VALUE.toLong() }
-                                    ?.toInt(),
-                                // #231 — a flag open means « catch up on new posts » → refresh
-                                // past the 60s snappy-cache TTL (the cached page is still shown
-                                // instantly first). Avoids landing on a stale followed topic.
-                                forceRefresh = true,
-                            ),
-                        )
+                        backStack.add(flagTopicRoute(flag, page, resumeReading))
                     },
                     // #15 — long-press sheet « Poster un message » : open the reply editor. HFR appends
                     // the reply at the END of the topic, so open on the last page (Codex), not the
@@ -3004,6 +3005,7 @@ private fun RedfaceNavHost(
                         titleHint = topicTitleNavState.titles[TopicTitleKey(route.cat, route.post)],
                         resolveScrollToPage = route.resolveScrollToPage,
                         moderationAlertFor = route.moderationAlertFor,
+                        resumeFlagReading = route.resumeFlagReading,
                     ),
                     onTitleLoaded = { title ->
                         topicTitleNavState.onTitleLoaded(route.cat, route.post, title)

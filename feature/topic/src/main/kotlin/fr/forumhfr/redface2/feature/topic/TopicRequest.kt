@@ -11,8 +11,6 @@ data class TopicRequest(
      * instantly but **always** refreshes afterwards, bypassing the 60s snappy-cache TTL
      * that would otherwise serve a followed topic stale. Ordinary in-app navigation
      * leaves it `false` to keep back-nav snappy.
-     *
-     * Flag navigation sets [scrollTo] only for an entry that resumes at the last-read post.
      */
     val forceRefresh: Boolean = false,
     /**
@@ -38,4 +36,6 @@ data class TopicRequest(
      * Also supplies the entry scroll target when [scrollTo] is absent.
      */
     val moderationAlertFor: Int? = null,
+    /** #394 — allow a nearby post when the last-read anchor is missing from the network page. */
+    val resumeFlagReading: Boolean = false,
 )

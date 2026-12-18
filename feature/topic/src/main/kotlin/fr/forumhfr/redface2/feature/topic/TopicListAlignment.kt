@@ -104,6 +104,25 @@ internal class TopicListAlignment {
         }
     }
 
+    /** Save idle coordinates after a scroll or after a refresh lays out a resumed page again. */
+    suspend fun reportReadingPosition(model: TopicViewModel, list: LazyListState) {
+        var wasScrolling = false
+        var previousPlacement: TopicPlacement? = null
+        snapshotFlow { list.isScrollInProgress to placed }.collect { (scrolling, placement) ->
+            val settled = wasScrolling && !scrolling
+            wasScrolling = scrolling
+            val current = model.state.value
+            val currentPlacement = placement?.takeIf { it == current.placement() }
+            val refreshedResume = previousPlacement?.isReplacedResumeBy(currentPlacement) == true
+            previousPlacement = currentPlacement ?: previousPlacement
+            if (!scrolling && (settled || refreshedResume) && shouldPersist(current)) {
+                model.reportPageAnchor(
+                    TopicScrollAnchor(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset),
+                )
+            }
+        }
+    }
+
     /** Check the live owner too, before SideEffect catches up with a rapid A → B → A. */
     fun shouldPersist(state: TopicUiState): Boolean {
         val loaded = state.mode as? TopicUiState.Mode.Loaded ?: return false
@@ -148,3 +167,7 @@ internal class TopicListAlignment {
     fun shouldPersist(canonicalPage: Int, isLoaded: Boolean): Boolean =
         isLoaded && alignedPage == canonicalPage
 }
+
+private fun TopicPlacement.isReplacedResumeBy(next: TopicPlacement?): Boolean =
+    entryReadMarker?.exact == false && next != null && page == next.page &&
+        landingId == next.landingId && this != next

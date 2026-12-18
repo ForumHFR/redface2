@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.topic
 
 import android.content.Context
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +37,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -197,7 +199,9 @@ class TopicLandingAlignmentComposeTest {
         )
         val page = fakeTopic(2, 3, posts = listOf(successor))
         val active = TopicUiState(
-            request = TopicRequest(page.cat, page.post, page.page, scrollTo = 55, forceRefresh = true),
+            request = TopicRequest(
+                page.cat, page.post, page.page, scrollTo = 55, forceRefresh = true, resumeFlagReading = true,
+            ),
             mode = TopicUiState.Mode.Loaded(page),
             availablePages = (1..3).toList(),
             landing = TopicUiState.Landing.Applied(1, page.page),
@@ -230,6 +234,106 @@ class TopicLandingAlignmentComposeTest {
         compose.onNodeWithText("Successor").assertIsDisplayed()
         compose.onNodeWithText(resume).assertDoesNotExist()
         compose.onNodeWithText(lastRead).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a user scroll winning the resume snap still acknowledges the landing`() {
+        val repository = FlagResumeRepository()
+        val drag = CompletableDeferred<Unit>()
+        val handle = SavedStateHandle()
+        val reader = mountFlagReader(repository, handle, drag)
+
+        compose.runOnIdle {
+            assertTrue(reader.list.isScrollInProgress)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Pending)
+            repository.network.complete(Unit)
+        }
+        compose.runOnIdle {
+            assertTrue(reader.list.isScrollInProgress)
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            assertTrue(reader.alignment.shouldPersist(reader.model.state.value))
+            assertEquals(0, handle.get<Int>("topic.anchorIndex"))
+            drag.complete(Unit)
+        }
+    }
+
+    @Test
+    fun `a refresh reindexing the visible resume post updates the saved anchor without scrolling`() {
+        val repository = FlagResumeRepository().apply { network.complete(Unit) }
+        val handle = SavedStateHandle()
+        val reader = mountFlagReader(repository, handle)
+        lateinit var applied: TopicUiState.Landing
+
+        compose.runOnIdle {
+            applied = reader.model.state.value.landing
+            assertTrue(applied is TopicUiState.Landing.Applied)
+            assertEquals(1, handle.get<Int>("topic.anchorIndex"))
+            reader.model.send(TopicIntent.Refresh)
+        }
+        compose.runOnIdle {
+            val index = reader.list.firstVisibleItemIndex
+            assertEquals(2, index)
+            assertEquals(60, reader.list.layoutInfo.visibleItemsInfo.first { it.index == index }.key)
+            assertEquals(index, handle.get<Int>("topic.anchorIndex"))
+            assertEquals(reader.list.firstVisibleItemScrollOffset, handle.get<Int>("topic.anchorOffset"))
+            assertEquals(applied, reader.model.state.value.landing)
+            assertNull(reader.model.state.value.entryReadMarker)
+        }
+    }
+
+    private fun mountFlagReader(
+        repository: FlagResumeRepository,
+        handle: SavedStateHandle,
+        drag: CompletableDeferred<Unit>? = null,
+    ): Reader {
+        val topic = repository.cached
+        val request = TopicRequest(
+            topic.cat, topic.post, topic.page, scrollTo = 55, forceRefresh = true, resumeFlagReading = true,
+        )
+        val model = submitFeedbackTestViewModel(repository, request = request, savedStateHandle = handle)
+        models += model
+        val reader = Reader(model)
+        compose.setContent {
+            val state by model.state.collectAsState()
+            val list = rememberLazyListState()
+            reader.list = list
+            val motion = rememberTopicSwipeTransition(animated = false)
+            TopicLandingAlignmentEffect(
+                state.landing, state.request.page, state.mode is TopicUiState.Mode.Loaded, reader.alignment,
+            )
+            LaunchedEffect(model) {
+                model.effects.collect { effect ->
+                    if (effect is TopicEffect.ScrollToPost) {
+                        reader.alignment.applyPostLanding(model, list, state.request.page, effect) { 0 }
+                    }
+                }
+            }
+            LaunchedEffect(model) { reader.alignment.reportReadingPosition(model, list) }
+            LaunchedEffect(list, drag) {
+                if (drag != null) {
+                    list.scroll(MutatePriority.UserInput) {
+                        scrollBy(19f)
+                        drag.await()
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                TopicSwipeHost(motion, state, list, reader.alignment, model::previewForPage, reader::select) { active, _ ->
+                    val loaded = active.mode as? TopicUiState.Mode.Loaded
+                    if (loaded != null) {
+                        LazyColumn(state = list) {
+                            item { Box(Modifier.height(24.dp)) }
+                            items(loaded.topic.posts, key = Post::numreponse) {
+                                Box(Modifier.fillMaxWidth().height(1200.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        return reader
     }
 
     private fun turn(dx: Float = -400f) {
@@ -1917,6 +2021,28 @@ class TopicLandingAlignmentComposeTest {
         }
         assertEquals(TopicScrollAnchor(index = 7, offset = 19), swipeDeparture)
     }
+}
+
+private class FlagResumeRepository : TopicRepository {
+    val network = CompletableDeferred<Unit>()
+    private val successor = Post(
+        60, "Successor", Instant.EPOCH, PostContent(emptyList()), null, false, false, emptyList(), null,
+    )
+    val cached = fakeTopic(2, 3, posts = listOf(successor))
+
+    override fun observeTopicPage(cat: Int, post: Int, page: Int, forceRefresh: Boolean) = flow {
+        emit(TopicPageEmission(cached.copy(title = "Cached"), provisional = true))
+        network.await()
+        emit(TopicPageEmission(cached, provisional = false, fromNetwork = true))
+    }
+
+    override suspend fun refreshTopicPage(cat: Int, post: Int, page: Int): Topic =
+        cached.copy(posts = listOf(successor.copy(numreponse = 55), successor))
+
+    override suspend fun getCitingPosts(cat: Int, post: Int, numreponse: Int): Result<List<Post>> =
+        error("Unexpected citing post request")
+
+    override suspend fun prefetch(cat: Int, post: Int, page: Int) = Unit
 }
 
 private class MissingPostLandingRepository : TopicRepository {

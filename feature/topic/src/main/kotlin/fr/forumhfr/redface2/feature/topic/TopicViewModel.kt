@@ -381,7 +381,7 @@ class TopicViewModel @AssistedInject constructor(
      * - [Top] → [TopicEffect.ScrollToTop] (default landing of a fresh page).
      */
     private sealed interface PendingLanding {
-        data class Post(val numreponse: Int) : PendingLanding
+        data class Post(val numreponse: Int, val lastRead: Boolean = false) : PendingLanding
         data class FlagRead(val numreponse: Int) : PendingLanding
         data object Stay : PendingLanding
         data class PostOrBottom(val numreponse: Int) : PendingLanding
@@ -459,14 +459,14 @@ class TopicViewModel @AssistedInject constructor(
         // The entry landing (armed by the chosen load path AFTER it takes ownership — arming
         // before the ownership bump would tag it with a stale generation).
         val restoredAnchor = canonicalPage?.let { pageAnchors[it] }
-        val flagRead = request.forceRefresh && request.scrollTo != null
+        val flagRead = request.resumeFlagReading && request.scrollTo != null
         val entryLanding: PendingLanding? = when {
             flagRead && restoredAnchor != null -> {
                 savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
                 PendingLanding.Anchor(restoredAnchor)
             }
             flagRead && initialScrollTo != null -> PendingLanding.FlagRead(initialScrollTo)
-            initialScrollTo != null -> PendingLanding.Post(initialScrollTo)
+            initialScrollTo != null -> PendingLanding.Post(initialScrollTo, lastRead = request.forceRefresh)
             restoredAnchor != null -> PendingLanding.Anchor(restoredAnchor)
             else -> null
         }
@@ -1611,7 +1611,10 @@ class TopicViewModel @AssistedInject constructor(
     /** A clamped response owns both the cursor and a fresh landing, even after a cache hit. */
     private fun adoptEffectivePage(page: Int, original: ArmedLanding?) {
         cancelNeighbours()
-        val intent = currentLanding() ?: original
+        // A cache landing can carry over after acknowledgement, as long as it still owns the page.
+        val intent = currentLanding() ?: original?.takeIf {
+            _state.value.landing == TopicUiState.Landing.Applied(it.id, it.page)
+        }
         removeSnapshot(request.page)
         updateCanonicalPage(page)
         val landing = when (val previous = intent?.landing) {
@@ -1879,7 +1882,7 @@ class TopicViewModel @AssistedInject constructor(
         when (val landing = armed.landing) {
             is PendingLanding.Post -> when {
                 topic.posts.any { post -> post.numreponse == landing.numreponse } ->
-                    TopicEffect.ScrollToPost(landing.numreponse)
+                    TopicEffect.ScrollToPost(landing.numreponse, lastRead = landing.lastRead)
                 terminal -> TopicEffect.LandingResolvedWithoutScroll(armed.page)
                 else -> null
             }
@@ -3182,8 +3185,8 @@ class TopicViewModel @AssistedInject constructor(
                     request == fetchedFor &&
                     generation == ownerGeneration
                 if (stillCurrent) {
-                    publishPage(fresh)
-                    dispatchPendingLanding(fresh, terminal = true)
+                    publishPage(TopicPageEmission(fresh, provisional = false, fromNetwork = true))
+                    dispatchPendingLanding(fresh, terminal = true, fromNetwork = true)
                     // F2 — a fresh authenticated render of the current page is terminal : record it.
                     recordSnapshot(fresh)
                 }
