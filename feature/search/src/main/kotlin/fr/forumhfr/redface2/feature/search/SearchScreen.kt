@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,8 +18,10 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -124,6 +127,7 @@ internal fun SearchContent(
     topBarActions: @Composable (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
 ) {
+    val pivotListState = rememberLazyListState()
     Surface(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface,
@@ -132,7 +136,8 @@ internal fun SearchContent(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
             // Header padding matches the other three main screens (24/12, headlineMedium) —
             // dogfooding feedback on v102: Recherche inherited the content's tighter 16dp
@@ -186,11 +191,12 @@ internal fun SearchContent(
                         state = state,
                         onEdit = { onIntent(SearchIntent.EditCriteria) },
                     )
-                    PivotChips(state, onSelect = { onIntent(SearchIntent.CategorySelected(it)) })
+                    PivotChips(state, pivotListState, onSelect = { onIntent(SearchIntent.CategorySelected(it)) })
                     HorizontalDivider()
                 }
                 SearchListing(
                     state = state,
+                    pivotListState = pivotListState,
                     onIntent = onIntent,
                     onOpenTopic = onOpenTopic,
                     modifier = Modifier.weight(1f),
@@ -203,6 +209,7 @@ internal fun SearchContent(
 @Composable
 private fun SearchListing(
     state: SearchUiState,
+    pivotListState: LazyListState,
     onIntent: (SearchIntent) -> Unit,
     onOpenTopic: (SearchTopicResult) -> Unit,
     modifier: Modifier = Modifier,
@@ -226,7 +233,7 @@ private fun SearchListing(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SearchForm(state, onIntent)
-                        PivotChips(state, onSelect = { onIntent(SearchIntent.CategorySelected(it)) })
+                        PivotChips(state, pivotListState, onSelect = { onIntent(SearchIntent.CategorySelected(it)) })
                         HorizontalDivider()
                     }
                 }
@@ -400,6 +407,7 @@ private fun SearchField(
 @Composable
 private fun PivotChips(
     state: SearchUiState,
+    listState: LazyListState,
     onSelect: (SearchPivotCategory) -> Unit,
 ) {
     if (state.pivotCategories.isEmpty()) return
@@ -418,6 +426,7 @@ private fun PivotChips(
         // #188: long HFR category labels can otherwise wrap into unreadable vertical chips
         // on narrow screens. Keep the pivot rail horizontal and each chip single-line.
         LazyRow(
+            state = listState,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()

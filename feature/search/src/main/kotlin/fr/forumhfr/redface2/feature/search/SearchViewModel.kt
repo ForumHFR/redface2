@@ -13,7 +13,6 @@ import fr.forumhfr.redface2.core.model.search.SearchCategoryScope
 import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchPivotCategory
 import fr.forumhfr.redface2.core.model.search.SearchRequest
-import fr.forumhfr.redface2.core.model.search.SearchResultPage
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.search.SearchTopicResult
 import kotlinx.coroutines.CancellationException
@@ -38,7 +37,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * query. The submit pipeline is :
  *
  *  1. Clear any prior error, flip `isLoading=true`.
- *  2. Refresh the all-category pivot if needed and load the requested listing.
+ *  2. Try to refresh the all-category pivot if needed, then load the requested listing.
  *  3. On success, populate `results`/`pivotCategories`/`selectedCategory`.
  *  4. On failure, classify the exception into an [HfrErrorKind] (#324) and
  *     surface a retry button.
@@ -264,7 +263,8 @@ class SearchViewModel @AssistedInject constructor(
         val generation = searchGeneration + 1
         searchGeneration = generation
         lastSubmittedRequest = request
-        val scope = request.category
+        val scope = request.category as? SearchCategoryScope.Category
+        val requestedCategory = scope?.name?.let { SearchPivotCategory(scope.id, it, isSelected = true) }
         val pivotRequest = request.copy(category = SearchCategoryScope.All)
         val keepPivot = lastPivotRequest == pivotRequest
         if (!keepPivot) lastPivotRequest = null
@@ -274,6 +274,7 @@ class SearchViewModel @AssistedInject constructor(
                 pseudo = request.pseudo.orEmpty(),
                 textScope = request.textScope,
                 dateFilter = request.dateFilter,
+                selectedCategory = requestedCategory,
                 pivotCategories = if (keepPivot) it.pivotCategories else emptyList(),
                 isLoading = true,
                 errorMessage = null,
@@ -284,7 +285,9 @@ class SearchViewModel @AssistedInject constructor(
             )
         }
         searchJob = viewModelScope.launch {
-            val outcome = runCatching { searchWithPivot(request, pivotRequest) }
+            val scopedPivot = scope?.let { searchPivot(pivotRequest) }
+            currentCoroutineContext().ensureActive()
+            val outcome = runCatching { searchRepository.search(request) }
             val cancellation = outcome.exceptionOrNull() as? CancellationException
             if (cancellation != null) {
                 throw cancellation
@@ -292,19 +295,19 @@ class SearchViewModel @AssistedInject constructor(
             if (generation != searchGeneration) return@launch
             outcome.fold(
                 onSuccess = { page ->
-                    lastPivotRequest = pivotRequest
+                    val pivot = if (scope == null) page.pivotCategories else scopedPivot
+                    lastPivotRequest = pivotRequest.takeIf { pivot != null }
                     // The requested category can be absent from the pivot with the new criteria.
-                    val selectedCategory = when (scope) {
-                        is SearchCategoryScope.Category ->
-                            page.pivotCategories.firstOrNull { it.id == scope.id }
-                                ?: scope.name?.let { SearchPivotCategory(scope.id, it, isSelected = true) }
-                        SearchCategoryScope.All -> page.selectedCategory
+                    val selectedCategory = if (scope == null) {
+                        page.selectedCategory
+                    } else {
+                        pivot?.firstOrNull { it.id == scope.id } ?: requestedCategory
                     }
                     _state.update {
                         it.copy(
                             isLoading = false,
                             results = page.topics,
-                            pivotCategories = page.pivotCategories,
+                            pivotCategories = pivot.orEmpty(),
                             selectedCategory = selectedCategory,
                             errorMessage = null,
                         )
@@ -330,18 +333,15 @@ class SearchViewModel @AssistedInject constructor(
         }
     }
 
-    private suspend fun searchWithPivot(request: SearchRequest, pivotRequest: SearchRequest): SearchResultPage {
-        if (request.category == SearchCategoryScope.All) return searchRepository.search(request)
-
+    private suspend fun searchPivot(pivotRequest: SearchRequest): List<SearchPivotCategory>? {
         // #918 — explicit-category responses have no pivot. Reuse it for the same
         // criteria and fetch it across all categories when the criteria change.
-        val pivot = if (lastPivotRequest == pivotRequest) {
-            _state.value.pivotCategories
-        } else {
-            searchRepository.search(pivotRequest).pivotCategories
+        if (lastPivotRequest == pivotRequest) return _state.value.pivotCategories
+        // A failed refresh leaves the pivot unknown and the scoped listing can still load.
+        return runCatching { searchRepository.search(pivotRequest).pivotCategories }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            null
         }
-        currentCoroutineContext().ensureActive()
-        return searchRepository.search(request).copy(pivotCategories = pivot)
     }
 
     @AssistedFactory

@@ -17,14 +17,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
 
 @Composable
 internal fun SearchDateOptions(
@@ -53,8 +57,17 @@ internal fun SearchDateOptions(
         )
     }
     pendingMode?.let { mode ->
-        // Read the HFR date on each opening, even if the form stayed open across midnight.
-        val today = remember(mode) { LocalDate.now(clock.withZone(hfrTimeZone)) }
+        val today by remember(clock) {
+            flow {
+                while (true) {
+                    val now = clock.instant().atZone(hfrTimeZone)
+                    val day = now.toLocalDate()
+                    emit(day)
+                    val midnight = day.plusDays(1).atStartOfDay(hfrTimeZone)
+                    delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1))
+                }
+            }
+        }.collectAsStateWithLifecycle(initialValue = LocalDate.now(clock.withZone(hfrTimeZone)))
         SearchDatePicker(
             initialDate = (fromFilter?.date ?: onFilter?.date ?: today).coerceAtMost(today),
             today = today,

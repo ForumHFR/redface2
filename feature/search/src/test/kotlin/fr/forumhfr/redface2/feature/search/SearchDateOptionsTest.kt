@@ -104,7 +104,7 @@ class SearchDateOptionsTest {
     }
 
     @Test
-    fun `reopening the calendar after midnight in Paris updates the latest selectable day`() {
+    fun `midnight in Paris updates the open calendar without resetting the selected day`() {
         var now = Instant.parse("2025-01-15T22:59:59Z")
         val clock = object : Clock() {
             override fun getZone(): ZoneId = ZoneOffset.UTC
@@ -126,18 +126,19 @@ class SearchDateOptionsTest {
         dayChip.performClick()
         val january16 = compose.onNodeWithText("16 janvier", substring = true)
         january16.assertIsNotEnabled()
-        compose.onNodeWithText("Annuler").performClick()
-        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithText("14 janvier", substring = true).performClick()
         compose.runOnIdle { now = Instant.parse("2025-01-15T23:00:00Z") }
+        compose.mainClock.advanceTimeBy(1_100)
 
-        dayChip.performClick()
         january16.assertIsEnabled()
         compose.onNodeWithText("17 janvier", substring = true).assertIsNotEnabled()
         compose.onNodeWithText("Valider").performClick()
 
         compose.runOnIdle {
-            assertEquals(listOf(SearchDateFilter.On(LocalDate.of(2025, 1, 16))), selections)
+            assertEquals(listOf(SearchDateFilter.On(LocalDate.of(2025, 1, 14))), selections)
         }
+        dayChip.performClick()
+        january16.assertIsEnabled()
     }
 
     @Test
