@@ -1,3 +1,4 @@
-Redface 2 v0.76.1 — dev.
-- Recherche : filtre par date (à partir d'un jour ou un jour précis).
-- Nouveau réglage « Citer depuis l'en-tête du message » (Réglages › Affichage › Couleurs, désactivé par défaut).
+Redface 2 v0.76.2 — dev.
+- Forum : appui long sur un sujet pour poser un favori sur son dernier message, sans l'ouvrir.
+- Sujets : si le dernier message lu a été supprimé, la lecture reprend au message suivant.
+- Réglages : la liste reprend sa position au retour d'une rubrique.
