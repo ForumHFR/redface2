@@ -16,6 +16,11 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.3` — `internal` (dev) — 2026-12-19
+
+Sujets ([#477](https://github.com/ForumHFR/redface2/issues/477)) :
+- À l'ouverture d'un sujet depuis un drapeau, le haut de la page n'apparaît plus avant l'arrivée sur le dernier message lu. Si la page est en cache et contient ce message, le sujet s'ouvre directement dessus, comme avant la 0.76.2, puis la page est rafraîchie. Sinon, le squelette de chargement reste affiché jusqu'à l'arrivée au bon endroit. Si le rafraîchissement montre que le message a été supprimé entre-temps, le repère passe sur le message suivant ou, à défaut, sur le dernier de la page, sous la forme du séparateur « Reprise de lecture » ; la vue le suit tant que le lecteur n'a pas défilé ailleurs.
+
 ## `0.76.2` — `internal` (dev) — 2026-12-18
 
 Forum ([#297](https://github.com/ForumHFR/redface2/issues/297)) :
