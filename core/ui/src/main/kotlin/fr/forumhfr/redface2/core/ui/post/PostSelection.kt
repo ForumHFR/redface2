@@ -4,9 +4,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 
@@ -16,11 +19,21 @@ import androidx.compose.ui.input.pointer.pointerInput
  * only the repeated up cancels its click while leaving child links and text selection in control.
  */
 internal fun Modifier.postControlClickable(
+    tapState: PostControlTapState,
     onClickLabel: String? = null,
     onClick: () -> Unit,
-): Modifier = clickable(onClickLabel = onClickLabel, onClick = onClick).pointerInput(Unit) {
-    var previousTap: ObservedTap? = null
-    awaitEachGesture {
+): Modifier = clickable(onClickLabel = onClickLabel, onClick = onClick).pointerInput(tapState) {
+    tapState.detectTaps(this)
+}
+
+/** The movable post body keeps this state when resetting selection detaches the pointer handler. */
+@Composable
+internal fun rememberPostControlTapState(): PostControlTapState = remember { PostControlTapState() }
+
+internal class PostControlTapState {
+    private var previousTap: ObservedTap? = null
+
+    suspend fun detectTaps(scope: PointerInputScope) = scope.awaitEachGesture {
         val down = awaitFirstDown()
         val firstTap = previousTap
         previousTap = null
