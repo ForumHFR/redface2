@@ -355,14 +355,25 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         }
     }
 
-    fun retryFormLoad() {
+    fun retryFormLoad() = launchQuoteRecovery {
+        val pending = submission.drafts.pendingInlineQuoteRequest
+        if (!submission.isInitialized && !submission.drafts.invalidated) draftSession.restore()
+        draftSession.reconcileAfterConflict()
+        if (pending != submission.drafts.pendingInlineQuoteRequest) savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
+        refreshQuoteState()
+        loadForm()
+    }
+
+    private fun launchQuoteRecovery(recover: suspend () -> Unit) {
+        if (_state.value.quoteRecoveryPending) return
+        // A conflict reread can replace the request before it finishes loading draft offers.
+        updateState { it.copy(quoteRecoveryPending = true) }
         viewModelScope.launch {
-            val pending = submission.drafts.pendingInlineQuoteRequest
-            if (!submission.isInitialized && !submission.drafts.invalidated) draftSession.restore()
-            draftSession.reconcileAfterConflict()
-            if (pending != submission.drafts.pendingInlineQuoteRequest) savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
-            refreshQuoteState()
-            loadForm()
+            try {
+                recover()
+            } finally {
+                updateState { it.copy(quoteRecoveryPending = false) }
+            }
         }
     }
 
@@ -445,14 +456,14 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
 
 
     fun onPendingQuoteResumed() {
-        if (!_state.value.hasDormantQuote || !acceptMutation()) return
+        if (!_state.value.hasDormantQuote || _state.value.quoteRecoveryPending || !acceptMutation()) return
         submission.acknowledge { loadForm() }
     }
 
     fun onPendingQuoteIgnored() {
         if (!_state.value.canIgnorePendingQuote || !acceptMutation()) return
         val pending = submission.drafts.pendingInlineQuoteRequest
-        viewModelScope.launch {
+        launchQuoteRecovery {
             if (draftSession.ignoreQuote(pending)) {
                 savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
                 if (!submission.isInitialized) draftSession.restore()

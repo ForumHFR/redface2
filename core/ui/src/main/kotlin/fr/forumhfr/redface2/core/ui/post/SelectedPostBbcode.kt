@@ -23,7 +23,6 @@ internal sealed interface SelectedPostBbcode {
     enum class Reason {
         AmbiguousLiteral,
         MissingBlockProvenance,
-        MisleadingLinkLabel,
         RoundTripMismatch,
     }
 }
@@ -50,8 +49,8 @@ internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: Bbc
             return SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.AmbiguousLiteral)
         }
         val links = fragment.serializableLinks()
-        if (links.any { isMisleadingLinkLabel(fragment.text.substring(it.start, it.end), it.item) }) {
-            return SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.MisleadingLinkLabel)
+        val misleading = links.filterTo(mutableSetOf()) { link ->
+            isMisleadingLinkLabel(fragment.text.substring(link.start, link.end), link.item)
         }
         val shared = frames.zip(block.frames).takeWhile { (old, new) -> old == new }.size
         bbcode.closeFrames(frames, shared)
@@ -62,9 +61,9 @@ internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: Bbc
             bbcode.append(frame.tag.bbcode.openTag)
             selection.open(frame.tag)
         }
-        bbcode.appendLinkedText(fragment.text, links)
+        bbcode.appendLinkedText(fragment.text, links - misleading)
         if (bbcode.length > QuoteBody.MAX_EXCERPT_BYTES) return SelectedPostBbcode.TooLong
-        selection.append(fragment)
+        selection.append(fragment.withoutLinks(misleading))
         frames = block.frames
     }
     bbcode.closeFrames(frames, 0)
@@ -230,6 +229,19 @@ private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<Stri
     }
 }
 
+private fun AnnotatedString.withoutLinks(removed: Set<AnnotatedString.Range<String>>): AnnotatedString {
+    if (removed.isEmpty()) return this
+    return flatMapAnnotations { range ->
+        val url = (range.item as? LinkAnnotation.Url)?.url ?: return@flatMapAnnotations listOf(range)
+        // A serialized link can cover several adjacent ranges after resolving inline media.
+        if (removed.any { it.item == url && it.start <= range.start && it.end >= range.end }) {
+            emptyList()
+        } else {
+            listOf(range)
+        }
+    }
+}
+
 private fun StringBuilder.appendLinkedText(text: String, links: List<AnnotatedString.Range<String>>) {
     var offset = 0
     for (link in links) offset = appendLink(text, link, offset)
@@ -247,31 +259,26 @@ private fun StringBuilder.appendLink(text: String, link: AnnotatedString.Range<S
     return link.end
 }
 
-private val URL_IN_LABEL = Regex(
-    """(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://|https?:|(?<!:)//)\S*""",
-    RegexOption.IGNORE_CASE,
-)
+private const val QUALIFIED_URL = """(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://|https?:|(?<!:)//)\S*"""
 private const val DOMAIN_PART = """[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?"""
 private const val DOMAIN_AUTHORITY = """(?:$DOMAIN_PART\.(?=[\p{L}\p{N}]))++$DOMAIN_PART\.?(?::[0-9]+)?"""
-private val DOMAIN_LABEL = Regex(DOMAIN_AUTHORITY)
-private val DOMAIN_WITH_PATH_LABEL = Regex("""$DOMAIN_AUTHORITY[/?#]\S*""")
+private val ADDRESS_IN_LABEL = Regex(
+    """($QUALIFIED_URL)|(?<![\p{L}\p{N}-])($DOMAIN_AUTHORITY)([/?#]\S*)?""",
+    RegexOption.IGNORE_CASE,
+)
 
 private fun isMisleadingLinkLabel(label: String, target: String): Boolean {
     val uri = URI(target)
     fun differs(address: String) = runCatching { URI(address) }.getOrNull() != uri
     // The preview accepts arbitrary link labels. Check visible addresses even inside prose.
-    if (URL_IN_LABEL.findAll(label).any { match ->
-            val address = match.value
-            differs(if (address.startsWith("//")) "${uri.scheme}:$address" else address)
+    return ADDRESS_IN_LABEL.findAll(label).any { match ->
+        val (qualified, domain, suffix) = match.destructured
+        when {
+            qualified.startsWith("//") -> differs("${uri.scheme}:$qualified")
+            qualified.isNotEmpty() -> differs(qualified)
+            suffix.isNotEmpty() -> differs("${uri.scheme}://$domain$suffix")
+            else -> !domain.trimEnd('.').equals(uri.rawAuthority.trimEnd('.'), ignoreCase = true)
         }
-    ) {
-        return true
-    }
-    val visible = label.trim()
-    return when {
-        DOMAIN_WITH_PATH_LABEL.matches(visible) -> differs("${uri.scheme}://$visible")
-        DOMAIN_LABEL.matches(visible) -> !visible.equals(uri.rawAuthority, ignoreCase = true)
-        else -> false
     }
 }
 

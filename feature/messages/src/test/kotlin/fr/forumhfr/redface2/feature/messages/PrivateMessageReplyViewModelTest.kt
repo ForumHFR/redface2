@@ -590,6 +590,55 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
+    fun `MP double Ignore during conflict recovery keeps the expanded request - ED132`() = runTest {
+        val offersReadStarted = CompletableDeferred<Unit>()
+        val releaseOffersRead = CompletableDeferred<Unit>()
+        var pauseOffersRead = false
+        draftStore = object : VersionedEditorDraftStore() {
+            override suspend fun loadOffers(owner: String?, key: String): List<EditorDraftStore.DraftOffer> {
+                if (pauseOffersRead) {
+                    offersReadStarted.complete(Unit)
+                    releaseOffersRead.await()
+                }
+                return super.loadOffers(owner, key)
+            }
+        }
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers {
+            if (firstArg<PrivateMessageReplyContext>().quote != null) throw IOException("offline")
+            form()
+        }
+        val full = PendingInlineQuoteRequest.Quote(101, 2, 7)
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId, listOf(full))
+        draftStore.preload(pending.key, EditorDraftStore.Draft("", isPrivate = true,
+            pendingInlineQuoteRequest = pending))
+        val vm = viewModel(repository)
+        vm.retryFormLoad()
+        runCurrent()
+        assertTrue(vm.state.value.canIgnorePendingQuote)
+
+        val excerpt = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(full.copy(body = QuoteBody.Excerpt("part"))))
+        val other = EditorDraftSession(draftStore, pending.key)
+        other.load()
+        assertTrue(other.enqueueInlineQuoteRequest(excerpt) is EditorDraftStore.StoreWriteResult.Written)
+
+        pauseOffersRead = true
+        vm.onPendingQuoteIgnored()
+        runCurrent()
+        assertTrue(offersReadStarted.isCompleted)
+        // The row already exposes the expanded request while the first action is still suspended.
+        vm.onPendingQuoteIgnored()
+        releaseOffersRead.complete(Unit)
+        runCurrent()
+
+        assertEquals(pending.merge(excerpt), draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
+        assertTrue(vm.state.value.excerptPending)
+        assertFalse(vm.state.value.canIgnorePendingQuote)
+        coVerify(exactly = 2) { repository.fetchReplyForm(any(), any()) }
+    }
+
+    @Test
     fun `MP quote delivered after a failed Restore write consumes the merged D with C - ED121`() = runTest {
         val key = EditorDraftKey.mpReply(request.threadId)
         val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,

@@ -38,6 +38,8 @@ data class PrivateMessageReplyUiState(
     val unreadableQuoteRequest: Boolean = false,
     /** Consecutive failed form reloads with Q pending, capped at 2: the second one offers Ignore. */
     val quoteFetchFailures: Int = 0,
+    /** A recovery action owns the draft reread until the resulting request is reflected here. */
+    val quoteRecoveryPending: Boolean = false,
     /** Draft storage is not restored or was invalidated: Q's presence is unknown, Send stays off. */
     val quoteStorageUnavailable: Boolean = false,
     /** Text-only mirror; selection and undo history stay in the ViewModel. */
@@ -123,7 +125,7 @@ data class PrivateMessageReplyUiState(
 
     val hasDormantQuote: Boolean get() = quotePending && submission is EditorSubmissionState.Uncertain
     val canIgnorePendingQuote: Boolean
-        get() = (unreadableQuoteRequest || quoteRecoveryAllowed) && !isLoadingForm
+        get() = (unreadableQuoteRequest || quoteRecoveryAllowed) && !isLoadingForm && !quoteRecoveryPending
     private val quoteRecoveryAllowed: Boolean get() = hasDormantQuote || quotePending && quoteFetchFailures >= 2
     val armToken: ArmToken? get() = (submission as? EditorSubmissionState.Armed)?.token
 

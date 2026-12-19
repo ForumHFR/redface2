@@ -71,21 +71,21 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a selected URL pointing elsewhere is refused`() {
+    fun `a selected URL pointing elsewhere becomes plain text`() {
         val target = "https://example.test.other.test"
         val paragraph = linkedFragment(target, target)
         val excerpt = "https://example.test"
 
-        assertRefused(paragraph.subSequence(0, excerpt.length), Reason.MisleadingLinkLabel)
+        assertBbcode(excerpt, paragraph.subSequence(0, excerpt.length))
     }
 
     @Test
-    fun `a selected bare domain pointing elsewhere is refused`() {
+    fun `a selected bare domain pointing elsewhere becomes plain text`() {
         val target = "https://example.test.other.test"
         val label = "example.test.other.test"
         val excerpt = "example.test"
 
-        assertRefused(linkedFragment(label, target).subSequence(0, excerpt.length), Reason.MisleadingLinkLabel)
+        assertBbcode(excerpt, linkedFragment(label, target).subSequence(0, excerpt.length))
     }
 
     @Test
@@ -97,13 +97,38 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a different address inside a clipped link label is refused`() {
+    fun `a different address inside a clipped link label becomes plain text`() {
         val target = "https://example.test.other.test"
         val paragraph = linkedFragment("See $target", target)
         val excerpt = paragraph.subSequence(0, "See https://example.test".length)
 
-        assertRefused(excerpt, Reason.MisleadingLinkLabel)
+        assertBbcode(excerpt.text, excerpt)
         assertBbcode("[url=$target]See $target[/url]", paragraph)
+    }
+
+    @Test
+    fun `a clipped bare domain in prose loses its misleading target`() {
+        val target = "https://example.test.other.test"
+        val label = "Voir example.test.other.test"
+        val excerpt = "Voir example.test"
+        val paragraph = linkedFragment(label, target)
+
+        assertBbcode(excerpt, paragraph.subSequence(0, excerpt.length))
+        assertBbcode("[url=$target]$label[/url]", paragraph)
+    }
+
+    @Test
+    fun `another domain in a label strips only its misleading link`() {
+        val target = "https://example.test/page"
+        val misleading = "example.test et (other.test/page)"
+        val matching = "Voir EXAMPLE.test."
+        val paragraph = buildAnnotatedString {
+            withLink(LinkAnnotation.Url(target)) { append(misleading) }
+            append(' ')
+            withLink(LinkAnnotation.Url(target)) { append(matching) }
+        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+
+        assertBbcode("$misleading [url=$target]$matching[/url]", paragraph)
     }
 
     @Test
@@ -467,7 +492,9 @@ class SelectedPostBbcodeTest {
                 smiley.item in punctuationSmileys && smiley !in reparsed.smileys &&
                     reparsed.text.substring(smiley.start, smiley.end) == smiley.item
             }
-            assertEquals(bbcode, selected.copy(smileys = smileys), reparsed)
+            // A misleading link can become plain text. Any retained link must keep its original target.
+            val links = selected.links.zip(reparsed.links).map { (before, after) -> before.takeIf { after != null } }
+            assertEquals(bbcode, selected.copy(links = links, smileys = smileys), reparsed)
         }
     }
 

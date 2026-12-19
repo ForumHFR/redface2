@@ -31,10 +31,12 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.test.core.app.ApplicationProvider
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.editor.NoopBbcodeTextFieldShadowMagnifier
@@ -67,6 +69,7 @@ class PostSelectionActionsTest {
     val compose = createComposeRule()
 
     private val toolbar = RecordingSelectionToolbar()
+    private val previewParser = BbcodePreviewParser(BbcodeContentParser()::parse)
     private val application: Application get() = ApplicationProvider.getApplicationContext()
 
     @Test
@@ -121,6 +124,22 @@ class PostSelectionActionsTest {
             assertTrue(toolbar.isClosed)
         }
         assertEquals(listOf(QuoteBody.Excerpt("Excerpt")), quotes)
+    }
+
+    @Test
+    fun `quote action is omitted when the preview parser is unavailable`() {
+        setMenuContent(previewParser = null) {
+            PostRenderer(PostContent(listOf(paragraph(EXCERPT))), selectable = true,
+                leadingSelectionActions = quoteSelectionActions { error("Unverified selection opened the editor") })
+        }
+        longPressExcerpt()
+
+        compose.runOnIdle {
+            val labels = toolbar.items.map { it.label }
+            assertFalse(application.getString(R.string.post_header_quote) in labels)
+            assertTrue(application.getString(R.string.post_image_menu_share) in labels)
+            assertTrue(application.getString(R.string.post_selection_web_search) in labels)
+        }
     }
 
     @Test
@@ -337,10 +356,14 @@ class PostSelectionActionsTest {
         longPressExcerpt()
     }
 
-    private fun setMenuContent(content: @Composable () -> Unit) {
+    private fun setMenuContent(
+        previewParser: BbcodePreviewParser? = this.previewParser,
+        content: @Composable () -> Unit,
+    ) {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(
+                    LocalQuoteSelectionPreviewParser provides previewParser,
                     LocalTextContextMenuToolbarProvider provides toolbar,
                     LocalTextContextMenuDropdownProvider provides toolbar,
                     content = content,
