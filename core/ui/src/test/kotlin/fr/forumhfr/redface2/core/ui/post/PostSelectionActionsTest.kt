@@ -2,7 +2,11 @@ package fr.forumhfr.redface2.core.ui.post
 
 import android.app.Application
 import android.app.SearchManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import androidx.annotation.StringRes
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
@@ -18,6 +22,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -174,6 +179,64 @@ class PostSelectionActionsTest {
     }
 
     @Test
+    fun `web search keeps the selection when no activity handles the query`() {
+        assertRefusedLaunch(
+            R.string.post_selection_web_search,
+            R.string.post_selection_web_search_failed,
+            ActivityNotFoundException(),
+        )
+    }
+
+    @Test
+    fun `web search keeps the selection when Android denies the launch`() {
+        assertRefusedLaunch(
+            R.string.post_selection_web_search,
+            R.string.post_selection_web_search_failed,
+            SecurityException(),
+        )
+    }
+
+    @Test
+    fun `share keeps the selection when Android denies the chooser launch`() {
+        assertRefusedLaunch(
+            R.string.post_image_menu_share,
+            R.string.post_selection_share_failed,
+            SecurityException(),
+        )
+    }
+
+    @Test
+    fun `web search keeps an oversized selection and clears it after a successful retry`() {
+        val limit = 512
+        val text = "$EXCERPT " + "a".repeat(limit - EXCERPT.length)
+        val selection = selectPlainText(text)
+        val label = application.getString(R.string.post_selection_web_search)
+        val activities = shadowOf(application)
+
+        compose.runOnIdle {
+            selection.select(TextRange(0, text.length))
+            toolbar.item(label).onClick(toolbar)
+            assertEquals(
+                application.getString(R.string.post_selection_web_search_too_long, limit),
+                ShadowToast.getTextOfLatestToast(),
+            )
+            assertNull(activities.nextStartedActivity)
+            assertEquals(text, selection.selectedTexts.singleOrNull()?.text)
+            assertFalse(toolbar.isClosed)
+
+            selection.select(TextRange(0, limit))
+            toolbar.item(label).onClick(toolbar)
+            assertTrue(selection.selectedTexts.isEmpty())
+            assertTrue(toolbar.isClosed)
+        }
+
+        val search = requireNotNull(activities.nextStartedActivity)
+        assertEquals(Intent.ACTION_WEB_SEARCH, search.action)
+        assertEquals(text.take(limit), search.getStringExtra(SearchManager.QUERY))
+        assertNull(activities.nextStartedActivity)
+    }
+
+    @Test
     fun `caller actions stay in supplied order ahead of share and receive the raw selection`() {
         val captured = mutableListOf<AnnotatedString>()
         val first = PostSelectionAction("first", "First action") { captured += it }
@@ -326,6 +389,37 @@ class PostSelectionActionsTest {
         assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, search.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
         assertEquals(excerpt, search.getStringExtra(SearchManager.QUERY))
         assertNull(activities.nextStartedActivity)
+    }
+
+    private fun assertRefusedLaunch(@StringRes action: Int, @StringRes message: Int, failure: RuntimeException) {
+        val context = object : ContextWrapper(application) {
+            override fun startActivity(intent: Intent) {
+                throw failure
+            }
+        }
+        val selection = selectPlainText(EXCERPT, context)
+
+        compose.runOnIdle {
+            toolbar.item(application.getString(action)).onClick(toolbar)
+            assertEquals(application.getString(message), ShadowToast.getTextOfLatestToast())
+            assertEquals(EXCERPT, selection.selectedTexts.singleOrNull()?.text)
+            assertFalse(toolbar.isClosed)
+        }
+    }
+
+    private fun selectPlainText(text: String, context: Context = application): SelectionState {
+        lateinit var selection: SelectionState
+        setMenuContent {
+            CompositionLocalProvider(LocalContext provides context) {
+                ResettableSelectionContainer(selectionEpoch = 0) {
+                    val state = requireNotNull(LocalPostSelectionState.current)
+                    SideEffect { selection = state }
+                    Text(text)
+                }
+            }
+        }
+        longPressExcerpt(text)
+        return selection
     }
 
     private fun assertShareInvalidated(change: () -> Unit) {
