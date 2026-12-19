@@ -1657,12 +1657,14 @@ class TopicViewModel @AssistedInject constructor(
             // Acknowledging the cache consumed this route target for the old page only.
             savedStateHandle[KEY_SCROLL_TO_CONSUMED] = false
         }
+        val restoredFlag = (intent?.landing as? PendingLanding.Anchor)?.takeIf { it.restoreFlag }
         removeSnapshot(request.page)
-        updateCanonicalPage(page)
+        // Keep the post id in saved state if the process dies again before the corrected landing is applied.
+        updateCanonicalPage(page, anchor = restoredFlag?.anchor ?: pageAnchors[page])
         val landing = when (val previous = intent?.landing) {
             is PendingLanding.Post, is PendingLanding.PostOrTop, is PendingLanding.PostOrBottom,
             is PendingLanding.FlagRead, is PendingLanding.PageStep -> previous
-            else -> pageAnchors[page]?.let { PendingLanding.Anchor(it) } ?: PendingLanding.Top
+            else -> restoredFlag ?: pageAnchors[page]?.let { PendingLanding.Anchor(it) } ?: PendingLanding.Top
         }
         armLanding(landing, initialScrollTo = intent?.initialScrollTo == true)
     }
@@ -2618,9 +2620,9 @@ class TopicViewModel @AssistedInject constructor(
 
     /**
      * F1 — the single writer of the canonical current page outside init : `request`/state,
-     * [KEY_CURRENT_PAGE], and the persisted anchor keys (they described the DEPARTED page).
+     * [KEY_CURRENT_PAGE], and the [anchor] to restore for the new page.
      */
-    private fun updateCanonicalPage(target: Int) {
+    private fun updateCanonicalPage(target: Int, anchor: TopicScrollAnchor? = pageAnchors[target]) {
         if (target != request.page) {
             clearPollVisit()
         }
@@ -2629,7 +2631,7 @@ class TopicViewModel @AssistedInject constructor(
         // Gate Sol PR1 r2 (réserve) — the persisted anchor must describe the NEW current page :
         // a known RAM anchor is copied immediately (a process death before the screen's next
         // reportPageAnchor would otherwise lose the restorable position) ; unknown → cleared.
-        persistPageAnchor(pageAnchors[target])
+        persistPageAnchor(anchor)
         // Only the current page's anchor can change. Refresh projections on departure even
         // if a quick A -> B -> A is conflated before the next composition.
         _state.update { it.copy(request = request, previewRevision = it.previewRevision + 1) }

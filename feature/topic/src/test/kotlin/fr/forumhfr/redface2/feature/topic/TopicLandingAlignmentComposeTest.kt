@@ -150,6 +150,7 @@ class TopicLandingAlignmentComposeTest {
         var zoom: TopicZoomState? = null
         var itemCountAtPostLanding: Int? = null
         val flagFontScale = mutableFloatStateOf(1f)
+        val heldFlagState = mutableStateOf<TopicUiState?>(null)
         var markerHeightPx = 0
 
         fun select(page: Int) = alignment.selectPage(model, list, page)
@@ -622,6 +623,50 @@ class TopicLandingAlignmentComposeTest {
         }
     }
 
+    @Test
+    fun `process restore places the successor only after the network rows are measured`() {
+        val repository = FlagResumeRepository().apply {
+            val post = cached.posts.single()
+            provisional = cached.copy(posts = listOf(47, 50, 55).map { post.copy(numreponse = it) })
+            val fresh = cached.copy(posts = listOf(50, 60, 65).map { post.copy(numreponse = it) })
+            terminal = TopicPageEmission(fresh, provisional = false, fromNetwork = true)
+        }
+        val handle = SavedStateHandle(
+            mapOf(
+                "topic.currentPage" to 2,
+                "topic.scrollToConsumed" to true,
+                "topic.anchorIndex" to 3,
+                "topic.anchorOffset" to 120,
+                "topic.anchorPostId" to 55,
+            ),
+        )
+        val reader = mountFlagReader(repository, handle).value
+
+        compose.runOnIdle {
+            val cached = reader.model.state.value
+            assertEquals(cached.placement(), reader.alignment.placed)
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+            // Hold the measured cache while the ViewModel publishes and delivers the network landing.
+            reader.heldFlagState.value = cached
+            repository.network.complete(Unit)
+        }
+        compose.runOnIdle {
+            val successor = TopicScrollAnchor(index = 2, offset = 0, postId = 60)
+            assertEquals(listOf(TopicEffect.ScrollToAnchor(successor, page = 2)), reader.effects)
+            val landing = reader.model.state.value.landing as? TopicUiState.Landing.Pending
+            assertEquals(true, landing?.flagEffectReady)
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+            assertEquals(55, handle.get<Int>("topic.anchorPostId"))
+            reader.heldFlagState.value = null
+        }
+        compose.runOnIdle {
+            assertEquals(60, reader.list.visiblePostKey())
+            assertEquals(0, reader.list.firstVisibleItemScrollOffset)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            assertEquals(60, handle.get<Int>("topic.anchorPostId"))
+        }
+    }
+
     private fun LazyListState.visiblePostKey() =
         layoutInfo.visibleItemsInfo.first { it.index == firstVisibleItemIndex }.key
 
@@ -703,7 +748,10 @@ class TopicLandingAlignmentComposeTest {
                         }
                         reader.alignment.applyPostLanding(model, list, page, effect) { reader.markerHeightPx }
                     }
-                    is TopicEffect.PagePosition -> reader.alignment.applyPosition(model, list, effect)
+                    is TopicEffect.PagePosition -> {
+                        reader.effects += effect
+                        reader.alignment.applyPosition(model, list, effect)
+                    }
                     is TopicEffect.LandingResolvedWithoutScroll -> {
                         reader.alignment.awaitPage(model, effect.page) ?: return@collectLatest
                         reader.alignment.acknowledge(model, list, effect, effect.page)
@@ -722,7 +770,8 @@ class TopicLandingAlignmentComposeTest {
             }
         }
         Box(Modifier.fillMaxWidth().height(viewportHeight).testTag("flag-reader")) {
-            TopicSwipeHost(motion, state, list, reader.alignment, model::previewForPage, reader::select) { active, _ ->
+            val shown = reader.heldFlagState.value ?: state
+            TopicSwipeHost(motion, shown, list, reader.alignment, model::previewForPage, reader::select) { active, _ ->
                 val loaded = active.mode as? TopicUiState.Mode.Loaded
                 SideEffect { reader.rendered = loaded?.topic?.page }
                 when (active.mode) {
