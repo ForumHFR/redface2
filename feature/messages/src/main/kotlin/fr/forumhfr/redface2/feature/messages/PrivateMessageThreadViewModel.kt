@@ -82,6 +82,8 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
+    private var preparingReplyQuotes = false
+
     internal fun enqueueQuote(selection: QuoteSelection, onReady: (Int, PrivateMessageQuote) -> Unit) {
         val (page, numreponse, ref) = selection.locator
         if (ref == null) return
@@ -91,21 +93,27 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
 
     /**
      * ED-132 — persist Q before navigation; opening or recreating the reply never enqueues a route
-     * snapshot. A failed write keeps the reader on the thread and says so, like the topic handoff.
+     * snapshot. Ignore further quote actions while preparing the reply. A failed write keeps the
+     * reader on the thread and says so, like the topic handoff.
      */
     fun enqueueQuotes(quotes: List<PendingInlineQuoteRequest.Quote>, onReady: () -> Unit) {
-        if (quotes.isEmpty()) return
+        if (quotes.isEmpty() || preparingReplyQuotes) return
+        preparingReplyQuotes = true
         viewModelScope.launch {
-            val written = try {
-                persistQuoteRequest(PendingInlineQuoteRequest.privateMessage(request.threadId, quotes))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IllegalArgumentException) {
-                false
-            } catch (_: java.io.IOException) {
-                false
+            try {
+                val written = try {
+                    persistQuoteRequest(PendingInlineQuoteRequest.privateMessage(request.threadId, quotes))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IllegalArgumentException) {
+                    false
+                } catch (_: java.io.IOException) {
+                    false
+                }
+                if (written) onReady() else _effects.send(PrivateMessageThreadEffect.QuotePreparationFailed)
+            } finally {
+                preparingReplyQuotes = false
             }
-            if (written) onReady() else _effects.send(PrivateMessageThreadEffect.QuotePreparationFailed)
         }
     }
 
