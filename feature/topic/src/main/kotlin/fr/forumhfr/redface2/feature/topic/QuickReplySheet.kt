@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionState
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.editor.EditorError
@@ -91,7 +92,7 @@ internal fun QuickReplySheet(
     initialQuotes: List<QuoteSelection> = emptyList(),
     legacyQuoteRequestDropped: Boolean = false,
     // ED-88 (#1616) — the inline citations of this opening are durable in the draft row.
-    onQuotesDelivered: () -> Unit = {},
+    onQuotesDelivered: (PendingInlineQuoteRequest) -> Unit = {},
 ) {
     val viewModel = hiltViewModel<QuickReplyViewModel, QuickReplyViewModel.Factory>(
         creationCallback = { factory -> factory.create(request) },
@@ -118,7 +119,7 @@ internal fun QuickReplySheet(
         // Attachment advances the opening id only for a new sheet; both flows filter stale signals.
         // Collect delivery before navigation: restoration retains its delivery before its close.
         launch(start = CoroutineStart.UNDISPATCHED) {
-            viewModel.quotesDelivered.collect { currentOnQuotesDelivered() }
+            viewModel.quotesDelivered.collect { currentOnQuotesDelivered(it.request) }
         }
         viewModel.effects.collect { effect ->
             when (effect) {

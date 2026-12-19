@@ -1459,6 +1459,32 @@ class QuickReplyDurableQuoteTest {
     }
 
     @Test
+    fun `restoring after a conflict deduplicates intact quotes and keeps other portions and text`() = runTest {
+        val scenario = Scenario()
+        val full = "[quotemsg=101]quote[/quotemsg]"
+        val part = "[quotemsg=101]part[/quotemsg]"
+        scenario.quoteGate = CompletableDeferred()
+        scenario.enqueue()
+        val sheet = scenario.open()
+        val revision = checkNotNull(scenario.store.entries[scenario.key]).version
+        val stored = Draft("$full\n\n$part\n\nstored text", pendingInlineQuoteRequest = scenario.request)
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, stored, revision) is StoreWriteResult.Written)
+        sheet.onTextChanged(TextFieldValue("live text"))
+        scenario.quoteGate?.complete(Unit)
+        runCurrent()
+        assertTrue(sheet.state.value.quoteStorageUnavailable)
+        sheet.onQuoteReloadRequested()
+        runCurrent()
+        assertTrue(sheet.state.value.restorableDraft.orEmpty().contains(full))
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+
+        val expected = "live text\n\n$full\n\n$part\n\nstored text"
+        assertEquals(expected, sheet.state.value.text.text)
+        assertEquals(expected, scenario.body)
+    }
+
+    @Test
     fun `invalid excerpt shell keeps the request pending and retry rewrites the correct shell`() = runTest {
         val scenario = Scenario(quoteBodies = listOf(QuoteBody.Excerpt("part")))
         scenario.quotePrefill = "[quotemsg=202]wrong post[/quotemsg]"

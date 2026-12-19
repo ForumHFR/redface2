@@ -267,13 +267,7 @@ fun PrivateMessageThreadScreen(
             onEditAcknowledgementPresented = viewModel::editAcknowledgementPresented,
             onReply = { onReply(request.threadId, state.page) },
             onQuote = { selection ->
-                val (page, numreponse, ref) = selection.locator
-                if (ref != null) {
-                    val quote = PendingInlineQuoteRequest.Quote(numreponse, page, ref, selection.body)
-                    viewModel.enqueueQuotes(listOf(quote)) {
-                        onQuote(request.threadId, page, PrivateMessageQuote(numreponse, ref))
-                    }
-                }
+                viewModel.enqueueQuote(selection) { page, quote -> onQuote(request.threadId, page, quote) }
             },
             onToggleMultiQuote = onToggleMultiQuote,
             onMultiQuote = {

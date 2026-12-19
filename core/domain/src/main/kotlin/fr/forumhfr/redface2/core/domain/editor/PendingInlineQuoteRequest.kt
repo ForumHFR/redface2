@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.core.domain.editor
 
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteScope
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import java.io.IOException
 
 /**
@@ -36,6 +37,13 @@ class PendingInlineQuoteRequest(val scope: QuoteScope, quotes: List<Quote>) {
     fun merge(other: PendingInlineQuoteRequest): PendingInlineQuoteRequest {
         require(key == other.key) { "Inline quote scopes differ" }
         return PendingInlineQuoteRequest(scope, quotes + other.quotes)
+    }
+
+    /** Whether this request includes every selection in the given basket and its reply scope. */
+    fun covers(scope: QuoteScope, selections: List<QuoteSelection>): Boolean {
+        val delivered = quotes.map { it.numreponse to it.body }.toSet()
+        return this.scope == scope && selections.isNotEmpty() &&
+            selections.all { (it.numreponse to it.body) in delivered }
     }
 
     override fun equals(other: Any?): Boolean {

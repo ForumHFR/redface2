@@ -75,8 +75,10 @@ internal class PrivateMessageReplyDraftSession(
 
     suspend fun awaitOfferDecision() { decisionCompleted?.await() }
     private var selectedOffer: EditorDraftStore.DraftOffer? = null
-    private var deliveryPending = false
-    private var stagedDelivery: String? = null
+    private data class StagedDelivery(val request: PendingInlineQuoteRequest, val body: String)
+
+    private var stagedDelivery: StagedDelivery? = null
+    private val deliveryPending: Boolean get() = stagedDelivery != null
     private val quoteCommit = Mutex()
     private var storageConflict = false
 
@@ -89,19 +91,15 @@ internal class PrivateMessageReplyDraftSession(
      * ED-132: after a storage conflict, Reload and Ignore first reread the row's version, Q and offers.
      * The field (C) is never replaced: a different stored body comes back as an offer (ED-121).
      */
-    suspend fun reconcileAfterConflict() {
-        if (!storageConflict || submission.drafts.invalidated) return
+    suspend fun reconcileAfterConflict() = quoteCommit.withLock {
+        if (!storageConflict || submission.drafts.invalidated) return@withLock
         val live = bodyFieldState.text.toString()
         val entry = submission.restore(draftKey)
-        if (!submission.isInitialized) return
+        if (!submission.isInitialized) return@withLock
         storageConflict = false
         if (entry?.draft?.body == live) submission.drafts.resumeContent()
-        if (submission.drafts.pendingInlineQuoteRequest == null) {
-            // Q was consumed elsewhere: nothing is left to commit, the autosave owns the field again.
-            deliveryPending = false
-            stagedDelivery = null
-            updateState { it.copy(quoteCommitPending = false) }
-        }
+        // A replaced or expanded Q needs its own GET. Keep the live field, releasing the old seal.
+        stagedDelivery = stagedDeliveryFor(submission.drafts.pendingInlineQuoteRequest)
         refreshOffers()
     }
 
@@ -126,11 +124,10 @@ internal class PrivateMessageReplyDraftSession(
     }
 
     /** ED-132: stage once; only the body + request CAS below can make this delivery durable. */
-    fun insertQuote(body: String) {
-        deliveryPending = true
-        stagedDelivery = body
+    private fun insertQuote(delivery: StagedDelivery) {
+        stagedDelivery = delivery
         val live = bodyFieldState.text.toString()
-        val quote = filterEditorQuotes(body.trimEnd(), live).body
+        val quote = filterEditorQuotes(delivery.body.trimEnd(), live).body
         val merge = insertEditorQuotes(live, quote.trimEnd(), submission.drafts.provenanceFor(live))
         val result = if (live.isBlank() && merge.body.isNotBlank()) merge.copy(body = merge.body + "\n") else merge
         if (result.body != live) replaceBody(result.body)
@@ -147,15 +144,22 @@ internal class PrivateMessageReplyDraftSession(
      */
     var quoteDeliveryObserver: () -> Unit = {}
 
-    suspend fun commitQuote(
+    suspend fun deliverQuote(
         request: PendingInlineQuoteRequest,
-        deliveredBody: String,
-    ): EditorDraftStore.StoreWriteResult = quoteCommit.withLock { commitQuoteLocked(request, deliveredBody) }
+        body: String,
+    ): EditorDraftStore.StoreWriteResult = quoteCommit.withLock {
+        if (submission.drafts.pendingInlineQuoteRequest != request) {
+            return@withLock EditorDraftStore.StoreWriteResult.Conflict
+        }
+        val delivery = stagedDeliveryFor(request) ?: StagedDelivery(request, body).also(::insertQuote)
+        commitQuoteLocked(delivery)
+    }
 
-    private suspend fun commitQuoteLocked(
-        request: PendingInlineQuoteRequest,
-        deliveredBody: String,
-    ): EditorDraftStore.StoreWriteResult {
+    private fun stagedDeliveryFor(request: PendingInlineQuoteRequest?): StagedDelivery? =
+        stagedDelivery?.takeIf { it.request == request }
+
+    private suspend fun commitQuoteLocked(delivery: StagedDelivery): EditorDraftStore.StoreWriteResult {
+        val (request, deliveredBody) = delivery
         val snapshot = EditorDraftStore.Draft(bodyFieldState.text.toString(), isPrivate = true,
             bodyProvenance = submission.drafts.provenanceFor(bodyFieldState.text.toString()),
             offerToResolve = pendingOfferResolution())
@@ -164,7 +168,6 @@ internal class PrivateMessageReplyDraftSession(
             submission.drafts.consumeInlineQuoteRequest(request, snapshot, deliveredBody)
         } else submission.drafts.consumeInlineQuoteRequest(request)
         if (result is EditorDraftStore.StoreWriteResult.Written) {
-            deliveryPending = false
             stagedDelivery = null
             if (sealsDelivery) quoteDeliveryObserver()
         }
@@ -407,9 +410,7 @@ internal class PrivateMessageReplyDraftSession(
      */
     suspend fun flushForClose(): Boolean {
         quoteCommit.withLock {
-            val pending = submission.drafts.pendingInlineQuoteRequest
-            val delivered = stagedDelivery
-            if (deliveryPending && pending != null && delivered != null) commitQuoteLocked(pending, delivered)
+            stagedDeliveryFor(submission.drafts.pendingInlineQuoteRequest)?.let { commitQuoteLocked(it) }
         }
         return !deliveryPending && submission.flushForClose(
             live = { EditorDraftStore.Draft(body = bodyFieldState.text.toString(), isPrivate = true) },
@@ -435,14 +436,14 @@ internal class PrivateMessageReplyDraftSession(
         return result is EditorDraftStore.StoreWriteResult.Written || (result == null && submission.isInitialized)
     }
 
-    private suspend fun writeIgnoredQuote(): EditorDraftStore.StoreWriteResult? {
+    private suspend fun writeIgnoredQuote(): EditorDraftStore.StoreWriteResult? = quoteCommit.withLock {
         val pending = submission.drafts.pendingInlineQuoteRequest
-        val delivered = stagedDelivery
-        return when {
+        val delivered = stagedDeliveryFor(pending)
+        when {
             submission.drafts.hasUnreadableInlineQuoteRequest ->
                 submission.drafts.discardUnreadableInlineQuoteRequest()
             pending == null -> null
-            deliveryPending && delivered != null -> commitQuote(pending, delivered)
+            delivered != null -> commitQuoteLocked(delivered)
             else -> submission.drafts.consumeInlineQuoteRequest(pending)
         }
     }

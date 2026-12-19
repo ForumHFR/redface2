@@ -273,10 +273,6 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         return submission.tryDisarm()
     }
 
-    // Declared before `init`: a delivery can run synchronously during construction.
-    private var deliveredRequest: PendingInlineQuoteRequest? = null
-    private var deliveredBody = ""
-
     init {
         observeBody()
         observePreview()
@@ -526,12 +522,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         draftSession.awaitOfferDecision()
         submission.flush(null)
         if (!submission.isInitialized || submission.session != opening) return
-        if (deliveredRequest != pending) {
-            draftSession.insertQuote(form.initialContent)
-            deliveredRequest = pending
-            deliveredBody = form.initialContent
-        }
-        val committed = draftSession.commitQuote(pending, deliveredBody)
+        val committed = draftSession.deliverQuote(pending, form.initialContent)
         if (!submission.isInitialized || submission.session != opening) return
         if (committed is EditorDraftStore.StoreWriteResult.Written) {
             savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)

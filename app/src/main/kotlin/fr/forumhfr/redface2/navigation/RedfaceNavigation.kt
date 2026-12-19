@@ -2093,6 +2093,7 @@ internal data class EditorQuotesHandoff(
     val scope: QuoteScope,
     val quotes: List<QuoteSelection>,
     val consumesBasket: Boolean,
+    val consumesInlineBasket: Boolean = consumesBasket && quotes.isEmpty(),
 )
 
 /** Returns this handoff only when it belongs to the editor's exact [scope]. */
@@ -3063,7 +3064,7 @@ private fun RedfaceNavHost(
                     // the shared #405 row, so the editor auto-applies it (resumeSharedDraft = true,
                     // same composition act). The sheet requires a decision on its restore offer
                     // before escalation, so the shared row contains the decided body.
-                    onEscalateToFullEditor = { subcat, page, quotes, consumesBasket ->
+                    onEscalateToFullEditor = { subcat, page, quotes, consumesBasket, consumesInlineBasket ->
                         // #1553: pending inline coordinates stay in the shared durable row. This
                         // handoff contains cards only, even after a failed quote GET in the sheet.
                         // #868-#870 — the escalated editor inherits the sheet session's basket
@@ -3077,6 +3078,7 @@ private fun RedfaceNavHost(
                                 scope = topicQuoteScope,
                                 quotes = quotes,
                                 consumesBasket = consumesBasket,
+                                consumesInlineBasket = consumesInlineBasket,
                             ),
                         )
                         backStack.add(
@@ -3292,13 +3294,10 @@ private fun RedfaceNavHost(
                             backStack.removeAt(backStack.lastIndex)
                         }
                     },
-                    // ED-88 (#1616) — the basket is emptied as soon as its citations are durable
-                    // in the draft (sealed C/Q transaction), same guards as the submit above. A
-                    // failed or dormant delivery never signals : the basket stays armed.
-                    onQuotesDelivered = {
-                        if (multiQuoteNavState.basket.isConsumedBy(
-                                editorQuoteScope, editorQuotesHandoff?.consumesBasket == true,
-                            )
+                    onQuotesDelivered = { delivery ->
+                        val basket = multiQuoteNavState.basket?.takeIf { it.scope == editorQuoteScope }
+                        if (editorQuotesHandoff?.consumesInlineBasket == true && basket != null &&
+                            delivery.covers(basket.scope, basket.selections)
                         ) {
                             multiQuoteNavState.onClear()
                         }

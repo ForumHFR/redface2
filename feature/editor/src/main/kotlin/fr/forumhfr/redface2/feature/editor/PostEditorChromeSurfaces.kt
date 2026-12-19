@@ -43,9 +43,7 @@ internal fun PostEditorChromeSurfaces(
         bodyState, adapter::closeDetails, adapter::reload,
         { adapter.returnToBody(onReturnToBody) },
         onIgnoreQuote = if (source.canIgnorePendingQuote && !source.hasDormantQuote) adapter::ignoreQuote else null,
-        retryLabel = if (source.pendingQuotes.any { it.body is QuoteBody.Excerpt }) {
-            UiR.string.editor_action_retry_quote
-        } else UiR.string.editor_action_reload,
+        retryLabel = source.quoteRetryLabel,
         onDismiss = adapter::dismissDetails,
         body = {
             PostEditorSubjectPanel(adapter, bodyState, onReturnToBody) {
@@ -141,10 +139,15 @@ private fun QuoteDecisions(adapter: PostEditorChromeAdapter, key: EventKey? = nu
         }
     } else if (adapter.hasPendingQuoteRecovery) {
         TextButton(onClick = adapter::reloadPendingQuote, enabled = !source.isLoadingForm) {
-            Text(stringResource(UiR.string.editor_action_reload))
+            Text(stringResource(source.quoteRetryLabel))
         }
     }
     TextButton(onClick = { adapter.ignoreQuote(key) }, enabled = source.canIgnorePendingQuote) {
         Text(stringResource(UiR.string.editor_action_ignore_quote))
     }
 }
+
+private val PostEditorState.quoteRetryLabel: Int
+    get() = if (pendingQuotes.any { it.body is QuoteBody.Excerpt }) {
+        UiR.string.editor_action_retry_quote
+    } else UiR.string.editor_action_reload

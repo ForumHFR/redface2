@@ -670,6 +670,47 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
+    fun `MP close during reload cannot seal a newly requested excerpt with the staged full quote`() = runTest {
+        val key = EditorDraftKey.mpReply(request.threadId)
+        val full = PendingInlineQuoteRequest.privateMessage(
+            request.threadId, listOf(PendingInlineQuoteRequest.Quote(101, 2, 7)),
+        )
+        val excerpt = PendingInlineQuoteRequest.privateMessage(
+            request.threadId, listOf(full.quotes.single().copy(body = QuoteBody.Excerpt("part"))),
+        )
+        draftStore.preload(key, EditorDraftStore.Draft("", isPrivate = true, pendingInlineQuoteRequest = full))
+        val firstGet = CompletableDeferred<ReplyForm>()
+        val retryGet = CompletableDeferred<ReplyForm>()
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers { firstGet.await() }
+        val vm = viewModel(repository)
+        runCurrent()
+
+        val other = EditorDraftSession(draftStore, key)
+        other.load()
+        assertTrue(other.enqueueInlineQuoteRequest(excerpt) is EditorDraftStore.StoreWriteResult.Written)
+        val expandedRequest = full.merge(excerpt)
+        val quote = "[quotemsg=101,1,7]full[/quotemsg]"
+        firstGet.complete(form(initialContent = quote))
+        runCurrent()
+        assertTrue(vm.state.value.quoteCommitPending)
+        assertEquals(expandedRequest, draftStore.saved[key]?.pendingInlineQuoteRequest)
+
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers { retryGet.await() }
+        vm.retryFormLoad()
+        runCurrent()
+        assertTrue(vm.state.value.isLoadingForm)
+        vm.quotesDelivered.test {
+            vm.onCloseRequested()
+            runCurrent()
+            assertEquals(expandedRequest, draftStore.saved[key]?.pendingInlineQuoteRequest)
+            assertEquals("$quote\n", draftStore.saved[key]?.body)
+            expectNoEvents()
+        }
+        vm.effects.test { assertEquals(PrivateMessageReplyEffect.CloseCommitted, awaitItem()) }
+    }
+
+    @Test
     fun `fresh quote-only opening discards private C before another death and preserves offered D`() = runTest {
         val repository = mockk<PrivateMessageWriteRepository>()
         coEvery { repository.fetchReplyForm(any(), any()) } returns form()

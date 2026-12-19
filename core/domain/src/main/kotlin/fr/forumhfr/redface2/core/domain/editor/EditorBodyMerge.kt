@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.domain.editor
 
+import fr.forumhfr.redface2.core.domain.write.QuotedNumreponses
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 
 /** Durable provenance of C. Contains private content; never put it in a Bundle or diagnostics. */
@@ -162,7 +163,7 @@ fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes
     return FilteredEditorQuotes(if (duplicates == 0) delivered else filtered.trim(), duplicates)
 }
 
-/** A delivery is sealed only while the materialized outer blocks for the request are all present. */
+/** Checks live content against the materialization of this exact request, supplied by the caller. */
 fun PendingInlineQuoteRequest.isDeliveredIn(current: String, delivered: String): Boolean {
     val expected = editorQuoteBlocks(delivered, outerOnly = true).map { it.identity }
     val requestedPosts = quotes.map { it.numreponse }.toSet()
@@ -172,7 +173,7 @@ fun PendingInlineQuoteRequest.isDeliveredIn(current: String, delivered: String):
 
 /** Same content comparison as inline delivery: number AND content, within a known scope. */
 data class EditorQuoteBlock(val range: IntRange, val identity: Pair<Int, String>)
-private val quoteTag = Regex("""\[quotemsg=\s*(\d+)\s*(?:,[^\]]*)?]|\[/quotemsg]""", RegexOption.IGNORE_CASE)
+private val quoteTag = Regex(QuotedNumreponses.QUOTEMSG_OPEN_TAG.pattern + """|\[/quotemsg]""", RegexOption.IGNORE_CASE)
 
 fun editorQuoteBlocks(text: String, outerOnly: Boolean = false): List<EditorQuoteBlock> = buildList {
     val stack = mutableListOf<MatchResult>()

@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
@@ -31,6 +32,18 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsClock
+import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
+import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
+import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.Draft
+import fr.forumhfr.redface2.core.domain.editor.EditorSessionResources
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
+import fr.forumhfr.redface2.core.domain.media.PostImageSaver
+import fr.forumhfr.redface2.core.domain.write.ReplyRepository
+import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
@@ -39,7 +52,13 @@ import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
+import fr.forumhfr.redface2.core.model.write.ReplyContext
+import fr.forumhfr.redface2.core.model.write.ReplyForm
+import fr.forumhfr.redface2.core.model.write.ReplySubmitResult
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -220,6 +239,7 @@ class TopicPostCardMultiQuoteTest {
     }
 
     @Test
+    @Config(shadows = [NoopTopicShadowMagnifier::class, TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
     fun `selected quote uses the same full editor and quick reply routing as the tap`() {
         val text = "Selected"
         val post = samplePost().copy(content = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text(text))))))
@@ -245,16 +265,15 @@ class TopicPostCardMultiQuoteTest {
             override fun close() = Unit
         }
         composeTestRule.setContent {
+            rememberImageActionsModel()
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
-                    TopicPostList(
-                        state = state.value, listState = rememberLazyListState(), pollManualExpanded = null,
-                        multiQuoteSelection = emptyList(),
-                        onQuoteRequested = { selection ->
-                            routeTopicQuote(
-                                state.value.writingSurfacePreset, selection, { quick += it }, { full += it },
-                            )
-                        },
+                    TopicContent(
+                        state = state.value, listState = rememberLazyListState(),
+                        onIntent = {}, onBack = {}, onReply = { _, _, quotes -> full += quotes },
+                        prepareSheetQuotes = { quotes, _ -> quick += quotes },
+                        onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> },
+                        onOpenPage = {}, onCitingPostClick = {},
                     )
                 }
             }
@@ -266,6 +285,9 @@ class TopicPostCardMultiQuoteTest {
         fun quoteAction(): TextContextMenuItem? = checkNotNull(menu).data().components
             .filterIsInstance<TextContextMenuItem>().singleOrNull { it.label == "Citer" }
 
+        composeTestRule.onNodeWithText("Citer").performClick()
+        assertEquals(post.toQuoteSelection(topic.page), full.single())
+        composeTestRule.runOnIdle { full.clear() }
         body.performTouchInput { longClick(point) }
         composeTestRule.runOnIdle {
             assertTrue(full.isEmpty())
@@ -284,9 +306,115 @@ class TopicPostCardMultiQuoteTest {
         assertTrue(quick.isEmpty())
 
         composeTestRule.runOnIdle { state.value = initial.copy(writingSurfacePreset = WritingSurfacePreset.SHEET) }
+        composeTestRule.onNodeWithText("Citer").performClick()
+        assertEquals(post.toQuoteSelection(topic.page), quick.single())
+        composeTestRule.runOnIdle { quick.clear() }
         body.performTouchInput { longClick(point) }
         composeTestRule.runOnIdle { checkNotNull(quoteAction()).onClick(session) }
         assertEquals(full, quick)
+    }
+
+    @Test
+    @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
+    fun `an older excerpt cannot consume the card basket before its successful send`() {
+        val post = samplePost()
+        val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(post))
+        val basket = listOf(post.toQuoteSelection(topic.page))
+        val state = TopicUiState(
+            request = TopicRequest(topic.cat, topic.post, topic.page, null),
+            mode = TopicUiState.Mode.Loaded(topic),
+            availablePages = listOf(1, 2),
+            isAuthenticated = true,
+            writingSurfacePreset = WritingSurfacePreset.SHEET,
+        )
+        val drafts = VersionedEditorDraftStore()
+        val key = EditorDraftKey.reply(topic.cat, topic.post)
+        val pending = PendingInlineQuoteRequest(topic.cat, topic.post, listOf(
+            PendingInlineQuoteRequest.Quote(post.numreponse, topic.page, post.quoteRef, QuoteBody.Excerpt("part")),
+        ))
+        drafts.preload(key, Draft("", pendingInlineQuoteRequest = pending))
+        val full = "[quotemsg=${post.numreponse}]full[/quotemsg]"
+        val excerpt = full.replace("]full", "]part")
+        val replies = mockk<ReplyRepository>()
+        coEvery { replies.fetchReplyForm(any()) } coAnswers {
+            val context = firstArg<ReplyContext>()
+            ReplyForm("hash", "topic", emptyMap(), false, full.takeIf { context.quotedNumreponse != null }.orEmpty())
+        }
+        coEvery { replies.submitReply(any(), any(), any(), any()) } returns ReplySubmitResult.Success(null, null)
+        val request = QuickReplyRequest(topic.cat, topic.subcat, topic.post, topic.page)
+        var consumed = 0
+        lateinit var sheet: QuickReplyViewModel
+        composeTestRule.setContent {
+            sheet = viewModel {
+                QuickReplyViewModel(
+                    request, SavedStateHandle(), replies, TopicReplyQuoteMaterializer(replies),
+                    EditorSessionResources(
+                        drafts, FakeUserPreferencesRepository(quoteCardsEnabled = true),
+                        quickReplyAuthRepository(), DiagnosticsClock { System.nanoTime() }, DiagnosticsLog(),
+                    ),
+                )
+            }
+            rememberImageActionsModel()
+            RedfaceTheme(darkTheme = false) {
+                TopicContent(
+                    state = state, listState = rememberLazyListState(),
+                    onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
+                    onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> },
+                    onOpenPage = {}, onCitingPostClick = {},
+                    multiQuoteSelections = basket,
+                    onQuickReplyBasketConsumed = { _, _ -> consumed++ },
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithContentDescription("Citer 1 message sélectionné").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle {
+            assertEquals("$excerpt\n", drafts.saved[key]?.body)
+            assertEquals(basket, sheet.state.value.quotes)
+            assertEquals(0, consumed)
+        }
+        composeTestRule.onNodeWithText("Envoyer").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, consumed)
+        coVerify(exactly = 1) { replies.submitReply(any(), any(), "$full\n\n$excerpt\n", any()) }
+    }
+
+    @Test
+    @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
+    fun `a revealed blocked post keeps its menu without quote actions`() {
+        val post = samplePost()
+        val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(post))
+        composeTestRule.setContent {
+            rememberImageActionsModel()
+            RedfaceTheme(darkTheme = false) {
+                TopicContent(
+                    state = TopicUiState(
+                        request = TopicRequest(topic.cat, topic.post, topic.page, null),
+                        mode = TopicUiState.Mode.Loaded(topic, hiddenNumreponses = setOf(post.numreponse)),
+                        availablePages = listOf(1, 2), isAuthenticated = true,
+                    ),
+                    listState = rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
+                    onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> }, onOpenPage = {},
+                    onCitingPostClick = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("Afficher").performClick()
+        composeTestRule.onNodeWithText("Citer").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("Options du post").performClick()
+        composeTestRule.onNodeWithText("Citer le début").assertDoesNotExist()
+        composeTestRule.onNodeWithText(ADD_DESC).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Ne plus masquer cet utilisateur").assertExists()
+    }
+
+    @Composable
+    private fun rememberImageActionsModel() {
+        viewModel {
+            PostImageActionsViewModel(object : PostImageSaver {
+                override suspend fun save(url: String) = error("Unexpected image action")
+            })
+        }
     }
 
     private fun samplePost(): Post = Post(

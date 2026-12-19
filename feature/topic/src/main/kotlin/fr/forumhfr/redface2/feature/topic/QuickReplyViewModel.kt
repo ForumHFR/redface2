@@ -157,7 +157,7 @@ sealed interface QuickReplyEffect {
 }
 
 /** A sealed C/Q delivery belongs to one sheet opening, including its restored mounts. */
-data class QuickReplyQuotesDelivered(val openingId: Long)
+data class QuickReplyQuotesDelivered(val openingId: Long, val request: PendingInlineQuoteRequest)
 
 /**
  * Vague 4 (#604) lot 1 — the THIN ViewModel behind [QuickReplySheet]. Deliberately a fraction of
@@ -193,7 +193,7 @@ class QuickReplyViewModel @AssistedInject constructor(
 
     /**
      * ED-88 (#1616) — one signal per SEALED C/Q transaction : the quoted body is in the row and
-     * its request is erased, together. The topic surface empties the multi-quote basket on it. Its
+     * its request is erased, together. The request lets the topic identify a basket delivery. Its
      * own conflated channel, not an effect : a delivery is not a navigation outcome, and nothing
      * here may reorder or delay the close and submit effects.
      */
@@ -540,7 +540,7 @@ class QuickReplyViewModel @AssistedInject constructor(
             opening.resolveDraftWrite(result)
             finishInlineQuoteDelivery()
             quoteSeal = null
-            if (delivered) _quotesDelivered.trySend(QuickReplyQuotesDelivered(deliveryOpeningId))
+            if (delivered) _quotesDelivered.trySend(QuickReplyQuotesDelivered(deliveryOpeningId, pending))
             if (sheetOpen) scheduleAutosave() // A close owns its final snapshot instead.
         } else {
             // A refused non-cancellable write must release busy state even on the hidden sheet.
@@ -656,7 +656,11 @@ class QuickReplyViewModel @AssistedInject constructor(
         mergedDraftOffer = offered
         restoredOfferAwaitingWrite = offered
         if (needsMerge) {
-            seedDraft(if (existing.isBlank() || existing == offered) offered else existing.trimEnd() + "\n\n" + offered)
+            val fresh = filterEditorQuotes(offered, existing).body
+            if (fresh.isNotBlank() && existing != offered) {
+                val combined = listOf(existing.trimEnd(), fresh).filter { it.isNotBlank() }.joinToString("\n\n")
+                seedDraft(combined)
+            }
         }
         _state.update { it.copy(restorableDraft = null) }
         resolveDraftOffer(offered, restoring = true)

@@ -27,7 +27,10 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.write.PrivateMessageWriteRepository
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
+import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
 import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -140,22 +143,30 @@ class PrivateMessageThreadViewModelTest {
     }
 
     @Test
-    fun `MP quote navigation waits for a durable private request with ordered page and ref coordinates`() = runTest {
+    fun `MP direct excerpt joins a full quote and waits for durable storage before navigating`() = runTest {
         val drafts = VersionedEditorDraftStore()
         val vm = threadViewModel(loadedRepository(), draftStore = drafts)
-        val returned = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val full = PendingInlineQuoteRequest.Quote(202, 4, 8)
+        vm.enqueueQuotes(listOf(full)) {}
+        val returned = CompletableDeferred<Unit>()
         drafts.saveReturnGate = returned
-        var navigated = false
-        val quotes = listOf(PendingInlineQuoteRequest.Quote(202, 4, 8, QuoteBody.Excerpt("part")),
-            PendingInlineQuoteRequest.Quote(101, 2, 7))
-        vm.enqueueQuotes(quotes) { navigated = true }
+        val body = QuoteBody.Excerpt("part")
+        val selection = QuoteSelection(QuoteLocator(4, 202, 8), "Alice", "", body)
+        val navigation = mutableListOf<Pair<Int, PrivateMessageQuote>>()
+
+        vm.enqueueQuote(selection.copy(locator = selection.locator.copy(ref = null))) { page, quote ->
+            navigation += page to quote
+        }
+        assertEquals(listOf(full), drafts.saved[EditorDraftKey.mpReply(42)]?.pendingInlineQuoteRequest?.quotes)
+
+        vm.enqueueQuote(selection) { page, quote -> navigation += page to quote }
         val stored = checkNotNull(drafts.saved[EditorDraftKey.mpReply(42)])
         assertTrue(stored.isPrivate)
-        assertEquals(quotes, stored.pendingInlineQuoteRequest?.quotes)
-        assertFalse(navigated)
+        assertEquals(listOf(full, full.copy(body = body)), stored.pendingInlineQuoteRequest?.quotes)
+        assertTrue(navigation.isEmpty())
         returned.complete(Unit)
         testScheduler.runCurrent()
-        assertTrue(navigated)
+        assertEquals(listOf(4 to PrivateMessageQuote(202, 8)), navigation)
     }
 
     @Test

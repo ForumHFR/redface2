@@ -30,6 +30,15 @@ class QuoteTruncationTest {
         }
     }
 
+    @Test
+    fun `an unterminated opening cannot absorb another opening tag`() {
+        val malformed = "[quotemsg=101,1,7[quotemsg=202,2,8]texte[/quotemsg]"
+
+        assertThrows(IllegalStateException::class.java) {
+            replaceQuoteBody(malformed, 101, "part")
+        }
+        assertEquals(malformed, truncateQuote(malformed, limit = 2))
+    }
 
     @Test
     fun `long quote truncates with the default limit and keeps the quote shell`() {

@@ -585,7 +585,9 @@ en MP (avec la page et le `ref` de la source en MP). Il remplace seulement le co
 l’unique bloc externe `[quotemsg]` complet et non vide dont le premier paramètre correspond au
 `numreponse` demandé. Les balises serveur et leurs blancs extérieurs sont conservés.
 Une coquille vide, composite, mal fermée ou portant un autre numéro fait échouer la préparation
-avec réessai. Un lot conserve le premier formulaire et son contexte pour l’envoi.
+avec réessai. En MP, l’envoi reprend le formulaire et le contexte de la première citation du lot.
+En sujet, une citation insérée dans le texte laisse l’envoi partir d’un contexte de réponse simple.
+Lors d’un envoi avec des cartes, le formulaire et le contexte de la première carte sont utilisés.
 
 #### Succès et erreurs reply
 

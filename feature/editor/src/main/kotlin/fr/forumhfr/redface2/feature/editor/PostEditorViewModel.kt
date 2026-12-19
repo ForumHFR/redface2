@@ -216,8 +216,8 @@ class PostEditorViewModel @AssistedInject constructor(
      * together) : `:app` empties the multi-quote basket on it. Its own conflated channel, not an
      * effect : a delivery is not a navigation outcome and must never precede one in that queue.
      */
-    private val _quotesDelivered: Channel<Unit> = Channel(capacity = Channel.CONFLATED)
-    val quotesDelivered: Flow<Unit> = _quotesDelivered.receiveAsFlow()
+    private val _quotesDelivered: Channel<PendingInlineQuoteRequest> = Channel(capacity = Channel.CONFLATED)
+    val quotesDelivered: Flow<PendingInlineQuoteRequest> = _quotesDelivered.receiveAsFlow()
 
     // Keep the last served capability across token invalidation; null means no form has loaded yet.
     private var servedSubjectEditable: Boolean? = null
@@ -578,7 +578,7 @@ class PostEditorViewModel @AssistedInject constructor(
                     finishInlineQuoteDelivery()
                     // Sealed: C was written with Q. Not sealed: edits made while the delivery was
                     // pending were never autosaved (draftSnapshot is null until now), so persist C.
-                    if (sealsDelivery) _quotesDelivered.trySend(Unit) else scheduleAutosave()
+                    if (sealsDelivery) _quotesDelivered.trySend(checkNotNull(pending)) else scheduleAutosave()
                     if (loadedForm == null) {
                         loadReplyFormIfPossible(preserveDraft = true)
                     }
@@ -746,7 +746,7 @@ class PostEditorViewModel @AssistedInject constructor(
             finishInlineQuoteDelivery()
             deliveredQuoteBody = null
             if (sealsDelivery) {
-                _quotesDelivered.trySend(Unit) // ED-88: all citations are durable, the basket may go.
+                _quotesDelivered.trySend(pending)
                 if (duplicateQuoteDelivery) chromeEvents.quoteAlreadyDelivered()
             }
             duplicateQuoteDelivery = false
