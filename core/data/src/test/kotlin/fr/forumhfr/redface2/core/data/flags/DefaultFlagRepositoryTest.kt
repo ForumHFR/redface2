@@ -83,6 +83,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -1175,11 +1176,21 @@ class DefaultFlagRepositoryTest {
         val repo = buildRepository(api, stubForumRepository(sampleCategories), flagDao = dao, hfrClient = hfr)
         val partial = repo.refresh(FlagType.CYAN) as FlagsResult.Success
         assertTrue(partial.issue != null)
-        assertTrue(repo.addFlag(sampleFlagAddContext(), "xat").isSuccess)
+        val context = sampleFlagAddContext()
+        // The write-time check reads topics/last outside the inventory's FlagFetchTrace.
+        coEvery {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns EMPTY_PAGE
+        assertTrue(repo.addFlag(context, "xat").isSuccess)
+        val warm = (repo.findFlag(context.cat, context.topicId) as FlagLookup.Found).flag
+        assertTrue(warm.isPositionStale)
+        assertFalse(warm.hasUnread)
+        assertNull(warm.lastPostReadId)
         val cached = repo.observeCached(FlagType.CYAN).first() as FlagsResult.Success
         assertEquals(partial.coverage, cached.coverage)
         assertEquals(partial.issue, cached.issue)
         assertTrue(cached.flags.single().isFavorite)
+        assertEquals(warm, cached.flags.single())
         assertEquals(STALE_FLAG_POSITION, dao.getFlags("xat", FlagType.CYAN).single().fetchedAt)
     }
 
@@ -2885,6 +2896,31 @@ class DefaultFlagRepositoryTest {
         coVerify(exactly = 0) { hfr.addFlag(any()) }
         assertTrue(repo.addFlag(context, "xat", allowMove = true).isSuccess)
         coVerify(exactly = 1) { hfr.addFlag(context) }
+    }
+
+    @Test
+    fun `addFlag refuses to write when the final sticky response is invalid`() = runTest {
+        val context = sampleFlagAddContext()
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+
+        listOf("""{"resource":{}}""", """{"resource":{""").forEach { body ->
+            coEvery {
+                api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+            } returns body
+
+            val result = repo.addFlag(context, "xat")
+            assertTrue(
+                "Expected a schema failure for $body, got $result",
+                result.exceptionOrNull() is SerializationException,
+            )
+        }
+        coVerify(exactly = 2) {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        }
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
     }
 
     @Test

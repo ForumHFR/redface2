@@ -1,8 +1,6 @@
 package fr.forumhfr.redface2.core.data.flags
 
 import android.util.Log
-import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
-import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
@@ -798,7 +796,7 @@ class DefaultFlagRepository @Inject constructor(
                     resultsPerPage = DEFAULT_RESULTS_PER_PAGE,
                     useAuth = true,
                 )
-                val envelope = json.decodeFromString<RestListEnvelope<RestTopic>>(body)
+                val envelope = decodeFlagPage(json, body)
                 RestFlagMappers.toStickyFlags(
                     envelope = envelope,
                     type = FlagType.FAVORITE,
@@ -983,7 +981,7 @@ class DefaultFlagRepository @Inject constructor(
             bumpCacheGeneration(type)
             cachedFetchTraces.remove(type)
             cachedSuccesses[type]?.let { snapshot ->
-                snapshot.copy(flags = snapshot.flags.map { row -> row.afterFavoriteAdded(context) })
+                snapshot.copy(flags = snapshot.flags.map { it.afterFavoriteAdded(context).withoutStalePosition() })
                     .also { cachedSuccesses[type] = it }
             }
         }

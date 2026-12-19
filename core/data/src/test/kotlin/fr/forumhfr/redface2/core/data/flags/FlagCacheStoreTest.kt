@@ -173,7 +173,10 @@ class FlagCacheStoreTest {
 
     @Test
     fun `unknown favourite position survives reopening and stays stale until a successful read`() = runTest {
-        val target = row(13).copy(source = FlagSource.LEGACY_UNKNOWN, lastPostReadId = 12L)
+        val target = row(13).copy(
+            source = FlagSource.LEGACY_UNKNOWN, totalPages = 2, replyCount = 42,
+            lastReadPage = 2, lastPosition = 41, lastPostReadId = 12L,
+        )
         val other = row(23)
         val dao = database.flagDao()
         val coverage = coverage(listOf(13, 23), now)
@@ -186,10 +189,17 @@ class FlagCacheStoreTest {
 
         val cached = requireNotNull(store.load(FlagType.CYAN, "alice"))
         assertFalse(cached.isFresh)
-        assertTrue(cached.result.flags.single { it.cat == 13 }.isFavorite)
-        assertEquals(12L, cached.result.flags.single { it.cat == 13 }.lastPostReadId)
+        val stale = cached.result.flags.single { it.cat == 13 }
+        assertTrue(stale.isFavorite)
+        assertTrue(stale.isPositionStale)
+        assertFalse(stale.hasUnread)
+        assertEquals(1, stale.lastReadPage)
+        assertNull(stale.lastPosition)
+        assertNull(stale.lastPostReadId)
         val reopenedDao = database.flagDao()
-        assertEquals(other, reopenedDao.getFlags("alice", FlagType.CYAN).single { it.cat == 23 })
+        val rows = reopenedDao.getFlags("alice", FlagType.CYAN)
+        assertEquals(other, rows.single { it.cat == 23 })
+        assertEquals(target.copy(isFavorite = true, fetchedAt = STALE_FLAG_POSITION), rows.single { it.cat == 13 })
         assertEquals(coverage.toSet(), reopenedDao.getCoverage("alice", FlagType.CYAN).toSet())
         val offline = FlagRefreshBatch(null, emptyList(), now, cause = IOException("offline"))
         val retained = store.merge("alice", FlagType.CYAN, offline).snapshot.rows
@@ -200,7 +210,10 @@ class FlagCacheStoreTest {
         store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, refreshed).snapshot)
         val loaded = requireNotNull(store.load(FlagType.CYAN, "alice"))
         assertTrue(loaded.isFresh)
-        assertEquals(42L, loaded.result.flags.single { it.cat == 13 }.lastPostReadId)
+        val fresh = loaded.result.flags.single { it.cat == 13 }
+        assertFalse(fresh.isPositionStale)
+        assertTrue(fresh.hasUnread)
+        assertEquals(42L, fresh.lastPostReadId)
     }
 
     @Test

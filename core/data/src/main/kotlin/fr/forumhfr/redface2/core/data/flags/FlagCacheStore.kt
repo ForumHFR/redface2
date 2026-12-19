@@ -30,11 +30,12 @@ class FlagCacheStore @Inject constructor(
             return@withContext null
         }
         val result = snapshot.toResult()
-        CachedFlags(result, isFresh(result) && snapshot.rows.none { it.fetchedAt == STALE_FLAG_POSITION })
+        CachedFlags(result, isFresh(result))
     }
 
     fun isFresh(result: FlagsResult.Success): Boolean = result.coverage.isComplete &&
         result.refreshStatus == FlagRefreshStatus.COMPLETE &&
+        result.flags.none { it.isPositionStale } &&
         result.coverage.oldestSuccessAt?.let { CachePolicy.isFresh(it, CachePolicy.flags, clock) } == true
 
     internal data class Merge(val snapshot: FlagCacheSnapshot, val shouldPersist: Boolean)
@@ -83,7 +84,7 @@ class FlagCacheStore @Inject constructor(
             lastReadPage = flag.lastReadPage,
             lastPosition = flag.lastPosition,
             lastPostReadId = flag.lastPostReadId,
-            fetchedAt = if (flag.lastPostReadId == context.numreponse.toLong()) row.fetchedAt else STALE_FLAG_POSITION,
+            fetchedAt = if (flag.isPositionStale) STALE_FLAG_POSITION else row.fetchedAt,
         )
         flagDao.updateFlag(updated)
         snapshot.copy(rows = snapshot.rows.map { if (it === row) updated else it }).toResult()
@@ -100,14 +101,14 @@ class FlagCacheStore @Inject constructor(
 }
 
 // Keep the last complete REST reading tuple when the post's absolute rank is unknown.
-// Mark only that Room row stale until an authorized refresh can replace it.
+// Mark only the affected row stale until an authorized refresh can replace it.
 internal val STALE_FLAG_POSITION: Instant = Instant.EPOCH
 
 internal fun Flag.afterFavoriteAdded(context: FlagAddContext): Flag {
     if (cat != context.cat || topicId != context.topicId) return this
     val position = context.postIndex
-    return if (position == null || postsPerPage <= 0) {
-        copy(isFavorite = true)
+    return if (isPositionStale || position == null || postsPerPage <= 0) {
+        copy(isFavorite = true, isPositionStale = true)
     } else {
         val page = (position - 1) / postsPerPage + 1
         copy(
@@ -120,6 +121,13 @@ internal fun Flag.afterFavoriteAdded(context: FlagAddContext): Flag {
             lastPostReadId = context.numreponse.toLong(),
         )
     }
+}
+
+/** Expose the topic without offering the obsolete reading position. */
+internal fun Flag.withoutStalePosition(): Flag = if (isPositionStale) {
+    copy(hasUnread = false, lastReadPage = 1, lastPosition = null, lastPostReadId = null)
+} else {
+    this
 }
 
 internal fun FlagTopicEntity.toFlag(): Flag = Flag(
@@ -139,6 +147,7 @@ internal fun FlagTopicEntity.toFlag(): Flag = Flag(
     firstPostAuthor = firstPostAuthor,
     lastReplyAuthor = lastReplyAuthor,
     lastReplyAt = lastReplyAt,
+    isPositionStale = fetchedAt == STALE_FLAG_POSITION,
 )
 
 internal fun Flag.toEntity(userId: String, fetchedAt: Instant, source: FlagSource): FlagTopicEntity = FlagTopicEntity(

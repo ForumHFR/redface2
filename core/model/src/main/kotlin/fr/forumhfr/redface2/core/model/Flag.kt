@@ -94,6 +94,8 @@ data class Flag(
      * synthetic [type] is display-only and must never be used for a `delflag` mutation.
      */
     val resolvedFromServer: Boolean = true,
+    /** A favourite move invalidated the reading position pending an authorized refresh. */
+    val isPositionStale: Boolean = false,
 )
 
 /**

@@ -29,6 +29,17 @@ class FlagTopicRouteTest {
         assertNull(flagTopicRoute(outOfBounds, page = 5, resumeReading = false).scrollTo)
     }
 
+    @Test
+    fun `a stale flag opens the topic without resuming or anchoring`() {
+        val stale = flag.copy(isPositionStale = true)
+
+        assertEquals(TopicRoute(cat = 13, post = 42), flagTopicRoute(stale, page = 5, resumeReading = true))
+        assertEquals(
+            TopicRoute(cat = 13, post = 42, page = 5),
+            flagTopicRoute(stale, page = 5, resumeReading = false),
+        )
+    }
+
     private val flag = Flag(
         cat = 13,
         subcat = null,

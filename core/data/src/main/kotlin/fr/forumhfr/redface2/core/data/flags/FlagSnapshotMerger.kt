@@ -102,7 +102,7 @@ internal fun FlagCacheSnapshot.toResult(): FlagsResult.Success {
     val truncated = coverage.any { it.failure == FlagFailureKind.PAGE_CAP }
     val rowDates = rows.map { it.fetchedAt }.filterNot { it == STALE_FLAG_POSITION }
     return FlagsResult.Success(
-        flags = rows.map { it.toFlag() }.sortedByDescending { it.lastReplyAt },
+        flags = rows.map { it.toFlag().withoutStalePosition() }.sortedByDescending { it.lastReplyAt },
         issue = if (missingStickies.isEmpty() && !truncated) null else FlagRefreshIssue(missingStickies, truncated),
         coverage = domainCoverage,
         refreshStatus = refreshStatus(domainCoverage),

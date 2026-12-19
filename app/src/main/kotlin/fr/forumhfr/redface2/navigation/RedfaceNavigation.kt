@@ -392,17 +392,22 @@ data class TopicRoute(
     val resumeFlagReading: Boolean = false,
 ) : RedfaceNavKey
 
-internal fun flagTopicRoute(flag: Flag, page: Int, resumeReading: Boolean): TopicRoute = TopicRoute(
-    cat = flag.cat,
-    post = flag.topicId,
-    page = page,
-    // A clamped resume keeps the original anchor. An explicit page keeps it only on lastReadPage.
-    scrollTo = flag.lastPostReadId
-        ?.takeIf { (resumeReading || page == flag.lastReadPage) && it in 1L..Int.MAX_VALUE.toLong() }
-        ?.toInt(),
-    forceRefresh = true,
-    resumeFlagReading = resumeReading,
-)
+internal fun flagTopicRoute(flag: Flag, page: Int, resumeReading: Boolean): TopicRoute {
+    if (flag.isPositionStale) {
+        return TopicRoute(cat = flag.cat, post = flag.topicId, page = if (resumeReading) 1 else page)
+    }
+    return TopicRoute(
+        cat = flag.cat,
+        post = flag.topicId,
+        page = page,
+        // A clamped resume keeps the original anchor. An explicit page keeps it only on lastReadPage.
+        scrollTo = flag.lastPostReadId
+            ?.takeIf { (resumeReading || page == flag.lastReadPage) && it in 1L..Int.MAX_VALUE.toLong() }
+            ?.toInt(),
+        forceRefresh = true,
+        resumeFlagReading = resumeReading,
+    )
+}
 
 @Serializable
 data class PostEditorRoute(

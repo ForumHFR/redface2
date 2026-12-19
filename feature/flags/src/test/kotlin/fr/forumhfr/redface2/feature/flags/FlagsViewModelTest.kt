@@ -1320,6 +1320,26 @@ class FlagsViewModelTest {
     }
 
     @Test
+    fun `a stale flag stays visible in an unread-only category without an unread marker`() = runTest {
+        val flags = FakeFlagRepository()
+        val forum = FakeForumRepository(catIds = listOf(1, 10))
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val prefs = FakeUserPreferencesRepository(hideReadCategories = true)
+        val vm = viewModel(auth, flags, forum, prefs)
+        val stale = stubFlag(1, FlagType.CYAN).copy(hasUnread = false, isPositionStale = true)
+        val read = stubFlag(2, FlagType.CYAN).copy(cat = 10, hasUnread = false)
+
+        vm.flagsState.test {
+            awaitItem() // initial null
+            flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(stale, read)))
+            val row = sections(awaitItem() as FlagsListUiState.Success).single().topics.single()
+            assertEquals(stale, row.flag)
+            assertFalse(row.hasUnread)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `setFlagsUnreadOnly false reveals read CYAN topics without refetch`() = runTest {
         val flags = FakeFlagRepository()
         val forum = FakeForumRepository(catIds = listOf(1))
