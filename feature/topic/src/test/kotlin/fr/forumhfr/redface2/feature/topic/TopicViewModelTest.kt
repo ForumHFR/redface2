@@ -2678,6 +2678,44 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `returning to a flag before the first response resumes reading on the same entry`() = runTest {
+        val page = fakeTopic(2, 5, posts = listOf(fakePost(50), fakePost(55), fakePost(60)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    networkReady.await()
+                    emit(TopicPageEmission(page, provisional = false, fromNetwork = true))
+                }
+            }
+        }
+        val handle = SavedStateHandle()
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Authenticated("xaat")),
+            savedStateHandle = handle,
+        )
+
+        model.effects.test {
+            assertMode<TopicUiState.Mode.Loading>(model.state.value)
+            model.onTopicRouteLeft()
+            expectNoEvents()
+        }
+        model.effects.test {
+            networkReady.complete(Unit)
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), effect)
+            assertEquals(55, model.state.value.entryReadMarker?.targetId)
+            assertNull(handle.get<Boolean>("topic.scrollToConsumed"))
+            model.onLandingApplied(effect)
+            assertEquals(true, handle.get<Boolean>("topic.scrollToConsumed"))
+            model.onTopicRouteLeft()
+            assertNull(model.state.value.entryReadMarker)
+            expectNoEvents()
+        }
+        model.effects.test { expectNoEvents() }
+    }
+
+    @Test
     fun `an account switch invalidates an unacknowledged fallback and its redelivery`() = runTest {
         val missing = fakeTopic(2, 5, posts = listOf(fakePost(60)))
         val repository = FakeTopicRepository(emptyList()).apply {
@@ -2768,6 +2806,41 @@ class TopicViewModelTest {
         restored.effects.test {
             assertEquals(TopicEffect.ScrollToAnchor(anchor, 2), awaitItem())
             assertNull(restored.state.value.entryReadMarker)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `process restore replaces a deleted flag anchor with its successor at zero offset`() = runTest {
+        val request = flagResumeRequest(2, 55)
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(47), fakePost(50), fakePost(55), fakePost(60)))
+        val fresh = cached.copy(posts = listOf(fakePost(50), fakePost(60), fakePost(65)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = flagRevalidation(cached, fresh, networkReady)
+        val handle = SavedStateHandle()
+        fun recreate() = topicViewModel(
+            request, repository, FakeAuthRepository(AuthState.Authenticated("xaat")), savedStateHandle = handle,
+        )
+
+        val entry = recreate()
+        entry.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), effect)
+            assertTrue(assertMode<TopicUiState.Mode.Loaded>(entry.state.value).provisional)
+            entry.onLandingApplied(effect, TopicScrollAnchor(index = 3, offset = 1200, postId = 55))
+            assertEquals(true, handle.get<Boolean>("topic.scrollToConsumed"))
+        }
+        destroyViewModel(entry)
+
+        val restored = recreate()
+        assertEquals(true, repository.lastForceRefresh)
+        restored.effects.test {
+            networkReady.complete(Unit)
+            val effect = awaitItem()
+            val successor = TopicScrollAnchor(index = 2, offset = 0, postId = 60)
+            assertEquals(TopicEffect.ScrollToAnchor(successor, page = 2), effect)
+            assertNull(restored.state.value.entryReadMarker)
+            restored.onLandingApplied(effect, successor)
             expectNoEvents()
         }
     }
