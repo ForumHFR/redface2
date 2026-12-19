@@ -1,2 +1,2 @@
-Redface 2 v0.76.3 — dev.
-- Topics: opening a topic from a flag no longer shows the top of the page before the last read post; with a cached page, the topic opens straight at the right place.
+Redface 2 v0.76.4 — dev.
+- Topics and PMs: text selection now offers "Partager" (share) and "Recherche Web" (web search). Labels such as quote headers, spoiler and fold toggles are no longer part of the selection.
