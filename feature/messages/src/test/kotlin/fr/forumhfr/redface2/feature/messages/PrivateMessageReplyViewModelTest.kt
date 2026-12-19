@@ -330,6 +330,35 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
+    fun `MP excerpt after a restored unclosed quote is durable before autosave`() = runTest {
+        val draft = "[quotemsg=100]unfinished"
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(PendingInlineQuoteRequest.Quote(101, 2, 7, body = QuoteBody.Excerpt("part"))))
+        draftStore.preload(pending.key, EditorDraftStore.Draft(draft, isPrivate = true,
+            pendingInlineQuoteRequest = pending))
+        val gate = CompletableDeferred<ReplyForm>()
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers { gate.await() }
+        val vm = viewModel(repository)
+        vm.onDraftRestoreRequested()
+        runCurrent()
+        assertEquals(draft, vm.bodyFieldState.text.toString())
+        assertEquals(pending, draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
+
+        gate.complete(form(initialContent = "[quotemsg=101]full quote[/quotemsg]"))
+        runCurrent()
+
+        val excerpt = "[quotemsg=101]part[/quotemsg]"
+        val expected = "$draft\n\n$excerpt"
+        assertEquals(expected, vm.bodyFieldState.text.toString())
+        val stored = checkNotNull(draftStore.saved[pending.key])
+        assertEquals(expected, stored.body)
+        assertNull(stored.pendingInlineQuoteRequest)
+        assertTrue(stored.isPrivate)
+        assertEquals(excerpt, stored.bodyProvenance?.deliveries?.single()?.body)
+    }
+
+    @Test
     fun `MP close after a failed quote consumption settles it and saves the typing made since - ED132`() = runTest {
         val key = EditorDraftKey.mpReply(request.threadId)
         val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,
@@ -1453,7 +1482,7 @@ class PrivateMessageReplyViewModelTest {
             expectNoEvents()
             vm.effects.test {
                 action(vm)
-                advanceUntilIdle()
+                runCurrent()
                 assertNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
                 assertFalse(vm.state.value.quoteCommitPending)
                 assertEquals(edited, vm.bodyFieldState.text.toString())

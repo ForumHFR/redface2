@@ -434,6 +434,36 @@ class PostEditorViewModelTest {
     }
 
     @Test
+    fun `an excerpt after a restored unclosed quote is durable before autosave`() = runTest {
+        val key = EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_TOPIC_ID)
+        val draft = "[quotemsg=100]unfinished"
+        draftStore.preload(key, EditorDraftStore.Draft(draft))
+        val get = CompletableDeferred<Unit>()
+        replyRepository.formGate = get
+        replyRepository.formResultsByNumrep = mapOf(101 to Result.success(
+            authenticatedForm("[quotemsg=101]full quote[/quotemsg]")))
+        val vm = newReplyViewModel(
+            initialQuotes = listOf(card(101).copy(body = QuoteBody.Excerpt("part"))),
+            userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false),
+        )
+        vm.dispatch(PostEditorIntent.DraftRestoreRequested)
+        syncBody()
+        assertEquals(draft, vm.bodyFieldState.text.toString())
+        assertNotNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
+
+        get.complete(Unit)
+        syncBody()
+
+        val excerpt = "[quotemsg=101]part[/quotemsg]"
+        val expected = "$draft\n\n$excerpt"
+        assertEquals(expected, vm.bodyFieldState.text.toString())
+        val stored = checkNotNull(draftStore.saved[key])
+        assertEquals(expected, stored.body)
+        assertNull(stored.pendingInlineQuoteRequest)
+        assertEquals(excerpt, stored.bodyProvenance?.deliveries?.single()?.body)
+    }
+
+    @Test
     fun `editor shortcut follows persisted changes including NONE without changing the draft`() = runTest {
         val preferences = FakeUserPreferencesRepository()
         preferences.setEditorShortcut(EditorShortcut.RED)
@@ -958,7 +988,7 @@ class PostEditorViewModelTest {
             expectNoEvents()
             vm.effects.test {
                 vm.dispatch(action)
-                settleBody()
+                syncBody()
                 assertNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
                 assertTrue(vm.state.value.pendingQuotes.isEmpty())
                 assertFalse(vm.state.value.quoteCommitPending)

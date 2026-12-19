@@ -43,6 +43,17 @@ class EditorBodyMergeTest {
     private val q1 = "[quotemsg=101]one[/quotemsg]"
     private val q2 = "[quotemsg=202]two[/quotemsg]"
 
+    @Test
+    fun `append matches quotes after an unclosed opening without removing nested quotes`() {
+        val unfinished = "[quotemsg=100]unfinished"
+        val nested = "[quotemsg=303]$q1[/quotemsg]"
+        val live = "$q1\n\nlive"
+        val offered = "$unfinished\n\n$q1\n\n$nested"
+
+        assertEquals("$live\n\n$unfinished\n\n\n\n$nested", appendRestoredDraft(live, offered))
+        assertEquals(offered, appendRestoredDraft(offered, q1))
+    }
+
     @Test fun `delivery filter preserves whole batch separators for the durable quote-only fingerprint`() {
         val batch = "\n$q1\n\n$q2\n"
         assertEquals(FilteredEditorQuotes(batch, 0), filterEditorQuotes(batch, "typing"))

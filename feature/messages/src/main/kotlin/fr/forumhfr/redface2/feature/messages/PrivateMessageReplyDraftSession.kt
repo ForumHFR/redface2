@@ -127,7 +127,7 @@ internal class PrivateMessageReplyDraftSession(
     private fun insertQuote(delivery: StagedDelivery) {
         stagedDelivery = delivery
         val live = bodyFieldState.text.toString()
-        val quote = filterEditorQuotes(delivery.body.trimEnd(), live).body
+        val quote = filterEditorQuotes(delivery.body.trimEnd(), live, allowUnclosedParent = true).body
         val merge = insertEditorQuotes(live, quote.trimEnd(), submission.drafts.provenanceFor(live))
         val result = if (live.isBlank() && merge.body.isNotBlank()) merge.copy(body = merge.body + "\n") else merge
         if (result.body != live) replaceBody(result.body)
@@ -144,29 +144,38 @@ internal class PrivateMessageReplyDraftSession(
      */
     var quoteDeliveryObserver: (PendingInlineQuoteRequest) -> Unit = {}
 
+    /** Returns null when content validation leaves the request pending. */
     suspend fun deliverQuote(
         request: PendingInlineQuoteRequest,
         body: String,
-    ): EditorDraftStore.StoreWriteResult = quoteCommit.withLock {
+        settleStagedQuote: Boolean,
+    ): EditorDraftStore.StoreWriteResult? = quoteCommit.withLock {
         if (submission.drafts.pendingInlineQuoteRequest != request) {
             return@withLock EditorDraftStore.StoreWriteResult.Conflict
         }
-        val delivery = stagedDeliveryFor(request) ?: StagedDelivery(request, body).also(::insertQuote)
-        commitQuoteLocked(delivery)
+        val staged = stagedDeliveryFor(request)
+        if (staged != null) return@withLock commitQuoteLocked(staged, abandonMissingQuotes = settleStagedQuote)
+        if (!request.isDeliveredIn(body, body)) return@withLock null
+        commitQuoteLocked(StagedDelivery(request, body).also(::insertQuote))
     }
 
     private fun stagedDeliveryFor(request: PendingInlineQuoteRequest?): StagedDelivery? =
         stagedDelivery?.takeIf { it.request == request }
 
-    private suspend fun commitQuoteLocked(delivery: StagedDelivery): EditorDraftStore.StoreWriteResult {
+    /** ED-88: an explicit settlement can save the field and clear an incomplete delivery without a seal. */
+    private suspend fun commitQuoteLocked(
+        delivery: StagedDelivery,
+        abandonMissingQuotes: Boolean = false,
+    ): EditorDraftStore.StoreWriteResult? {
         val (request, deliveredBody) = delivery
-        val snapshot = EditorDraftStore.Draft(bodyFieldState.text.toString(), isPrivate = true,
-            bodyProvenance = submission.drafts.provenanceFor(bodyFieldState.text.toString()),
-            offerToResolve = pendingOfferResolution())
-        val sealsDelivery = request.isDeliveredIn(snapshot.body, deliveredBody)
-        val result = if (sealsDelivery) {
-            submission.drafts.consumeInlineQuoteRequest(request, snapshot, deliveredBody)
-        } else submission.drafts.consumeInlineQuoteRequest(request)
+        val live = bodyFieldState.text.toString()
+        val sealsDelivery = request.isDeliveredIn(live, deliveredBody, allowUnclosedParent = true)
+        if (!sealsDelivery && !abandonMissingQuotes) return null
+        val snapshot = EditorDraftStore.Draft(live, isPrivate = true,
+            bodyProvenance = submission.drafts.provenanceFor(live), offerToResolve = pendingOfferResolution())
+        val result = submission.drafts.consumeInlineQuoteRequest(
+            request, snapshot, deliveredBody = deliveredBody.takeIf { sealsDelivery },
+        )
         if (result is EditorDraftStore.StoreWriteResult.Written) {
             stagedDelivery = null
             if (sealsDelivery) quoteDeliveryObserver(request)
@@ -410,7 +419,9 @@ internal class PrivateMessageReplyDraftSession(
      */
     suspend fun flushForClose(): Boolean {
         quoteCommit.withLock {
-            stagedDeliveryFor(submission.drafts.pendingInlineQuoteRequest)?.let { commitQuoteLocked(it) }
+            stagedDeliveryFor(submission.drafts.pendingInlineQuoteRequest)?.let {
+                commitQuoteLocked(it, abandonMissingQuotes = true)
+            }
         }
         return !deliveryPending && submission.flushForClose(
             live = { EditorDraftStore.Draft(body = bodyFieldState.text.toString(), isPrivate = true) },
@@ -452,7 +463,7 @@ internal class PrivateMessageReplyDraftSession(
                 return@withLock null
             }
             val delivered = stagedDeliveryFor(request)
-            if (delivered != null) commitQuoteLocked(delivered)
+            if (delivered != null) commitQuoteLocked(delivered, abandonMissingQuotes = true)
             else submission.drafts.consumeInlineQuoteRequest(request)
         }
 

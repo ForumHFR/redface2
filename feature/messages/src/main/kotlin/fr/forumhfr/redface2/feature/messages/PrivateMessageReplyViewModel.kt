@@ -360,7 +360,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         draftSession.reconcileAfterConflict()
         if (pending != submission.drafts.pendingInlineQuoteRequest) savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
         refreshQuoteState()
-        loadForm()
+        loadForm(settleStagedQuote = true)
     }
 
     private fun launchQuoteRecovery(recover: suspend () -> Unit) {
@@ -477,7 +477,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         }
     }
 
-    private fun loadForm() {
+    private fun loadForm(settleStagedQuote: Boolean = false) {
         if (!submission.isInitialized) return
         val pending = submission.drafts.pendingInlineQuoteRequest
         if (pending != null && _state.value.submission is EditorSubmissionState.Uncertain) return
@@ -497,7 +497,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
                     selections = pending?.let(::pendingSelections).orEmpty(),
                     allowEmbeddedFallback = !request.openRecipientManager,
                 )
-                acceptLoadedForm(materialized, pending, opening, favoriteStamp)
+                acceptLoadedForm(materialized, pending, opening, favoriteStamp, settleStagedQuote)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: IOException) {
@@ -515,6 +515,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         pending: PendingInlineQuoteRequest?,
         opening: EditorSession,
         favoriteStamp: SmileyPickerController.FavoriteFormStamp,
+        settleStagedQuote: Boolean,
     ) {
         if (!submission.isInitialized || submission.session != opening) return
         val form = materialized.form
@@ -525,15 +526,17 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         loadedForm = form
         smileyPicker.refreshFavorites(favoriteStamp)
         loadedSubmitContext = materialized.submitContext
-        if (pending == null) applyFormHydration(form) else deliverQuote(form, pending, opening)
+        if (pending == null) applyFormHydration(form) else deliverQuote(form, pending, opening, settleStagedQuote)
     }
 
-    private suspend fun deliverQuote(form: ReplyForm, pending: PendingInlineQuoteRequest, opening: EditorSession) {
+    private suspend fun deliverQuote(
+        form: ReplyForm, pending: PendingInlineQuoteRequest, opening: EditorSession, settleStagedQuote: Boolean,
+    ) {
         uploadJob?.join()
         draftSession.awaitOfferDecision()
         submission.flush(null)
         if (!submission.isInitialized || submission.session != opening) return
-        val committed = draftSession.deliverQuote(pending, form.initialContent)
+        val committed = draftSession.deliverQuote(pending, form.initialContent, settleStagedQuote)
         if (!submission.isInitialized || submission.session != opening) return
         if (committed is EditorDraftStore.StoreWriteResult.Written) {
             savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)

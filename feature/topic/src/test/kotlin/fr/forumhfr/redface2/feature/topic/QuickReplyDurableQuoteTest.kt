@@ -1530,15 +1530,16 @@ class QuickReplyDurableQuoteTest {
     }
 
     @Test
-    fun `restoring after a conflict deduplicates intact quotes and keeps other portions and text`() = runTest {
+    fun `restoring after a conflict deduplicates quotes after an unclosed opening`() = runTest {
         val scenario = Scenario()
         val full = "[quotemsg=101]quote[/quotemsg]"
         val part = "[quotemsg=101]part[/quotemsg]"
+        val unfinished = "[quotemsg=100]unfinished"
         scenario.quoteGate = CompletableDeferred()
         scenario.enqueue()
         val sheet = scenario.open()
         val revision = checkNotNull(scenario.store.entries[scenario.key]).version
-        val stored = Draft("$full\n\n$part\n\nstored text", pendingInlineQuoteRequest = scenario.request)
+        val stored = Draft("$unfinished\n\n$full\n\n$part\n\nstored text", pendingInlineQuoteRequest = scenario.request)
         assertTrue(scenario.store.saveIfVersion("tester", scenario.key, stored, revision) is StoreWriteResult.Written)
         sheet.onTextChanged(TextFieldValue("live text"))
         scenario.quoteGate?.complete(Unit)
@@ -1550,7 +1551,7 @@ class QuickReplyDurableQuoteTest {
         sheet.onDraftRestoreRequested()
         runCurrent()
 
-        val expected = "live text\n\n$full\n\n$part\n\nstored text"
+        val expected = "live text\n\n$full\n\n$unfinished\n\n\n\n$part\n\nstored text"
         assertEquals(expected, sheet.state.value.text.text)
         assertEquals(expected, scenario.body)
     }

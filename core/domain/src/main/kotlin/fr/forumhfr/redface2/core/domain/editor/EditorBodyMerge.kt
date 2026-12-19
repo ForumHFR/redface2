@@ -160,8 +160,9 @@ fun filterEditorQuotes(
 fun appendRestoredDraft(current: String, offered: String): String {
     if (current.isBlank() || current == offered) return offered
 
-    val overlaps = editorQuoteBlocks(current, outerOnly = true).groupingBy { it.identity }.eachCount().toMutableMap()
-    val fresh = filterQuoteBlocks(offered) { identity ->
+    val overlaps = deliveryQuoteBlocks(current, allowUnclosedParent = true)
+        .groupingBy { it.identity }.eachCount().toMutableMap()
+    val fresh = filterQuoteBlocks(offered, allowUnclosedParent = true) { identity ->
         val remaining = overlaps[identity] ?: return@filterQuoteBlocks false
         if (remaining == 1) overlaps.remove(identity) else overlaps[identity] = remaining - 1
         true
@@ -169,11 +170,13 @@ fun appendRestoredDraft(current: String, offered: String): String {
     return if (fresh.isBlank()) current else joinEditorParts(current.trimEnd(), fresh)
 }
 
-private fun filterQuoteBlocks(body: String, isDuplicate: (Pair<Int, String>) -> Boolean): FilteredEditorQuotes {
+private fun filterQuoteBlocks(
+    body: String, allowUnclosedParent: Boolean = false, isDuplicate: (Pair<Int, String>) -> Boolean,
+): FilteredEditorQuotes {
     var duplicates = 0
     var cursor = 0
     val filtered = buildString {
-        editorQuoteBlocks(body, outerOnly = true).forEach { block ->
+        deliveryQuoteBlocks(body, allowUnclosedParent).forEach { block ->
             append(body.substring(cursor, block.range.first))
             if (isDuplicate(block.identity)) duplicates++ else append(body.substring(block.range))
             cursor = block.range.last + 1
