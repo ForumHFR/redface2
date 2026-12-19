@@ -54,8 +54,10 @@
     <string name="post_spoiler_show">(afficher)</string>
     <string name="post_spoiler_hide">(masquer)</string>
     <string name="post_selection_share_failed">Aucune application pour partager le texte sélectionné</string>
+    <string name="post_selection_share_too_long">Sélection trop longue pour le partage. Limite de %1$d caractères.</string>
     <string name="post_selection_web_search">Recherche Web</string>
     <string name="post_selection_web_search_failed">Aucune application pour effectuer la recherche Web</string>
+    <string name="post_selection_web_search_too_long">Sélection trop longue pour la recherche Web. Limite de %1$d caractères.</string>
     <string name="post_inline_image_alt">[image]</string>
     <string name="post_image_loading">Chargement</string>
     <string name="post_image_error">Image indisponible</string>

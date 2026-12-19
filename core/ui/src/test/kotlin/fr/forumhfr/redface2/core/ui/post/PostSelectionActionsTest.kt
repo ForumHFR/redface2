@@ -6,18 +6,30 @@ import android.content.Intent
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuDropdownProvider
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
@@ -25,9 +37,12 @@ import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.editor.NoopBbcodeTextFieldShadowMagnifier
+import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -36,6 +51,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -119,36 +135,212 @@ class PostSelectionActionsTest {
         }
     }
 
-    private fun selectExcerpt(leadingActions: List<PostSelectionAction> = emptyList()) {
-        val blocks = listOf(EXCERPT, "Another paragraph").map { PostBlock.Paragraph(listOf(PostInline.Text(it))) }
-        compose.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
-                    PostRenderer(
-                        content = PostContent(blocks = blocks),
-                        selectable = true,
-                        leadingSelectionActions = leadingActions,
-                    )
+    @Test
+    fun `share cannot send a quote removed by a post refresh`() {
+        var post by mutableStateOf(quotedPost())
+        setMenuContent { PostRenderer(post, selectable = true) }
+
+        assertShareInvalidated { post = PostContent(listOf(paragraph(EXCERPT))) }
+    }
+
+    @Test
+    fun `share cannot send a quote hidden by a blacklist update`() {
+        var blocked by mutableStateOf(emptySet<String>())
+        val post = quotedPost()
+        setMenuContent {
+            CompositionLocalProvider(LocalBlockedQuoteAuthors provides blocked) {
+                PostRenderer(post, selectable = true)
+            }
+        }
+
+        assertShareInvalidated { blocked = setOf("author") }
+    }
+
+    @Test
+    fun `secondary click without selection omits post actions`() {
+        val leading = PostSelectionAction("first", "First action") {}
+        setMenuContent {
+            PostRenderer(
+                PostContent(listOf(paragraph(EXCERPT))),
+                selectable = true,
+                leadingSelectionActions = listOf(leading),
+            )
+        }
+
+        compose.onNodeWithText(EXCERPT).performMouseInput { rightClick() }
+        awaitMenu()
+
+        compose.runOnIdle {
+            assertFalse(toolbar.items.any { it.key == leading.key })
+            assertNoPlainTextActions()
+        }
+    }
+
+    @Test
+    fun `open menu omits plain text actions for whitespace and image alternatives`() {
+        val text = buildAnnotatedString {
+            append(EXCERPT)
+            append("  ")
+            appendPostInlineImage("image", "[image]")
+        }
+        lateinit var selection: SelectionState
+        setMenuContent {
+            ResettableSelectionContainer(selectionEpoch = 0) {
+                val state = requireNotNull(LocalPostSelectionState.current)
+                SideEffect { selection = state }
+                Text(text)
+            }
+        }
+        longPressExcerpt(text.text)
+
+        compose.runOnIdle {
+            toolbar.item(application.getString(R.string.post_image_menu_share))
+            selection.select(TextRange(EXCERPT.length, EXCERPT.length + 2))
+            assertEquals("  ", selection.selectedTexts.single().text)
+            assertNoPlainTextActions()
+            selection.select(TextRange(EXCERPT.length, text.length))
+            assertEquals("  [image]", selection.selectedTexts.single().text)
+            assertNoPlainTextActions()
+        }
+    }
+
+    @Test
+    fun `duplicate and built in action keys are rejected`() {
+        selectExcerpt()
+
+        compose.runOnIdle {
+            val share = toolbar.item(application.getString(R.string.post_image_menu_share))
+            val search = toolbar.item(application.getString(R.string.post_selection_web_search))
+            val duplicate = PostSelectionAction("first", "First action") {}
+            assertThrows(IllegalArgumentException::class.java) {
+                requireUniquePostSelectionKeys(listOf(duplicate, PostSelectionAction(duplicate.key, "Duplicate") {}))
+            }
+            listOf(share.key, search.key).forEach { key ->
+                assertThrows(IllegalArgumentException::class.java) {
+                    requireUniquePostSelectionKeys(listOf(PostSelectionAction(key, "Reserved key") {}))
                 }
             }
         }
-        val text = compose.onNodeWithText(EXCERPT)
+    }
+
+    @Test
+    fun `sharing accepts its limit from an application context and rejects longer text`() {
+        val excerpt = "a".repeat(65_536)
+        val activities = shadowOf(application)
+        compose.runOnUiThread {
+            application.sharePostSelection(excerpt)
+            application.sharePostSelection(excerpt + "b")
+            assertEquals(
+                application.getString(R.string.post_selection_share_too_long, excerpt.length),
+                ShadowToast.getTextOfLatestToast(),
+            )
+        }
+
+        val chooser = requireNotNull(activities.nextStartedActivity)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, chooser.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+        val send = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        assertEquals(excerpt, send.getStringExtra(Intent.EXTRA_TEXT))
+        assertNull(activities.nextStartedActivity)
+    }
+
+    @Test
+    fun `web search accepts its lower limit from an application context and rejects longer text`() {
+        val excerpt = "a".repeat(512)
+        val activities = shadowOf(application)
+        compose.runOnUiThread {
+            application.searchPostSelection(excerpt)
+            application.searchPostSelection(excerpt + "b")
+            assertEquals(
+                application.getString(R.string.post_selection_web_search_too_long, excerpt.length),
+                ShadowToast.getTextOfLatestToast(),
+            )
+        }
+
+        val search = requireNotNull(activities.nextStartedActivity)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, search.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertEquals(excerpt, search.getStringExtra(SearchManager.QUERY))
+        assertNull(activities.nextStartedActivity)
+    }
+
+    private fun assertShareInvalidated(change: () -> Unit) {
+        compose.onNodeWithText(QUOTE_BODY).assertExists()
+        longPressExcerpt()
+        val staleShare = compose.runOnIdle {
+            toolbar.items.single { it.key == TextContextMenuKeys.SelectAllKey }.onClick(toolbar)
+            assertFalse(toolbar.items.any { it.key == TextContextMenuKeys.SelectAllKey })
+            toolbar.item(application.getString(R.string.post_image_menu_share))
+        }
+        compose.runOnIdle { change() }
+        compose.onNodeWithText(QUOTE_BODY).assertDoesNotExist()
+        compose.runOnIdle { staleShare.onClick(toolbar) }
+        assertNull(shadowOf(application).nextStartedActivity)
+    }
+
+    private fun assertNoPlainTextActions() {
+        val labels = toolbar.items.map { it.label }
+        assertFalse(application.getString(R.string.post_image_menu_share) in labels)
+        assertFalse(application.getString(R.string.post_selection_web_search) in labels)
+    }
+
+    private fun selectExcerpt(leadingActions: List<PostSelectionAction> = emptyList()) {
+        val blocks = listOf(paragraph(EXCERPT), paragraph("Another paragraph"))
+        setMenuContent {
+            PostRenderer(PostContent(blocks), selectable = true, leadingSelectionActions = leadingActions)
+        }
+        longPressExcerpt()
+    }
+
+    private fun setMenuContent(content: @Composable () -> Unit) {
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(
+                    LocalTextContextMenuToolbarProvider provides toolbar,
+                    LocalTextContextMenuDropdownProvider provides toolbar,
+                    content = content,
+                )
+            }
+        }
+    }
+
+    private fun longPressExcerpt(line: String = EXCERPT) {
+        val text = compose.onNodeWithText(line)
         val layouts = mutableListOf<TextLayoutResult>()
         text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val position = layouts.single().getBoundingBox(0).center
         text.performTouchInput { longClick(position) }
-        compose.waitUntil(timeoutMillis = 5_000) { toolbar.items.isNotEmpty() }
+        awaitMenu()
     }
+
+    private fun awaitMenu() {
+        compose.waitUntil(timeoutMillis = 5_000) { toolbar.hasOpened }
+    }
+
+    private fun quotedPost() = PostContent(
+        listOf(
+            paragraph(EXCERPT),
+            PostBlock.Quote(
+                author = "Author",
+                numreponse = 42,
+                page = 1,
+                content = PostContent(listOf(paragraph(QUOTE_BODY))),
+            ),
+        ),
+    )
+
+    private fun paragraph(text: String) = PostBlock.Paragraph(listOf(PostInline.Text(text)))
 
     private class RecordingSelectionToolbar : TextContextMenuProvider, TextContextMenuSession {
         private val closed = CompletableDeferred<Unit>()
         val isClosed: Boolean get() = closed.isCompleted
+
         @Volatile
-        var items: List<TextContextMenuItem> = emptyList()
-            private set
+        private var provider: TextContextMenuDataProvider? = null
+        val hasOpened: Boolean get() = provider != null
+        val items: List<TextContextMenuItem>
+            get() = requireNotNull(provider).data().components.filterIsInstance<TextContextMenuItem>()
 
         override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
-            items = dataProvider.data().components.filterIsInstance<TextContextMenuItem>()
+            provider = dataProvider
             closed.await()
         }
 
@@ -161,5 +353,6 @@ class PostSelectionActionsTest {
 
     private companion object {
         const val EXCERPT = "Excerpt"
+        const val QUOTE_BODY = "Selected quote"
     }
 }

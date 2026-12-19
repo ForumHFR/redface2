@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.ui.post
 
+import android.app.Activity
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -27,6 +28,10 @@ internal fun Modifier.postSelectionActions(
     context: Context,
     leadingActions: State<List<PostSelectionAction>>,
 ): Modifier = appendTextContextMenuComponents {
+    // Foundation observes snapshot reads while collecting the toolbar and dropdown items.
+    val selectedTexts = state.selectedTexts
+    if (selectedTexts.isEmpty()) return@appendTextContextMenuComponents
+
     separator()
     leadingActions.value.forEach { action ->
         selectionItem(state, action.key, action.label) { texts ->
@@ -35,18 +40,19 @@ internal fun Modifier.postSelectionActions(
             currentAction != null
         }
     }
-    val shareLabel = context.getString(R.string.post_image_menu_share)
-    plainTextItem(state, ShareSelectionKey, shareLabel) { text ->
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+    if (selectedPostPlainText(selectedTexts).isNotEmpty()) {
+        plainTextItem(state, ShareSelectionKey, context.getString(R.string.post_image_menu_share)) {
+            context.sharePostSelection(it)
         }
-        context.launchSelectionIntent(Intent.createChooser(send, shareLabel), R.string.post_selection_share_failed)
+        plainTextItem(state, WebSearchSelectionKey, context.getString(R.string.post_selection_web_search)) {
+            context.searchPostSelection(it)
+        }
     }
-    plainTextItem(state, WebSearchSelectionKey, context.getString(R.string.post_selection_web_search)) { text ->
-        val search = Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text)
-        context.launchSelectionIntent(search, R.string.post_selection_web_search_failed)
-    }
+}
+
+internal fun requireUniquePostSelectionKeys(actions: List<PostSelectionAction>) {
+    val keys = mutableSetOf<Any>(ShareSelectionKey, WebSearchSelectionKey)
+    require(actions.all { keys.add(it.key) }) { "Post selection action keys must be unique and unreserved." }
 }
 
 private fun TextContextMenuBuilderScope.plainTextItem(
@@ -81,7 +87,51 @@ private fun TextContextMenuBuilderScope.selectionItem(
     }
 }
 
-private fun Context.launchSelectionIntent(intent: Intent, @StringRes failureMessage: Int) {
+// 65,536 UTF-16 code units take about 128 KiB in a Parcel, leaving room in Binder's shared buffer.
+private const val MAX_SHARED_TEXT_LENGTH = 65_536
+
+// Search handlers may turn the query into a URL. Allow a short excerpt with room for percent encoding.
+private const val MAX_WEB_QUERY_LENGTH = 512
+
+internal fun Context.sharePostSelection(text: String) {
+    launchSelectionIntent(
+        text.length,
+        MAX_SHARED_TEXT_LENGTH,
+        R.string.post_selection_share_too_long,
+        R.string.post_selection_share_failed,
+    ) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        Intent.createChooser(send, getString(R.string.post_image_menu_share))
+    }
+}
+
+internal fun Context.searchPostSelection(text: String) {
+    launchSelectionIntent(
+        text.length,
+        MAX_WEB_QUERY_LENGTH,
+        R.string.post_selection_web_search_too_long,
+        R.string.post_selection_web_search_failed,
+    ) {
+        Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text)
+    }
+}
+
+private fun Context.launchSelectionIntent(
+    textLength: Int,
+    maxLength: Int,
+    @StringRes tooLongMessage: Int,
+    @StringRes failureMessage: Int,
+    createIntent: () -> Intent,
+) {
+    if (textLength > maxLength) {
+        Toast.makeText(this, getString(tooLongMessage, maxLength), Toast.LENGTH_SHORT).show()
+        return
+    }
+    val intent = createIntent()
+    if (this !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         startActivity(intent)
     } catch (_: ActivityNotFoundException) {

@@ -32,12 +32,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -297,6 +298,8 @@ internal fun isEgoQuote(author: String?, quoteDepth: Int, egoCanonical: String?)
 }
 
 @Composable
+// LongParameterList: content and layout, selection ownership, and independent host actions.
+@Suppress("LongParameterList")
 fun PostRenderer(
     content: PostContent,
     modifier: Modifier = Modifier,
@@ -313,7 +316,7 @@ fun PostRenderer(
     // quote's header. Null (default) keeps the header inert — only the topic reading surface wires
     // it (the editor preview, MP threads and signatures have nowhere meaningful to navigate).
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
-    // Ordered actions before Share and Web search, only for selectable content.
+    // Ordered actions with distinct keys before Share and Web search, only for selectable content.
     leadingSelectionActions: List<PostSelectionAction> = emptyList(),
     // #813/#960 — media failure/retry state is NOT a parameter anymore: the per-URL
     // MediaAttemptLedger (ambient, process-wide) carries it, and the hosting screen retries
@@ -330,6 +333,20 @@ fun PostRenderer(
             modifier = modifier,
             leadingSelectionActions = leadingSelectionActions,
         ) {
+            val selection = LocalPostSelectionState.current
+            // Clear during apply when a render input changes. Foundation does not refresh its
+            // cached selection when a selected Text disappears. Keep the body and its fold state.
+            DisposableEffect(
+                selection,
+                content,
+                LocalBlockedQuoteAuthors.current,
+                LocalFoldLongQuotes.current,
+                LocalPostFolds.current,
+                LocalFoldPath.current,
+                stringResource(R.string.post_inline_image_alt),
+            ) {
+                onDispose { selection?.clear() }
+            }
             PostBlocksRenderer(blocks = content.blocks, quoteDepth = 0, onGoToCitedPost = onGoToCitedPost)
         }
     } else {
@@ -357,7 +374,10 @@ internal fun ResettableSelectionContainer(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val currentLeadingActions = rememberUpdatedState(leadingSelectionActions)
+    val validatedActions = remember(leadingSelectionActions) {
+        leadingSelectionActions.also(::requireUniquePostSelectionKeys)
+    }
+    val currentLeadingActions = rememberUpdatedState(validatedActions)
     val movableContent = remember { movableContentOf<@Composable () -> Unit> { it() } }
     key(selectionEpoch) {
         // Keep the selected post excerpts out of saved instance state.

@@ -97,23 +97,15 @@ class PostRendererSelectionTest {
     }
 
     @Test
-    fun `toggling a long quote clears the current selection on both transitions`() {
+    fun `toggling a standalone long quote clears the current selection on both transitions`() {
         setLongQuote()
-        compose.runOnIdle { selection.select(TextRange(0, "Reply".length)) }
-        assertSelected("Reply")
+        assertLongQuoteToggleClearsSelection()
+    }
 
-        compose.onNodeWithText(context.getString(R.string.post_quote_expand)).performClick()
-        assertSelected()
-        compose.runOnIdle {
-            val texts = selection.getSelectableTexts()
-            val quoteStart = texts.takeWhile { it.text != longQuoteBody }.sumOf { it.length }
-            val quoteEnd = quoteStart + longQuoteBody.length
-            selection.select(TextRange(quoteEnd - QUOTE_TAIL.length, quoteEnd))
-        }
-        assertSelected(QUOTE_TAIL)
-
-        compose.onNodeWithText(context.getString(R.string.post_quote_collapse)).performClick()
-        assertSelected()
+    @Test
+    fun `toggling a session long quote clears the current selection on both transitions`() {
+        setLongQuote(inSession = true)
+        assertLongQuoteToggleClearsSelection()
     }
 
     @Test
@@ -200,9 +192,36 @@ class PostRendererSelectionTest {
         compose.runOnIdle { selection.selectAll() }
     }
 
-    private fun setLongQuote() {
+    private fun setLongQuote(inSession: Boolean = false) {
         val post = PostContent(listOf(paragraph("Reply"), quote("Author", paragraph(longQuoteBody))))
-        setSelectableContent { PostRenderer(post) }
+        setSelectableContent {
+            if (inSession) {
+                PostFoldSession(owner = "test post") { PostRenderer(post) }
+            } else {
+                PostRenderer(post)
+            }
+        }
+    }
+
+    private fun assertLongQuoteToggleClearsSelection() {
+        compose.runOnIdle { selection.select(TextRange(0, "Reply".length)) }
+        assertSelected("Reply")
+
+        // Invoke the fold without a pointer event, which would clear selection in Foundation.
+        compose.onNodeWithText(context.getString(R.string.post_quote_expand))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertSelected()
+        compose.runOnIdle {
+            val texts = selection.getSelectableTexts()
+            val quoteStart = texts.takeWhile { it.text != longQuoteBody }.sumOf { it.length }
+            val quoteEnd = quoteStart + longQuoteBody.length
+            selection.select(TextRange(quoteEnd - QUOTE_TAIL.length, quoteEnd))
+        }
+        assertSelected(QUOTE_TAIL)
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_collapse))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertSelected()
     }
 
     private fun assertSelected(vararg texts: String) {
