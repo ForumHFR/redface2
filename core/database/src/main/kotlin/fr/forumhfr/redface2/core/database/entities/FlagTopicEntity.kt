@@ -53,6 +53,8 @@ data class FlagTopicEntity(
      * production values fit in `Int`. May be null when REST omits the field on a
      * given row. Narrowing to `Int` happens at the navigation boundary, not at
      * persistence.
+     * On a row marked stale (`fetchedAt` at the epoch), a negative value encodes the
+     * new favourite's post ID. A positive value on such a row is an obsolete REST anchor.
      */
     val lastPostReadId: Long?,
     /**

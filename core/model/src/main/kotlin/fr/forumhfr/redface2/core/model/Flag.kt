@@ -96,6 +96,8 @@ data class Flag(
     val resolvedFromServer: Boolean = true,
     /** A favourite move invalidated the reading position pending an authorized refresh. */
     val isPositionStale: Boolean = false,
+    /** Post selected by the favourite move when its absolute reading position is unknown. */
+    val favoriteResumePostId: Int? = null,
 )
 
 /**

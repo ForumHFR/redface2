@@ -83,7 +83,7 @@ class FlagCacheStore @Inject constructor(
             replyCount = flag.replyCount,
             lastReadPage = flag.lastReadPage,
             lastPosition = flag.lastPosition,
-            lastPostReadId = flag.lastPostReadId,
+            lastPostReadId = flag.favoriteResumePostId?.let { -it.toLong() } ?: flag.lastPostReadId,
             fetchedAt = if (flag.isPositionStale) STALE_FLAG_POSITION else row.fetchedAt,
         )
         flagDao.updateFlag(updated)
@@ -100,15 +100,14 @@ class FlagCacheStore @Inject constructor(
     )
 }
 
-// Keep the last complete REST reading tuple when the post's absolute rank is unknown.
-// Mark only the affected row stale until an authorized refresh can replace it.
+// Mark only the affected row stale until an authorized refresh can replace its reading position.
 internal val STALE_FLAG_POSITION: Instant = Instant.EPOCH
 
 internal fun Flag.afterFavoriteAdded(context: FlagAddContext): Flag {
     if (cat != context.cat || topicId != context.topicId) return this
     val position = context.postIndex
     return if (isPositionStale || position == null || postsPerPage <= 0) {
-        copy(isFavorite = true, isPositionStale = true)
+        copy(isFavorite = true, isPositionStale = true, favoriteResumePostId = context.numreponse)
     } else {
         val page = (position - 1) / postsPerPage + 1
         copy(
@@ -130,25 +129,32 @@ internal fun Flag.withoutStalePosition(): Flag = if (isPositionStale) {
     this
 }
 
-internal fun FlagTopicEntity.toFlag(): Flag = Flag(
-    cat = cat,
-    subcat = subcat,
-    topicId = topicId,
-    title = title,
-    totalPages = totalPages,
-    replyCount = replyCount,
-    type = type,
-    isFavorite = isFavorite,
-    hasUnread = hasUnread,
-    lastReadPage = lastReadPage,
-    lastPostReadId = lastPostReadId,
-    lastPosition = lastPosition,
-    postsPerPage = postsPerPage,
-    firstPostAuthor = firstPostAuthor,
-    lastReplyAuthor = lastReplyAuthor,
-    lastReplyAt = lastReplyAt,
-    isPositionStale = fetchedAt == STALE_FLAG_POSITION,
-)
+internal fun FlagTopicEntity.toFlag(): Flag {
+    val stale = fetchedAt == STALE_FLAG_POSITION
+    val resumePostId = lastPostReadId
+        ?.takeIf { stale && it in -Int.MAX_VALUE.toLong()..-1L }
+        ?.let { (-it).toInt() }
+    return Flag(
+        cat = cat,
+        subcat = subcat,
+        topicId = topicId,
+        title = title,
+        totalPages = totalPages,
+        replyCount = replyCount,
+        type = type,
+        isFavorite = isFavorite,
+        hasUnread = hasUnread,
+        lastReadPage = lastReadPage,
+        lastPostReadId = lastPostReadId.takeUnless { stale },
+        lastPosition = lastPosition,
+        postsPerPage = postsPerPage,
+        firstPostAuthor = firstPostAuthor,
+        lastReplyAuthor = lastReplyAuthor,
+        lastReplyAt = lastReplyAt,
+        isPositionStale = stale,
+        favoriteResumePostId = resumePostId,
+    )
+}
 
 internal fun Flag.toEntity(userId: String, fetchedAt: Instant, source: FlagSource): FlagTopicEntity = FlagTopicEntity(
     userId = userId,

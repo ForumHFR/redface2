@@ -214,16 +214,16 @@ class FlagRequestBudgetTest {
 
     @Test
     fun `cached observation on return costs one ordinary inventory with or without a covering pull`() = runTest {
-        for (stale in listOf(false, true)) {
+        for (withCachedRow in listOf(false, true)) {
             for (pullInFlight in listOf(false, true)) {
                 repositories(wire = true) {
-                    val staleRow = decodeFlagPage(json, fixture("rest_cat23_participated.json")).let {
-                        RestFlagMappers.toFlags(it, FlagType.CYAN, fallbackCat = 23).single { flag ->
-                            flag.topicId == 35395
-                        }.toEntity("xat", Instant.EPOCH, FlagSource.BUCKET)
-                    }
-                    if (stale) {
-                        dao.replaceSnapshot("xat", FlagType.CYAN, FlagCacheSnapshot(listOf(staleRow), emptyList()))
+                    val envelope = decodeFlagPage(json, fixture("rest_cat23_participated.json"))
+                    val cachedFlag = RestFlagMappers.toFlags(envelope, FlagType.CYAN, fallbackCat = 23)
+                        .single { it.topicId == 35395 }
+                    if (withCachedRow) {
+                        val old = Instant.parse("2026-11-25T12:00:00Z")
+                        val row = cachedFlag.toEntity("xat", old, FlagSource.BUCKET)
+                        dao.replaceSnapshot("xat", FlagType.CYAN, FlagCacheSnapshot(listOf(row), emptyList()))
                     }
 
                     // The HTTP dispatcher holds the pull on its first wave until the return joins it.
@@ -241,7 +241,7 @@ class FlagRequestBudgetTest {
                         // Cached observations can render before any exchanges reach the wire.
                         assertBudget(RequestCounts(), peak = null)
                         val initial = displayed.last()
-                        if (stale) assertEquals(staleRow.toFlag(), (initial as FlagsResult.Success).flags.single())
+                        if (withCachedRow) assertEquals(cachedFlag, (initial as FlagsResult.Success).flags.single())
                         else assertEquals(if (pullInFlight) FlagsResult.Loading else FlagsResult.NotLoaded, initial)
 
                         if (!pullInFlight) assertFalse(http.executeAdmittedCalls())
@@ -510,6 +510,7 @@ class FlagRequestBudgetTest {
         assertPinned(pinned, type)
         if (type == FlagType.CYAN) {
             val bucketRow = success.flags.single { it.cat == 23 && it.topicId == 35395 }
+            assertFalse(bucketRow.isPositionStale)
             assertTrue(bucketRow.hasUnread)
             assertEquals(12, bucketRow.lastReadPage)
             assertEquals(2783256L, bucketRow.lastPostReadId)

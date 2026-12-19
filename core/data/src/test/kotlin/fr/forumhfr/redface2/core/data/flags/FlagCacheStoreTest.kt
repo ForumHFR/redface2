@@ -183,7 +183,8 @@ class FlagCacheStoreTest {
         dao.replaceSnapshot("alice", FlagType.CYAN, FlagCacheSnapshot(listOf(target, other), coverage))
         assertTrue(requireNotNull(store.load(FlagType.CYAN, "alice")).isFresh)
 
-        store.updateFavoritePosition("alice", FlagType.CYAN, FlagAddContext(13, null, 1, 2, 42, 3))
+        val context = FlagAddContext(13, null, 1, 2, 42, 3)
+        store.updateFavoritePosition("alice", FlagType.CYAN, context)
         database.close()
         open()
 
@@ -196,16 +197,22 @@ class FlagCacheStoreTest {
         assertEquals(1, stale.lastReadPage)
         assertNull(stale.lastPosition)
         assertNull(stale.lastPostReadId)
+        assertEquals(context.numreponse, stale.favoriteResumePostId)
         val reopenedDao = database.flagDao()
         val rows = reopenedDao.getFlags("alice", FlagType.CYAN)
         assertEquals(other, rows.single { it.cat == 23 })
-        assertEquals(target.copy(isFavorite = true, fetchedAt = STALE_FLAG_POSITION), rows.single { it.cat == 13 })
+        val staleRow = target.copy(
+            isFavorite = true,
+            lastPostReadId = -context.numreponse.toLong(),
+            fetchedAt = STALE_FLAG_POSITION,
+        )
+        assertEquals(staleRow, rows.single { it.cat == 13 })
         assertEquals(coverage.toSet(), reopenedDao.getCoverage("alice", FlagType.CYAN).toSet())
         val offline = FlagRefreshBatch(null, emptyList(), now, cause = IOException("offline"))
         val retained = store.merge("alice", FlagType.CYAN, offline).snapshot.rows
-        assertEquals(STALE_FLAG_POSITION, retained.single { it.cat == 13 }.fetchedAt)
+        assertEquals(staleRow, retained.single { it.cat == 13 })
         val refreshed = FlagRefreshBatch(listOf(13, 23), listOf(
-            CategoryRefreshOutcome(13, FlagSource.BUCKET, listOf(target.toFlag().copy(lastPostReadId = 42L)), now),
+            CategoryRefreshOutcome(13, FlagSource.BUCKET, listOf(target.toFlag().copy(lastPostReadId = 50L)), now),
         ), now)
         store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, refreshed).snapshot)
         val loaded = requireNotNull(store.load(FlagType.CYAN, "alice"))
@@ -213,7 +220,8 @@ class FlagCacheStoreTest {
         val fresh = loaded.result.flags.single { it.cat == 13 }
         assertFalse(fresh.isPositionStale)
         assertTrue(fresh.hasUnread)
-        assertEquals(42L, fresh.lastPostReadId)
+        assertEquals(50L, fresh.lastPostReadId)
+        assertNull(fresh.favoriteResumePostId)
     }
 
     @Test

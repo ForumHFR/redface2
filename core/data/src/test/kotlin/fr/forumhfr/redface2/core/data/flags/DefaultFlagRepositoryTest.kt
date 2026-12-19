@@ -1186,6 +1186,7 @@ class DefaultFlagRepositoryTest {
         assertTrue(warm.isPositionStale)
         assertFalse(warm.hasUnread)
         assertNull(warm.lastPostReadId)
+        assertEquals(context.numreponse, warm.favoriteResumePostId)
         val cached = repo.observeCached(FlagType.CYAN).first() as FlagsResult.Success
         assertEquals(partial.coverage, cached.coverage)
         assertEquals(partial.issue, cached.issue)
