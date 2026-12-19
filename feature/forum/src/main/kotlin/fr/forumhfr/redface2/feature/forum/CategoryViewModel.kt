@@ -22,6 +22,7 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
 import fr.forumhfr.redface2.core.domain.stats.recordSafely
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Category
+import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
@@ -598,10 +599,11 @@ class CategoryViewModel @AssistedInject constructor(
             (existing.exceptionOrNull() as? CancellationException)?.let { throw it }
             val current = activeTopic(topic) ?: return@runFavoriteAction
             if (authState.value != session) return@runFavoriteAction
-            when (existing.getOrNull()) {
-                true -> _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(current, session)
-                false -> addFavoriteOnLastPost(current, session)
-                null -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
+            when {
+                existing.isFailure -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
+                existing.getOrThrow() || current.flagType == FlagType.FAVORITE ->
+                    _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(current, session)
+                else -> addFavoriteOnLastPost(current, session)
             }
         }
     }
@@ -653,9 +655,10 @@ class CategoryViewModel @AssistedInject constructor(
 
         currentCoroutineContext().ensureActive()
         val flags = favorites.flags
+        val expectedAccount = session.pseudo.lowercase()
         val result = runCatching {
             // #1144 — keep the mutation and its cache reconciliation alive after navigation.
-            favorites.externalScope.awaitDetached { flags.addFlag(context) }.getOrThrow()
+            favorites.externalScope.awaitDetached { flags.addFlag(context, expectedAccount) }.getOrThrow()
         }
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
         if (authState.value == session) {

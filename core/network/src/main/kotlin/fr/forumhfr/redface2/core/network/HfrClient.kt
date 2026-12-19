@@ -795,9 +795,8 @@ class HfrClient @Inject constructor(
      * success carries « Favori positionné », anything else does not. HFR returns HTTP 200
      * in both cases, so the body text is the only signal.
      *
-     * The mutation client carries the authenticated cookie jar : adding a favourite is a user-private
-     * mutation, and a freshly expired session must raise [SessionExpiredException] rather than
-     * silently hitting the anonymous page.
+     * The mutation client checks the outgoing cookie against [FlagMutationAccount] when supplied
+     * in the coroutine context. A session expiry reported by HFR raises [SessionExpiredException].
      */
     suspend fun addFlag(context: FlagAddContext): String {
         val url = baseUrl.newBuilder()
@@ -814,7 +813,9 @@ class HfrClient @Inject constructor(
             .addQueryParameter("owntopic", ADD_FLAG_IGNORED_OWNTOPIC)
             .addQueryParameter("subcat", context.subcat?.toString().orEmpty())
             .build()
-        val request = Request.Builder().url(url).get().build()
+        val request = Request.Builder().url(url).get()
+            .tag(FlagMutationAccount::class.java, currentCoroutineContext()[FlagMutationAccount])
+            .build()
         return mutationNoRedirect.newDiagnosticCall(request)
             .executeAuthenticatedHtml(loginRedirect = Response::addFlagLoginRedirect)
     }
@@ -874,7 +875,7 @@ class HfrClient @Inject constructor(
             .addQueryParameter("new", "0")
             .build()
         val request = Request.Builder().url(url).get()
-            .tag(FlagRemovalAccount::class.java, currentCoroutineContext()[FlagRemovalAccount])
+            .tag(FlagMutationAccount::class.java, currentCoroutineContext()[FlagMutationAccount])
             .build()
         return mutation.newDiagnosticCall(request).executeAuthenticatedHtml()
     }

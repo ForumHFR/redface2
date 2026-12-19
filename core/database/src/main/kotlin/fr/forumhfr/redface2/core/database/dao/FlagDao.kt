@@ -82,12 +82,6 @@ interface FlagDao {
     )
     suspend fun deleteFlag(userId: String, type: FlagType, cat: Int, topicId: Int)
 
-    @Query(
-        "UPDATE flag_topics SET isFavorite = 1 WHERE userId = :userId AND type = :type " +
-            "AND cat = :cat AND topicId = :topicId",
-    )
-    suspend fun markFavorite(userId: String, type: FlagType, cat: Int, topicId: Int)
-
     @Query("DELETE FROM flag_topics WHERE userId = :userId")
     suspend fun deleteRowsForUser(userId: String)
 

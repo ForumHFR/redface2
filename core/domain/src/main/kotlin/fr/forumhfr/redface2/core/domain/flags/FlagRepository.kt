@@ -92,27 +92,26 @@ interface FlagRepository {
      * « Favori positionné » response sentence. `addflag.php` is favourite-only :
      * `owntopic` is ignored by HFR, so callers do not choose a [FlagType].
      *
-     * On **success** the implementation may mark already cached rows for the same topic as
-     * favourite, but it must not fabricate a full [Flag] row for the favourites bucket :
-     * `addflag.php` does not return title, counters, authors or activity metadata. A fresh
-     * REST refresh remains the authoritative way to populate the favourites list. On
-     * **failure** (refused or unexpected page) no cache is touched and the [Result] carries
-     * the cause. A session-expired GET surfaces as a failed [Result], like [removeFlag].
+     * On **success**, invalidate cached flag snapshots: HFR may move the read position
+     * in any bucket, and a fresh REST read is authoritative for the updated rows.
+     * On **failure** (refused or unexpected page) no cache is touched and the [Result]
+     * carries the cause. A session-expired GET surfaces as a failed [Result], like [removeFlag].
      *
      * Returns [Result.success] with [Unit] on a confirmed add, [Result.failure] otherwise
-     * — including transport / session-expiry errors.
+     * — including transport / session-expiry errors. When supplied, [expectedAccount] is
+     * the canonical owner of the action and must match the sending session.
      */
-    suspend fun addFlag(context: FlagAddContext): Result<Unit>
+    suspend fun addFlag(context: FlagAddContext, expectedAccount: String? = null): Result<Unit>
 
     /**
      * Resolve whether one topic already has a server-side HFR favourite (#986). This is a
      * topic-level answer only: HFR's REST payload exposes `flag_owntopic == 3`, but never the
      * post position currently carrying the favourite.
      *
-     * The implementation performs a fresh, category-scoped lookup instead of trusting the
-     * process/Room cache: a stale `false` would let the UI replace an existing position without
-     * confirmation. A failed or incomplete lookup is a failed [Result], never `false`, so callers
-     * can fail closed.
+     * An absence requires a fresh, category-scoped REST lookup: a stale `false` would let
+     * the UI replace an existing position without confirmation. A recent positive answer
+     * may be reused to ask for confirmation. A failed or incomplete lookup is a failed
+     * [Result], so callers can fail closed.
      */
     suspend fun resolveFavorite(cat: Int, topicId: Int): Result<Boolean>
 

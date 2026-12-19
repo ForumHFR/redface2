@@ -247,6 +247,7 @@ class AppAccountViewModelTest {
 
         override suspend fun addFlag(
             context: fr.forumhfr.redface2.core.model.write.FlagAddContext,
+            expectedAccount: String?,
         ): Result<Unit> {
             // Not exercised in these tests — included to satisfy the interface (#986).
             return Result.success(Unit)

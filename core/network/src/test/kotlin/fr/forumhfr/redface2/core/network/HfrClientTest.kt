@@ -548,6 +548,40 @@ class HfrClientTest {
     }
 
     @Test
+    fun `owned flag add is stopped when the cookie changes before sending`() = runTest {
+        val url = server.url("/")
+        val ownerCookie = Cookie.Builder().name("md_user").hostOnlyDomain(url.host)
+        cookies.saveFromResponse(url, listOf(ownerCookie.value("Alice").build()))
+        val bob = ownerCookie.value("Bob").build()
+        val base = taggedClient("mutation").newBuilder()
+            .addInterceptor { chain ->
+                // Switch after HfrClient has built the request, before OkHttp selects cookies.
+                cookies.saveFromResponse(url, listOf(bob))
+                chain.proceed(chain.request())
+            }
+            .build()
+        val guarded = HfrClient(
+            authenticated = taggedClient("authenticated"),
+            anonymous = taggedClient("anonymous"),
+            mutation = NetworkModule.provideMutationClient(base, cookies, testClientListeners()),
+            baseUrl = url,
+            ioDispatcher = Dispatchers.IO,
+        )
+        val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
+        server.enqueue(MockResponse().setBody("<html>ok</html>"))
+
+        val error = runCatching {
+            withContext(FlagMutationAccount("alice")) { guarded.addFlag(context) }
+        }.exceptionOrNull()
+        assertEquals(0, server.requestCount)
+        assertEquals("HFR account changed before a flag mutation", error?.message)
+
+        val result = withContext(FlagMutationAccount("bob")) { guarded.addFlag(context) }
+        assertEquals("<html>ok</html>", result)
+        assertEquals("md_user=Bob", server.takeRequest().getHeader("Cookie"))
+    }
+
+    @Test
     fun `removeFlag builds the delflag URL on the mutation client mapping each type to owntopic`() = runTest {
         // owntopic discriminator: CYAN→1, RED→2, FAVORITE→3 (cf. Flag.kt / protocol-hfr.md).
         listOf(
@@ -617,12 +651,12 @@ class HfrClientTest {
         server.enqueue(MockResponse().setBody("<html>ok</html>"))
 
         val error = runCatching {
-            withContext(FlagRemovalAccount("alice")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
+            withContext(FlagMutationAccount("alice")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
         }.exceptionOrNull()
-        assertEquals("HFR account changed before removing a flag", error?.message)
+        assertEquals("HFR account changed before a flag mutation", error?.message)
         assertEquals(0, server.requestCount)
 
-        val result = withContext(FlagRemovalAccount("bob")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
+        val result = withContext(FlagMutationAccount("bob")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
         assertEquals("<html>ok</html>", result)
         assertEquals("md_user=Bob", server.takeRequest().getHeader("Cookie"))
     }

@@ -10631,7 +10631,7 @@ private class FakeFlagRepository(
         return favoriteResult
     }
 
-    override suspend fun addFlag(context: FlagAddContext): Result<Unit> {
+    override suspend fun addFlag(context: FlagAddContext, expectedAccount: String?): Result<Unit> {
         addFlagCalls++
         lastAddContext = context
         addFlagGate?.await()

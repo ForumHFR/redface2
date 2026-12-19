@@ -53,11 +53,6 @@ class FlagCacheStore @Inject constructor(
         withContext(ioDispatcher) { flagDao.replaceSnapshot(userId, type, snapshot) }
     }
 
-    /** Local favourite decoration changes no source, coverage or receipt time. */
-    suspend fun markFavorite(userId: String, type: FlagType, cat: Int, topicId: Int) {
-        withContext(ioDispatcher) { flagDao.markFavorite(userId, type, cat, topicId) }
-    }
-
     /**
      * Removes a single cached drapeau row after a successful `delflag.php` (#99). Keyed on
      * the logical `(userId, type, cat, topicId)` tuple — see [FlagDao.deleteFlag]. No-op
@@ -70,7 +65,7 @@ class FlagCacheStore @Inject constructor(
     }
 
     /**
-     * Invalidates a complete cached bucket after a mutation whose response cannot provide a full
+     * Invalidates a cached bucket after a mutation whose response cannot provide a full
      * replacement row (#986). The next observation must fetch REST instead of serving a fresh but
      * incomplete Room snapshot.
      */

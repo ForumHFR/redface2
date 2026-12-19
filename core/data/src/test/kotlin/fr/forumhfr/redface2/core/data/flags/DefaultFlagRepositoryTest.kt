@@ -41,6 +41,7 @@ import fr.forumhfr.redface2.core.model.Category
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
+import fr.forumhfr.redface2.core.network.FlagMutationAccount
 import fr.forumhfr.redface2.core.network.FlagReadClock
 import fr.forumhfr.redface2.core.network.FlagReadSession
 import fr.forumhfr.redface2.core.network.HfrApiClient
@@ -1162,19 +1163,17 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `a favorite mutation preserves the partial snapshot issue and stale freshness - 984`() = runTest {
+    fun `a favorite mutation invalidates a partial snapshot with stale positions`() = runTest {
         val api = diagnosticApi(failSticky = true)
         val dao = stubFlagDao()
         val hfr = mockk<HfrClient>()
         coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(api, stubForumRepository(sampleCategories), flagDao = dao, hfrClient = hfr)
         val partial = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        assertTrue(partial.issue != null)
         assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
-        val updated = repo.observe(FlagType.CYAN).first() as FlagsResult.Success
-        assertTrue(updated.flags.single().isFavorite)
-        assertTrue("a mutation reuses the warning identity", updated.issue === partial.issue)
-        coVerify(exactly = 1) { dao.markFavorite("xat", FlagType.CYAN, 23, 35395) }
-        assertEquals(partial.coverage, updated.coverage)
+        assertEquals(FlagsResult.NotLoaded, repo.observeCached(FlagType.CYAN).first())
+        assertTrue(dao.getCoverage("xat", FlagType.CYAN).isEmpty())
     }
 
     @Test
@@ -2806,34 +2805,64 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `addFlag success marks existing cached topic as favorite and Room`() = runTest {
+    fun `addFlag success replaces stale cyan and red reading positions from REST`() = runTest {
+        val buckets = listOf(HfrRestFlagBucket.PARTICIPATED, HfrRestFlagBucket.READ)
         val (apiClient, forumRepository) = wireDeps {
-            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
-            stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
+            buckets.forEach { bucket ->
+                stubFlagsCall(13, bucket, EMPTY_PAGE)
+                stubFlagsCall(23, bucket, capturedParticipatedFixture)
+            }
         }
         val flagDao = stubFlagDao()
         val hfrClient = mockk<HfrClient>()
         val context = sampleFlagAddContext()
         coEvery { hfrClient.addFlag(context) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(apiClient, forumRepository, flagDao = flagDao, hfrClient = hfrClient)
+        val oldRed = (repo.refresh(FlagType.RED) as FlagsResult.Success).flags.single()
+        assertTrue(oldRed.hasUnread)
+        assertEquals(2783256L, oldRed.lastPostReadId)
 
         repo.observe(FlagType.CYAN).test {
             assertEquals(FlagsResult.Loading, awaitItem())
-            val seeded = awaitItem() as FlagsResult.Success
-            assertEquals(false, seeded.flags.single { it.topicId == 35395 }.isFavorite)
+            val oldCyan = (awaitItem() as FlagsResult.Success).flags.single()
+            assertFalse(oldCyan.isFavorite)
+            assertTrue(oldCyan.hasUnread)
+            assertEquals(2783256L, oldCyan.lastPostReadId)
+
+            val afterAdd = capturedParticipatedFixture
+                .replace("\"flag_owntopic\": 1", "\"flag_owntopic\": 3")
+                .replace("\"is_read\": false", "\"is_read\": true")
+                .replace("\"last_post_read_id\": 2783256", "\"last_post_read_id\": ${context.numreponse}")
+            buckets.forEach { bucket ->
+                coEvery { apiClient.getCategoryFlagTopics(23, bucket, 1, 50, useAuth = true) } returns afterAdd
+            }
 
             val result = repo.addFlag(context)
             assertTrue("expected success, got $result", result.isSuccess)
 
-            val updated = awaitItem() as FlagsResult.Success
-            assertEquals(true, updated.flags.single { it.topicId == 35395 }.isFavorite)
+            val next = awaitItem()
+            val updated = (if (next == FlagsResult.Loading) awaitItem() else next) as FlagsResult.Success
+            val cyan = updated.flags.single { it.topicId == context.topicId }
+            assertTrue(cyan.isFavorite)
+            assertFalse(cyan.hasUnread)
+            assertEquals(context.numreponse.toLong(), cyan.lastPostReadId)
             cancelAndIgnoreRemainingEvents()
         }
 
+        assertEquals(FlagsResult.NotLoaded, repo.observeCached(FlagType.RED).first())
+        val red = (repo.observe(FlagType.RED).first { it is FlagsResult.Success } as FlagsResult.Success)
+            .flags.single { it.topicId == context.topicId }
+        assertFalse(red.hasUnread)
+        assertEquals(context.numreponse.toLong(), red.lastPostReadId)
+
         coVerify { hfrClient.addFlag(context) }
-        coVerify { flagDao.markFavorite("xat", FlagType.CYAN, 23, 35395) }
-        coVerify(exactly = 1) {
-            flagDao.deleteForType(userId = "xat", type = FlagType.FAVORITE)
+        FlagType.entries.forEach { type ->
+            coVerify(exactly = 1) { flagDao.deleteForType("xat", type) }
+        }
+        listOf(FlagType.CYAN, FlagType.RED).forEach { type ->
+            val row = flagDao.getFlags("xat", type).single()
+            assertFalse(row.hasUnread)
+            assertEquals(context.numreponse.toLong(), row.lastPostReadId)
         }
     }
 
@@ -2940,7 +2969,7 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `resolveFavorite memoizes success for 30 seconds then refreshes - 986`() = runTest {
+    fun `resolveFavorite memoizes presence for 30 seconds then refreshes - 986`() = runTest {
         var now = Instant.parse("2026-05-03T12:00:00Z")
         val clock = mockk<Clock>()
         every { clock.instant() } answers { now }
@@ -2950,20 +2979,15 @@ class DefaultFlagRepositoryTest {
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
                 page = 1, resultsPerPage = 50, useAuth = true,
             )
-        } returns EMPTY_PAGE
-        coEvery {
-            apiClient.getTopicList(
-                cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
-            )
-        } returns EMPTY_PAGE
+        } returns capturedParticipatedFixture
         val repo = buildRepository(
             apiClient = apiClient,
             forumRepository = stubForumRepository(sampleCategories),
             clock = clock,
         )
 
-        assertEquals(false, repo.resolveFavorite(cat = 23, topicId = 999_999).getOrThrow())
-        assertEquals(false, repo.resolveFavorite(cat = 23, topicId = 999_999).getOrThrow())
+        assertTrue(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
+        assertTrue(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
         coVerify(exactly = 1) {
             apiClient.getCategoryFlagTopics(
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
@@ -2972,18 +2996,33 @@ class DefaultFlagRepositoryTest {
         }
 
         now = now.plusSeconds(31)
-        assertEquals(false, repo.resolveFavorite(cat = 23, topicId = 999_999).getOrThrow())
+        assertTrue(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
         coVerify(exactly = 2) {
             apiClient.getCategoryFlagTopics(
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
                 page = 1, resultsPerPage = 50, useAuth = true,
             )
         }
-        coVerify(exactly = 2) {
+    }
+
+    @Test
+    fun `resolveFavorite detects a favourite added elsewhere immediately after an absence`() = runTest {
+        val apiClient = mockk<HfrApiClient>()
+        coEvery {
+            apiClient.getCategoryFlagTopics(
+                cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
+                page = 1, resultsPerPage = 50, useAuth = true,
+            )
+        } returnsMany listOf(EMPTY_PAGE, capturedParticipatedFixture)
+        coEvery {
             apiClient.getTopicList(
                 cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
             )
-        }
+        } returns EMPTY_PAGE
+        val repo = buildRepository(apiClient, stubForumRepository(sampleCategories))
+
+        assertFalse(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
+        assertTrue(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
     }
 
     @Test
@@ -3029,7 +3068,7 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `resolveFavorite finishes and memoizes after its only caller is cancelled - 986`() = runTest {
+    fun `resolveFavorite finishes and memoizes presence after its only caller is cancelled - 986`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val apiClient = mockk<HfrApiClient>()
         coEvery {
@@ -3039,23 +3078,18 @@ class DefaultFlagRepositoryTest {
             )
         } coAnswers {
             gate.await()
-            EMPTY_PAGE
+            capturedParticipatedFixture
         }
-        coEvery {
-            apiClient.getTopicList(
-                cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
-            )
-        } returns EMPTY_PAGE
         val repo = buildRepository(apiClient, stubForumRepository(sampleCategories))
 
-        val closedMenuCaller = launch { repo.resolveFavorite(cat = 23, topicId = 999_999) }
+        val closedMenuCaller = launch { repo.resolveFavorite(cat = 23, topicId = 35395) }
         runCurrent()
         closedMenuCaller.cancel()
         closedMenuCaller.join()
         gate.complete(Unit)
         runCurrent()
 
-        assertEquals(false, repo.resolveFavorite(cat = 23, topicId = 999_999).getOrThrow())
+        assertTrue(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
         coVerify(exactly = 1) {
             apiClient.getCategoryFlagTopics(
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
@@ -3066,22 +3100,13 @@ class DefaultFlagRepositoryTest {
 
     @Test
     fun `addFlag invalidates the favorite resolution memo - 986`() = runTest {
-        var favoriteCalls = 0
         val apiClient = mockk<HfrApiClient>()
         coEvery {
             apiClient.getCategoryFlagTopics(
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
                 page = 1, resultsPerPage = 50, useAuth = true,
             )
-        } coAnswers {
-            favoriteCalls++
-            if (favoriteCalls == 1) EMPTY_PAGE else capturedParticipatedFixture
-        }
-        coEvery {
-            apiClient.getTopicList(
-                cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
-            )
-        } returns EMPTY_PAGE
+        } returns capturedParticipatedFixture
         val hfrClient = mockk<HfrClient>()
         coEvery { hfrClient.addFlag(any()) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(
@@ -3090,11 +3115,13 @@ class DefaultFlagRepositoryTest {
             hfrClient = hfrClient,
         )
 
-        assertEquals(false, repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
+        assertTrue(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
         assertTrue(repo.addFlag(sampleFlagAddContext()).isSuccess)
         assertTrue(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
 
-        assertEquals(2, favoriteCalls)
+        coVerify(exactly = 2) {
+            apiClient.getCategoryFlagTopics(23, HfrRestFlagBucket.FAVORITES, 1, 50, useAuth = true)
+        }
     }
 
     @Test
@@ -3447,13 +3474,7 @@ class DefaultFlagRepositoryTest {
             cancelAndIgnoreRemainingEvents()
         }
 
-        coVerify(exactly = 0) {
-            flagDao.replaceSnapshot(
-                userId = "xat",
-                type = FlagType.CYAN,
-                snapshot = rowsMatching { rows -> rows.any { it.topicId == 35395 && it.isFavorite } },
-            )
-        }
+        coVerify(exactly = 0) { flagDao.deleteForType(any(), any()) }
     }
 
     @Test
@@ -3480,13 +3501,28 @@ class DefaultFlagRepositoryTest {
             cancelAndIgnoreRemainingEvents()
         }
 
-        coVerify(exactly = 0) {
-            flagDao.replaceSnapshot(
-                userId = "xat",
-                type = FlagType.CYAN,
-                snapshot = rowsMatching { rows -> rows.any { it.topicId == 35395 && it.isFavorite } },
-            )
+        coVerify(exactly = 0) { flagDao.deleteForType(any(), any()) }
+    }
+
+    @Test
+    fun `addFlag checks the original account and forwards it to the network`() = runTest {
+        val context = sampleFlagAddContext()
+        val hfrClient = mockk<HfrClient>()
+        coEvery { hfrClient.addFlag(context) } coAnswers {
+            assertEquals("bob", currentCoroutineContext()[FlagMutationAccount]?.pseudo)
+            ADD_SUCCESS_HTML
         }
+        val repo = buildRepository(
+            apiClient = mockk(),
+            forumRepository = stubForumRepository(sampleCategories),
+            authRepository = stubAuthRepository("Bob"),
+            hfrClient = hfrClient,
+        )
+
+        assertTrue(repo.addFlag(context, expectedAccount = "alice").isFailure)
+        coVerify(exactly = 0) { hfrClient.addFlag(any()) }
+
+        assertTrue(repo.addFlag(context, expectedAccount = "bob").isSuccess)
     }
 
     @Test

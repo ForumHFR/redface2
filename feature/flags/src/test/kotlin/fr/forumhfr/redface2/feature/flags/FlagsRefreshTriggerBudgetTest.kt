@@ -1501,7 +1501,8 @@ class FlagsRefreshTriggerBudgetTest {
             FlagType.entries.asSequence().flatMap { cachedSuccess(it, currentAccount())?.flags.orEmpty().asSequence() }
                 .firstOrNull { it.cat == cat && it.topicId == topicId }
 
-        override suspend fun addFlag(context: FlagAddContext): Result<Unit> = error("Unexpected addFlag")
+        override suspend fun addFlag(context: FlagAddContext, expectedAccount: String?): Result<Unit> =
+            error("Unexpected addFlag")
         override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> =
             error("Unexpected removeFlag")
         override suspend fun resolveFavorite(cat: Int, topicId: Int): Result<Boolean> =

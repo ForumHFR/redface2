@@ -122,7 +122,7 @@ class CategoryViewModelTest {
             assertEquals(CategoryFavoriteAction.Idle, vm.favoriteAction.value)
             coVerify(exactly = 0) { flagRepository.resolveFavorite(any(), any()) }
             coVerify(exactly = 0) { favoritePositionResolver.resolveLastPost(any()) }
-            coVerify(exactly = 0) { flagRepository.addFlag(any()) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any()) }
             cancelAndIgnoreRemainingEvents()
         }
         clearVm(vm)
@@ -132,9 +132,9 @@ class CategoryViewModelTest {
     fun `a cyan flag can be upgraded without confirmation and the active listing is refreshed`() = runTest {
         val repo = FakeForumRepository()
         val topic = topicSummary(42, "Topic").copy(flagType = FlagType.CYAN, hasUnread = true)
-        val vm = categoryVm(repo, auth = FakeAuthRepository(AuthState.Authenticated("xat")))
+        val vm = categoryVm(repo, auth = FakeAuthRepository(AuthState.Authenticated("XaT")))
         coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(FAVORITE_CONTEXT)
-        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT) } returns Result.success(Unit)
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") } returns Result.success(Unit)
 
         vm.uiState.test {
             repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
@@ -169,7 +169,7 @@ class CategoryViewModelTest {
             assertEquals(CategoryFavoriteFeedback.LastPostUnavailable, feedback)
             assertEquals(listOf(topic), vm.uiState.value.filteredTopics)
             assertTrue(repo.refreshTopicListCalls.isEmpty())
-            coVerify(exactly = 0) { flagRepository.addFlag(any()) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any()) }
             cancelAndIgnoreRemainingEvents()
         }
         clearVm(vm)
@@ -188,7 +188,7 @@ class CategoryViewModelTest {
         )
         coEvery { flagRepository.resolveFavorite(23, 42) } returns Result.success(true)
         coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(FAVORITE_CONTEXT)
-        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT) } returns Result.success(Unit)
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") } returns Result.success(Unit)
 
         vm.uiState.test {
             awaitContent { it.canCreateTopic && it.layoutPreferencesReady && it.filteredTopics == listOf(topic) }
@@ -198,7 +198,7 @@ class CategoryViewModelTest {
             vm.confirmMoveFavorite()
             assertEquals(CategoryFavoriteAction.Idle, vm.favoriteAction.value)
             coVerify(exactly = 0) { favoritePositionResolver.resolveLastPost(any()) }
-            coVerify(exactly = 0) { flagRepository.addFlag(any()) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any()) }
 
             vm.requestFavoriteOnLastPost(topic)
             vm.confirmMoveFavorite()
@@ -207,8 +207,32 @@ class CategoryViewModelTest {
             assertEquals(CategoryFavoriteFeedback.Added, feedback)
             assertEquals(List(2) { Triple(23, null, FlagFilterBucket.FAVORITES) }, repo.getFlagFilteredTopicsCalls)
             assertTrue(repo.refreshTopicListCalls.isEmpty())
-            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT) }
+            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") }
             coVerify(exactly = 2) { flagRepository.resolveFavorite(23, 42) }
+            cancelAndIgnoreRemainingEvents()
+        }
+        clearVm(vm)
+    }
+
+    @Test
+    fun `a displayed favourite requires confirmation even when REST reports no favourite`() = runTest {
+        val repo = FakeForumRepository()
+        val staleTopic = topicSummary(42, "Topic")
+        val topic = staleTopic.copy(flagType = FlagType.FAVORITE)
+        val session = AuthState.Authenticated("xat")
+        val vm = categoryVm(repo, auth = FakeAuthRepository(session))
+        coEvery { flagRepository.resolveFavorite(23, 42) } returns Result.success(false)
+        coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(FAVORITE_CONTEXT)
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") } returns Result.success(Unit)
+
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
+            awaitContent { it.canCreateTopic && it.layoutPreferencesReady && it.filteredTopics == listOf(topic) }
+            vm.requestFavoriteOnLastPost(staleTopic)
+
+            assertEquals(CategoryFavoriteAction.ConfirmingMove(topic, session), vm.favoriteAction.value)
+            coVerify(exactly = 0) { favoritePositionResolver.resolveLastPost(any()) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any()) }
             cancelAndIgnoreRemainingEvents()
         }
         clearVm(vm)
@@ -224,7 +248,7 @@ class CategoryViewModelTest {
         repo.flagFilterResponder = { _, _, _ -> ForumResult.Success(pageOf(topic)) }
         coEvery { flagRepository.resolveFavorite(23, 42) } coAnswers { Result.success(hasFavorite) }
         coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(FAVORITE_CONTEXT)
-        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT) } coAnswers {
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") } coAnswers {
             hasFavorite = true
             Result.success(Unit)
         }
@@ -247,7 +271,7 @@ class CategoryViewModelTest {
             assertEquals(CategoryFavoriteAction.ConfirmingMove(topic, session), vm.favoriteAction.value)
             coVerify(exactly = 2) { flagRepository.resolveFavorite(23, 42) }
             coVerify(exactly = 1) { favoritePositionResolver.resolveLastPost(topic) }
-            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT) }
+            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") }
             cancelAndIgnoreRemainingEvents()
         }
         clearVm(vm)
@@ -260,7 +284,7 @@ class CategoryViewModelTest {
         val vm = categoryVm(repo, auth = FakeAuthRepository(AuthState.Authenticated("xat")))
         coEvery { flagRepository.resolveFavorite(23, 42) } returns Result.failure(IOException("Unavailable"))
         coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(FAVORITE_CONTEXT)
-        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT) } returns Result.success(Unit)
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") } returns Result.success(Unit)
 
         vm.uiState.test {
             repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
@@ -271,7 +295,7 @@ class CategoryViewModelTest {
             assertEquals(CategoryFavoriteFeedback.FavoriteStateUnavailable, feedback)
             assertTrue(repo.refreshTopicListCalls.isEmpty())
             coVerify(exactly = 0) { favoritePositionResolver.resolveLastPost(any()) }
-            coVerify(exactly = 0) { flagRepository.addFlag(any()) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any()) }
             cancelAndIgnoreRemainingEvents()
         }
         clearVm(vm)
@@ -284,7 +308,7 @@ class CategoryViewModelTest {
         val vm = categoryVm(repo, auth = FakeAuthRepository(AuthState.Authenticated("xat")))
         val mutation = CompletableDeferred<Result<Unit>>()
         coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(FAVORITE_CONTEXT)
-        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT) } coAnswers { mutation.await() }
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") } coAnswers { mutation.await() }
 
         vm.uiState.test {
             repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
@@ -298,7 +322,7 @@ class CategoryViewModelTest {
             assertEquals(CategoryFavoriteFeedback.Added, feedback)
             coVerify(exactly = 1) { flagRepository.resolveFavorite(23, 42) }
             coVerify(exactly = 1) { favoritePositionResolver.resolveLastPost(topic) }
-            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT) }
+            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") }
             cancelAndIgnoreRemainingEvents()
         }
         clearVm(vm)
@@ -313,7 +337,7 @@ class CategoryViewModelTest {
         val serverReply = CompletableDeferred<Unit>()
         val reconciled = CompletableDeferred<Unit>()
         coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(FAVORITE_CONTEXT)
-        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT) } coAnswers {
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, expectedAccount = "xat") } coAnswers {
             started.complete(Unit)
             serverReply.await()
             reconciled.complete(Unit)
@@ -358,7 +382,7 @@ class CategoryViewModelTest {
 
             clearVm(vm)
             withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { cancelled.await() }
-            coVerify(exactly = 0) { flagRepository.addFlag(any()) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any()) }
             cancelAndIgnoreRemainingEvents()
         }
     }

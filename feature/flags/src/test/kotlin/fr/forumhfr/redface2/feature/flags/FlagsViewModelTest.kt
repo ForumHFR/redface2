@@ -3741,7 +3741,7 @@ class FlagsViewModelTest {
             cachedFlags = emptyList()
         }
 
-        override suspend fun addFlag(context: FlagAddContext): Result<Unit> {
+        override suspend fun addFlag(context: FlagAddContext, expectedAccount: String?): Result<Unit> {
             // #986 — not exercised by the Drapeaux-view tests (posting a favourite is a topic-screen
             // action); present to satisfy the interface.
             return Result.success(Unit)

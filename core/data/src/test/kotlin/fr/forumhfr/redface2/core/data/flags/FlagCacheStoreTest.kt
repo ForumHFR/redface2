@@ -180,19 +180,6 @@ class FlagCacheStoreTest {
     }
 
     @Test
-    fun `local favorite decoration preserves source dates and coverage`() = runTest {
-        val before = coverage(listOf(13))
-        database.flagDao().replaceSnapshot("alice", FlagType.CYAN,
-            FlagCacheSnapshot(listOf(row(13)), before))
-        store.markFavorite("alice", FlagType.CYAN, 13, 1)
-        val after = database.flagDao().getSnapshot("alice", FlagType.CYAN)
-        assertTrue(after.rows.single().isFavorite)
-        assertEquals(old, after.rows.single().fetchedAt)
-        assertEquals(FlagSource.BUCKET, after.rows.single().source)
-        assertEquals(before, after.coverage)
-    }
-
-    @Test
     fun `one recent category cannot freshen older coverage even when it has the newest row`() = runTest {
         database.flagDao().replaceSnapshot("alice", FlagType.CYAN, FlagCacheSnapshot(
             listOf(row(23).copy(fetchedAt = now)), coverage(listOf(13)) + coverage(listOf(23), now),
