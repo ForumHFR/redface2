@@ -170,6 +170,32 @@ class PrivateMessageThreadViewModelTest {
     }
 
     @Test
+    fun `MP full quote is ignored while an excerpt quote is in flight`() = runTest {
+        val returned = CompletableDeferred<Unit>()
+        val drafts = VersionedEditorDraftStore().apply { saveReturnGate = returned }
+        val vm = threadViewModel(loadedRepository(), draftStore = drafts)
+        val body = QuoteBody.Excerpt("part")
+        val selection = QuoteSelection(QuoteLocator(4, 202, 8), "Alice", "", body)
+        val navigation = mutableListOf<Pair<Int, PrivateMessageQuote>>()
+
+        vm.enqueueQuote(selection) { page, quote -> navigation += page to quote }
+        assertEquals(1, drafts.writes)
+        assertTrue(navigation.isEmpty())
+
+        vm.enqueueQuote(selection.copy(body = QuoteBody.Full)) { page, quote -> navigation += page to quote }
+        testScheduler.runCurrent()
+        returned.complete(Unit)
+        testScheduler.runCurrent()
+
+        assertEquals(1, drafts.writes)
+        assertEquals(
+            listOf(PendingInlineQuoteRequest.Quote(202, 4, 8, body)),
+            drafts.saved[EditorDraftKey.mpReply(42)]?.pendingInlineQuoteRequest?.quotes,
+        )
+        assertEquals(listOf(4 to PrivateMessageQuote(202, 8)), navigation)
+    }
+
+    @Test
     fun `MP quote storage failure keeps the reader on the thread and reports it - ED132`() = runTest {
         val drafts = VersionedEditorDraftStore()
         val vm = threadViewModel(loadedRepository(), draftStore = drafts)
