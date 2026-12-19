@@ -35,14 +35,9 @@ fun quoteSelectionActions(onQuote: ((QuoteBody.Excerpt) -> Unit)?): List<PostSel
     return listOf(PostSelectionAction(QuoteSelectionKey, stringResource(R.string.post_header_quote)) { texts ->
         when (val result = selectedPostBbcode(texts)) {
             SelectedPostBbcode.Empty -> context.showQuoteSelectionMessage(R.string.post_selection_quote_empty)
+            SelectedPostBbcode.TooLong -> context.showQuoteSelectionMessage(R.string.post_selection_quote_too_long)
             is SelectedPostBbcode.Refused -> context.showQuoteSelectionMessage(R.string.post_selection_quote_refused)
-            is SelectedPostBbcode.Success -> {
-                if (result.bbcode.encodeToByteArray().size > QuoteBody.MAX_EXCERPT_BYTES) {
-                    context.showQuoteSelectionMessage(R.string.post_selection_quote_too_long)
-                } else {
-                    onQuote(QuoteBody.Excerpt(result.bbcode))
-                }
-            }
+            is SelectedPostBbcode.Success -> onQuote(QuoteBody.Excerpt(result.bbcode))
         }
     })
 }

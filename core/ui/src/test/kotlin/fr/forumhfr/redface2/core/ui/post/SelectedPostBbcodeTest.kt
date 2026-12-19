@@ -2,13 +2,17 @@ package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.parser.BbcodeContentParser
+import fr.forumhfr.redface2.core.ui.post.SelectedPostBbcode.Reason
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SelectedPostBbcodeTest {
@@ -60,21 +64,21 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a selected URL pointing elsewhere keeps only its visible text`() {
+    fun `a selected URL pointing elsewhere is refused`() {
         val target = "https://example.test.other.test"
         val paragraph = linkedFragment(target, target)
         val excerpt = "https://example.test"
 
-        assertBbcode(excerpt, paragraph.subSequence(0, excerpt.length))
+        assertRefused(paragraph.subSequence(0, excerpt.length), Reason.MisleadingLinkLabel)
     }
 
     @Test
-    fun `a selected bare domain pointing elsewhere keeps only its visible text`() {
+    fun `a selected bare domain pointing elsewhere is refused`() {
         val target = "https://example.test.other.test"
         val label = "example.test.other.test"
         val excerpt = "example.test"
 
-        assertBbcode(excerpt, linkedFragment(label, target).subSequence(0, excerpt.length))
+        assertRefused(linkedFragment(label, target).subSequence(0, excerpt.length), Reason.MisleadingLinkLabel)
     }
 
     @Test
@@ -86,15 +90,45 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `unsafe targets keep their labels and blank links emit no tag`() {
+    fun `a different address inside a clipped link label is refused`() {
+        val target = "https://example.test.other.test"
+        val paragraph = linkedFragment("See $target", target)
+        val excerpt = paragraph.subSequence(0, "See https://example.test".length)
+
+        assertRefused(excerpt, Reason.MisleadingLinkLabel)
+        assertBbcode("[url=$target]See $target[/url]", paragraph)
+    }
+
+    @Test
+    fun `preview cannot reassemble a smiley across an omitted linked image`() {
         val paragraph = buildAnnotatedString {
-            withLink(LinkAnnotation.Url("javascript:alert(1)")) { append("first") }
-            withLink(LinkAnnotation.Url("https://example.test/")) { append(' ') }
-            withLink(LinkAnnotation.Url("https://example.test/[/url]")) { append("second") }
-            withLink(LinkAnnotation.Url("https://example.test@other.test/")) { append(" third") }
+            withLink(LinkAnnotation.Url("https://example.test")) {
+                append(":ja\n")
+                appendPostInlineImage("image", "A photo")
+                append("\np:")
+            }
         }.withPostSelectionBlock(PostSelectionBlock("/0"))
 
-        assertBbcode("first second third", paragraph)
+        assertRefused(paragraph, Reason.RoundTripMismatch)
+    }
+
+    @Test
+    fun `an unfinished color attribute cannot swallow a generated link close`() {
+        val paragraph = buildAnnotatedString {
+            withLink(LinkAnnotation.Url("https://example.test")) { append("[#abcdef=") }
+            append("\nmore")
+        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+
+        assertRefused(paragraph, Reason.RoundTripMismatch)
+    }
+
+    @Test
+    fun `unsafe targets cannot be quoted without changing the links`() {
+        for (target in listOf(
+            "javascript:alert(1)", "https://example.test/[/url]", "https://example.test@other.test/",
+        )) {
+            assertRefused(linkedFragment("label", target), Reason.RoundTripMismatch)
+        }
     }
 
     @Test
@@ -102,10 +136,10 @@ class SelectedPostBbcodeTest {
         val paragraph = buildAnnotatedString {
             appendPostSmiley(id = "smiley", token = ":jap:")
             append(" reply ")
-            appendPostSmiley(id = "smiley2", token = ":o")
+            appendPostSmiley(id = "smiley2", token = ":bounce:")
         }.withPostSelectionBlock(PostSelectionBlock("/0"))
 
-        assertBbcode(":jap: reply :o", paragraph.subSequence(2, paragraph.length - 1))
+        assertBbcode(":jap: reply :bounce:", paragraph.subSequence(2, paragraph.length - 1))
     }
 
     @Test
@@ -126,11 +160,19 @@ class SelectedPostBbcodeTest {
         val paragraph = buildAnnotatedString {
             withLink(LinkAnnotation.Url(url)) {
                 append("See ")
-                appendPostSmiley(id = "smiley", token = ":o")
+                appendPostSmiley(id = "smiley", token = ":jap:")
             }
         }.withPostSelectionBlock(PostSelectionBlock("/0"))
 
-        assertBbcode("[url=$url]See :o[/url]", paragraph.subSequence(0, paragraph.length - 1))
+        assertBbcode("[url=$url]See :jap:[/url]", paragraph.subSequence(0, paragraph.length - 1))
+    }
+
+    @Test
+    fun `a punctuation smiley absent from the preview is refused`() {
+        val paragraph = buildAnnotatedString { appendPostSmiley(id = "smiley", token = ":o") }
+            .withPostSelectionBlock(PostSelectionBlock("/0"))
+
+        assertRefused(paragraph, Reason.RoundTripMismatch)
     }
 
     @Test
@@ -278,6 +320,133 @@ class SelectedPostBbcodeTest {
         )
     }
 
+    @Test
+    fun `prose line endings can normalize but spaces inside a link remain linked`() {
+        val target = "https://example.test"
+        val paragraph = buildAnnotatedString {
+            append("\r\nBefore\r\n\r\n")
+            withLink(LinkAnnotation.Url(target)) { append(" a  b ") }
+            append("\rAfter\n")
+        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+
+        assertBbcode("\r\nBefore\r\n\r\n[url=$target] a  b [/url]\rAfter\n", paragraph)
+    }
+
+    @Test
+    fun `the capture enforces the transport budget in UTF-8 bytes`() {
+        val text = "é".repeat(QuoteBody.MAX_EXCERPT_BYTES / 2)
+
+        assertBbcode(text, fragment(text))
+        assertEquals(SelectedPostBbcode.TooLong, selectedPostBbcode(listOf(fragment(text + "é"))))
+    }
+
+    @Test
+    fun `every successful excerpt of rich posts survives the editor preview`() {
+        val outer = PostSelectionFrame("/q0", PostSelectionTag.Quote)
+        val inner = PostSelectionFrame("/q0/q0", PostSelectionTag.Quote)
+        val spoiler = PostSelectionFrame("/q0/q0/s0", PostSelectionTag.Spoiler)
+        val nextSpoiler = PostSelectionFrame("/q0/q0/s1", PostSelectionTag.Spoiler)
+        val linkedMedia = buildAnnotatedString {
+            withLink(LinkAnnotation.Url("https://example.test")) {
+                append("lien ")
+                appendPostSmiley(id = "smiley", token = ":jap:")
+            }
+            appendPostInlineImage("photo", "A photo")
+            append("suite")
+        }
+        val posts = listOf(
+            listOf(
+                linkedMedia.withPostSelectionBlock(PostSelectionBlock("/q0/q0/s0/0", listOf(outer, inner, spoiler))),
+                fragment("second", "/q0/q0/s1/0", outer, inner, nextSpoiler),
+                fragment("  X", "/q0/1", outer, PostSelectionFrame("/q0/1", PostSelectionTag.Fixed)),
+                fragment("val n = a[0]", "/2", PostSelectionFrame("/2", PostSelectionTag.Code)),
+            ),
+            listOf(
+                fragment("Été [i] et prose"),
+                linkedFragment("see https://example.test", "https://example.test"),
+                fragment("  :jap: ", "/2", PostSelectionFrame("/2", PostSelectionTag.Fixed)),
+            ),
+        )
+        val parser = BbcodeContentParser()
+        var successes = 0
+        var refusals = 0
+        for (post in posts) {
+            for (selection in subranges(post)) {
+                when (val result = selectedPostBbcode(selection)) {
+                    is SelectedPostBbcode.Success -> {
+                        assertPreview(selection, parser, result.bbcode)
+                        successes++
+                    }
+                    is SelectedPostBbcode.Refused -> refusals++
+                    else -> Unit
+                }
+            }
+        }
+        assertTrue("Expected broad successful coverage, got $successes", successes > 1_000)
+        assertTrue("Expected unsafe selections to be refused", refusals > 0)
+    }
+
+    private fun subranges(post: List<AnnotatedString>): Sequence<List<AnnotatedString>> = sequence {
+        val positions = post.flatMapIndexed { index, text -> text.indices.map { index to it } }
+        for ((start, from) in positions.withIndex()) {
+            for (end in start..positions.lastIndex) {
+                val (first, startOffset) = from
+                val (last, endOffset) = positions[end]
+                yield((first..last).map { index ->
+                    val text = post[index]
+                    text.subSequence(
+                        if (index == first) startOffset else 0,
+                        if (index == last) endOffset + 1 else text.length,
+                    )
+                })
+            }
+        }
+    }
+
+    private fun assertPreview(selection: List<AnnotatedString>, parser: BbcodeContentParser, bbcode: String) {
+        val frames = mutableMapOf<PostSelectionFrame, Int>()
+        val expected = selection.mapNotNull { fragment ->
+            val text = fragment.withPostMediaResolved()
+            if (text.isEmpty()) return@mapNotNull null
+            val path = requireNotNull(fragment.postSelectionBlock()).frames.map {
+                it.tag to frames.getOrPut(it) { frames.size }
+            }
+            text.previewLine(path)
+        }
+        val outer = parser.parse("[quotemsg=1,1,1]$bbcode[/quotemsg]").blocks.single() as PostBlock.Quote
+        assertEquals(bbcode, expected, PreviewLines().read(outer.content.blocks))
+    }
+
+    private class PreviewLines {
+        private var nextFrame = 0
+
+        fun read(
+            blocks: List<PostBlock>,
+            path: List<Pair<PostSelectionTag, Int>> = emptyList(),
+        ): List<PreviewLine> = blocks.flatMap { block ->
+            when (block) {
+                is PostBlock.Paragraph -> {
+                    val text = buildInlineText(block.inlines, TextLinkStyles(), imageAlt = "\uFFFC")
+                    var offset = 0
+                    text.text.lines().map { line ->
+                        text.subSequence(offset, offset + line.length).previewLine(path).also {
+                            offset += line.length + 1
+                        }
+                    }
+                }
+                is PostBlock.Quote -> read(block.content.blocks, path + (PostSelectionTag.Quote to nextFrame++))
+                is PostBlock.Spoiler -> read(block.content.blocks, path + (PostSelectionTag.Spoiler to nextFrame++))
+                is PostBlock.Fixed -> listOf(AnnotatedString(block.text).previewLine(
+                    path + (PostSelectionTag.Fixed to nextFrame++),
+                ))
+                is PostBlock.CodeBlock -> listOf(AnnotatedString(block.text).previewLine(
+                    path + (PostSelectionTag.Code to nextFrame++),
+                ))
+                is PostBlock.Image -> error("The selection introduced an image")
+            }
+        }
+    }
+
     private fun fragment(text: String, path: String = "/0", vararg frames: PostSelectionFrame): AnnotatedString =
         AnnotatedString(text).withPostSelectionBlock(PostSelectionBlock(path, frames.toList()))
 
@@ -289,11 +458,25 @@ class SelectedPostBbcodeTest {
         assertEquals(SelectedPostBbcode.Success(expected), selectedPostBbcode(fragments.toList()))
     }
 
-    private fun assertRefused(fragment: AnnotatedString) {
+    private fun assertRefused(fragment: AnnotatedString, reason: Reason = Reason.AmbiguousLiteral) {
         assertEquals(
             fragment.text,
-            SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.AmbiguousLiteral),
+            SelectedPostBbcode.Refused(reason),
             selectedPostBbcode(listOf(fragment)),
         )
     }
 }
+
+private data class PreviewLine(
+    val text: String,
+    val path: List<Pair<PostSelectionTag, Int>>,
+    val links: List<String?>,
+    val smileys: List<AnnotatedString.Range<String>>,
+)
+
+private fun AnnotatedString.previewLine(path: List<Pair<PostSelectionTag, Int>>): PreviewLine = PreviewLine(
+    text,
+    path,
+    indices.map { index -> (getLinkAnnotations(index, index + 1).singleOrNull()?.item as? LinkAnnotation.Url)?.url },
+    postSmileys(),
+)

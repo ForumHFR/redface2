@@ -84,3 +84,59 @@ private fun AnnotatedString.Builder.appendRestoredSmiley(
 /** Keeps visible link labels and smiley tokens while omitting inline image alternatives. */
 internal fun selectedPostPlainText(texts: List<AnnotatedString>): String =
     texts.joinToString("\n") { it.withPostMediaResolved().text }.takeUnless { it.isBlank() }.orEmpty()
+
+internal data class VisibleSelectionText(
+    val text: String,
+    val links: List<AnnotatedString.Range<String?>>,
+    val smileys: List<AnnotatedString.Range<String>>,
+    val images: List<AnnotatedString.Range<String>>,
+)
+
+/**
+ * The preview trims edge line breaks and represents blank lines as paragraph boundaries.
+ * Compare prose with one LF per interior run of CR/LF, remapping the annotation ranges along with it.
+ * Horizontal whitespace and raw block contents retain their exact spelling.
+ */
+internal fun AnnotatedString.visibleSelectionText(raw: Boolean): VisibleSelectionText {
+    val offsets = IntArray(length + 1) { it }
+    val visible = if (raw) text else text.normalizedProse(offsets)
+    val links = getLinkAnnotations(0, length).map {
+        AnnotatedString.Range((it.item as? LinkAnnotation.Url)?.url, it.start, it.end)
+    }
+    return VisibleSelectionText(
+        text = visible,
+        links = links.remapRanges(offsets, mergeAdjacent = true),
+        smileys = postSmileys().remapRanges(offsets, mergeAdjacent = false),
+        images = getStringAnnotations(INLINE_IMAGE_ANNOTATION, 0, length).remapRanges(offsets, mergeAdjacent = false),
+    )
+}
+
+private fun Char.isLineEnding(): Boolean = this == '\n' || this == '\r'
+
+private fun String.normalizedProse(offsets: IntArray): String = buildString(length) {
+    val source = this@normalizedProse
+    val content = source.indexOfFirst { !it.isLineEnding() }..source.indexOfLast { !it.isLineEnding() }
+    source.forEachIndexed { index, char ->
+        if (index in content) {
+            if (!char.isLineEnding()) append(char) else if (lastOrNull() != '\n') append('\n')
+        }
+        offsets[index + 1] = length
+    }
+}
+
+private fun <T> List<AnnotatedString.Range<T>>.remapRanges(
+    offsets: IntArray,
+    mergeAdjacent: Boolean,
+): List<AnnotatedString.Range<T>> = buildList {
+    for (range in this@remapRanges.sortedBy { it.start }) {
+        val start = offsets[range.start]
+        val end = offsets[range.end]
+        if (start == end) continue
+        val previous = if (mergeAdjacent) lastOrNull() else null
+        if (previous != null && previous.end == start && previous.item == range.item) {
+            this[lastIndex] = previous.copy(end = end)
+        } else {
+            add(AnnotatedString.Range(range.item, start, end))
+        }
+    }
+}

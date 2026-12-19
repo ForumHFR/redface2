@@ -98,7 +98,7 @@ class PostRendererSelectionTest {
             listOf(
                 PostInline.Link(linkUrl, listOf(PostInline.Text("a link"))),
                 PostInline.Text(" then "),
-                PostInline.Smiley(SmileyKind.Builtin(":o"), smileyUrl),
+                PostInline.Smiley(SmileyKind.Builtin(":jap:"), smileyUrl),
             ),
         )
         val spoiler = PostBlock.Spoiler(label = null, content = PostContent(listOf(prose)))
@@ -124,10 +124,10 @@ class PostRendererSelectionTest {
             assertEquals(linkUrl, (link.item as LinkAnnotation.Url).url)
             assertEquals(0 to 4, link.start to link.end)
             val smiley = clipped.postSmileys().single()
-            assertEquals(":o", smiley.item)
+            assertEquals(":jap:", smiley.item)
             assertEquals(clipped.length - 1 to clipped.length, smiley.start to smiley.end)
             assertEquals(
-                SelectedPostBbcode.Success("[quote][spoiler][url=$linkUrl]link[/url] then :o[/spoiler][/quote]"),
+                SelectedPostBbcode.Success("[quote][spoiler][url=$linkUrl]link[/url] then :jap:[/spoiler][/quote]"),
                 selectedPostBbcode(selection.selectedTexts),
             )
         }
@@ -135,7 +135,7 @@ class PostRendererSelectionTest {
         selectAll()
         compose.runOnIdle {
             val texts = selection.selectedTexts
-            assertEquals(listOf("a link then :o", "fixed", "code"), texts.map { it.text })
+            assertEquals(listOf("a link then :jap:", "fixed", "code"), texts.map { it.text })
             assertEquals(
                 listOf(
                     proseBlock,
@@ -144,18 +144,18 @@ class PostRendererSelectionTest {
                 ),
                 texts.map { it.postSelectionBlock() },
             )
-            assertEquals(":o", texts.first().postSmileys().single().item)
+            assertEquals(":jap:", texts.first().postSmileys().single().item)
             val fullLink = texts.first().getLinkAnnotations(0, texts.first().length).single()
             assertEquals(linkUrl, (fullLink.item as LinkAnnotation.Url).url)
         }
 
-        val reverseEnd = "a link then :o".length + "fixed".length + "cod".length
+        val reverseEnd = "a link then :jap:".length + "fixed".length + "cod".length
         compose.runOnIdle { selection.select(TextRange(reverseEnd, 2)) }
         compose.runOnIdle {
-            assertEquals(listOf("link then :o", "fixed", "cod"), selection.selectedTexts.map { it.text })
+            assertEquals(listOf("link then :jap:", "fixed", "cod"), selection.selectedTexts.map { it.text })
             assertEquals(
                 SelectedPostBbcode.Success(
-                    "[quote][spoiler][url=$linkUrl]link[/url] then :o[/spoiler]\n" +
+                    "[quote][spoiler][url=$linkUrl]link[/url] then :jap:[/spoiler]\n" +
                         "[fixed]fixed[/fixed]\n[cpp]cod[/cpp][/quote]",
                 ),
                 selectedPostBbcode(selection.selectedTexts),
