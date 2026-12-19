@@ -142,7 +142,7 @@ internal class PrivateMessageReplyDraftSession(
      * written together, with every requested quote still in the field. Ignoring without delivery
      * never calls it, including when an inserted quote was deleted before the write succeeded.
      */
-    var quoteDeliveryObserver: () -> Unit = {}
+    var quoteDeliveryObserver: (PendingInlineQuoteRequest) -> Unit = {}
 
     suspend fun deliverQuote(
         request: PendingInlineQuoteRequest,
@@ -169,7 +169,7 @@ internal class PrivateMessageReplyDraftSession(
         } else submission.drafts.consumeInlineQuoteRequest(request)
         if (result is EditorDraftStore.StoreWriteResult.Written) {
             stagedDelivery = null
-            if (sealsDelivery) quoteDeliveryObserver()
+            if (sealsDelivery) quoteDeliveryObserver(request)
         }
         recordQuoteWrite(result)
         updateState { it.copy(quoteCommitPending = deliveryPending) }
@@ -419,34 +419,41 @@ internal class PrivateMessageReplyDraftSession(
     }
 
     /**
-     * ED-132: release the reply from its quote request. A request that is no longer there after a
-     * conflict (consumed elsewhere) is as good as ignored. True when the reply can load its form.
+     * ED-132: release the reply from [request]. An empty row after a conflict also releases the
+     * reply. A replacement request stays pending for the user to retry.
      */
-    suspend fun ignoreQuote(): Boolean {
-        reconcileAfterConflict()
-        var result = writeIgnoredQuote()
+    suspend fun ignoreQuote(request: PendingInlineQuoteRequest?): Boolean {
+        // An unreadable row can only be discarded at the version the session originally saw.
+        var result = if (request == null && submission.drafts.hasUnreadableInlineQuoteRequest) {
+            quoteCommit.withLock { submission.drafts.discardUnreadableInlineQuoteRequest() }
+        } else {
+            reconcileAfterConflict()
+            writeIgnoredQuote(request)
+        }
         if (result is EditorDraftStore.StoreWriteResult.Conflict) {
-            // Stale version or request: reread the row once and decide again on what is really there.
+            // Retry a stale version once, keeping the identity of the request the user ignored.
             recordQuoteWrite(result)
             reconcileAfterConflict()
-            result = writeIgnoredQuote()
+            result = writeIgnoredQuote(request)
         }
         recordQuoteWrite(result)
         submission.resolveDraftWrite(result)
-        return result is EditorDraftStore.StoreWriteResult.Written || (result == null && submission.isInitialized)
+        val alreadyConsumed = result == null && submission.isInitialized &&
+            submission.drafts.pendingInlineQuoteRequest == null
+        return result is EditorDraftStore.StoreWriteResult.Written || alreadyConsumed
     }
 
-    private suspend fun writeIgnoredQuote(): EditorDraftStore.StoreWriteResult? = quoteCommit.withLock {
-        val pending = submission.drafts.pendingInlineQuoteRequest
-        val delivered = stagedDeliveryFor(pending)
-        when {
-            submission.drafts.hasUnreadableInlineQuoteRequest ->
-                submission.drafts.discardUnreadableInlineQuoteRequest()
-            pending == null -> null
-            delivered != null -> commitQuoteLocked(delivered)
-            else -> submission.drafts.consumeInlineQuoteRequest(pending)
+    private suspend fun writeIgnoredQuote(request: PendingInlineQuoteRequest?): EditorDraftStore.StoreWriteResult? =
+        quoteCommit.withLock {
+            if (!submission.isInitialized || request == null ||
+                submission.drafts.pendingInlineQuoteRequest != request
+            ) {
+                return@withLock null
+            }
+            val delivered = stagedDeliveryFor(request)
+            if (delivered != null) commitQuoteLocked(delivered)
+            else submission.drafts.consumeInlineQuoteRequest(request)
         }
-    }
 
     /** Debounced while visible, immediate while stopped; a stale owner never writes private content. */
     fun scheduleAutosave() {

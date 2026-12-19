@@ -13,10 +13,12 @@ import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMe
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.ui.R
 
@@ -27,13 +29,17 @@ class PostSelectionAction(
     val onClick: (List<AnnotatedString>) -> Unit,
 )
 
+/** Supplies the editor preview parser to reading surfaces hosted in the app. */
+val LocalQuoteSelectionPreviewParser = staticCompositionLocalOf<BbcodePreviewParser?> { null }
+
 /** Shared body action for reading surfaces that can quote the source post. */
 @Composable
 fun quoteSelectionActions(onQuote: ((QuoteBody.Excerpt) -> Unit)?): List<PostSelectionAction> {
-    if (onQuote == null) return emptyList()
+    val previewParser = LocalQuoteSelectionPreviewParser.current
+    if (onQuote == null || previewParser == null) return emptyList()
     val context = LocalContext.current
     return listOf(PostSelectionAction(QuoteSelectionKey, stringResource(R.string.post_header_quote)) { texts ->
-        when (val result = selectedPostBbcode(texts)) {
+        when (val result = selectedPostBbcode(texts, previewParser)) {
             SelectedPostBbcode.Empty -> context.showQuoteSelectionMessage(R.string.post_selection_quote_empty)
             SelectedPostBbcode.TooLong -> context.showQuoteSelectionMessage(R.string.post_selection_quote_too_long)
             is SelectedPostBbcode.Refused -> context.showQuoteSelectionMessage(R.string.post_selection_quote_refused)

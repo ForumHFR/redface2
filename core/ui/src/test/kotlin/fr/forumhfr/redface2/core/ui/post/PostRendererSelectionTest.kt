@@ -24,10 +24,12 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
+import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.editor.NoopBbcodeTextFieldShadowMagnifier
@@ -48,6 +50,8 @@ import org.robolectric.annotation.GraphicsMode
 )
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PostRendererSelectionTest {
+
+    private val previewParser = BbcodePreviewParser(BbcodeContentParser()::parse)
 
     @get:Rule
     val compose = createComposeRule()
@@ -128,7 +132,7 @@ class PostRendererSelectionTest {
             assertEquals(clipped.length - 1 to clipped.length, smiley.start to smiley.end)
             assertEquals(
                 SelectedPostBbcode.Success("[quote][spoiler][url=$linkUrl]link[/url] then :jap:[/spoiler][/quote]"),
-                selectedPostBbcode(selection.selectedTexts),
+                selectedPostBbcode(selection.selectedTexts, previewParser),
             )
         }
 
@@ -158,7 +162,7 @@ class PostRendererSelectionTest {
                     "[quote][spoiler][url=$linkUrl]link[/url] then :jap:[/spoiler]\n" +
                         "[fixed]fixed[/fixed]\n[cpp]cod[/cpp][/quote]",
                 ),
-                selectedPostBbcode(selection.selectedTexts),
+                selectedPostBbcode(selection.selectedTexts, previewParser),
             )
         }
     }

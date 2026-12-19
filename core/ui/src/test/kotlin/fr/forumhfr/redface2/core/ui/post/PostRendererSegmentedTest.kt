@@ -27,11 +27,13 @@ import coil3.annotation.DelicateCoilApi
 import coil3.intercept.Interceptor
 import coil3.request.ImageResult
 import coil3.test.FakeImageLoaderEngine
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.parser.TopicPageParser
+import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageMaxWidth
 import java.util.concurrent.CopyOnWriteArrayList
@@ -56,6 +58,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PostRendererSegmentedTest {
+
+    private val previewParser = BbcodePreviewParser(BbcodeContentParser()::parse)
 
     private val ledger = MediaAttemptLedger()
 
@@ -200,7 +204,7 @@ class PostRendererSegmentedTest {
             val selected = selection.selectedTexts
             assertEquals(listOf("before", "after"), selected.map { it.text })
             assertEquals(List(2) { PostSelectionBlock("/0") }, selected.map { it.postSelectionBlock() })
-            assertEquals(SelectedPostBbcode.Success("before\nafter"), selectedPostBbcode(selected))
+            assertEquals(SelectedPostBbcode.Success("before\nafter"), selectedPostBbcode(selected, previewParser))
         }
     }
 

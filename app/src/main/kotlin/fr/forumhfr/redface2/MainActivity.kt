@@ -9,6 +9,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,10 +18,12 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import fr.forumhfr.redface2.core.domain.diagnostics.AppForegroundDiagnostics
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.network.HfrRestPause
+import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
 import fr.forumhfr.redface2.core.ui.redfaceBootstrapWindowBackground
 import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
 import fr.forumhfr.redface2.feature.settings.AppLauncherIconController
@@ -40,6 +43,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var foregroundDiagnostics: AppForegroundDiagnostics
     @Inject lateinit var restPause: HfrRestPause
     @Inject lateinit var flagTopicReturn: FlagTopicReturn
+    @Inject lateinit var quoteSelectionPreviewParser: BbcodePreviewParser
 
     private var latestIntentDelivery by mutableStateOf<IntentDelivery?>(null)
     private var nextIntentDeliveryId = INITIAL_INTENT_DELIVERY_ID
@@ -60,7 +64,9 @@ class MainActivity : ComponentActivity() {
         // Recreated activities keep the existing timestamp until an actual background/resume.
         foregroundDiagnostics.foregrounded()
         setContent {
-            RedfaceApp(intentDelivery = latestIntentDelivery, flagTopicReturn = flagTopicReturn)
+            CompositionLocalProvider(LocalQuoteSelectionPreviewParser provides quoteSelectionPreviewParser) {
+                RedfaceApp(intentDelivery = latestIntentDelivery, flagTopicReturn = flagTopicReturn)
+            }
         }
         reconcileLauncherIconOnStartup()
     }

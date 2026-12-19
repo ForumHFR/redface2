@@ -6,8 +6,11 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
+import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import fr.forumhfr.redface2.core.ui.post.SelectedPostBbcode.Reason
@@ -15,7 +18,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+private val punctuationSmileys = listOf(":o", ":D", ":)")
+
 class SelectedPostBbcodeTest {
+
+    private val previewParser = BbcodePreviewParser(BbcodeContentParser()::parse)
 
     @Test
     fun `a backwards range serializes characters in reading order`() {
@@ -168,11 +175,25 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a punctuation smiley absent from the preview is refused`() {
-        val paragraph = buildAnnotatedString { appendPostSmiley(id = "smiley", token = ":o") }
-            .withPostSelectionBlock(PostSelectionBlock("/0"))
+    fun `a clipped punctuation smiley can reparse as literal text`() {
+        for (token in punctuationSmileys) {
+            val paragraph = buildAnnotatedString { appendPostSmiley(id = "smiley", token = token) }
+                .withPostSelectionBlock(PostSelectionBlock("/0"))
 
-        assertRefused(paragraph, Reason.RoundTripMismatch)
+            assertBbcode(token, paragraph.subSequence(1, 2))
+        }
+    }
+
+    @Test
+    fun `a preview smiley cannot replace unannotated text even with the same spelling`() {
+        val parsesPunctuation = BbcodePreviewParser {
+            val smiley = PostInline.Smiley(SmileyKind.Builtin(":o"), "https://example.test/smiley.gif")
+            val body = PostContent(listOf(PostBlock.Paragraph(listOf(smiley))))
+            PostContent(listOf(PostBlock.Quote(null, 1, 1, body)))
+        }
+
+        assertEquals(SelectedPostBbcode.Refused(Reason.RoundTripMismatch),
+            selectedPostBbcode(listOf(fragment(":o")), parsesPunctuation))
     }
 
     @Test
@@ -185,7 +206,7 @@ class SelectedPostBbcodeTest {
             PostSelectionBlock("/s0/0", listOf(PostSelectionFrame("/s0", PostSelectionTag.Spoiler))),
         )
 
-        assertEquals(SelectedPostBbcode.Empty, selectedPostBbcode(listOf(paragraph.subSequence(1, 4))))
+        assertEquals(SelectedPostBbcode.Empty, selectedPostBbcode(listOf(paragraph.subSequence(1, 4)), previewParser))
         assertBbcode("before\nafter", fragment("before"), paragraph, fragment("after", "/2"))
     }
 
@@ -246,7 +267,7 @@ class SelectedPostBbcodeTest {
     @Test
     fun `an unfinished unknown tag stays literal without swallowing the enclosing quote close`() {
         val literal = "[OFFICIEL=unfinished"
-        val result = selectedPostBbcode(listOf(fragment(literal)))
+        val result = selectedPostBbcode(listOf(fragment(literal)), previewParser)
         assertEquals(SelectedPostBbcode.Success("$literal\n"), result)
         check(result is SelectedPostBbcode.Success)
         val quote = BbcodeContentParser().parse("[quotemsg=123,4,5]${result.bbcode}[/quotemsg]")
@@ -312,11 +333,11 @@ class SelectedPostBbcodeTest {
 
     @Test
     fun `empty selections are empty and foreign text is refused`() {
-        assertEquals(SelectedPostBbcode.Empty, selectedPostBbcode(emptyList()))
-        assertEquals(SelectedPostBbcode.Empty, selectedPostBbcode(listOf(fragment("\n  "))))
+        assertEquals(SelectedPostBbcode.Empty, selectedPostBbcode(emptyList(), previewParser))
+        assertEquals(SelectedPostBbcode.Empty, selectedPostBbcode(listOf(fragment("\n  ")), previewParser))
         assertEquals(
             SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.MissingBlockProvenance),
-            selectedPostBbcode(listOf(AnnotatedString("Foreign text"))),
+            selectedPostBbcode(listOf(AnnotatedString("Foreign text")), previewParser),
         )
     }
 
@@ -337,7 +358,7 @@ class SelectedPostBbcodeTest {
         val text = "é".repeat(QuoteBody.MAX_EXCERPT_BYTES / 2)
 
         assertBbcode(text, fragment(text))
-        assertEquals(SelectedPostBbcode.TooLong, selectedPostBbcode(listOf(fragment(text + "é"))))
+        assertEquals(SelectedPostBbcode.TooLong, selectedPostBbcode(listOf(fragment(text + "é")), previewParser))
     }
 
     @Test
@@ -354,7 +375,9 @@ class SelectedPostBbcodeTest {
             appendPostInlineImage("photo", "A photo")
             append("suite")
         }
+        val punctuationPost = punctuationPost()
         val posts = listOf(
+            punctuationPost,
             listOf(
                 linkedMedia.withPostSelectionBlock(PostSelectionBlock("/q0/q0/s0/0", listOf(outer, inner, spoiler))),
                 fragment("second", "/q0/q0/s1/0", outer, inner, nextSpoiler),
@@ -372,18 +395,41 @@ class SelectedPostBbcodeTest {
         var refusals = 0
         for (post in posts) {
             for (selection in subranges(post)) {
-                when (val result = selectedPostBbcode(selection)) {
+                when (val result = selectedPostBbcode(selection, previewParser)) {
                     is SelectedPostBbcode.Success -> {
                         assertPreview(selection, parser, result.bbcode)
                         successes++
                     }
-                    is SelectedPostBbcode.Refused -> refusals++
+                    is SelectedPostBbcode.Refused -> {
+                        assertTrue("Unexpected refusal for $selection: $result", post !== punctuationPost)
+                        refusals++
+                    }
                     else -> Unit
                 }
             }
         }
         assertTrue("Expected broad successful coverage, got $successes", successes > 1_000)
         assertTrue("Expected unsafe selections to be refused", refusals > 0)
+    }
+
+    private fun punctuationPost(): List<AnnotatedString> {
+        val spoiler = PostSelectionFrame("/s0", PostSelectionTag.Spoiler)
+        return listOf(
+            buildAnnotatedString {
+                append("before")
+                punctuationSmileys.forEach { appendPostSmiley(id = it, token = it) }
+                append("after")
+            }.withPostSelectionBlock(PostSelectionBlock("/0")),
+            buildAnnotatedString {
+                withLink(LinkAnnotation.Url("https://example.test")) {
+                    punctuationSmileys.forEach {
+                        appendPostSmiley(id = it, token = it)
+                        append(' ')
+                    }
+                    appendPostSmiley(id = "builtin", token = ":jap:")
+                }
+            }.withPostSelectionBlock(PostSelectionBlock("/s0/0", listOf(spoiler))),
+        )
     }
 
     private fun subranges(post: List<AnnotatedString>): Sequence<List<AnnotatedString>> = sequence {
@@ -414,7 +460,15 @@ class SelectedPostBbcodeTest {
             text.previewLine(path)
         }
         val outer = parser.parse("[quotemsg=1,1,1]$bbcode[/quotemsg]").blocks.single() as PostBlock.Quote
-        assertEquals(bbcode, expected, PreviewLines().read(outer.content.blocks))
+        val actual = PreviewLines().read(outer.content.blocks)
+        assertEquals(bbcode, expected.size, actual.size)
+        expected.zip(actual).forEach { (selected, reparsed) ->
+            val smileys = selected.smileys.filterNot { smiley ->
+                smiley.item in punctuationSmileys && smiley !in reparsed.smileys &&
+                    reparsed.text.substring(smiley.start, smiley.end) == smiley.item
+            }
+            assertEquals(bbcode, selected.copy(smileys = smileys), reparsed)
+        }
     }
 
     private class PreviewLines {
@@ -455,14 +509,14 @@ class SelectedPostBbcodeTest {
     }.withPostSelectionBlock(PostSelectionBlock("/0"))
 
     private fun assertBbcode(expected: String, vararg fragments: AnnotatedString) {
-        assertEquals(SelectedPostBbcode.Success(expected), selectedPostBbcode(fragments.toList()))
+        assertEquals(SelectedPostBbcode.Success(expected), selectedPostBbcode(fragments.toList(), previewParser))
     }
 
     private fun assertRefused(fragment: AnnotatedString, reason: Reason = Reason.AmbiguousLiteral) {
         assertEquals(
             fragment.text,
             SelectedPostBbcode.Refused(reason),
-            selectedPostBbcode(listOf(fragment)),
+            selectedPostBbcode(listOf(fragment), previewParser),
         )
     }
 }

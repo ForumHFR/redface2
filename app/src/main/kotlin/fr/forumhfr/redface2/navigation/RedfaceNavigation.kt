@@ -91,6 +91,7 @@ import androidx.navigation3.ui.NavDisplay
 import fr.forumhfr.redface2.BuildConfig
 import fr.forumhfr.redface2.R
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Flag
@@ -2067,8 +2068,8 @@ private data class PrivateMessageSubmitNavState(
  * does. The basket is no longer cleared at editor OPEN — it survives a back/cancel so the
  * selection re-arms the « Citer N » FAB. ED-88 (#1616) — a basket-consuming session empties it as
  * soon as its citations are DURABLE in the draft (sealed C/Q transaction), and at the latest on its
- * SUBMIT SUCCESS ; a failed or dormant delivery leaves it armed (a « Citer » simple / plain reply
- * never empties a selection it never shipped).
+ * SUBMIT SUCCESS for a topic editor with quote cards. The MP reply requires a sealed delivery that
+ * covers the current basket; a failed or dormant delivery leaves it armed.
  */
 private data class MultiQuoteNavState(
     val basket: MultiQuoteBasket?,
@@ -2215,6 +2216,10 @@ internal fun MultiQuoteBasket?.toggled(scope: QuoteScope, selection: QuoteSelect
  */
 internal fun MultiQuoteBasket?.isConsumedBy(scope: QuoteScope?, consumesBasket: Boolean): Boolean =
     consumesBasket && scope != null && this?.matches(scope) == true
+
+/** A durable delivery can clear only the selections it actually includes. */
+internal fun MultiQuoteBasket?.isConsumedBy(delivery: PendingInlineQuoteRequest, consumesBasket: Boolean): Boolean =
+    consumesBasket && this != null && delivery.covers(scope, selections)
 
 /** Apply a possibly buffered delivery to the basket at collection time, scoped to its sender. */
 internal fun MultiQuoteBasket?.consumedBy(scope: QuoteScope): MultiQuoteBasket? =
@@ -2690,7 +2695,6 @@ private fun RedfaceNavHost(
             }
             entry<PrivateMessageReplyRoute> { route ->
                 val submitAccount = rememberSubmitAccount(privateMessageSubmitNavState.account)
-                val privateMessageQuoteScope = QuoteScope.PrivateMessage(route.threadId)
                 PrivateMessageReplyScreen(
                     onOpenEditorSettings = { openEditorSettings(backStack) },
                     request = PrivateMessageReplyRequest(
@@ -2708,23 +2712,15 @@ private fun RedfaceNavHost(
                                 threadId, page, PostSubmitOperation.Publish, submitAccount,
                             )
                         }
-                        // ED-88 — safety net : the durable delivery below normally emptied it.
-                        if (multiQuoteNavState.basket
-                                .isConsumedBy(privateMessageQuoteScope, route.consumesQuoteBasket)
-                        ) {
-                            multiQuoteNavState.onClear()
-                        }
                         // One guarded pop only: the conversation route/key and its ViewModel stay.
                         if (backStack.size > 1) {
                             backStack.removeAt(backStack.lastIndex)
                         }
                     },
-                    // ED-88 (#1616) — « Citer N » emptied its basket once the citations are durable
-                    // in the reply draft ; a failed or dormant delivery never signals.
-                    onQuotesDelivered = {
-                        if (multiQuoteNavState.basket
-                                .isConsumedBy(privateMessageQuoteScope, route.consumesQuoteBasket)
-                        ) {
+                    // ED-88 (#1616) — « Citer N » clears the current basket once a durable
+                    // delivery covers all of its selections.
+                    onQuotesDelivered = { delivery ->
+                        if (multiQuoteNavState.basket.isConsumedBy(delivery, route.consumesQuoteBasket)) {
                             multiQuoteNavState.onClear()
                         }
                     },

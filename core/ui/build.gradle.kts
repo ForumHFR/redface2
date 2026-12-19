@@ -24,8 +24,6 @@ dependencies {
     // :core:domain only depends on :core:model.
     implementation(project(":core:domain"))
     implementation(project(":core:model"))
-    // #381 — verify quoted selections with the same BBCode parser as the editor preview.
-    implementation(project(":core:parser"))
 
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.material3)
@@ -53,6 +51,10 @@ dependencies {
 
     testImplementation(libs.junit4)
     testImplementation(testFixtures(project(":core:domain")))
+    // #956 (passe images, Lot 1A) — the segmentation policy tests parse the REAL bench fixture
+    // (charte : fixtures from live HFR, they dictate exhaustiveness). Test-only dependency on the
+    // parser's MAIN classes ; the fixture HTML itself lives in THIS module's test resources.
+    testImplementation(project(":core:parser"))
     // #175 — FakeImageLoaderEngine + ColorImage(width,height) give deterministic intrinsic-size
     // measurements under Robolectric (no network/decode), and runTest drives the suspend measure.
     testImplementation(libs.coil.test)

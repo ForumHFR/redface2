@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.navigation
 
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
@@ -83,6 +85,20 @@ class MultiQuoteBasketTest {
         assertFalse((null as MultiQuoteBasket?).isConsumedBy(topicScope, consumesBasket = true))
         // A new-topic editor has no topic id, hence no scope.
         assertFalse(basket.isConsumedBy(null, consumesBasket = true))
+    }
+
+    @Test
+    fun `ED88 an MP delivery must cover the current basket even on the same thread`() {
+        val scope = QuoteScope.PrivateMessage(POST)
+        val basket = MultiQuoteBasket(scope, listOf(selection(101, "alice"), selection(202, "bob")))
+        val first = PendingInlineQuoteRequest.Quote(101, 2, 7)
+        val second = PendingInlineQuoteRequest.Quote(202, 2, 7)
+        val excerpt = second.copy(body = QuoteBody.Excerpt("part"))
+        val differentBody = PendingInlineQuoteRequest(scope, listOf(first, excerpt))
+
+        assertFalse(basket.isConsumedBy(PendingInlineQuoteRequest(scope, listOf(first)), consumesBasket = true))
+        assertFalse(basket.isConsumedBy(differentBody, consumesBasket = true))
+        assertTrue(basket.isConsumedBy(PendingInlineQuoteRequest(scope, listOf(first, second)), consumesBasket = true))
     }
 
     @Test

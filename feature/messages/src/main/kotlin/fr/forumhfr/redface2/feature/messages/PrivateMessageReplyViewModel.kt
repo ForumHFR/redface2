@@ -145,8 +145,8 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
     val effects: Flow<PrivateMessageReplyEffect> = _effects.receiveAsFlow()
 
     /** ED-88 (#1616): one signal per sealed C/Q transaction; a conflated channel, never a navigation effect. */
-    private val quotesDeliveredSignal: Channel<Unit> = Channel(capacity = Channel.CONFLATED)
-    val quotesDelivered: Flow<Unit> = quotesDeliveredSignal.receiveAsFlow()
+    private val quotesDeliveredSignal: Channel<PendingInlineQuoteRequest> = Channel(capacity = Channel.CONFLATED)
+    val quotesDelivered: Flow<PendingInlineQuoteRequest> = quotesDeliveredSignal.receiveAsFlow()
 
     private val context = PrivateMessageReplyContext(
         threadId = request.threadId,
@@ -234,7 +234,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         saved = savedStateHandle, submission = submission, scope = viewModelScope, draftKey = draftKey,
         state = PrivateMessageDraftState(read = { _state.value }, update = ::updateState),
         clearToolSelection = { chromeMemory.host.focus.clearToolSelection() },
-    ).also { it.quoteDeliveryObserver = { quotesDeliveredSignal.trySend(Unit) } }
+    ).also { it.quoteDeliveryObserver = { request -> quotesDeliveredSignal.trySend(request) } }
 
     /**
      * #459 — lowercased pseudo of the authenticated session, or null when anonymous. The upload
@@ -357,19 +357,23 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
 
     fun retryFormLoad() {
         viewModelScope.launch {
+            val pending = submission.drafts.pendingInlineQuoteRequest
             if (!submission.isInitialized && !submission.drafts.invalidated) draftSession.restore()
             draftSession.reconcileAfterConflict()
+            if (pending != submission.drafts.pendingInlineQuoteRequest) savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
             refreshQuoteState()
             loadForm()
         }
     }
 
     private fun refreshQuoteState() {
-        val pending = submission.drafts.pendingInlineQuoteRequest != null
+        val request = submission.drafts.pendingInlineQuoteRequest
+        val pending = request != null
         val unreadable = submission.drafts.hasUnreadableInlineQuoteRequest
         val dormant = pending && _state.value.submission is EditorSubmissionState.Uncertain
         val recovery = unreadable || dormant
         updateState { it.copy(quotePending = pending || unreadable, unreadableQuoteRequest = unreadable,
+            excerptPending = request?.quotes.orEmpty().any { quote -> quote.body is QuoteBody.Excerpt },
             quoteStorageUnavailable = !submission.isInitialized,
             formError = it.formError || recovery, isLoadingForm = if (recovery) false else it.isLoadingForm,
             quoteFetchFailures = if (pending) savedStateHandle[QUOTE_FAILURES_KEY] ?: 0 else 0) }
@@ -447,17 +451,18 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
 
     fun onPendingQuoteIgnored() {
         if (!_state.value.canIgnorePendingQuote || !acceptMutation()) return
+        val pending = submission.drafts.pendingInlineQuoteRequest
         viewModelScope.launch {
-            if (draftSession.ignoreQuote()) {
+            if (draftSession.ignoreQuote(pending)) {
                 savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
-                updateState {
-                    it.copy(
-                        quotePending = false, excerptPending = false, quoteFetchFailures = 0,
-                        quoteStorageUnavailable = false,
-                    )
-                }
                 if (!submission.isInitialized) draftSession.restore()
+                refreshQuoteState()
                 loadForm()
+            } else {
+                if (pending != submission.drafts.pendingInlineQuoteRequest) {
+                    savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
+                }
+                refreshQuoteState()
             }
         }
     }

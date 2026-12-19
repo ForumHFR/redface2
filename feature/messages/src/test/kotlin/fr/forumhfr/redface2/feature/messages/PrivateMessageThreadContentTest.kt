@@ -70,6 +70,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.test.FakeImageLoaderEngine
 import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
@@ -81,6 +82,7 @@ import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
 import fr.forumhfr.redface2.core.ui.post.POST_CARD_SHELL_DIVIDER_TAG
 import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import fr.forumhfr.redface2.feature.messages.NoopShadowMagnifier
@@ -777,6 +779,10 @@ class PrivateMessageThreadContentTest {
         val state = mutableStateOf(initial)
         val direct = mutableListOf<QuoteSelection>()
         var menu: TextContextMenuDataProvider? = null
+        val previewParser = BbcodePreviewParser { bbcode ->
+            assertEquals("[quotemsg=1,1,1]$text[/quotemsg]", bbcode)
+            PostContent(listOf(PostBlock.Quote(null, 1, 1, post.content)))
+        }
         val toolbar = object : TextContextMenuProvider {
             override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
                 menu = dataProvider
@@ -785,7 +791,10 @@ class PrivateMessageThreadContentTest {
         }
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
+                CompositionLocalProvider(
+                    LocalTextContextMenuToolbarProvider provides toolbar,
+                    LocalQuoteSelectionPreviewParser provides previewParser,
+                ) {
                     PrivateMessageThreadContent(
                         state = state.value,
                         isMultiRecipientHint = false,

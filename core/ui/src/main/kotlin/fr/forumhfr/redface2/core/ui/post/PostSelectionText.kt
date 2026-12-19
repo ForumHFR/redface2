@@ -90,7 +90,27 @@ internal data class VisibleSelectionText(
     val links: List<AnnotatedString.Range<String?>>,
     val smileys: List<AnnotatedString.Range<String>>,
     val images: List<AnnotatedString.Range<String>>,
-)
+) {
+    fun matchesPreview(preview: VisibleSelectionText): Boolean =
+        text == preview.text && links == preview.links && images == preview.images && matchesSmileys(preview.smileys)
+
+    private fun matchesSmileys(reparsed: List<AnnotatedString.Range<String>>): Boolean {
+        var index = 0
+        for (smiley in smileys) {
+            val next = reparsed.getOrNull(index)
+            // The preview deliberately leaves punctuation smileys as text. Any reparsed
+            // smiley before or inside this range would change the selected text's meaning.
+            if (next == smiley) {
+                index++
+            } else if ((next != null && next.start < smiley.end) ||
+                text.substring(smiley.start, smiley.end) != smiley.item
+            ) {
+                return false
+            }
+        }
+        return index == reparsed.size
+    }
+}
 
 /**
  * The preview trims edge line breaks and represents blank lines as paragraph boundaries.

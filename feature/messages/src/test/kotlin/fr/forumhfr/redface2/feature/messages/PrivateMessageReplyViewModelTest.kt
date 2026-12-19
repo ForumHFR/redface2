@@ -559,6 +559,37 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
+    fun `MP Ignore leaves a concurrently expanded request pending - ED132`() = runTest {
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers {
+            if (firstArg<PrivateMessageReplyContext>().quote != null) throw IOException("offline")
+            form()
+        }
+        val full = PendingInlineQuoteRequest.Quote(101, 2, 7)
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId, listOf(full))
+        draftStore.preload(pending.key, EditorDraftStore.Draft("", isPrivate = true,
+            pendingInlineQuoteRequest = pending))
+        val vm = viewModel(repository)
+        vm.retryFormLoad()
+        runCurrent()
+        assertTrue(vm.state.value.canIgnorePendingQuote)
+
+        val excerpt = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(full.copy(body = QuoteBody.Excerpt("part"))))
+        val other = EditorDraftSession(draftStore, pending.key)
+        other.load()
+        assertTrue(other.enqueueInlineQuoteRequest(excerpt) is EditorDraftStore.StoreWriteResult.Written)
+
+        vm.onPendingQuoteIgnored()
+        runCurrent()
+
+        assertEquals(pending.merge(excerpt), draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
+        assertTrue(vm.state.value.excerptPending)
+        assertFalse(vm.state.value.canIgnorePendingQuote)
+        coVerify(exactly = 2) { repository.fetchReplyForm(any(), any()) }
+    }
+
+    @Test
     fun `MP quote delivered after a failed Restore write consumes the merged D with C - ED121`() = runTest {
         val key = EditorDraftKey.mpReply(request.threadId)
         val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,
@@ -1191,11 +1222,12 @@ class PrivateMessageReplyViewModelTest {
             smileyRepository(), favoriteRepository, localCollections,
         ).also(::trackViewModel)
         val key = EditorDraftKey.mpReply(quoteRequest.threadId)
+        val pending = checkNotNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
         viewModel.quotesDelivered.test {
             runCurrent()
             expectNoEvents() // Requested, not delivered: the basket stays armed.
             formGate.complete(form(initialContent = prefill))
-            awaitItem()
+            assertEquals(pending, awaitItem())
             assertNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
             assertEquals(prefill, draftStore.saved[key]?.body)
             advanceUntilIdle()

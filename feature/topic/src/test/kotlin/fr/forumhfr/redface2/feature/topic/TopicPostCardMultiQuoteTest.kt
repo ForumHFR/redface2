@@ -45,6 +45,7 @@ import fr.forumhfr.redface2.core.domain.media.PostImageSaver
 import fr.forumhfr.redface2.core.domain.write.ReplyRepository
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
@@ -56,6 +57,7 @@ import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.model.write.ReplySubmitResult
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -255,6 +257,10 @@ class TopicPostCardMultiQuoteTest {
         val full = mutableListOf<QuoteSelection>()
         val quick = mutableListOf<QuoteSelection>()
         var menu: TextContextMenuDataProvider? = null
+        val previewParser = BbcodePreviewParser { bbcode ->
+            assertEquals("[quotemsg=1,1,1]$text[/quotemsg]", bbcode)
+            PostContent(listOf(PostBlock.Quote(null, 1, 1, post.content)))
+        }
         val toolbar = object : TextContextMenuProvider {
             override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
                 menu = dataProvider
@@ -267,7 +273,10 @@ class TopicPostCardMultiQuoteTest {
         composeTestRule.setContent {
             rememberImageActionsModel()
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
+                CompositionLocalProvider(
+                    LocalTextContextMenuToolbarProvider provides toolbar,
+                    LocalQuoteSelectionPreviewParser provides previewParser,
+                ) {
                     TopicContent(
                         state = state.value, listState = rememberLazyListState(),
                         onIntent = {}, onBack = {}, onReply = { _, _, quotes -> full += quotes },

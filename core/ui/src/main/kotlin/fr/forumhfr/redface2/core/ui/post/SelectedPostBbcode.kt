@@ -3,10 +3,10 @@ package fr.forumhfr.redface2.core.ui.post
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLinkStyles
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.BUILTIN_HFR_SMILEYS
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.write.QuoteBody
-import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import java.net.URI
 
 internal sealed interface SelectedPostBbcode {
@@ -34,7 +34,7 @@ internal sealed interface SelectedPostBbcode {
  */
 // Empty and refused captures return directly, including when a later fragment cannot be serialized.
 @Suppress("ReturnCount")
-internal fun selectedPostBbcode(texts: List<AnnotatedString>): SelectedPostBbcode {
+internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: BbcodePreviewParser): SelectedPostBbcode {
     val visible = texts.map { it.withPostMediaResolved() }
     if (visible.all { it.isBlank() }) return SelectedPostBbcode.Empty
 
@@ -72,19 +72,18 @@ internal fun selectedPostBbcode(texts: List<AnnotatedString>): SelectedPostBbcod
     val excerpt = bbcode.toString()
     if (excerpt.encodeToByteArray().size > QuoteBody.MAX_EXCERPT_BYTES) return SelectedPostBbcode.TooLong
     repeat(frames.size) { selection.close() }
-    return if (selection.finish() == previewSelection(excerpt)) {
+    val preview = previewSelection(excerpt, previewParser)
+    return if (selection.finish().matchesPreview(preview)) {
         SelectedPostBbcode.Success(excerpt)
     } else {
         SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.RoundTripMismatch)
     }
 }
 
-private val previewParser = BbcodeContentParser()
-
-private fun previewSelection(excerpt: String): List<SelectionPart>? {
+private fun previewSelection(excerpt: String, previewParser: BbcodePreviewParser): List<SelectionPart>? {
     // The excerpt is spliced inside the server quote. Include that boundary and its nesting level.
-    val quote = previewParser.parse("[quotemsg=1,1,1]$excerpt[/quotemsg]").blocks.singleOrNull() as? PostBlock.Quote
-        ?: return null
+    val blocks = previewParser.parsePreview("[quotemsg=1,1,1]$excerpt[/quotemsg]").blocks
+    val quote = blocks.singleOrNull() as? PostBlock.Quote ?: return null
     return SelectionContent().apply { appendBlocks(quote.content.blocks) }.finish()
 }
 
@@ -94,6 +93,17 @@ private sealed interface SelectionPart {
     data class Text(val content: VisibleSelectionText) : SelectionPart
     data object Image : SelectionPart
 }
+
+private fun List<SelectionPart>.matchesPreview(preview: List<SelectionPart>?): Boolean =
+    preview != null && size == preview.size && indices.all { index ->
+        val selected = this[index]
+        val reparsed = preview[index]
+        if (selected is SelectionPart.Text && reparsed is SelectionPart.Text) {
+            selected.content.matchesPreview(reparsed.content)
+        } else {
+            selected == reparsed
+        }
+    }
 
 /** Keeps each wrapper boundary while allowing prose to be split across renderer nodes or paragraphs. */
 private class SelectionContent {
