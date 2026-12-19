@@ -1,4 +1,2 @@
-Redface 2 v0.76.2 — dev.
-- Forum: long press a topic to set a favorite on its last post, without opening it.
-- Topics: if the last read post was deleted, reading resumes at the next post.
-- Settings: the list keeps its position when returning from a section.
+Redface 2 v0.76.3 — dev.
+- Topics: opening a topic from a flag no longer shows the top of the page before the last read post; with a cached page, the topic opens straight at the right place.

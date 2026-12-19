@@ -91,14 +91,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -107,6 +110,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2198,40 +2202,261 @@ class TopicViewModelTest {
     }
 
     @Test
-    fun `a flag missing from cache lands exactly once on the network anchor`() =
-        assertFlagEntryWaitsForNetwork(cachedHasAnchor = false)
-
-    @Test
-    fun `a flag present in cache lands exactly once on the network successor`() =
-        assertFlagEntryWaitsForNetwork(cachedHasAnchor = true)
-
-    private fun assertFlagEntryWaitsForNetwork(cachedHasAnchor: Boolean) = runTest {
+    fun `a flag missing from cache lands exactly once on the network anchor`() = runTest {
         val missing = fakeTopic(2, 5, posts = listOf(fakePost(50), fakePost(60)))
         val exact = missing.copy(posts = listOf(fakePost(55), fakePost(60)))
         val networkReady = CompletableDeferred<Unit>()
-        val repository = FakeTopicRepository(emptyList()).apply {
-            observeResponder = { _, _ ->
-                flow {
-                    emit(TopicPageEmission(if (cachedHasAnchor) exact else missing, provisional = true))
-                    networkReady.await()
-                    emit(TopicPageEmission(if (cachedHasAnchor) missing else exact, false, fromNetwork = true))
-                }
-            }
-        }
         val model = topicViewModel(
-            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+            flagResumeRequest(2, 55), flagRevalidation(missing, exact, networkReady),
+            FakeAuthRepository(AuthState.Anonymous),
         )
 
         model.effects.test {
             expectNoEvents()
             assertNull(model.state.value.entryReadMarker)
             networkReady.complete(Unit)
-            val target = if (cachedHasAnchor) 60 else 55
-            assertEquals(TopicEffect.ScrollToPost(target, lastRead = !cachedHasAnchor), awaitItem())
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), awaitItem())
+            assertTrue(requireNotNull(model.state.value.entryReadMarker).exact)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a flag lands on the exact cache anchor and network confirmation keeps that delivery`() = runTest {
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(55), fakePost(60)))
+        val fresh = cached.copy(posts = listOf(fakePost(50)) + cached.posts)
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = flagRevalidation(cached, fresh, networkReady)
+        val model = topicViewModel(flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous))
+
+        model.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), effect)
+            assertTrue(assertMode<TopicUiState.Mode.Loaded>(model.state.value).provisional)
+            assertEquals(true, repository.lastForceRefresh)
+            val pending = model.state.value.landing as TopicUiState.Landing.Pending
+            assertTrue(pending.flagRead)
+            val marker = TopicUiState.EntryReadMarker(cached.cat, cached.post, cached.page, pending.id, 55, 55)
+            assertEquals(marker, model.state.value.entryReadMarker)
+
+            networkReady.complete(Unit)
+            assertEquals(fresh, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic)
+            assertEquals(pending, model.state.value.landing)
+            assertEquals(marker, model.state.value.entryReadMarker)
+            assertTrue(model.ownsLanding(effect))
+            model.onLandingApplied(effect)
+            assertEquals(TopicUiState.Landing.Applied(pending.id, 2), model.state.value.landing)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a remount recovers a flag handed to a collector cancelled before it could run`() = runTest {
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(55)))
+        val fresh = cached.copy()
+        val cacheReady = CompletableDeferred<Unit>()
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    cacheReady.await()
+                    emit(TopicPageEmission(cached, provisional = true))
+                    networkReady.await()
+                    emit(TopicPageEmission(fresh, provisional = false, fromNetwork = true))
+                }
+            }
+        }
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), repository, FakeAuthRepository(AuthState.Anonymous),
+        )
+        val received = mutableListOf<TopicEffect>()
+        val collector = launch(StandardTestDispatcher(testScheduler)) { model.effects.collect { received += it } }
+        runCurrent()
+
+        cacheReady.complete(Unit)
+        assertTrue(assertMode<TopicUiState.Mode.Loaded>(model.state.value).provisional)
+        collector.cancelAndJoin()
+        assertTrue(received.isEmpty())
+        networkReady.complete(Unit)
+        assertFalse(assertMode<TopicUiState.Mode.Loaded>(model.state.value).provisional)
+
+        model.effects.test {
+            val effect = awaitItem()
             val marker = requireNotNull(model.state.value.entryReadMarker)
-            assertEquals(target, marker.targetId)
-            assertEquals(cachedHasAnchor, marker.beforePost)
-            assertEquals(!cachedHasAnchor, marker.exact)
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), effect)
+            model.onLandingApplied(effect)
+            assertEquals(TopicUiState.Landing.Applied(marker.landingId, 2), model.state.value.landing)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a terminal flag landing reaches an existing collector after the one shot buffer drains`() = runTest {
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(50)))
+        val fresh = cached.copy(posts = listOf(fakePost(55)))
+        val networkReady = CompletableDeferred<Unit>()
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), flagRevalidation(cached, fresh, networkReady),
+            FakeAuthRepository(AuthState.Anonymous),
+        )
+        val drain = CompletableDeferred<Unit>()
+        val landed = CompletableDeferred<TopicEffect>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            landed.complete(model.effects.first { effect ->
+                if (effect == TopicEffect.QuotePreparationFailed) drain.await()
+                effect is TopicEffect.ScrollToPost
+            })
+        }
+        repeat(128) {
+            model.prepareEditorQuotes(emptyList()) { throw IllegalArgumentException("Quote preparation failed") }
+        }
+        networkReady.complete(Unit)
+        assertEquals(fresh, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic)
+        assertFalse(landed.isCompleted)
+        drain.complete(Unit)
+
+        val effect = withTimeout(1_000) { landed.await() }
+        assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), effect)
+        model.onLandingApplied(effect)
+        assertTrue(model.state.value.landing is TopicUiState.Landing.Applied)
+        collector.join()
+    }
+
+    @Test
+    fun `a deleted cache anchor yields to a new successor landing before acknowledgement`() = runTest {
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(55), fakePost(60)))
+        val fresh = cached.copy(posts = listOf(fakePost(50), fakePost(60)))
+        val networkReady = CompletableDeferred<Unit>()
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), flagRevalidation(cached, fresh, networkReady),
+            FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            val exact = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), exact)
+            val oldMarker = requireNotNull(model.state.value.entryReadMarker)
+            networkReady.complete(Unit)
+
+            val fallback = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(60), fallback)
+            val marker = requireNotNull(model.state.value.entryReadMarker)
+            assertTrue(marker.landingId > oldMarker.landingId)
+            assertEquals(oldMarker.copy(landingId = marker.landingId, targetId = 60), marker)
+            assertTrue(marker.beforePost)
+            assertFalse(model.ownsLanding(exact))
+            model.onLandingApplied(exact)
+            assertTrue(model.ownsLanding(fallback))
+            model.onLandingApplied(fallback)
+            assertEquals(TopicUiState.Landing.Applied(marker.landingId, 2), model.state.value.landing)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a deleted applied cache anchor moves the marker to the successor without another effect`() =
+        assertAppliedFlagRevalidation(listOf(50, 60, 70), target = 60)
+
+    @Test
+    fun `a deleted applied cache anchor at the end moves the marker below the last post`() =
+        assertAppliedFlagRevalidation(listOf(45, 50), target = 50)
+
+    private fun assertAppliedFlagRevalidation(postIds: List<Int>, target: Int) = runTest {
+        val cached = fakeTopic(2, 5, posts = listOf(fakePost(50), fakePost(55)))
+        val fresh = cached.copy(posts = postIds.map { fakePost(it) })
+        val networkReady = CompletableDeferred<Unit>()
+        val model = topicViewModel(
+            flagResumeRequest(2, 55), flagRevalidation(cached, fresh, networkReady),
+            FakeAuthRepository(AuthState.Anonymous),
+        )
+        model.effects.test {
+            val exact = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), exact)
+            val marker = requireNotNull(model.state.value.entryReadMarker)
+            model.onLandingApplied(exact)
+            networkReady.complete(Unit)
+
+            assertEquals(fresh, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic)
+            assertEquals(marker.copy(targetId = target), model.state.value.entryReadMarker)
+            assertEquals(TopicUiState.Landing.Applied(marker.landingId, 2), model.state.value.landing)
+            expectNoEvents()
+        }
+    }
+
+    private fun flagRevalidation(cached: Topic, fresh: Topic, networkReady: CompletableDeferred<Unit>) =
+        FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ ->
+                flow {
+                    emit(TopicPageEmission(cached, provisional = true))
+                    networkReady.await()
+                    emit(TopicPageEmission(fresh, provisional = false, fromNetwork = true))
+                }
+            }
+        }
+
+    @Test
+    fun `a clamped response re-arms an already applied cache flag on the effective page`() = runTest {
+        val cached = fakeTopic(3, 3, posts = listOf(fakePost(55)))
+        val corrected = fakeTopic(2, 2, posts = listOf(fakePost(50)))
+        val networkReady = CompletableDeferred<Unit>()
+        val model = topicViewModel(
+            flagResumeRequest(3, 55), flagRevalidation(cached, corrected, networkReady),
+            FakeAuthRepository(AuthState.Anonymous),
+        )
+
+        model.effects.test {
+            val exact = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), exact)
+            val originalId = requireNotNull(model.state.value.entryReadMarker).landingId
+            model.onLandingApplied(exact)
+            networkReady.complete(Unit)
+
+            assertEquals(TopicEffect.ScrollToPost(50, lastRead = true), awaitItem())
+            assertEquals(2, model.state.value.request.page)
+            val marker = requireNotNull(model.state.value.entryReadMarker)
+            assertTrue(marker.matches(corrected))
+            assertTrue(marker.landingId > originalId)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `process restore retries a corrected flag page until that page is acknowledged`() = runTest {
+        val request = flagResumeRequest(3, 55)
+        val cached = fakeTopic(3, 3, posts = listOf(fakePost(55)))
+        val corrected = fakeTopic(2, 2, posts = listOf(fakePost(50)))
+        val networkReady = CompletableDeferred<Unit>()
+        val handle = SavedStateHandle()
+        val entry = topicViewModel(
+            request, flagRevalidation(cached, corrected, networkReady),
+            FakeAuthRepository(AuthState.Anonymous), savedStateHandle = handle,
+        )
+        entry.effects.test {
+            entry.onLandingApplied(awaitItem(), TopicScrollAnchor(1, 0, 55))
+            networkReady.complete(Unit)
+            assertEquals(TopicEffect.ScrollToPost(50, lastRead = true), awaitItem())
+        }
+        destroyViewModel(entry)
+
+        val repository = FakeTopicRepository(emptyList()).apply {
+            observeResponder = { _, _ -> flowOf(TopicPageEmission(corrected, false, fromNetwork = true)) }
+        }
+        fun recreate() = topicViewModel(
+            request, repository, FakeAuthRepository(AuthState.Anonymous), savedStateHandle = handle,
+        )
+        val retried = recreate()
+        val correctedAnchor = TopicScrollAnchor(1, 12, 50)
+        retried.effects.test {
+            val effect = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(50, lastRead = true), effect)
+            assertEquals(2, retried.state.value.request.page)
+            assertEquals(true, repository.lastForceRefresh)
+            retried.onLandingApplied(effect, correctedAnchor)
+        }
+        destroyViewModel(retried)
+
+        recreate().effects.test {
+            assertEquals(TopicEffect.ScrollToAnchor(correctedAnchor, 2), awaitItem())
             expectNoEvents()
         }
     }
@@ -2477,9 +2702,12 @@ class TopicViewModelTest {
 
         model.effects.test {
             assertTrue(model.state.value.landing is TopicUiState.Landing.Pending)
-            expectNoEvents()
+            val exact = awaitItem()
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), exact)
             auth.emit(AuthState.Authenticated("second"))
             assertEquals(1, model.state.value.sessionGeneration)
+            assertFalse(model.ownsLanding(exact))
+            assertFalse((model.state.value.landing as TopicUiState.Landing.Pending).flagRead)
             networkReady.complete(Unit)
             assertEquals(TopicEffect.LandingResolvedWithoutScroll(2), awaitItem())
             assertEquals(missing.posts, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic.posts)

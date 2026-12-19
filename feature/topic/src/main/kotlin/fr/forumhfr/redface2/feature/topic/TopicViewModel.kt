@@ -197,7 +197,7 @@ class TopicViewModel @AssistedInject constructor(
     /** #221 — latest non-empty global staff directory, independent from every page load job. */
     private var staffByPseudo: Map<String, AuthorRole> = emptyMap()
 
-    private data class QueuedEffect(val effect: TopicEffect, val flagLandingId: Long? = null)
+    private data class QueuedEffect(val effect: TopicEffect, val landing: ArmedLanding? = null)
 
     private val _effects: Channel<QueuedEffect> = Channel(capacity = Channel.BUFFERED)
 
@@ -206,27 +206,29 @@ class TopicViewModel @AssistedInject constructor(
 
     /**
      * #1300 — landing effects remain owned by the ViewModel until the screen acknowledges them.
-     * If a collector is cancelled after receiving one but before applying it, the exact same
-     * effect instance is offered to the next collector. Other one-shot effects retain the
-     * channel's consume-once semantics.
+     * A new collector recovers the current unacknowledged id, even if cancellation lost its
+     * channel element. Give earlier queued effects their turn and emit that id only once.
      */
     val effects: Flow<TopicEffect> = flow {
-        var receivedLandingId: Long? = null
-        try {
-            claimLandingRedelivery()?.let { delivered ->
-                receivedLandingId = delivered.armed.id
-                emit(requireNotNull(delivered.effect))
-            }
-            _effects.receiveAsFlow().collect { (effect, flagLandingId) ->
-                val delivery = unacknowledgedDelivery()?.takeIf { it.effect === effect }
-                if (flagLandingId == null || delivery?.armed?.id == flagLandingId) {
-                    delivery?.let { receivedLandingId = it.armed.id }
-                    emit(effect)
-                }
-            }
-        } finally {
-            receivedLandingId?.let(::retainLandingForRedelivery)
+        val replay = unacknowledgedDelivery()
+        var replayEmitted = false
+        suspend fun forward(queued: QueuedEffect) {
+            val (effect, landing) = queued
+            val id = landing?.id
+            val isReplay = id != null && id == replay?.armed?.id
+            if (isReplay && replayEmitted) return
+            if (landing?.pending?.flagRead == true && unacknowledgedDelivery()?.armed?.id != id) return
+            if (isReplay) replayEmitted = true
+            emit(effect)
         }
+        if (replay != null) {
+            while (!replayEmitted && unacknowledgedDelivery()?.armed?.id == replay.armed.id) {
+                val queued = _effects.tryReceive().getOrNull()
+                    ?: QueuedEffect(requireNotNull(replay.effect), replay.armed)
+                forward(queued)
+            }
+        }
+        _effects.receiveAsFlow().collect(::forward)
     }
 
     private var loadJob: Job? = null
@@ -348,7 +350,9 @@ class TopicViewModel @AssistedInject constructor(
         val page: Int,
         val initialScrollTo: Boolean = false,
     ) {
-        val pending = TopicUiState.Landing.Pending(id, page, pageStep = landing is PendingLanding.PageStep)
+        val pending = TopicUiState.Landing.Pending(
+            id, page, pageStep = landing is PendingLanding.PageStep, flagRead = landing is PendingLanding.FlagRead,
+        )
     }
 
     private data class LandingVisit(
@@ -356,9 +360,8 @@ class TopicViewModel @AssistedInject constructor(
         val effect: TopicEffect? = null,
         val marker: TopicUiState.EntryReadMarker? = null,
         val applied: Boolean = false,
-        val redeliver: Boolean = false,
     ) {
-        val flagRead: Boolean get() = armed.landing is PendingLanding.FlagRead
+        val flagRead: Boolean get() = armed.pending.flagRead
     }
 
     /**
@@ -377,7 +380,7 @@ class TopicViewModel @AssistedInject constructor(
      * per switch/entry, dispatched by [dispatchPendingLanding] on the first matching Loaded :
      * - [Post] → [TopicEffect.ScrollToPost] once the numreponse is on the page (stays pending only
      *   through provisional emissions of the same generation, then resolves without scrolling) ;
-     * - [FlagRead] → settle the flag anchor against the terminal foreground representation ;
+     * - [FlagRead] → use an exact cached anchor immediately, or settle a miss on the terminal page ;
      * - [PostOrBottom] → [TopicEffect.ScrollToPost] when the numreponse is on the page, else no
      *   scroll — terminal on the first Loaded either way (#974/#1243 : a submit that carried quotes
      *   resumes on the cited post when visible and otherwise preserves the reader's position) ;
@@ -1468,7 +1471,7 @@ class TopicViewModel @AssistedInject constructor(
         _state.update { current ->
             val phase = when {
                 visit?.applied == true -> TopicUiState.Landing.Applied(visit.armed.id, visit.armed.page)
-                visit != null -> visit.armed.pending
+                visit != null -> visit.armed.pending.copy(flagEffectReady = visit.flagRead && visit.effect != null)
                 (current.landing as? TopicUiState.Landing.Applied)?.page == request.page -> current.landing
                 else -> TopicUiState.Landing.None
             }
@@ -1604,6 +1607,7 @@ class TopicViewModel @AssistedInject constructor(
                 returnPage = null,
                 availablePages = (1..topic.totalPages).toList(),
                 search = it.search.capturingAnchor(topic),
+                entryReadMarker = landingVisit?.marker,
             )
         }
     }
@@ -1611,9 +1615,16 @@ class TopicViewModel @AssistedInject constructor(
     /** Revalidate a delivered flag target before publishing a replacement page. */
     private fun reconcileFlagLanding(emission: TopicPageEmission) {
         if (!emission.fromNetwork || emission.provisional) return
-        val visit = landingVisit?.takeIf { it.flagRead } ?: return
-        if (visit.needsNewFlagTarget(emission.topic)) {
-            // Acknowledged reading stays put. An unapplied fallback yields to the exact target.
+        val topic = emission.topic
+        val visit = landingVisit?.takeIf { it.flagRead && it.needsNewFlagTarget(topic) } ?: return
+
+        val cachedMarker = visit.marker?.takeIf { it.exact && it.matches(topic) }
+        val wasProvisional = (_state.value.mode as? TopicUiState.Mode.Loaded)?.provisional == true
+        if (visit.applied && cachedMarker != null && wasProvisional) {
+            // Publish the replacement marker with the network rows, under the same applied visit.
+            val fallback = flagReadTarget(topic, cachedMarker.lastReadId, allowFallback = true)
+            landingVisit = visit.copy(marker = fallback?.let { cachedMarker.copy(targetId = it) })
+        } else {
             val next = visit.armed.takeUnless { visit.applied }
             armLanding(next?.landing, initialScrollTo = next?.initialScrollTo == true)
         }
@@ -1635,6 +1646,10 @@ class TopicViewModel @AssistedInject constructor(
         // A cache landing can carry over after acknowledgement, as long as it still owns the page.
         val intent = currentLanding() ?: original?.takeIf {
             landingVisit?.takeIf { visit -> visit.applied }?.armed?.id == it.id
+        }
+        if (intent?.initialScrollTo == true && intent.landing is PendingLanding.FlagRead) {
+            // Acknowledging the cache consumed this route target for the old page only.
+            savedStateHandle[KEY_SCROLL_TO_CONSUMED] = false
         }
         removeSnapshot(request.page)
         updateCanonicalPage(page)
@@ -1876,8 +1891,8 @@ class TopicViewModel @AssistedInject constructor(
         dispatchPendingModerationAlert(topic, armed)
         val flagRead = armed.landing as? PendingLanding.FlagRead
         if (flagRead != null) {
-            if (terminal && topic.page == armed.page) {
-                dispatchFlagReadLanding(armed, topic, flagRead.numreponse, fromNetwork)
+            if (topic.page == armed.page) {
+                dispatchFlagReadLanding(armed, topic, flagRead.numreponse, terminal, fromNetwork)
             }
         } else {
             val effect = landingEffect(armed, topic, terminal) ?: return
@@ -1885,15 +1900,25 @@ class TopicViewModel @AssistedInject constructor(
         }
     }
 
-    private fun dispatchFlagReadLanding(armed: ArmedLanding, topic: Topic, lastReadId: Int, fromNetwork: Boolean) {
+    private fun flagReadTarget(topic: Topic, lastReadId: Int, allowFallback: Boolean): Int? {
         val ids = topic.posts.asSequence().map { it.numreponse }
-        val targetId = when {
+        return when {
             lastReadId in ids -> lastReadId
-            fromNetwork -> ids.filter { it > lastReadId }.minOrNull() ?: ids.maxOrNull()
+            allowFallback -> ids.filter { it > lastReadId }.minOrNull() ?: ids.maxOrNull()
             else -> null
         }
+    }
+
+    private fun dispatchFlagReadLanding(
+        armed: ArmedLanding,
+        topic: Topic,
+        lastReadId: Int,
+        terminal: Boolean,
+        fromNetwork: Boolean,
+    ) {
+        val targetId = flagReadTarget(topic, lastReadId, allowFallback = terminal && fromNetwork)
         if (targetId == null) {
-            deliverLanding(TopicEffect.LandingResolvedWithoutScroll(armed.page), armed)
+            if (terminal) deliverLanding(TopicEffect.LandingResolvedWithoutScroll(armed.page), armed)
             return
         }
         val marker = TopicUiState.EntryReadMarker(topic.cat, topic.post, armed.page, armed.id, lastReadId, targetId)
@@ -1955,9 +1980,8 @@ class TopicViewModel @AssistedInject constructor(
     }
 
     /**
-     * Gate Sol PR1 r2 — atomically deliver [effect] for [armed]. `trySend` never suspends, so a
-     * newer owner cannot interleave between the owner check and consumption. A full buffer leaves
-     * the landing pending for the next terminal representation.
+     * Keep the effect with its owner before notifying the screen. A full effects buffer may
+     * delay a flag delivery, including on the last page emission, so queue it when room frees up.
      */
     private fun deliverLanding(
         effect: TopicEffect,
@@ -1967,32 +1991,26 @@ class TopicViewModel @AssistedInject constructor(
         val visit = landingVisit?.takeIf { it.armed === armed } ?: return
         val delivery = visit.copy(effect = effect, marker = marker)
         setLandingVisit(delivery)
-        // Keep the flag id in the queue so superseded deliveries can be discarded even if
-        // the collector had not received them yet.
-        val flagId = armed.id.takeIf { visit.flagRead }
-        if (_effects.trySend(QueuedEffect(effect, flagId)).isSuccess) {
-            if (armed.initialScrollTo && !visit.flagRead) {
-                savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
+        val queued = QueuedEffect(effect, armed)
+        val result = _effects.trySend(queued)
+        when {
+            result.isSuccess -> {
+                if (armed.initialScrollTo && !visit.flagRead) savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
             }
-        } else if (landingVisit === delivery) {
-            setLandingVisit(visit)
+            visit.flagRead && !result.isClosed -> viewModelScope.launch {
+                if (unacknowledgedDelivery()?.armed?.id == armed.id) _effects.send(queued)
+            }
+            landingVisit === delivery -> {
+                // A closed channel cannot deliver a flag effect, even on a remount.
+                setLandingVisit(if (visit.flagRead) visit.copy(applied = true) else visit)
+            }
         }
     }
-
-    /** #1300 — retain an interrupted delivery only while the same visit still owns it. */
-    private fun retainLandingForRedelivery(id: Long) {
-        unacknowledgedDelivery()?.takeIf { it.armed.id == id }?.let {
-            landingVisit = it.copy(redeliver = true)
-        }
-    }
-
-    private fun claimLandingRedelivery(): LandingVisit? =
-        unacknowledgedDelivery()?.takeIf { it.redeliver }?.also {
-            landingVisit = it.copy(redeliver = false)
-        }
 
     private fun unacknowledgedDelivery(): LandingVisit? =
-        deliveredLanding?.takeIf { request.page == it.armed.page && _state.value.landing == it.armed.pending }
+        deliveredLanding?.takeIf {
+            request.page == it.armed.page && (_state.value.landing as? TopicUiState.Landing.Pending)?.id == it.armed.id
+        }
 
     /**
      * F2 — record a TERMINAL emission of the CURRENT canonical page into the LRU snapshot map.
@@ -2102,7 +2120,7 @@ class TopicViewModel @AssistedInject constructor(
             anchor?.let(::reportPageAnchor)
         }
         if (visit.flagRead) savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
-        setLandingVisit(visit.copy(effect = null, applied = true, redeliver = false))
+        setLandingVisit(visit.copy(effect = null, applied = true))
     }
 
     /** Validate every owner and phase guard before acknowledging a delivered landing. */

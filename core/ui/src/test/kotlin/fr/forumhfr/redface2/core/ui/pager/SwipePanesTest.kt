@@ -1,7 +1,10 @@
 package fr.forumhfr.redface2.core.ui.pager
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
@@ -12,13 +15,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -123,6 +131,89 @@ class SwipePanesTest {
             x.floatValue = 0f
         }
         compose.runOnIdle { assertEquals(0, live) }
+    }
+
+    @Test
+    fun `a locked reader and its preview both refuse focus inside nested groups`() {
+        val locked = mutableStateOf(true)
+        val readerFocus = FocusRequester()
+        val previewFocus = FocusRequester()
+        compose.setContent {
+            SwipePanes(
+                offsetPx = { -100f },
+                locked = locked.value,
+                covered = false,
+                preview = {
+                    SwipePreview("preview") {
+                        Box(Modifier.focusGroup()) {
+                            Text("Preview", Modifier.focusRequester(previewFocus).focusable())
+                        }
+                    }
+                },
+            ) {
+                Box(Modifier.focusGroup()) {
+                    Text("Reader", Modifier.focusRequester(readerFocus).focusable())
+                }
+            }
+        }
+
+        compose.runOnIdle {
+            assertFalse(readerFocus.requestFocus())
+            assertFalse(previewFocus.requestFocus())
+            locked.value = false
+        }
+        compose.runOnIdle { assertTrue(readerFocus.requestFocus()) }
+    }
+
+    @Test
+    fun `locking the reader releases focus already inside it`() {
+        val locked = mutableStateOf(false)
+        val readerFocus = FocusRequester()
+        compose.setContent {
+            SwipePanes(
+                offsetPx = { 0f },
+                locked = locked.value,
+                covered = false,
+                preview = { null },
+            ) {
+                Box(Modifier.focusGroup()) {
+                    Text("Reader", Modifier.focusRequester(readerFocus).focusable())
+                }
+            }
+        }
+
+        val reader = compose.onNodeWithText("Reader", useUnmergedTree = true)
+        compose.runOnIdle { assertTrue(readerFocus.requestFocus()) }
+        reader.assertIsFocused()
+        compose.runOnIdle { locked.value = true }
+        reader.assertIsNotFocused()
+    }
+
+    @Test
+    fun `locking the reader preserves focus that has moved outside it`() {
+        val locked = mutableStateOf(false)
+        val readerFocus = FocusRequester()
+        val toolbarFocus = FocusRequester()
+        compose.setContent {
+            Column {
+                Text("Toolbar", Modifier.focusRequester(toolbarFocus).focusable())
+                SwipePanes(
+                    offsetPx = { 0f },
+                    locked = locked.value,
+                    covered = false,
+                    preview = { null },
+                ) {
+                    Text("Reader", Modifier.focusRequester(readerFocus).focusable())
+                }
+            }
+        }
+
+        compose.runOnIdle {
+            assertTrue(readerFocus.requestFocus())
+            assertTrue(toolbarFocus.requestFocus())
+            locked.value = true
+        }
+        compose.onNodeWithText("Toolbar").assertIsFocused()
     }
 
     @Test

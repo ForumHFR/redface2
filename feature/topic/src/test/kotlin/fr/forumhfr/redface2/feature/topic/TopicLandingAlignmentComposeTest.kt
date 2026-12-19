@@ -10,8 +10,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.InternalComposeTracingApi
@@ -21,16 +23,27 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -38,6 +51,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -64,6 +80,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -132,6 +149,8 @@ class TopicLandingAlignmentComposeTest {
         var rendered: Int? = null
         var zoom: TopicZoomState? = null
         var itemCountAtPostLanding: Int? = null
+        val flagFontScale = mutableFloatStateOf(1f)
+        var markerHeightPx = 0
 
         fun select(page: Int) = alignment.selectPage(model, list, page)
     }
@@ -237,6 +256,296 @@ class TopicLandingAlignmentComposeTest {
         compose.onNodeWithText("Successor").assertIsDisplayed()
         compose.onNodeWithText(resume).assertDoesNotExist()
         compose.onNodeWithText(lastRead).assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `an exact cache flag stays covered through placement and reveals the anchor before the network`() {
+        val repository = FlagResumeRepository().apply { provisional = exact }
+        val allowSnap = CompletableDeferred<Unit>()
+        val reader = mountFlagReader(repository, SavedStateHandle(), allowSnap = allowSnap).value
+
+        compose.mainClock.advanceTimeBy(250)
+        assertFlagReaderCovered(reader)
+        compose.onNodeWithTag("flag-reader").performTouchInput { swipeUp() }
+        assertFlagReaderCovered(reader)
+
+        compose.runOnIdle { allowSnap.complete(Unit) }
+        compose.runOnIdle {
+            assertEquals(55, reader.list.visiblePostKey())
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            assertTrue((reader.model.state.value.mode as TopicUiState.Mode.Loaded).provisional)
+        }
+        assertTrue(flagListPainted())
+        compose.onNodeWithText("Last read").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a cache miss stays covered while the flag waits for the network and then for the snap`() {
+        assertNetworkFlagLanding(cold = false)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a cold flag stays covered after the network page is placed until the snap`() {
+        assertNetworkFlagLanding(cold = true)
+    }
+
+    private fun assertNetworkFlagLanding(cold: Boolean) {
+        val repository = FlagResumeRepository().apply {
+            if (cold) provisional = null
+            terminal = TopicPageEmission(exact, provisional = false, fromNetwork = true)
+        }
+        val allowSnap = CompletableDeferred<Unit>()
+        val reader = mountFlagReader(repository, SavedStateHandle(), allowSnap = allowSnap).value
+
+        if (cold) {
+            assertFalse(flagListPainted())
+        } else {
+            assertFlagReaderCovered(reader)
+        }
+        compose.runOnIdle { repository.network.complete(Unit) }
+        assertFlagReaderCovered(reader)
+
+        compose.runOnIdle { allowSnap.complete(Unit) }
+        compose.runOnIdle {
+            assertEquals(55, reader.list.visiblePostKey())
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+        }
+        assertTrue(flagListPainted())
+        compose.onNodeWithText("Last read").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `an offline flag cache miss reveals the list in place after the no scroll resolution`() {
+        val repository = FlagResumeRepository().apply {
+            terminal = TopicPageEmission(cached, provisional = false)
+        }
+        val reader = mountFlagReader(repository, SavedStateHandle()).value
+        assertFlagReaderCovered(reader)
+
+        compose.runOnIdle { repository.network.complete(Unit) }
+        compose.runOnIdle {
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Applied)
+            assertNull(reader.model.state.value.entryReadMarker)
+        }
+        assertTrue(flagListPainted())
+        compose.onNodeWithText("Question").assertIsDisplayed()
+    }
+
+    private fun assertFlagReaderCovered(reader: Reader) {
+        compose.runOnIdle {
+            assertEquals(reader.model.state.value.placement(), reader.alignment.placed)
+            assertTrue(reader.model.state.value.landing is TopicUiState.Landing.Pending)
+            assertTrue(reader.list.layoutInfo.totalItemsCount > 0)
+            assertEquals(0, reader.list.firstVisibleItemIndex)
+        }
+        assertFalse(flagListPainted())
+        compose.onNodeWithText("Question").assertDoesNotExist()
+        val hidden = compose.onNode(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility), useUnmergedTree = true,
+        )
+        assertTrue(hidden.fetchSemanticsNode().config.isClearingSemantics)
+        val loading = ApplicationProvider.getApplicationContext<Context>().getString(R.string.topic_loading_body)
+        compose.onNodeWithText(loading).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a terminal reader with no deliverable flag effect remains visible`() {
+        val request = TopicRequest(13, 84_540, 2, 55, resumeFlagReading = true)
+        val pending = TopicUiState.Landing.Pending(1, 2, flagRead = true)
+        val loaded = TopicUiState.Mode.Loaded(fakeTopic(2, 3))
+        val state = mutableStateOf(
+            TopicUiState(request, loaded.copy(provisional = true), listOf(1, 2, 3), landing = pending),
+        )
+        compose.setContent {
+            RedfaceTheme {
+                TopicSwipeHost(
+                    rememberTopicSwipeTransition(animated = false),
+                    state.value,
+                    rememberLazyListState(),
+                    remember { TopicListAlignment() },
+                    peek = { null },
+                    select = {},
+                ) { _, _ -> Text("Reader") }
+            }
+        }
+
+        compose.onNodeWithText("Reader").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(mode = loaded) }
+        compose.onNodeWithText("Reader").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(landing = TopicUiState.Landing.Applied(1, 2)) }
+        compose.onNodeWithText("Reader").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun flagListPainted(): Boolean =
+        compose.onNodeWithTag("flag-reader").captureToImage().asAndroidBitmap().getPixel(1, 1) == Color.Magenta.toArgb()
+
+    @Test
+    fun `revalidation transfers the visible deleted anchor to the successor marker`() {
+        val repository = FlagResumeRepository().apply {
+            provisional = exact
+            // An inserted row occupies the old numeric index of the last-read post.
+            val inserted = exact.posts.last().copy(numreponse = 50, author = "Before successor")
+            terminal = TopicPageEmission(
+                cached.copy(posts = listOf(inserted) + cached.posts), provisional = false, fromNetwork = true,
+            )
+        }
+        val reader = mountFlagReader(repository, SavedStateHandle()).value
+        compose.runOnIdle {
+            assertEquals(55, reader.list.visiblePostKey())
+            repository.network.complete(Unit)
+        }
+        assertFlagMarkerAtViewportStart(reader)
+    }
+
+    @Test
+    fun `revalidation aligns the trailing marker of a long predecessor when the last read post disappears`() {
+        val repository = FlagResumeRepository().apply {
+            val longPost = cached.posts.single()
+            val predecessor = longPost.copy(numreponse = 50)
+            val lastRead = longPost.copy(numreponse = 55)
+            provisional = cached.copy(posts = listOf(predecessor, lastRead))
+            terminal = TopicPageEmission(cached.copy(posts = listOf(predecessor)), false, fromNetwork = true)
+        }
+        val reader = mountFlagReader(repository, SavedStateHandle()).value
+        compose.runOnIdle {
+            assertEquals(55, reader.list.visiblePostKey())
+            assertTrue(reader.markerHeightPx > 0)
+            repository.network.complete(Unit)
+        }
+        compose.runOnIdle {
+            assertEquals(50, reader.list.visiblePostKey())
+            assertFalse(reader.list.canScrollForward)
+            assertTrue(reader.list.firstVisibleItemScrollOffset > reader.list.layoutInfo.viewportEndOffset)
+        }
+        compose.onNodeWithText(resumeMarkerText()).assertIsDisplayed()
+    }
+
+    @Test
+    fun `revalidation preserves a surviving visible post and its offset after the reader moves on`() {
+        val repository = FlagResumeRepository().apply { provisional = exact }
+        val reader = mountFlagReader(repository, SavedStateHandle()).value
+        compose.runOnIdle {
+            reader.model.viewModelScope.launch { reader.list.scrollToItem(2, 60) }
+        }
+        compose.runOnIdle {
+            assertEquals(60, reader.list.visiblePostKey())
+            assertEquals(60, reader.list.firstVisibleItemScrollOffset)
+            repository.network.complete(Unit)
+        }
+        compose.runOnIdle {
+            assertEquals(60, reader.list.visiblePostKey())
+            assertEquals(60, reader.list.firstVisibleItemScrollOffset)
+        }
+        assertEquals(60, reader.model.state.value.entryReadMarker?.targetId)
+    }
+
+    @Test
+    fun `network confirmation moving the anchor index stops the cached re pin`() {
+        val repository = FlagResumeRepository().apply {
+            provisional = exact
+            val inserted = exact.posts.last().copy(numreponse = 50)
+            terminal = TopicPageEmission(
+                exact.copy(posts = listOf(inserted) + exact.posts), provisional = false, fromNetwork = true,
+            )
+        }
+        val reader = mountAppliedFlagWithManualClock(repository)
+        compose.runOnIdle {
+            assertEquals(55, reader.list.visiblePostKey())
+            repository.network.complete(Unit)
+        }
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle {
+            assertEquals(55, reader.list.visiblePostKey())
+            assertEquals(2, reader.list.firstVisibleItemIndex)
+            assertEquals(0, reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
+    fun `network confirmation with the same keys keeps the measured marker aligned as the row grows`() {
+        val repository = FlagResumeRepository().apply {
+            val longLastRead = cached.posts.single().copy(numreponse = 55)
+            val page = cached.copy(posts = listOf(longLastRead) + cached.posts)
+            provisional = page
+            terminal = TopicPageEmission(page.copy(), false, fromNetwork = true)
+        }
+        val reader = mountAppliedFlagWithManualClock(repository)
+        val originalOffset = compose.runOnIdle {
+            assertMeasuredFlagMarkerAligned(reader)
+            reader.list.firstVisibleItemScrollOffset.also { repository.network.complete(Unit) }
+        }
+        compose.mainClock.advanceTimeBy(96)
+        compose.runOnIdle {
+            assertFalse((reader.model.state.value.mode as TopicUiState.Mode.Loaded).provisional)
+            // Change the real row's measured height after the cache object has been replaced.
+            reader.flagFontScale.floatValue = 1.6f
+        }
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle {
+            assertTrue(reader.list.firstVisibleItemScrollOffset > originalOffset)
+            assertMeasuredFlagMarkerAligned(reader)
+        }
+    }
+
+    @Test
+    fun `network confirmation appending rows leaves the clamped cache position in place`() {
+        val repository = FlagResumeRepository().apply {
+            val before = cached.posts.single().copy(numreponse = 50)
+            val shortAnchor = exact.posts.first()
+            val lastPage = cached.copy(totalPages = cached.page)
+            provisional = lastPage.copy(posts = listOf(before, shortAnchor))
+            val fresh = lastPage.copy(posts = listOf(before, shortAnchor) + cached.posts)
+            terminal = TopicPageEmission(fresh, provisional = false, fromNetwork = true)
+        }
+        val reader = mountAppliedFlagWithManualClock(repository, viewportHeight = 480.dp)
+        val offset = compose.runOnIdle {
+            assertFalse(reader.list.canScrollForward)
+            assertEquals(50, reader.list.visiblePostKey())
+            assertTrue(reader.list.layoutInfo.visibleItemsInfo.single { it.key == 55 }.offset > 0)
+            reader.list.firstVisibleItemScrollOffset.also { repository.network.complete(Unit) }
+        }
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle {
+            assertTrue(reader.list.canScrollForward)
+            assertEquals(50, reader.list.visiblePostKey())
+            assertEquals(offset, reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    private fun assertMeasuredFlagMarkerAligned(reader: Reader) {
+        assertEquals(55, reader.list.visiblePostKey())
+        val row = reader.list.layoutInfo.visibleItemsInfo.single { it.key == 55 }
+        assertTrue(row.size > reader.list.layoutInfo.viewportEndOffset)
+        assertTrue(reader.markerHeightPx > 0)
+        assertEquals(reader.markerHeightPx, row.size - reader.list.firstVisibleItemScrollOffset)
+    }
+
+    private fun mountAppliedFlagWithManualClock(
+        repository: FlagResumeRepository,
+        viewportHeight: Dp = 300.dp,
+    ): Reader {
+        val allowSnap = CompletableDeferred<Unit>()
+        val reader = mountFlagReader(
+            repository, SavedStateHandle(), allowSnap = allowSnap, viewportHeight = viewportHeight,
+        ).value
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { allowSnap.complete(Unit) }
+        compose.mainClock.advanceTimeUntil(1_000) { reader.model.state.value.landing is TopicUiState.Landing.Applied }
+        return reader
+    }
+
+    private fun assertFlagMarkerAtViewportStart(reader: Reader) {
+        compose.runOnIdle {
+            assertEquals(TOPIC_RESUME_MARKER_KEY, reader.list.visiblePostKey())
+            assertEquals(0, reader.list.firstVisibleItemScrollOffset)
+        }
+        compose.onNodeWithText(resumeMarkerText()).assertIsDisplayed()
     }
 
     @Test
@@ -354,12 +663,14 @@ class TopicLandingAlignmentComposeTest {
         repository: FlagResumeRepository,
         handle: SavedStateHandle,
         drag: CompletableDeferred<Unit>? = null,
+        allowSnap: CompletableDeferred<Unit>? = null,
+        viewportHeight: Dp = 300.dp,
     ): MutableState<Reader> {
         val mounted = mutableStateOf(newFlagReader(repository, handle))
         compose.setContent {
             val reader = mounted.value
             key(reader.model) {
-                RedfaceTheme { FlagReaderContent(reader, drag) }
+                RedfaceTheme { FlagReaderContent(reader, drag, allowSnap, viewportHeight) }
             }
         }
         compose.waitForIdle()
@@ -367,7 +678,12 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Composable
-    private fun FlagReaderContent(reader: Reader, drag: CompletableDeferred<Unit>?) {
+    private fun FlagReaderContent(
+        reader: Reader,
+        drag: CompletableDeferred<Unit>?,
+        allowSnap: CompletableDeferred<Unit>?,
+        viewportHeight: Dp,
+    ) {
         val model = reader.model
         val state by model.state.collectAsState()
         val list = rememberLazyListState()
@@ -377,13 +693,21 @@ class TopicLandingAlignmentComposeTest {
             state.landing, state.request.page, state.mode is TopicUiState.Mode.Loaded, reader.alignment,
         )
         LaunchedEffect(model) {
-            model.effects.collect { effect ->
+            model.effects.collectLatest { effect ->
                 when (effect) {
                     is TopicEffect.ScrollToPost -> {
                         val page = model.state.value.request.page
-                        launch { reader.alignment.applyPostLanding(model, list, page, effect) { 0 } }
+                        if (allowSnap != null) {
+                            reader.alignment.awaitPage(model, page) ?: return@collectLatest
+                            allowSnap.await()
+                        }
+                        reader.alignment.applyPostLanding(model, list, page, effect) { reader.markerHeightPx }
                     }
-                    is TopicEffect.PagePosition -> launch { reader.alignment.applyPosition(model, list, effect) }
+                    is TopicEffect.PagePosition -> reader.alignment.applyPosition(model, list, effect)
+                    is TopicEffect.LandingResolvedWithoutScroll -> {
+                        reader.alignment.awaitPage(model, effect.page) ?: return@collectLatest
+                        reader.alignment.acknowledge(model, list, effect, effect.page)
+                    }
                     else -> Unit
                 }
             }
@@ -397,12 +721,28 @@ class TopicLandingAlignmentComposeTest {
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(300.dp)) {
+        Box(Modifier.fillMaxWidth().height(viewportHeight).testTag("flag-reader")) {
             TopicSwipeHost(motion, state, list, reader.alignment, model::previewForPage, reader::select) { active, _ ->
                 val loaded = active.mode as? TopicUiState.Mode.Loaded
                 SideEffect { reader.rendered = loaded?.topic?.page }
-                if (loaded != null) {
-                    TopicPostList(active, list, pollManualExpanded = false, multiQuoteSelection = emptyList())
+                when (active.mode) {
+                    is TopicUiState.Mode.Loaded -> {
+                        val density = Density(LocalDensity.current.density, reader.flagFontScale.floatValue)
+                        CompositionLocalProvider(LocalDensity provides density) {
+                            TopicPostList(
+                                active, list, pollManualExpanded = false, multiQuoteSelection = emptyList(),
+                                userScrollEnabled = true,
+                                listModifier = Modifier.drawWithContent {
+                                    drawContent()
+                                    // A pixel probe inside the real list, including while its rows are covered.
+                                    drawRect(Color.Magenta, size = Size(4f, 4f))
+                                },
+                                onLastReadMarkerMeasured = { reader.markerHeightPx = it },
+                            )
+                        }
+                    }
+                    TopicUiState.Mode.Loading -> TopicLoadingSkeleton()
+                    else -> Unit
                 }
             }
         }
@@ -2107,16 +2447,25 @@ private class FlagResumeRepository : TopicRepository {
         2, 3, posts = listOf(successor),
         poll = Poll("Question", listOf(PollOption("Option", 1, 100f)), false, 1, true),
     )
+    val exact = cached.copy(posts = listOf(
+        successor.copy(numreponse = 55, author = "Last read", content = PostContent(emptyList())),
+        successor,
+    ))
+    var provisional: Topic? = cached
+    var terminal = TopicPageEmission(cached, provisional = false, fromNetwork = true)
     private var current = cached
 
     override fun observeTopicPage(cat: Int, post: Int, page: Int, forceRefresh: Boolean) = flow {
         visits += page
         if (page == cached.page) {
             if (forceRefresh) {
-                emit(TopicPageEmission(current.copy(title = "Cached"), provisional = true))
+                provisional?.let { emit(TopicPageEmission(it, provisional = true)) }
                 network.await()
+                current = terminal.topic
+                emit(terminal)
+            } else {
+                emit(TopicPageEmission(current, provisional = false, fromNetwork = true))
             }
-            emit(TopicPageEmission(current, provisional = false, fromNetwork = true))
         } else {
             emit(TopicPageEmission(fakeTopic(page, 3, posts = listOf(successor.copy(numreponse = 80))), false))
         }

@@ -499,7 +499,7 @@ fun TopicScreen(
     // the new value to the composition by the time the effect lands. Pulling
     // straight from `viewModel.state` and waiting for `Loaded` makes the invariant
     // impossible to break.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
         var scrollLandingJob: Job? = null
         viewModel.effects.collect { effect ->
             if (effect.isScrollEffect()) scrollLandingJob?.cancel()
@@ -975,11 +975,23 @@ internal suspend fun TopicListAlignment.applyPostLanding(
     acknowledge(model, list, effect, page)
     // #197 — repin only a successful snap while media settles. An interrupted snap yields to the reader.
     if (scrolled != null) {
+        val topic = loaded.displayTopic
         list.reanchorWhileMediaSettles(scrolled, landing) {
             val current = model.state.value
-            current.request.page == page && (marker == null || current.entryReadMarker == marker)
+            // Placement can be briefly absent as identical rows are laid out under a new state.
+            current.request.page == page && (marker == null ||
+                current.placement().hasFlagRows(marker, topic) && placed?.hasFlagRows(marker, topic) != false)
         }
     }
+}
+
+/** Revalidation can rebuild the same rows, or move/unclamp the flag by changing the list keys. */
+private fun TopicPlacement.hasFlagRows(marker: TopicUiState.EntryReadMarker, topic: Topic): Boolean {
+    val current = (mode as? TopicUiState.Mode.Loaded)?.displayTopic ?: return false
+    return landingId == marker.landingId && entryReadMarker == marker && marker.matches(current) &&
+        (current.page == current.totalPages) == (topic.page == topic.totalPages) &&
+        current.posts.size == topic.posts.size &&
+        current.posts.indices.all { current.posts[it].numreponse == topic.posts[it].numreponse }
 }
 
 /**
@@ -2486,7 +2498,8 @@ internal fun TopicPostList(
     }
     val exactReadId = state.request.scrollTo.takeIf { state.request.forceRefresh && !state.request.resumeFlagReading }
     val leadingMarkerPost = readMarker?.takeIf { it.beforePost }?.targetId
-    PreservePositionOnResumeMarkerRemoval(listState, topic, state.landing, leadingMarkerPost)
+    val resumeMarkerHeight = remember(readMarker) { mutableIntStateOf(0) }
+    PreservePositionOnResumeMarkerChange(listState, topic, state.landing, readMarker) { resumeMarkerHeight.intValue }
     // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
     // page's post authors once while building the set below. Lazy cards only consume the resulting
     // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
@@ -2716,7 +2729,10 @@ internal fun TopicPostList(
                     // screen.
                     LastReadMarker(
                         modifier = Modifier
-                            .onSizeChanged { onLastReadMarkerMeasured(it.height) }
+                            .onSizeChanged {
+                                if (marker != null) resumeMarkerHeight.intValue = it.height
+                                onLastReadMarkerMeasured(it.height)
+                            }
                             .separatorPadding(state.fullWidthPosts),
                         resume = marker?.exact == false,
                     )
@@ -2785,21 +2801,43 @@ internal fun TopicPostList(
     }
 }
 
-/** When the marker itself was at the top, its successor takes its place on the next measure. */
+/** Transfer the viewport anchor if revalidation removes its post or the leading marker row. */
 @Composable
-private fun PreservePositionOnResumeMarkerRemoval(
+private fun PreservePositionOnResumeMarkerChange(
     list: LazyListState,
     topic: Topic,
     landing: TopicUiState.Landing,
-    leadingMarkerPost: Int?,
+    marker: TopicUiState.EntryReadMarker?,
+    markerHeightPx: () -> Int,
 ) {
-    val previous = remember(list, topic.cat, topic.post, topic.page) { mutableStateOf<Int?>(null) }
+    val previous = remember(list, topic.cat, topic.post, topic.page) {
+        mutableStateOf<TopicUiState.EntryReadMarker?>(null)
+    }
+    var terminalTransfer by remember(previous) { mutableStateOf<TopicUiState.EntryReadMarker?>(null) }
     SideEffect {
-        val removed = previous.value?.takeIf { leadingMarkerPost == null && landing !is TopicUiState.Landing.Pending }
-        if (removed != null && list.firstVisibleItemKey() == TOPIC_RESUME_MARKER_KEY) {
-            topic.posts.itemIndex(removed)?.let { list.requestScrollToItem(it) }
+        val old = previous.value
+        if (old != null && old != marker && landing !is TopicUiState.Landing.Pending) {
+            val firstKey = list.firstVisibleItemKey()
+            when {
+                old.exact && marker?.landingId == old.landingId && firstKey == old.targetId -> {
+                    if (marker.beforePost) {
+                        topic.posts.itemIndex(marker.targetId)?.let { list.requestScrollToItem(it) }
+                    } else {
+                        terminalTransfer = marker
+                    }
+                }
+                old.beforePost && marker?.beforePost != true && firstKey == TOPIC_RESUME_MARKER_KEY -> {
+                    topic.posts.itemIndex(old.targetId)?.let { list.requestScrollToItem(it) }
+                }
+            }
         }
-        previous.value = leadingMarkerPost
+        previous.value = marker
+    }
+    val transfer = terminalTransfer?.takeIf { it == marker }
+    LaunchedEffect(transfer) {
+        val index = transfer?.targetId?.let(topic.posts::itemIndex) ?: return@LaunchedEffect
+        list.landOn(index, LandingAlignment.LastReadMarker(markerHeightPx))
+        terminalTransfer = null
     }
 }
 
