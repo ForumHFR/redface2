@@ -20,6 +20,7 @@ import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftSession
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
@@ -280,6 +281,16 @@ class TopicViewModel @AssistedInject constructor(
     private var favoriteAuthGeneration: Int = 0
     private var favoriteResolveJob: Job? = null
     private var favoriteAddJob: Job? = null
+
+    /**
+     * #809 — drives the top-bar long-press « Retirer le drapeau » interaction. Explicit MVI state so
+     * the confirmation gates the delflag call and the anti double-press guard is observable. The
+     * [RemoveTopicFlagState.Resolving] step (which FlagsViewModel lacks — it already holds the Flag)
+     * covers the async lookup that may fan out the network on a cold flag cache.
+     */
+    private val _removeTopicFlagState = MutableStateFlow<RemoveTopicFlagState>(RemoveTopicFlagState.Idle)
+    val removeTopicFlagState: StateFlow<RemoveTopicFlagState> = _removeTopicFlagState.asStateFlow()
+
     private val _favoriteAtPostState = MutableStateFlow<FavoriteAtPostState>(FavoriteAtPostState.Unknown)
     val favoriteAtPostState: StateFlow<FavoriteAtPostState> = _favoriteAtPostState.asStateFlow()
 
@@ -527,12 +538,12 @@ class TopicViewModel @AssistedInject constructor(
                 if (!_state.value.connectedPseudo.equals(connectedPseudo, ignoreCase = true)) {
                     dismissModerationAlert()
                     favoriteAuthGeneration++
+                    _removeTopicFlagState.value = RemoveTopicFlagState.Idle
                     favoriteResolveJob?.cancel()
                     // #1144 — this still drops the UI half of an in-flight add (state + effect are
                     // owned by the cancelled job), but the addflag GET itself now runs detached and
-                    // completes. That is the intended trade: the request was already on the wire
-                    // under the previous session, and `DefaultFlagRepository.addFlag` has its own
-                    // ownership fence (it only reconciles caches when the user id still matches).
+                    // is still owned by the captured account. The repository checks ownership
+                    // before sending and before reconciling its caches.
                     favoriteAddJob?.cancel()
                     _favoriteAtPostState.value = FavoriteAtPostState.Unknown
                 }
@@ -2781,15 +2792,6 @@ class TopicViewModel @AssistedInject constructor(
     // ─── remove topic flag (#809) ─────────────────────────────────────────────────
 
     /**
-     * #809 — drives the top-bar long-press « Retirer le drapeau » interaction. Explicit MVI state so
-     * the confirmation gates the delflag call and the anti double-press guard is observable. The
-     * [RemoveTopicFlagState.Resolving] step (which FlagsViewModel lacks — it already holds the Flag)
-     * covers the async lookup that may fan out the network on a cold flag cache.
-     */
-    private val _removeTopicFlagState = MutableStateFlow<RemoveTopicFlagState>(RemoveTopicFlagState.Idle)
-    val removeTopicFlagState: StateFlow<RemoveTopicFlagState> = _removeTopicFlagState.asStateFlow()
-
-    /**
      * #809 — user long-pressed the title : resolve THIS topic's drapeau, then either raise the
      * confirmation dialog ([RemoveTopicFlagState.Confirming]) or distinguish a certified absence
      * ([TopicEffect.TopicFlagNotFound]) from an unavailable lookup ([TopicEffect.TopicFlagUnavailable]).
@@ -2803,6 +2805,8 @@ class TopicViewModel @AssistedInject constructor(
     fun requestRemoveTopicFlag() {
         val current = _removeTopicFlagState.value
         if (current is RemoveTopicFlagState.Resolving || current is RemoveTopicFlagState.Removing) return
+        val account = _state.value.connectedPseudo?.lowercase() ?: return
+        val authGeneration = favoriteAuthGeneration
         _removeTopicFlagState.value = RemoveTopicFlagState.Resolving
         viewModelScope.launch {
             // Gate Codex #809 — findFlag can die mid-resolve (an in-flight fetch cancelled by an
@@ -2813,13 +2817,14 @@ class TopicViewModel @AssistedInject constructor(
             val flag = try {
                 flagRepository.findFlag(cat = request.cat, topicId = request.post)
             } catch (cancelled: CancellationException) {
-                _removeTopicFlagState.value = RemoveTopicFlagState.Idle
+                if (authGeneration == favoriteAuthGeneration) _removeTopicFlagState.value = RemoveTopicFlagState.Idle
                 throw cancelled
             } catch (_: Exception) {
                 FlagLookup.Unavailable
             }
+            if (authGeneration != favoriteAuthGeneration) return@launch
             when (flag) {
-                is FlagLookup.Found -> _removeTopicFlagState.value = RemoveTopicFlagState.Confirming(flag.flag)
+                is FlagLookup.Found -> _removeTopicFlagState.value = RemoveTopicFlagState.Confirming(flag.flag, account)
                 FlagLookup.Absent, FlagLookup.Unavailable -> {
                     _effects.trySend(if (flag == FlagLookup.Absent) TopicEffect.TopicFlagNotFound
                         else TopicEffect.TopicFlagUnavailable)
@@ -2843,8 +2848,9 @@ class TopicViewModel @AssistedInject constructor(
      */
     fun confirmRemoveTopicFlag() {
         val confirming = _removeTopicFlagState.value as? RemoveTopicFlagState.Confirming ?: return
-        val flag = confirming.flag
-        _removeTopicFlagState.value = RemoveTopicFlagState.Removing(flag)
+        val (flag, account) = confirming
+        val removing = RemoveTopicFlagState.Removing(flag)
+        _removeTopicFlagState.value = removing
         viewModelScope.launch {
             try {
                 // Review #809 — removeFlag CAN throw outside its Result (evictFlagFromCaches runs in
@@ -2855,19 +2861,21 @@ class TopicViewModel @AssistedInject constructor(
                 // into a failed Result.
                 // #1144 — the delflag GET runs on [externalScope]: leaving the topic mid-request no
                 // longer aborts a removal the user confirmed in the dialog.
-                val result = runCatching { externalScope.awaitDetached { flagRepository.removeFlag(flag) } }
+                val result = runCatching { externalScope.awaitDetached { flagRepository.removeFlag(flag, account) } }
                     .getOrElse { raised ->
                         if (raised is CancellationException) throw raised
                         Result.failure(raised)
                     }
-                _effects.trySend(
-                    if (result.isSuccess) TopicEffect.TopicFlagRemoved else TopicEffect.TopicFlagRemovalFailed,
-                )
+                if (_removeTopicFlagState.value === removing) {
+                    _effects.trySend(
+                        if (result.isSuccess) TopicEffect.TopicFlagRemoved else TopicEffect.TopicFlagRemovalFailed,
+                    )
+                }
             } finally {
                 // #603 audit fix (fork #5) — always release the Removing lock, even if removeFlag
                 // throws outside its Result (or the coroutine is cancelled). Otherwise the state stays
                 // Removing forever and the anti double-tap guard wedges until the VM is recreated.
-                _removeTopicFlagState.value = RemoveTopicFlagState.Idle
+                if (_removeTopicFlagState.value === removing) _removeTopicFlagState.value = RemoveTopicFlagState.Idle
             }
         }
     }
@@ -3103,16 +3111,19 @@ class TopicViewModel @AssistedInject constructor(
             try {
                 val result = runCatching {
                     // [FlagAddContext]'s `require`s stay on THIS coroutine (a malformed tuple must
-                    // fail here, not on the process-lifetime scope). #1144 — only the addflag GET is
-                    // detached, so « Ajouter aux favoris » followed by an immediate back press still
-                    // creates the favourite instead of dying with the socket.
+                    // fail here, not on the process-lifetime scope). #1144 — the final check and
+                    // addflag write are detached so a back press can leave the action running.
                     val context = request.toContext()
-                    externalScope.awaitDetached { flagRepository.addFlag(context) }.getOrThrow()
+                    externalScope.awaitDetached {
+                        flagRepository.addFlag(context, request.account, allowMove = topicHadFavorite)
+                    }.getOrThrow()
                 }
                 (result.exceptionOrNull() as? CancellationException)?.let { throw it }
                 val stillOwned = authGeneration == favoriteAuthGeneration &&
-                    _state.value.connectedPseudo.equals(request.pseudo, ignoreCase = true)
-                if (stillOwned) {
+                    _state.value.connectedPseudo.equals(request.account, ignoreCase = true)
+                if (stillOwned && result.exceptionOrNull() is FavoriteMoveConfirmationRequired) {
+                    _favoriteAtPostState.value = FavoriteAtPostState.ConfirmingMove(post)
+                } else if (stillOwned) {
                     _favoriteAtPostState.value = FavoriteAtPostState.Ready(
                         topicHasFavorite = result.isSuccess || topicHadFavorite,
                     )
@@ -3132,7 +3143,7 @@ class TopicViewModel @AssistedInject constructor(
     }
 
     private data class FavoriteAddRequest(
-        val pseudo: String,
+        val account: String,
         val cat: Int,
         val subcat: Int?,
         val topicId: Int,
@@ -3147,6 +3158,7 @@ class TopicViewModel @AssistedInject constructor(
             page = page,
             numreponse = numreponse,
             ref = ref,
+            postIndex = ref.takeIf { page == 1 },
         )
     }
 
@@ -3157,7 +3169,7 @@ class TopicViewModel @AssistedInject constructor(
         return displayed?.quoteRef?.takeIf { it >= 1 }?.let { ref ->
             state.connectedPseudo?.takeIf { state.isAuthenticated }?.let { pseudo ->
                 FavoriteAddRequest(
-                    pseudo = pseudo,
+                    account = pseudo.lowercase(),
                     cat = state.request.cat,
                     subcat = topic.subcat.takeIf { it >= 0 },
                     topicId = state.request.post,

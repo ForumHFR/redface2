@@ -235,7 +235,7 @@ class AppAccountViewModelTest {
         override fun observe(type: FlagType): Flow<FlagsResult> =
             perType.getValue(type).asSharedFlow()
 
-        override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> =
+        override fun observeCached(type: FlagType): Flow<FlagsResult> =
             error("AppAccountViewModel must not observe cached flags")
 
         override suspend fun refresh(type: FlagType, expectedAccount: String?): FlagsResult =
@@ -247,6 +247,8 @@ class AppAccountViewModelTest {
 
         override suspend fun addFlag(
             context: fr.forumhfr.redface2.core.model.write.FlagAddContext,
+            expectedAccount: String,
+            allowMove: Boolean,
         ): Result<Unit> {
             // Not exercised in these tests — included to satisfy the interface (#986).
             return Result.success(Unit)
@@ -257,7 +259,7 @@ class AppAccountViewModelTest {
 
         override suspend fun removeFlag(
             flag: fr.forumhfr.redface2.core.model.Flag,
-            expectedAccount: String?,
+            expectedAccount: String,
         ): Result<Unit> {
             // Not exercised in these tests — included to satisfy the interface (#99).
             return Result.success(Unit)

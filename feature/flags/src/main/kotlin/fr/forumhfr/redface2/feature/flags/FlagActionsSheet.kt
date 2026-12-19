@@ -491,16 +491,18 @@ private fun FlagMetadataBlock(flag: Flag, categoryName: String) {
                 ),
             )
         }
-        val pages = flag.pagesToRead()
-        val position = stringResource(R.string.flags_sheet_meta_position_value, flag.lastReadPage, flag.totalPages)
-        MetaRow(
-            stringResource(R.string.flags_sheet_meta_position),
-            if (flag.hasUnread && pages > 0) {
-                "$position · " + stringResource(R.string.flags_sheet_meta_pages_to_read, pages)
-            } else {
-                position
-            },
-        )
+        if (!flag.isPositionStale) {
+            val pages = flag.pagesToRead()
+            val position = stringResource(R.string.flags_sheet_meta_position_value, flag.lastReadPage, flag.totalPages)
+            MetaRow(
+                stringResource(R.string.flags_sheet_meta_position),
+                if (flag.hasUnread && pages > 0) {
+                    "$position · " + stringResource(R.string.flags_sheet_meta_pages_to_read, pages)
+                } else {
+                    position
+                },
+            )
+        }
         MetaRow(stringResource(R.string.flags_sheet_meta_replies), flag.replyCount.toString())
     }
 }

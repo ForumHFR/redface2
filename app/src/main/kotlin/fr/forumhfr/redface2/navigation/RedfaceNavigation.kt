@@ -382,8 +382,8 @@ data class TopicRoute(
      * #750 — `true` when [page] is untrusted: HFR email-notification links always say `page=1`
      * while the real target travels as `numreponse`. Forwarded to `TopicRequest.resolveScrollToPage`
      * so the ViewModel resolves the actual page (server-side redirect probe, #277 mechanism) before
-     * the first load. Inbound legacy or pretty links set it when they combine an anchor with page 1;
-     * defaulted so older serialised back stacks deserialise without the field.
+     * the first load. Inbound links with an anchor on page 1 and favourite resumes with an unknown
+     * page use it. The default keeps older serialised back stacks readable.
      */
     val resolveScrollToPage: Boolean = false,
     /** #293 — open this post's moderation alert on entry; default preserves older saved stacks. */
@@ -392,17 +392,30 @@ data class TopicRoute(
     val resumeFlagReading: Boolean = false,
 ) : RedfaceNavKey
 
-internal fun flagTopicRoute(flag: Flag, page: Int, resumeReading: Boolean): TopicRoute = TopicRoute(
-    cat = flag.cat,
-    post = flag.topicId,
-    page = page,
-    // A clamped resume keeps the original anchor. An explicit page keeps it only on lastReadPage.
-    scrollTo = flag.lastPostReadId
-        ?.takeIf { (resumeReading || page == flag.lastReadPage) && it in 1L..Int.MAX_VALUE.toLong() }
-        ?.toInt(),
-    forceRefresh = true,
-    resumeFlagReading = resumeReading,
-)
+internal fun flagTopicRoute(flag: Flag, page: Int, resumeReading: Boolean): TopicRoute {
+    if (flag.isPositionStale) {
+        val target = flag.favoriteResumePostId.takeIf { resumeReading }
+        return TopicRoute(
+            cat = flag.cat,
+            post = flag.topicId,
+            page = if (resumeReading) 1 else page,
+            scrollTo = target,
+            forceRefresh = target != null,
+            resolveScrollToPage = target != null,
+        )
+    }
+    return TopicRoute(
+        cat = flag.cat,
+        post = flag.topicId,
+        page = page,
+        // A clamped resume keeps the original anchor. An explicit page keeps it only on lastReadPage.
+        scrollTo = flag.lastPostReadId
+            ?.takeIf { (resumeReading || page == flag.lastReadPage) && it in 1L..Int.MAX_VALUE.toLong() }
+            ?.toInt(),
+        forceRefresh = true,
+        resumeFlagReading = resumeReading,
+    )
+}
 
 @Serializable
 data class PostEditorRoute(

@@ -39,7 +39,15 @@ internal class AnonymousFavoritePositionResolver @Inject constructor(
             val globalRank = (last.page - 1L) * ANONYMOUS_POSTS_PER_PAGE + rank
             val listedPostCount = topic.replyCount + 1L
             check(globalRank >= listedPostCount) { "Latest post is older than the topic listing" }
-            FlagAddContext(topic.cat, topic.subcat, topic.topicId, last.page, latest.numreponse, rank)
+            FlagAddContext(
+                cat = topic.cat,
+                subcat = topic.subcat,
+                topicId = topic.topicId,
+                page = last.page,
+                numreponse = latest.numreponse,
+                ref = rank,
+                postIndex = globalRank.takeIf { it <= Int.MAX_VALUE }?.toInt(),
+            )
         }.onFailure { if (it is CancellationException) throw it }
     }
 

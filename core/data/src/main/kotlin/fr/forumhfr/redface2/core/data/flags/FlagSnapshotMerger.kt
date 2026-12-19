@@ -100,12 +100,13 @@ internal fun FlagCacheSnapshot.toResult(): FlagsResult.Success {
     val missingStickies = coverage.filter { it.source == FlagSource.STICKY && it.failure != null }
         .map { FlagRefreshCategory(it.cat, null) }
     val truncated = coverage.any { it.failure == FlagFailureKind.PAGE_CAP }
+    val rowDates = rows.map { it.fetchedAt }.filterNot { it == STALE_FLAG_POSITION }
     return FlagsResult.Success(
-        flags = rows.map { it.toFlag() }.sortedByDescending { it.lastReplyAt },
+        flags = rows.map { it.toFlag().withoutStalePosition() }.sortedByDescending { it.lastReplyAt },
         issue = if (missingStickies.isEmpty() && !truncated) null else FlagRefreshIssue(missingStickies, truncated),
         coverage = domainCoverage,
         refreshStatus = refreshStatus(domainCoverage),
-        cachedAt = (rows.map { it.fetchedAt } + coverage.mapNotNull { it.lastSuccessAt }).minOrNull(),
+        cachedAt = (rowDates + coverage.mapNotNull { it.lastSuccessAt }).minOrNull(),
     )
 }
 
@@ -138,8 +139,9 @@ private fun FlagTopicEntity.wasReconciled(
         val stickySucceeded = coverage.any {
             it.cat == cat && it.source == FlagSource.STICKY && it.lastSuccessAt != null
         }
-        return stickySucceeded && bucketSuccess != null &&
-            ((cat to FlagSource.BUCKET) in successful || fetchedAt.isBefore(bucketSuccess))
+        val bucketReconciled = (cat to FlagSource.BUCKET) in successful ||
+            (bucketSuccess != null && fetchedAt != STALE_FLAG_POSITION && fetchedAt.isBefore(bucketSuccess))
+        return stickySucceeded && bucketReconciled
     }
     return (cat to source) in successful || (source == FlagSource.GLOBAL && (cat to FlagSource.BUCKET) in successful)
 }

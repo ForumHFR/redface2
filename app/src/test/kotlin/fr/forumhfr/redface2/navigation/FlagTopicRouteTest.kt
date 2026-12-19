@@ -29,6 +29,27 @@ class FlagTopicRouteTest {
         assertNull(flagTopicRoute(outOfBounds, page = 5, resumeReading = false).scrollTo)
     }
 
+    @Test
+    fun `resuming a stale flag resolves the new favorite post without using the old anchor`() {
+        val stale = flag.copy(isPositionStale = true, favoriteResumePostId = 456)
+
+        assertEquals(
+            TopicRoute(cat = 13, post = 42, scrollTo = 456, forceRefresh = true, resolveScrollToPage = true),
+            flagTopicRoute(stale, page = 5, resumeReading = true),
+        )
+        assertEquals(
+            TopicRoute(cat = 13, post = 42, page = 5),
+            flagTopicRoute(stale, page = 5, resumeReading = false),
+        )
+    }
+
+    @Test
+    fun `resuming a stale flag without a new target opens page one`() {
+        val stale = flag.copy(isPositionStale = true)
+
+        assertEquals(TopicRoute(cat = 13, post = 42), flagTopicRoute(stale, page = 5, resumeReading = true))
+    }
+
     private val flag = Flag(
         cat = 13,
         subcat = null,

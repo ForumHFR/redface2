@@ -14,6 +14,7 @@ import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
+import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
@@ -4479,6 +4480,29 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `detached removal keeps the account that confirmed the dialog`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"))
+        val flags = FakeFlagRepository(flagToFind = fakeFlag())
+        val viewModel = topicViewModel(
+            request = topicRequest(page = 2),
+            topicRepository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(fakeTopic(2, 3)) })),
+            authRepository = auth,
+            flagRepository = flags,
+            externalScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)),
+        )
+
+        viewModel.requestRemoveTopicFlag()
+        viewModel.confirmRemoveTopicFlag()
+        assertTrue(viewModel.removeTopicFlagState.value is RemoveTopicFlagState.Removing)
+        auth.emit(AuthState.Authenticated("Bob"))
+        advanceUntilIdle()
+
+        assertEquals("alice", flags.lastRemoveAccount)
+        assertEquals(0, flags.removeFlagCalls)
+        assertEquals(RemoveTopicFlagState.Idle, viewModel.removeTopicFlagState.value)
+    }
+
+    @Test
     fun `requestRemoveTopicFlag ignores a second press while Resolving (#809)`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val flagRepo = FakeFlagRepository(flagToFind = fakeFlag()).apply { findFlagGate = gate }
@@ -8752,7 +8776,9 @@ class TopicViewModelTest {
         authorRoleRepository = authorRoleRepository,
         topicSearchRepository = topicSearchRepository,
         searchRepository = searchRepository,
-        flagRepository = flagRepository,
+        flagRepository = flagRepository.also {
+            if (it is FakeFlagRepository) it.auth = authRepository
+        },
         draftStore = draftStore,
         externalScope = externalScope,
         networkActions = networkActions,
@@ -10112,6 +10138,65 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `detached favourite keeps the account that tapped add`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Authenticated("Alice"))
+        val flags = FakeFlagRepository()
+        val post = fakePost(numreponse = 42).copy(quoteRef = 2)
+        val viewModel = topicViewModel(
+            request = topicRequest(page = 2),
+            topicRepository = FakeTopicRepository(
+                flowsToReturn = listOf(flow { emit(fakeTopic(2, 3, posts = listOf(post))) }),
+            ),
+            authRepository = auth,
+            flagRepository = flags,
+            externalScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)),
+        )
+        advanceUntilIdle()
+        viewModel.resolveFavoriteAtPostState()
+        viewModel.requestAddFavoriteAtPost(post)
+        assertEquals(FavoriteAtPostState.Adding(topicHadFavorite = false), viewModel.favoriteAtPostState.value)
+
+        auth.emit(AuthState.Authenticated("Bob"))
+        advanceUntilIdle()
+
+        assertEquals("alice", flags.lastAddAccount)
+        assertEquals(0, flags.addFlagCalls)
+        assertEquals(FavoriteAtPostState.Unknown, viewModel.favoriteAtPostState.value)
+    }
+
+    @Test
+    fun `post menu asks to move a favourite that appeared after opening it`() = runTest {
+        val flags = FakeFlagRepository()
+        val post = fakePost(numreponse = 42).copy(quoteRef = 2)
+        val viewModel = topicViewModel(
+            request = topicRequest(page = 2),
+            topicRepository = FakeTopicRepository(
+                flowsToReturn = listOf(flow { emit(fakeTopic(2, 3, posts = listOf(post))) }),
+            ),
+            authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
+            flagRepository = flags,
+        )
+        advanceUntilIdle()
+        viewModel.resolveFavoriteAtPostState()
+        advanceUntilIdle()
+        assertEquals(FavoriteAtPostState.Ready(topicHasFavorite = false), viewModel.favoriteAtPostState.value)
+
+        flags.favoriteAtWrite = true
+        viewModel.requestAddFavoriteAtPost(post)
+        advanceUntilIdle()
+        assertEquals(FavoriteAtPostState.ConfirmingMove(post), viewModel.favoriteAtPostState.value)
+        assertEquals(0, flags.addFlagCalls)
+
+        viewModel.confirmMoveFavorite()
+        advanceUntilIdle()
+        assertEquals(1, flags.addFlagCalls)
+        viewModel.effects.test {
+            assertEquals(TopicEffect.PostFavoriteAdded, awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `first favorite adds directly with the position HFR expects and emits Added (#986)`() = runTest {
         val flagRepo = FakeFlagRepository()
         val anchoredPost = fakePost(numreponse = 4242).copy(quoteRef = 24)
@@ -10696,6 +10781,10 @@ private class FakeFlagRepository(
     private val addResult: Result<Unit> = Result.success(Unit),
     var favoriteResult: Result<Boolean> = Result.success(false),
 ) : FlagRepository {
+    lateinit var auth: AuthRepository
+    var lastAddAccount: String? = null
+    var lastRemoveAccount: String? = null
+    var favoriteAtWrite = false
     var findFlagCalls = 0
     var removeFlagCalls = 0
     var lastRemovedFlag: Flag? = null
@@ -10726,7 +10815,7 @@ private class FakeFlagRepository(
     override fun observe(type: FlagType): Flow<FlagsResult> =
         error("TopicViewModel must not observe flags")
 
-    override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> =
+    override fun observeCached(type: FlagType): Flow<FlagsResult> =
         error("TopicViewModel must not observe cached flags")
 
     override suspend fun refresh(type: FlagType, expectedAccount: String?) =
@@ -10748,15 +10837,23 @@ private class FakeFlagRepository(
         return favoriteResult
     }
 
-    override suspend fun addFlag(context: FlagAddContext): Result<Unit> {
-        addFlagCalls++
-        lastAddContext = context
-        addFlagGate?.await()
-        addFlagCompletions++
-        return addResult
+    override suspend fun addFlag(context: FlagAddContext, expectedAccount: String, allowMove: Boolean): Result<Unit> {
+        lastAddAccount = expectedAccount
+        if (!ownsMutation(expectedAccount)) return Result.failure(IllegalStateException("Account changed"))
+        return if (favoriteAtWrite && !allowMove) {
+            Result.failure(FavoriteMoveConfirmationRequired())
+        } else {
+            addFlagCalls++
+            lastAddContext = context
+            addFlagGate?.await()
+            addFlagCompletions++
+            addResult
+        }
     }
 
-    override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
+    override suspend fun removeFlag(flag: Flag, expectedAccount: String): Result<Unit> {
+        lastRemoveAccount = expectedAccount
+        if (!ownsMutation(expectedAccount)) return Result.failure(IllegalStateException("Account changed"))
         removeFlagCalls++
         lastRemovedFlag = flag
         removeFlagGate?.await()
@@ -10764,6 +10861,9 @@ private class FakeFlagRepository(
         removeFlagError?.let { throw it }
         return removeResult
     }
+
+    private suspend fun ownsMutation(expectedAccount: String): Boolean =
+        (auth.observeAuthState().first() as? AuthState.Authenticated)?.pseudo?.lowercase() == expectedAccount
 }
 
 private class FakeBlacklistRepository(

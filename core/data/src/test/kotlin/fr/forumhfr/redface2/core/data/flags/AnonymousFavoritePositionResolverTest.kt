@@ -51,7 +51,10 @@ class AnonymousFavoritePositionResolverTest {
         enqueueFixture("topic_dev_p75_msgicon.html")
         val topic = summary(cat = 23, subcat = 550, id = 35_421, replies = 2_986, restPages = 60)
 
-        assertEquals(FlagAddContext(23, 550, 35_421, 75, 2_800_343, 27), resolver.resolveLastPost(topic).getOrThrow())
+        assertEquals(
+            FlagAddContext(23, 550, 35_421, 75, 2_800_343, 27, postIndex = 2_987),
+            resolver.resolveLastPost(topic).getOrThrow(),
+        )
         assertAnonymousTopicPages(75)
     }
 
@@ -60,7 +63,10 @@ class AnonymousFavoritePositionResolverTest {
         enqueueFixture("topic_page_single.html")
         val topic = summary(cat = 1, subcat = 253, id = 999_395, replies = 13, restPages = 1)
 
-        assertEquals(FlagAddContext(1, 253, 999_395, 1, 9_763_604, 14), resolver.resolveLastPost(topic).getOrThrow())
+        assertEquals(
+            FlagAddContext(1, 253, 999_395, 1, 9_763_604, 14, postIndex = 14),
+            resolver.resolveLastPost(topic).getOrThrow(),
+        )
         assertAnonymousTopicPages(1)
     }
 
@@ -78,7 +84,10 @@ class AnonymousFavoritePositionResolverTest {
         enqueueFixture("topic_dev_p75_msgicon.html")
         val topic = summary(cat = 23, subcat = 550, id = 35_421, replies = 2_985, restPages = 75)
 
-        assertEquals(FlagAddContext(23, 550, 35_421, 75, 2_800_343, 27), resolver.resolveLastPost(topic).getOrThrow())
+        assertEquals(
+            FlagAddContext(23, 550, 35_421, 75, 2_800_343, 27, postIndex = 2_987),
+            resolver.resolveLastPost(topic).getOrThrow(),
+        )
         assertAnonymousTopicPages(75)
     }
 
@@ -127,7 +136,10 @@ class AnonymousFavoritePositionResolverTest {
         enqueueFixture("topic_page_single.html")
         val topic = summary(cat = 1, subcat = 253, id = 999_395, replies = 13, restPages = 1)
 
-        assertEquals(FlagAddContext(1, 253, 999_395, 1, 9_763_604, 14), resolver.resolveLastPost(topic).getOrThrow())
+        assertEquals(
+            FlagAddContext(1, 253, 999_395, 1, 9_763_604, 14, postIndex = 14),
+            resolver.resolveLastPost(topic).getOrThrow(),
+        )
         assertEquals(3, server.requestCount)
         assertEquals("/forum2.php", server.takeRequest().requestUrl?.encodedPath)
         assertEquals("/intermediate", server.takeRequest().requestUrl?.encodedPath)

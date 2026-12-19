@@ -244,17 +244,18 @@ class GlobalFlagResponseTest {
     }
 
     @Test
-    fun `empty global only marks all unread cyan rows read except stickies and retains absent favorites`() {
+    fun `empty global only preserves absent stickies favorites and stale positions`() {
         val body = """{"resource":{"resources":[],"results_count":0}}"""
         val cyan = decodeAuthenticated(body, FlagType.CYAN)
         val unread = unreadRow(FlagType.CYAN, cat = 23)
         val other = unread.copy(cat = 13)
         val sticky = unread.copy(topicId = 1000, source = FlagSource.STICKY)
         val alreadyRead = unread.copy(topicId = 1001, hasUnread = false)
-        val merged = mergeGlobal(cyan, listOf(unread, other, sticky, alreadyRead))
+        val stale = unread.copy(topicId = 1002, lastPostReadId = -42L, fetchedAt = STALE_FLAG_POSITION)
+        val merged = mergeGlobal(cyan, listOf(unread, other, sticky, alreadyRead, stale))
         assertEquals(listOf(23, 13), merged.rows.take(2).map { it.cat })
         assertTrue(merged.rows.take(2).none { it.hasUnread })
-        assertEquals(listOf(sticky, alreadyRead), merged.rows.drop(2))
+        assertEquals(listOf(sticky, alreadyRead, stale), merged.rows.drop(2))
 
         val favorite = unreadRow(FlagType.FAVORITE, cat = 23)
         assertEquals(listOf(favorite), mergeGlobal(decodeAuthenticated(body, favorite.type), listOf(favorite)).rows)

@@ -550,7 +550,7 @@ class FlagsViewModel @Inject constructor(
     private fun authenticatedFlagsListState(type: FlagType): Flow<FlagsListUiState?> {
         val session = flagsSessionGeneration
         val pseudo = observedPseudo
-        val snapshots = flagRepository.observeCached(type, active = true).onEach { result ->
+        val snapshots = flagRepository.observeCached(type).onEach { result ->
             // Explicit refreshes are reported by their returned outcome, once per requesting
             // view after the serialized queue (Super included). Initial and stale-disk
             // observations have no such owner.
@@ -1745,9 +1745,8 @@ class FlagsViewModel @Inject constructor(
 
     /**
      * Applies the « non-lus uniquement » filter (#317) when [unreadOnly] is on: keeps only topics
-     * with [fr.forumhfr.redface2.core.model.Flag.hasUnread]. Generalises the former cyan-only
-     * actionable-subset filter to every type — RED and FAVORITE now honour the same toggle (off by
-     * default for them, on by default for CYAN, cf. the type-aware default in the repository).
+     * with unread posts or an uncertain reading position. Applies to every type (off by default for
+     * RED and FAVORITE, on by default for CYAN).
      */
     private fun filterUnreadOnly(result: FlagsResult, unreadOnly: Boolean): FlagsResult {
         if (!unreadOnly) return result
@@ -1952,7 +1951,7 @@ sealed interface FlagsContent {
 }
 
 private fun List<Flag>.visibleFlags(unreadOnly: Boolean): List<Flag> =
-    if (unreadOnly) filter { it.hasUnread } else this
+    if (unreadOnly) filter { it.hasUnread || it.isPositionStale } else this
 
 private fun FlagsResult?.isCompleteRefresh(): Boolean =
     this is FlagsResult.Success && refreshStatus == FlagRefreshStatus.COMPLETE && issue == null
