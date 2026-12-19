@@ -16,6 +16,32 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.6` — `internal` (dev) — 2026-12-20
+
+Corrections à la suite de la revue de promotion bêta.
+
+Sélection de texte ([#929](https://github.com/ForumHFR/redface2/issues/929)) :
+- « Partager » et « Recherche Web » : si l'ouverture de l'application est refusée (aucune application, refus du système, sélection trop longue), la sélection reste en place pour pouvoir la raccourcir. Un refus du système ne fait plus planter l'app : il affiche le même message que l'absence d'application.
+
+Citer la sélection ([#381](https://github.com/ForumHFR/redface2/issues/381)) :
+- Un brouillon qui contient deux fois la même citation est restauré entier ; la seconde copie disparaissait. La réponse rapide, l'éditeur et la réponse en MP restaurent de la même façon, sans doubler une citation déjà insérée.
+- Un extrait demandé pendant qu'une citation du brouillon est encore ouverte n'est plus perdu si l'app est fermée avant l'enregistrement automatique.
+- En MP, « Citer » depuis la sélection puis depuis l'en-tête n'ouvre plus deux fois la réponse.
+- Un smiley court laissé en texte dans le message (`:D` affiché tel quel) est refusé avec le message des sélections impossibles à reprendre fidèlement ; `;)` dans une adresse et `for(;;)` restent cités.
+- Une citation HFR dont la balise d'ouverture contient un retour à la ligne propose « Réessayer ».
+
+Reprise de lecture depuis un drapeau ([#394](https://github.com/ForumHFR/redface2/issues/394), [#477](https://github.com/ForumHFR/redface2/issues/477)) :
+- Quitter le sujet avant son premier affichage ne fait plus perdre la reprise.
+- Si Android ferme l'app pendant l'ouverture, la reprise attend la page définitive. Si le message a été supprimé, elle va au message suivant, ou à défaut au dernier message de la page. Si HFR corrige la page demandée, la reprise ne retombe plus en haut de page.
+
+Favori depuis un listing ou un message ([#297](https://github.com/ForumHFR/redface2/issues/297)) :
+- Juste avant de poser le favori, l'app relit l'état du sujet : si un favori est apparu entre-temps, elle demande « Déplacer le favori ? » au lieu de l'écraser. Une réponse vide ou mal formée de HFR bloque l'écriture.
+- Poser ou retirer un favori n'aboutit que sous le compte qui a fait le geste ; après un changement de compte, l'action est refusée.
+- Dans les Drapeaux, les lignes cyan et rouges du sujet sont mises à jour. Si la nouvelle position n'est pas connue, la ligne reste affichée sans marqueur de non-lu, et l'ouvrir mène au message du nouveau favori.
+- L'entrée de la 0.76.2 est corrigée : poser le favori marque le sujet comme lu jusqu'à ce message.
+
+Documentation : six entrées du guide des limitations connues sont corrigées ([#1755](https://github.com/ForumHFR/redface2/pull/1755)).
+
 ## `0.76.5` — `internal` (dev) — 2026-12-19
 
 Sujets et MP ([#381](https://github.com/ForumHFR/redface2/issues/381)) :
