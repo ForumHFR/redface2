@@ -8,7 +8,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
-import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.model.write.QuoteBody
@@ -18,7 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-private val punctuationSmileys = listOf(":o", ":D", ":)")
+private val punctuationSmileys = listOf(":D", ":o", ":)", ":(", ";)", ":p", ":'(")
 
 class SelectedPostBbcodeTest {
 
@@ -294,15 +293,41 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a preview smiley cannot replace unannotated text even with the same spelling`() {
-        val parsesPunctuation = BbcodePreviewParser {
-            val smiley = PostInline.Smiley(SmileyKind.Builtin(":o"), "https://example.test/smiley.gif")
-            val body = PostContent(listOf(PostBlock.Paragraph(listOf(smiley))))
-            PostContent(listOf(PostBlock.Quote(null, 1, 1, body)))
+    fun `literal punctuation smileys are refused even when the preview leaves them as text`() {
+        for (token in punctuationSmileys) {
+            assertRefused(sourceFragment(PostInline.Text("Message $token here")))
         }
+    }
 
-        assertEquals(SelectedPostBbcode.Refused(Reason.RoundTripMismatch),
-            selectedPostBbcode(listOf(fragment(":o")), parsesPunctuation))
+    @Test
+    fun `a visible URL containing a wink stays literal`() {
+        val url = "https://example.test/a;)b"
+
+        assertBbcode("[url=$url]$url[/url]", linkedFragment(url, url))
+        assertBbcode(url, fragment(url))
+    }
+
+    @Test
+    fun `short smileys embedded in ordinary text stay literal`() {
+        val prose = "for(;;) word:D 10:o0 /:o"
+
+        assertBbcode("for(;;)", fragment("for(;;)"))
+        assertBbcode(prose, fragment(prose))
+    }
+
+    @Test
+    fun `URL exclusion ends at the edge of a retained link`() {
+        val url = "https://example.test/?q=;)"
+        val bareAddress = "www.example.test/?q=;)"
+
+        assertBbcode("[url=$url]$url[/url]", linkedFragment(url, url))
+        assertBbcode(bareAddress, fragment(bareAddress))
+        assertRefused(sourceFragment(link(url, url), PostInline.Text(":D")))
+    }
+
+    @Test
+    fun `a retained link label still refuses standalone literal punctuation`() {
+        assertRefused(sourceFragment(PostInline.Text("word"), link("https://example.test", ":D")))
     }
 
     @Test
@@ -432,11 +457,13 @@ class SelectedPostBbcodeTest {
 
     @Test
     fun `unknown smiley codes and builtin codes in raw blocks stay literal`() {
-        assertBbcode("10:30:45 :unknown: :JAP:", fragment("10:30:45 :unknown: :JAP:"))
+        val prose = "10:30:45 :unknown: :JAP: :orange"
+        val raw = ":jap: :D ;)"
+        assertBbcode(prose, fragment(prose))
         assertBbcode(
-            "[fixed]:jap:[/fixed]\n[cpp]:jap:[/cpp]",
-            fragment(":jap:", "/0", PostSelectionFrame("/0", PostSelectionTag.Fixed)),
-            fragment(":jap:", "/1", PostSelectionFrame("/1", PostSelectionTag.Code)),
+            "[fixed]$raw[/fixed]\n[cpp]$raw[/cpp]",
+            fragment(raw, "/0", PostSelectionFrame("/0", PostSelectionTag.Fixed)),
+            fragment(raw, "/1", PostSelectionFrame("/1", PostSelectionTag.Code)),
         )
     }
 
@@ -527,7 +554,7 @@ class SelectedPostBbcodeTest {
                 add(builtinSmiley(token))
                 add(PostInline.Text(" "))
             }
-            add(builtinSmiley(":jap:"))
+            add(builtinSmiley(":pfff:"))
         }
         return listOf(
             buildAnnotatedString {
