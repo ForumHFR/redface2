@@ -305,6 +305,36 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
+    fun `MP Restore after delivery preserves both copies of a delivered quote`() = runTest {
+        val repository = mockk<PrivateMessageWriteRepository>()
+        val quote = "[quotemsg=101]hello[/quotemsg]"
+        coEvery { repository.fetchReplyForm(any(), any()) } returns form(initialContent = quote)
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(PendingInlineQuoteRequest.Quote(101, 2, 7)))
+        val offered = "offered D"
+        draftStore.preload(pending.key, EditorDraftStore.Draft(offered, isPrivate = true,
+            pendingInlineQuoteRequest = pending))
+        val vm = viewModel(repository)
+        runCurrent()
+        assertEquals("$quote\n", vm.bodyFieldState.text.toString())
+        assertEquals(quote, draftStore.saved[pending.key]?.bodyProvenance?.deliveries?.single()?.body)
+        assertNull(draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
+        assertEquals(offered, vm.state.value.restorableDraft)
+        val live = "$quote\n\n$quote"
+        vm.editBody(TextFieldValue(live))
+
+        vm.onDraftRestoreRequested()
+        runCurrent()
+
+        val expected = "$offered\n\n$live"
+        assertEquals(expected, vm.bodyFieldState.text.toString())
+        val stored = checkNotNull(draftStore.saved[pending.key])
+        assertEquals(expected, stored.body)
+        assertTrue(stored.isPrivate)
+        assertNull(vm.state.value.restorableDraft)
+    }
+
+    @Test
     fun `durable MP request delivers after restored D and preserves typing during GET`() = runTest {
         val key = EditorDraftKey.mpReply(request.threadId)
         val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,

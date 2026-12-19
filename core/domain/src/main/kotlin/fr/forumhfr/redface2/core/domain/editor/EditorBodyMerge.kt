@@ -90,12 +90,12 @@ fun mergeEditorBody(
         val delivered = provenance.deliveries.flatMap { delivery ->
             editorQuoteBlocks(delivery.body, outerOnly = true).map { delivery.scope to it.identity }
         }
-        val present = editorQuoteBlocks(offered, outerOnly = true).map { it.identity }.toMutableSet()
+        val matchesOfferedQuote = quoteOverlapMatcher(offered)
         val retained = mutableListOf<String>()
         var cursor = 0
         var followsQuote = false
         val typing = buildString {
-            editorQuoteBlocks(current, outerOnly = true).forEach { block ->
+            deliveryQuoteBlocks(current, allowUnclosedParent = true).forEach { block ->
                 // Match by number only to recognize a delivery the user edited in place.
                 val wasDelivered = delivered.any { (deliveredScope, identity) ->
                     deliveredScope == currentScope && identity.first == block.identity.first
@@ -103,7 +103,7 @@ fun mergeEditorBody(
                 if (wasDelivered) {
                     val between = current.substring(cursor, block.range.first)
                     if (between.isNotBlank()) append(if (followsQuote) removeEditorSeparator(between) else between)
-                    if (scope != currentScope || present.add(block.identity)) {
+                    if (scope != currentScope || !matchesOfferedQuote(block.identity)) {
                         retained += current.substring(block.range)
                     }
                     cursor = block.range.last + 1
@@ -160,14 +160,19 @@ fun filterEditorQuotes(
 fun appendRestoredDraft(current: String, offered: String): String {
     if (current.isBlank() || current == offered) return offered
 
-    val overlaps = deliveryQuoteBlocks(current, allowUnclosedParent = true)
-        .groupingBy { it.identity }.eachCount().toMutableMap()
-    val fresh = filterQuoteBlocks(offered, allowUnclosedParent = true) { identity ->
-        val remaining = overlaps[identity] ?: return@filterQuoteBlocks false
-        if (remaining == 1) overlaps.remove(identity) else overlaps[identity] = remaining - 1
-        true
-    }.body
+    val fresh = filterQuoteBlocks(offered, allowUnclosedParent = true, isDuplicate = quoteOverlapMatcher(current)).body
     return if (fresh.isBlank()) current else joinEditorParts(current.trimEnd(), fresh)
+}
+
+/** Each complete source quote can match at most one copy in the other body. */
+private fun quoteOverlapMatcher(source: String): (Pair<Int, String>) -> Boolean {
+    val occurrences = deliveryQuoteBlocks(source, allowUnclosedParent = true)
+        .groupingBy { it.identity }.eachCount().toMutableMap()
+    return { identity ->
+        val remaining = occurrences[identity] ?: 0
+        if (remaining > 0) occurrences[identity] = remaining - 1
+        remaining > 0
+    }
 }
 
 private fun filterQuoteBlocks(

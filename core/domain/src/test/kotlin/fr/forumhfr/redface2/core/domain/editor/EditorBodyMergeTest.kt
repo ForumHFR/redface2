@@ -69,6 +69,32 @@ class EditorBodyMergeTest {
     }
 
     @Test
+    fun `restore matches a delivered quote under an unclosed opening but not inside a closed quote`() {
+        val unfinished = "[quotemsg=100]unfinished"
+        val nested = "[quotemsg=303]$q1[/quotemsg]"
+        val offered = "$unfinished\n\n$q1\n\n$nested"
+        val state = EditorBodyProvenance().delivered(scope, q1)
+
+        assertEquals("$offered\n\ntyped", mergeEditorBody(offered, "$q1\n\ntyped", provenance = state).body)
+        val nestedOnly = "$unfinished\n\n$nested"
+        assertEquals("$nestedOnly\n\n$q1", mergeEditorBody(nestedOnly, q1, provenance = state).body)
+    }
+
+    @Test
+    fun `restore pairs occurrences across sources and preserves extra live copies`() {
+        val live = "$q1\n\n$q1\n\n$q2\n\n$q1\n\ntyped"
+        val state = EditorBodyProvenance().delivered(scope, "$q1\n\n$q2")
+        val offered = "D\n\n$q1\n\n$q1"
+
+        assertEquals("D\n\n$live", mergeEditorBody("D", live, provenance = state).body)
+        val merge = mergeEditorBody(offered, live, provenance = state)
+        val prefix = "$offered\n\n$q2\n\n$q1"
+        assertEquals("$prefix\n\ntyped", merge.body)
+        assertEquals(offered.length, merge.provenance.draftEnd)
+        assertEquals(prefix.length, merge.provenance.quotesEnd)
+    }
+
+    @Test
     fun `only intact quotes of the same scope and content are deduplicated`() {
         val state = EditorBodyProvenance().delivered(scope, q1)
         assertEquals(q1, mergeEditorBody(q1, "$q1\n", provenance = state, scope = scope).body)

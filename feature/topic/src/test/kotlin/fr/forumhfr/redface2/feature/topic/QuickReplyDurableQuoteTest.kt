@@ -139,9 +139,9 @@ class QuickReplyDurableQuoteTest {
         scenario.offline = true
         val sheet = scenario.open()
         sheet.onTextChanged(TextFieldValue("keep this body"))
-        advanceUntilIdle()
+        runCurrent()
         sheet.onQuoteReloadRequested()
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(sheet.state.value.canIgnorePendingQuote)
         scenario.store.saveFailure = IOException("disk")
         sheet.onPendingQuoteIgnored()
@@ -154,6 +154,9 @@ class QuickReplyDurableQuoteTest {
         assertNull(scenario.pending)
         assertEquals("keep this body", scenario.body)
         assertTrue(sheet.state.value.canSubmit)
+        val writesAfterIgnore = scenario.store.writes
+        advanceUntilIdle()
+        assertEquals(writesAfterIgnore, scenario.store.writes)
         sheet.onTextChanged(TextFieldValue("keep this body continued"))
         advanceUntilIdle()
         assertTrue(scenario.store.loadOffers("tester", scenario.key).isEmpty())
@@ -1177,7 +1180,7 @@ class QuickReplyDurableQuoteTest {
     }
 
     @Test
-    fun `ED88 Ignore of one deleted quote out of two keeps the entire basket through close`() = runTest {
+    fun `ED88 Ignore of a partial delivery saves the edited body even if the sheet dies before autosave`() = runTest {
         val scenario = Scenario(quoteNumbers = listOf(101, 202)).apply { offline = true }
         scenario.enqueue()
         val sheet = scenario.open()
@@ -1194,28 +1197,36 @@ class QuickReplyDurableQuoteTest {
         assertTrue(sheet.state.value.canIgnorePendingQuote)
 
         val edited = "[quotemsg=202]quote[/quotemsg]\n\nmy text"
+        val beforeIgnore = scenario.store.entries[scenario.key]
+        val writesBeforeIgnore = scenario.store.writes
         sheet.onTextChanged(TextFieldValue(edited))
-        scenario.store.saveFailure = null
         sheet.quotesDelivered.test {
             sheet.onPendingQuoteIgnored()
-            advanceUntilIdle()
+            runCurrent()
+            assertEquals(beforeIgnore, scenario.store.entries[scenario.key])
+            assertTrue(sheet.state.value.canIgnorePendingQuote)
+            expectNoEvents()
+
+            scenario.store.saveFailure = null
+            sheet.onPendingQuoteIgnored()
+            runCurrent()
             assertNull(scenario.pending)
             assertTrue(sheet.state.value.pendingQuotes.isEmpty())
             assertEquals(edited, sheet.state.value.text.text)
             assertEquals(edited, scenario.body)
-            assertTrue(scenario.store.saved[scenario.key]?.bodyProvenance?.deliveries.isNullOrEmpty())
+            assertEquals(writesBeforeIgnore + 1, scenario.store.writes)
             expectNoEvents() // One surviving quote cannot consume any of the basket.
-            sheet.effects.test {
-                sheet.onDismissed()
-                advanceUntilIdle()
-                assertTrue(awaitItem() is QuickReplyEffect.CloseCommitted)
-                assertFalse(sheet.state.value.unsavedCloseVisible)
-                expectNoEvents()
-            }
-            expectNoEvents()
         }
+        sheet.viewModelScope.cancel() // No virtual time has passed since the edit.
+        val fetches = scenario.fetches.toList()
+        val reopened = scenario.open()
+        runCurrent()
+
+        assertEquals(edited, reopened.state.value.text.text)
         assertEquals(edited, scenario.body)
         assertNull(scenario.pending)
+        assertTrue(scenario.store.saved[scenario.key]?.bodyProvenance?.deliveries.isNullOrEmpty())
+        assertEquals(fetches, scenario.fetches)
         assertEquals(0, scenario.posts)
     }
 

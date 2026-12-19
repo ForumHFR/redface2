@@ -615,7 +615,9 @@ class QuickReplyViewModel @AssistedInject constructor(
                 commitInlineQuoteDelivery(opening)
             } else {
                 val result = if (unreadable) opening.drafts.discardUnreadableInlineQuoteRequest() else {
-                    opening.drafts.consumeInlineQuoteRequest(checkNotNull(pending))
+                    // Settle the live body with the request. A dormant request belongs to an unresolved attempt.
+                    val draft = if (_state.value.hasDormantQuote) null else draftSnapshot()
+                    opening.drafts.consumeInlineQuoteRequest(checkNotNull(pending), draft)
                 }
                 settleIgnoredQuote(opening, result, unreadable)
             }
@@ -641,7 +643,7 @@ class QuickReplyViewModel @AssistedInject constructor(
                 // Q is resolved : nothing is left to seal, a close saves C like any other body.
                 quoteSeal = null
                 finishInlineQuoteDelivery()
-                scheduleAutosave() // Inert once a close started : it owns its final snapshot.
+                if (!opening.drafts.holds(shownDraft())) scheduleAutosave()
             }
             sheetOpen -> openSheet(currentPage, _state.value.quotes, retainedText = _state.value.text)
         }

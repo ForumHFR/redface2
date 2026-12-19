@@ -417,6 +417,27 @@ class PostEditorViewModelTest {
     }
 
     @Test
+    fun `restoring after delivery matches the quote under an unclosed opening`() = runTest {
+        val key = EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_TOPIC_ID)
+        val quote = "[quotemsg=101]requested quote[/quotemsg]"
+        val offered = "[quotemsg=100]unfinished\n\n$quote"
+        replyRepository.formResultsByNumrep = mapOf(101 to Result.success(authenticatedForm(quote)))
+        val vm = newPendingQuoteOfferViewModel(offeredBody = offered)
+        syncBody()
+        assertEquals("$quote\n", vm.bodyFieldState.text.toString())
+        assertEquals(quote, draftStore.saved[key]?.bodyProvenance?.deliveries?.single()?.body)
+        assertNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
+        assertEquals(offered, vm.state.value.restorableDraft)
+
+        vm.dispatch(PostEditorIntent.DraftRestoreRequested)
+        syncBody()
+
+        assertEquals(offered, vm.bodyFieldState.text.toString())
+        assertEquals(offered, draftStore.saved[key]?.body)
+        assertNull(vm.state.value.restorableDraft)
+    }
+
+    @Test
     fun `activation restore during quote GET inserts the delivery between D and live typing`() = runTest {
         val get = CompletableDeferred<Unit>()
         replyRepository.formGate = get
@@ -5683,11 +5704,12 @@ class PostEditorViewModelTest {
     private fun newPendingQuoteOfferViewModel(
         authRepository: AuthRepository = FakeAuthRepository(),
         savedStateHandle: SavedStateHandle = SavedStateHandle(),
+        offeredBody: String = "offered D",
     ): PostEditorViewModel {
         val pending = PendingInlineQuoteRequest(SAMPLE_CAT, SAMPLE_TOPIC_ID,
             listOf(PendingInlineQuoteRequest.Quote(101, SAMPLE_PAGE)))
         draftStore.preload(EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_TOPIC_ID),
-            EditorDraftStore.Draft("offered D", pendingInlineQuoteRequest = pending))
+            EditorDraftStore.Draft(offeredBody, pendingInlineQuoteRequest = pending))
         return newReplyViewModel(quoteAction = false, authRepository = authRepository,
             savedStateHandle = savedStateHandle,
             userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false))

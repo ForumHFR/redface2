@@ -268,8 +268,8 @@ class EditorDraftSession(
     }
 
     /**
-     * Await delivery ([draft] supplied) or ignore (no draft). The exact request guards GET callbacks
-     * that finish after a newer quote action. A dormant request can only be ignored, not delivered.
+     * Clear the exact request, atomically saving [draft] when supplied. [deliveredBody] records a
+     * complete delivery. For a dormant request, omit the draft to preserve the unresolved attempt.
      */
     suspend fun consumeInlineQuoteRequest(
         request: PendingInlineQuoteRequest, draft: Draft? = null, deliveredBody: String? = null,
