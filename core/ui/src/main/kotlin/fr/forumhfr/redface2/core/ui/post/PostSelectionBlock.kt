@@ -2,13 +2,12 @@ package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import fr.forumhfr.redface2.core.ui.editor.BbcodeAction
 
 private const val BLOCK_ANNOTATION = "fr.forumhfr.redface2.post.block"
 private const val FRAME_ANNOTATION = "fr.forumhfr.redface2.post.frame"
-private const val LINK_LABEL_LENGTH = "fr.forumhfr.redface2.post.linkLabelLength"
+private const val SOURCE_LINK_ANNOTATION = "fr.forumhfr.redface2.post.sourceLink"
 
 internal enum class PostSelectionTag(val bbcode: BbcodeAction) {
     Quote(BbcodeAction.Quote),
@@ -34,16 +33,52 @@ internal fun AnnotatedString.withPostSelectionBlock(block: PostSelectionBlock): 
         for (frame in block.frames) {
             addStringAnnotation(FRAME_ANNOTATION, "${frame.tag.name}:${frame.path}", 0, length)
         }
-        // Compose clips both ranges with the selection, leaving the original length in the annotation.
-        for (link in this@withPostSelectionBlock.getLinkAnnotations(0, length)) {
-            if (link.item is LinkAnnotation.Url && link.start < link.end) {
-                addStringAnnotation(LINK_LABEL_LENGTH, (link.end - link.start).toString(), link.start, link.end)
-            }
-        }
     }
 
-internal fun AnnotatedString.postLinkLabelLengths(): List<AnnotatedString.Range<String>> =
-    getStringAnnotations(LINK_LABEL_LENGTH, 0, length)
+internal data class PostSelectionLink(
+    val ordinal: Int,
+    val start: Int,
+    val end: Int,
+    val verbatimLabel: Boolean,
+    val url: String,
+)
+
+/** The block path and ordinal identify the source link, even when Compose splits its clickable ranges. */
+internal fun AnnotatedString.Builder.addPostSelectionLink(link: PostSelectionLink) {
+    // Both endpoints remain in the payload when Compose clips the annotation range.
+    val annotation = "${link.ordinal}:${link.start}:${link.end}:${link.verbatimLabel}:${link.url}"
+    addStringAnnotation(SOURCE_LINK_ANNOTATION, annotation, link.start, link.end)
+}
+
+internal fun AnnotatedString.postSelectionLinks(): List<AnnotatedString.Range<PostSelectionLink>> =
+    getStringAnnotations(SOURCE_LINK_ANNOTATION, 0, length).map { range ->
+        val fields = range.item.split(':', limit = 5)
+        AnnotatedString.Range(
+            PostSelectionLink(
+                ordinal = fields[0].toInt(),
+                start = fields[1].toInt(),
+                end = fields[2].toInt(),
+                verbatimLabel = fields[3].toBooleanStrict(),
+                url = fields[4],
+            ),
+            range.start,
+            range.end,
+        )
+    }
+
+/** Transfers source ranges onto a prose segment whose text has been trimmed around a gallery. */
+internal fun AnnotatedString.withSourceLinks(source: AnnotatedString, sourceStart: Int): AnnotatedString =
+    buildAnnotatedString {
+        append(this@withSourceLinks)
+        for (range in source.getStringAnnotations(SOURCE_LINK_ANNOTATION, sourceStart, sourceStart + length)) {
+            addStringAnnotation(
+                SOURCE_LINK_ANNOTATION,
+                range.item,
+                maxOf(0, range.start - sourceStart),
+                minOf(length, range.end - sourceStart),
+            )
+        }
+    }
 
 internal fun AnnotatedString.postSelectionBlock(): PostSelectionBlock? {
     val path = getStringAnnotations(BLOCK_ANNOTATION, 0, length).singleOrNull()?.item ?: return null

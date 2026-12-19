@@ -8,7 +8,6 @@ import fr.forumhfr.redface2.core.model.BUILTIN_HFR_SMILEYS
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import java.net.URI
-import java.text.Normalizer
 
 internal sealed interface SelectedPostBbcode {
     data class Success(val bbcode: String) : SelectedPostBbcode {
@@ -35,7 +34,7 @@ internal sealed interface SelectedPostBbcode {
 // Empty and refused captures return directly, including when a later fragment cannot be serialized.
 @Suppress("ReturnCount")
 internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: BbcodePreviewParser): SelectedPostBbcode {
-    val visible = texts.map { it.withoutClippedAddressLinks().withPostMediaResolved() }
+    val visible = texts.map { it.withoutIncompleteSourceLinks().withPostMediaResolved() }
     if (visible.all { it.isBlank() }) return SelectedPostBbcode.Empty
 
     val bbcode = StringBuilder()
@@ -205,8 +204,8 @@ private fun AnnotatedString.hasUnannotatedSmiley(rawText: Boolean): Boolean {
     return false
 }
 
-private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<String>> {
-    val links = getLinkAnnotations(0, length).mapNotNull { range ->
+private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<String>> =
+    getLinkAnnotations(0, length).mapNotNull { range ->
         val url = (range.item as? LinkAnnotation.Url)?.url
         if (range.start < range.end && url != null && isSafeBbcodeUrl(url)) {
             AnnotatedString.Range(url, range.start, range.end)
@@ -215,47 +214,27 @@ private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<Stri
         }
     }.sortedBy { it.start }
 
-    return buildList {
-        for (link in links) {
-            val previous = lastOrNull()
-            if (previous != null && previous.end == link.start && previous.item == link.item) {
-                this[lastIndex] = previous.copy(end = link.end)
-            } else {
-                add(link)
-            }
-        }
-    }
-}
-
-private fun AnnotatedString.withoutClippedAddressLinks(): AnnotatedString {
+private fun AnnotatedString.withoutIncompleteSourceLinks(): AnnotatedString {
     val links = getLinkAnnotations(0, length)
     if (links.isEmpty()) return this
-    val lengths = postLinkLabelLengths().associateBy { it.start to it.end }
+    val sources = postSelectionLinks().groupBy { it.start to it.end }
     val removed = links.filterTo(mutableSetOf()) { link ->
+        val source = sources[link.start to link.end]?.singleOrNull()?.item
         val url = (link.item as? LinkAnnotation.Url)?.url
-        val originalLength = lengths[link.start to link.end]?.item?.toIntOrNull()
-        url != null && link.start < link.end && isSafeBbcodeUrl(url) && hasClippedAddressLabel(link, originalLength)
+        url != null && !isVerbatimLink(link, url, source)
     }
     return if (removed.isEmpty()) this else flatMapAnnotations { range ->
         if (range in removed) emptyList() else listOf(range)
     }
 }
 
-// NFKC folds compatibility forms such as fullwidth punctuation. Also cover the ideographic full
-// stop used in domains, plus the fraction slash, division slash and ratio sign.
-private const val ADDRESS_PUNCTUATION = ".:/@。⁄∕∶"
-
-private fun AnnotatedString.hasClippedAddressLabel(
+private fun AnnotatedString.isVerbatimLink(
     link: AnnotatedString.Range<LinkAnnotation>,
-    originalLength: Int?,
-): Boolean {
-    if (link.end - link.start == originalLength) return false
-    val label = subSequence(link.start, link.end)
-    // A touched smiley is selected as one visible unit.
-    val restoredLength = label.length + label.postSmileys().sumOf { it.item.length - (it.end - it.start) }
-    return restoredLength != originalLength &&
-        Normalizer.normalize(label.withPostMediaResolved().text, Normalizer.Form.NFKC).any { it in ADDRESS_PUNCTUATION }
-}
+    url: String,
+    source: PostSelectionLink?,
+): Boolean = source != null && source.url == url && source.verbatimLabel &&
+    link.end - link.start == source.end - source.start &&
+    !UNFINISHED_ATTRIBUTE.containsMatchIn(text.substring(link.start, link.end))
 
 private fun StringBuilder.appendLinkedText(text: String, links: List<AnnotatedString.Range<String>>) {
     var offset = 0
@@ -264,13 +243,10 @@ private fun StringBuilder.appendLinkedText(text: String, links: List<AnnotatedSt
 }
 
 private fun StringBuilder.appendLink(text: String, link: AnnotatedString.Range<String>, offset: Int): Int {
-    val start = maxOf(link.start, offset)
-    if (start >= link.end) return offset
-    append(text, offset, start)
+    if (link.start < offset) return offset
+    append(text, offset, link.start)
     separateUnfinishedAttribute()
-    append("[url=").append(link.item).append(']').append(text, start, link.end)
-    separateUnfinishedAttribute()
-    append("[/url]")
+    append("[url=").append(link.item).append(']').append(text, link.start, link.end).append("[/url]")
     return link.end
 }
 

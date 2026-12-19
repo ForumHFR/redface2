@@ -59,15 +59,11 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `only the selected label is linked`() {
+    fun `a partial label without punctuation becomes plain text`() {
         val url = "https://example.test/a?b=1&c=2"
-        val paragraph = buildAnnotatedString {
-            append("See ")
-            withLink(LinkAnnotation.Url(url)) { append("this page") }
-            append(" today")
-        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+        val paragraph = sourceFragment(PostInline.Text("See "), link(url, "this page"), PostInline.Text(" today"))
 
-        assertBbcode("e [url=$url]this[/url]", paragraph.subSequence(2, 8))
+        assertBbcode("e this", paragraph.subSequence(2, 8))
     }
 
     @Test
@@ -125,13 +121,74 @@ class SelectedPostBbcodeTest {
         val clipped = "example.test et (other.test/page)"
         val complete = "Voir other.test."
         val prefix = "Accès à "
-        val paragraph = buildAnnotatedString {
-            withLink(LinkAnnotation.Url(target)) { append(prefix + clipped) }
-            append(' ')
-            withLink(LinkAnnotation.Url(target)) { append(complete) }
-        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+        val paragraph = sourceFragment(link(target, prefix + clipped), PostInline.Text(" "), link(target, complete))
 
         assertBbcode("$clipped [url=$target]$complete[/url]", paragraph.subSequence(prefix.length, paragraph.length))
+    }
+
+    @Test
+    fun `a complete link stays separate from a clipped neighbor with the same target`() {
+        val target = "https://example.test.other.test"
+        val first = "example."
+        val second = "test.other.test"
+        val paragraph = sourceFragment(link(target, first), link(target, second))
+        val clipped = "example.test"
+
+        assertBbcode("[url=$target]$first[/url]test", paragraph.subSequence(0, clipped.length))
+        val prefix = "See "
+        val bothClipped = sourceFragment(link(target, prefix + first), link(target, second))
+        assertBbcode(clipped, bothClipped.subSequence(prefix.length, prefix.length + clipped.length))
+    }
+
+    @Test
+    fun `complete adjacent links with the same target keep separate boundaries`() {
+        val target = "https://example.test.other.test"
+        val first = "example."
+        val second = "test.other.test"
+        val paragraph = sourceFragment(link(target, first), link(target, second))
+
+        assertBbcode("[url=$target]$first[/url][url=$target]$second[/url]", paragraph)
+    }
+
+    @Test
+    fun `a clipped label with a lookalike dot becomes plain text`() {
+        val label = "example\uA4F8test"
+        val paragraph = linkedFragment("$label guide", "https://example.test.other.test")
+
+        assertBbcode(label, paragraph.subSequence(0, label.length))
+    }
+
+    @Test
+    fun `the pieces of a link split by an image become plain text`() {
+        val target = "https://example.test.other.test"
+        val left = "example.test"
+        val right = "guide"
+        val paragraph = sourceFragment(PostInline.Link(target, listOf(
+            PostInline.Text(left),
+            PostInline.InlineImage("https://example.test/photo.png", "Photo"),
+            PostInline.Text(right),
+        )))
+
+        val sources = listOf(
+            paragraph.subSequence(0, left.length),
+            paragraph.subSequence(paragraph.length - right.length, paragraph.length),
+        ).map { it.postSelectionLinks().single().item }
+        val source = PostSelectionLink(0, 0, paragraph.length, verbatimLabel = false, url = target)
+        assertEquals(listOf(source, source), sources)
+        assertBbcode(left, paragraph.subSequence(0, left.length))
+        assertBbcode(right, paragraph.subSequence(paragraph.length - right.length, paragraph.length))
+        assertBbcode("$left $right", paragraph)
+    }
+
+    @Test
+    fun `a formatted label becomes plain text when formatting would be omitted`() {
+        val target = "https://example.test"
+        val paragraph = sourceFragment(PostInline.Link(target, listOf(
+            PostInline.Text("A "),
+            PostInline.Strong(listOf(PostInline.Text("label"))),
+        )))
+
+        assertBbcode("A label", paragraph)
     }
 
     @Test
@@ -143,7 +200,7 @@ class SelectedPostBbcodeTest {
         assertBbcode("[url=$target]$label[/url]", paragraph)
         assertBbcode(label, linkedFragment("$label release", target).subSequence(0, label.length))
         assertBbcode("Redface 0.76", paragraph.subSequence(0, "Redface 0.76".length))
-        assertBbcode("[url=$target]Redface[/url]", paragraph.subSequence(0, "Redface".length))
+        assertBbcode("Redface", paragraph.subSequence(0, "Redface".length))
     }
 
     @Test
@@ -163,36 +220,21 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `address punctuation in a clipped label removes the link regardless of context`() {
-        val target = "https://redface.example/download"
-        val labels = ".:/@．：／＠。｡․…⁄∕∶".map { separator -> "a${separator}b" }
-        val results = labels.map { label ->
-            val clipped = linkedFragment("$label guide", target).subSequence(0, label.length)
-            selectedPostBbcode(listOf(clipped), previewParser)
-        }
+    fun `omitting a linked image keeps the two halves of a smiley apart`() {
+        val paragraph = sourceFragment(PostInline.Link("https://example.test", listOf(
+            PostInline.Text(":ja\n"),
+            PostInline.InlineImage("https://example.test/photo.png", "A photo"),
+            PostInline.Text("\np:"),
+        )))
 
-        assertEquals(labels.map { SelectedPostBbcode.Success(it) }, results)
-    }
-
-    @Test
-    fun `preview cannot reassemble a smiley across an omitted linked image`() {
-        val paragraph = buildAnnotatedString {
-            withLink(LinkAnnotation.Url("https://example.test")) {
-                append(":ja\n")
-                appendPostInlineImage("image", "A photo")
-                append("\np:")
-            }
-        }.withPostSelectionBlock(PostSelectionBlock("/0"))
-
-        assertRefused(paragraph, Reason.RoundTripMismatch)
+        assertBbcode(":ja\n\np:", paragraph)
     }
 
     @Test
     fun `an unfinished color attribute cannot swallow a generated link close`() {
-        val paragraph = buildAnnotatedString {
-            withLink(LinkAnnotation.Url("https://example.test")) { append("[#abcdef=") }
-            append("\nmore")
-        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+        val paragraph = sourceFragment(
+            link("https://example.test", "[#abcdef="), PostInline.LineBreak, PostInline.Text("more"),
+        )
 
         assertRefused(paragraph, Reason.RoundTripMismatch)
     }
@@ -230,16 +272,15 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a clipped linked smiley and its label stay in one link`() {
+    fun `a full linked smiley label stays linked and clipping restores only its text`() {
         val url = "https://example.test/smile"
-        val paragraph = buildAnnotatedString {
-            withLink(LinkAnnotation.Url(url)) {
-                append("See ")
-                appendPostSmiley(id = "smiley", token = ":jap:")
-            }
-        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+        val paragraph = sourceFragment(PostInline.Link(url, listOf(
+            PostInline.Text("See "),
+            PostInline.Smiley(SmileyKind.Builtin(":jap:"), "https://example.test/smiley.gif"),
+        )))
 
-        assertBbcode("[url=$url]See :jap:[/url]", paragraph.subSequence(0, paragraph.length - 1))
+        assertBbcode("[url=$url]See :jap:[/url]", paragraph)
+        assertBbcode("See :jap:", paragraph.subSequence(0, paragraph.length - 1))
     }
 
     @Test
@@ -412,11 +453,9 @@ class SelectedPostBbcodeTest {
     @Test
     fun `prose line endings can normalize but spaces inside a link remain linked`() {
         val target = "https://example.test"
-        val paragraph = buildAnnotatedString {
-            append("\r\nBefore\r\n\r\n")
-            withLink(LinkAnnotation.Url(target)) { append(" a  b ") }
-            append("\rAfter\n")
-        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+        val paragraph = sourceFragment(
+            PostInline.Text("\r\nBefore\r\n\r\n"), link(target, " a  b "), PostInline.Text("\rAfter\n"),
+        )
 
         assertBbcode("\r\nBefore\r\n\r\n[url=$target] a  b [/url]\rAfter\n", paragraph)
     }
@@ -574,9 +613,14 @@ class SelectedPostBbcodeTest {
     private fun fragment(text: String, path: String = "/0", vararg frames: PostSelectionFrame): AnnotatedString =
         AnnotatedString(text).withPostSelectionBlock(PostSelectionBlock(path, frames.toList()))
 
-    private fun linkedFragment(label: String, target: String): AnnotatedString = buildAnnotatedString {
-        withLink(LinkAnnotation.Url(target)) { append(label) }
-    }.withPostSelectionBlock(PostSelectionBlock("/0"))
+    private fun linkedFragment(label: String, target: String): AnnotatedString = sourceFragment(link(target, label))
+
+    private fun link(target: String, label: String) = PostInline.Link(target, listOf(PostInline.Text(label)))
+
+    private fun sourceFragment(vararg inlines: PostInline): AnnotatedString =
+        buildInlineText(
+            inlines.toList(), TextLinkStyles(), imageAlt = "Image", sourceInlineOffsets = IntArray(inlines.size),
+        ).withPostSelectionBlock(PostSelectionBlock("/0"))
 
     private fun assertBbcode(expected: String, vararg fragments: AnnotatedString) {
         assertEquals(SelectedPostBbcode.Success(expected), selectedPostBbcode(fragments.toList(), previewParser))

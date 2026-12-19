@@ -108,9 +108,13 @@ class PostMediaSegmentationTest {
 
         assertEquals(
             listOf(
-                InlineSegment(listOf(PostInline.Strong(listOf(text("texte"))))),
+                InlineSegment(
+                    listOf(PostInline.Strong(listOf(text("texte")))),
+                    sourceStart = 0,
+                    trimmedPrefixLength = 0,
+                ),
                 MediaRun(listOf(RunImage(img(1), linkUrl = null))),
-                InlineSegment(listOf(text("suite"))),
+                InlineSegment(listOf(text("suite")), sourceStart = 3, trimmedPrefixLength = 0),
             ),
             out,
         )
@@ -129,6 +133,8 @@ class PostMediaSegmentationTest {
                 MediaRun(listOf(RunImage(img(1), linkUrl = null))),
                 InlineSegment(
                     listOf(PostInline.Emphasis(listOf(PostInline.Underline(listOf(text("suite")))))),
+                    sourceStart = 1,
+                    trimmedPrefixLength = 1 + blank.value.length,
                 ),
             ),
             out,

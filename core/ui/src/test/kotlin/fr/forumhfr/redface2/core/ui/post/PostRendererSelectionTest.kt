@@ -131,7 +131,7 @@ class PostRendererSelectionTest {
             assertEquals(":jap:", smiley.item)
             assertEquals(clipped.length - 1 to clipped.length, smiley.start to smiley.end)
             assertEquals(
-                SelectedPostBbcode.Success("[quote][spoiler][url=$linkUrl]link[/url] then :jap:[/spoiler][/quote]"),
+                SelectedPostBbcode.Success("[quote][spoiler]link then :jap:[/spoiler][/quote]"),
                 selectedPostBbcode(selection.selectedTexts, previewParser),
             )
         }
@@ -159,11 +159,32 @@ class PostRendererSelectionTest {
             assertEquals(listOf("link then :jap:", "fixed", "cod"), selection.selectedTexts.map { it.text })
             assertEquals(
                 SelectedPostBbcode.Success(
-                    "[quote][spoiler][url=$linkUrl]link[/url] then :jap:[/spoiler]\n" +
+                    "[quote][spoiler]link then :jap:[/spoiler]\n" +
                         "[fixed]fixed[/fixed]\n[cpp]cod[/cpp][/quote]",
                 ),
                 selectedPostBbcode(selection.selectedTexts, previewParser),
             )
+        }
+    }
+
+    @Test
+    fun `a backwards selection of a complete two line link keeps its target`() {
+        val target = "https://example.test/guide"
+        val prefix = "See "
+        val label = "First line\nSecond line"
+        val prose = PostBlock.Paragraph(listOf(
+            PostInline.Text(prefix),
+            PostInline.Link(target, listOf(
+                PostInline.Text("First line"), PostInline.LineBreak, PostInline.Text("Second line"),
+            )),
+            PostInline.Text(" here"),
+        ))
+        setSelectableContent { PostRenderer(PostContent(listOf(prose))) }
+
+        compose.runOnIdle { selection.select(TextRange(prefix.length + label.length, prefix.length)) }
+        compose.runOnIdle {
+            assertEquals(SelectedPostBbcode.Success("[url=$target]$label[/url]"),
+                selectedPostBbcode(selection.selectedTexts, previewParser))
         }
     }
 

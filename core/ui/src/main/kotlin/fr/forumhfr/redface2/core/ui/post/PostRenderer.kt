@@ -463,8 +463,10 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
     val isDark = MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE
     // The AnnotatedString is INVARIANT: inline media carry alternate text and IDs (via MediaCounter),
     // so it is never rebuilt when a measurement lands (#175 stability pivot).
-    val annotated = remember(inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock) {
-        buildInlineText(inlines, linkStyles, imageAlt, ignoreColors, isDark).withPostSelectionBlock(selectionBlock)
+    val (annotated, inlineOffsets) = remember(inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock) {
+        val offsets = IntArray(inlines.size)
+        val text = buildInlineText(inlines, linkStyles, imageAlt, ignoreColors, isDark, offsets)
+        text.withPostSelectionBlock(selectionBlock) to offsets
     }
     val hasMedia = remember(inlines) { hasInlineMedia(inlines) }
 
@@ -548,11 +550,15 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
         segments.forEach { segment ->
             when (segment) {
                 is ParagraphSegment.InlineSegment -> {
-                    val segmentAnnotated = remember(
+                    val prose = remember(
                         segment.inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock,
                     ) {
                         buildInlineText(segment.inlines, linkStyles, imageAlt, ignoreColors, isDark)
                             .withPostSelectionBlock(selectionBlock)
+                    }
+                    val sourceStart = inlineOffsets[segment.sourceStart] + segment.trimmedPrefixLength
+                    val segmentAnnotated = remember(prose, annotated, sourceStart) {
+                        prose.withSourceLinks(annotated, sourceStart)
                     }
                     if (segmentAnnotated.text.isNotBlank() || hasInlineMedia(segment.inlines)) {
                         ParagraphProse(
@@ -1645,6 +1651,7 @@ private fun MonospaceContainer(scrollHorizontally: Boolean, content: @Composable
     }
 }
 
+@Suppress("LongParameterList") // The optional offset table is populated by the same text walk.
 internal fun buildInlineText(
     inlines: List<PostInline>,
     linkStyles: TextLinkStyles,
@@ -1657,9 +1664,13 @@ internal fun buildInlineText(
     // legibility on a dark surface via [ensureReadableColor] (and symmetrically on light).
     // Default false: existing callers/tests keep the light-theme behaviour.
     isDark: Boolean = false,
+    sourceInlineOffsets: IntArray? = null,
 ): AnnotatedString = buildAnnotatedString {
-    val media = MediaCounter()
-    appendInlines(inlines, linkStyles, media, imageAlt, ignoreColors, isDark)
+    val media = MediaCounter(trackSourceLinks = sourceInlineOffsets != null)
+    inlines.forEachIndexed { index, inline ->
+        sourceInlineOffsets?.set(index, length)
+        appendInline(inline, linkStyles, media, imageAlt, ignoreColors, isDark)
+    }
 }
 
 @Suppress("LongParameterList") // Recursive walker — every param is the same threaded context.
@@ -1720,15 +1731,17 @@ private fun AnnotatedString.Builder.appendInline(
         // imageInlineContent), while text, smileys and cc-images (#256) stay under lazily-opened
         // link ranges (never an empty one). A link without content image keeps today's single
         // range — text links and the #256 fast-path are structurally untouched.
-        is PostInline.Link -> if (containsContentImage(inline.children)) {
-            val run = LinkRunState(inline.url, linkStyles)
-            appendLinkedInlinesSplit(
-                inline.children, run, emptyList(), linkStyles, media, imageAlt, ignoreColors, isDark,
-            )
-            run.closeIfOpen(this)
-        } else {
-            withLink(LinkAnnotation.Url(inline.url, linkStyles)) {
-                appendInlines(inline.children, linkStyles, media, imageAlt, ignoreColors, isDark)
+        is PostInline.Link -> withSourceLink(inline, media) {
+            if (containsContentImage(inline.children)) {
+                val run = LinkRunState(inline.url, linkStyles)
+                appendLinkedInlinesSplit(
+                    inline.children, run, emptyList(), linkStyles, media, imageAlt, ignoreColors, isDark,
+                )
+                run.closeIfOpen(this)
+            } else {
+                withLink(LinkAnnotation.Url(inline.url, linkStyles)) {
+                    appendInlines(inline.children, linkStyles, media, imageAlt, ignoreColors, isDark)
+                }
             }
         }
 
@@ -1737,6 +1750,23 @@ private fun AnnotatedString.Builder.appendInline(
             val token = inline.kind.token()
             appendPostSmiley(id = inline.imageUrl?.let { media.nextSmiley() }, token = token)
         }
+    }
+}
+
+private inline fun AnnotatedString.Builder.withSourceLink(
+    link: PostInline.Link,
+    media: MediaCounter,
+    appendLabel: () -> Unit,
+) {
+    val ordinal = media.nextSourceLink()
+    val start = length
+    appendLabel()
+    if (ordinal != null && start < length) {
+        // The excerpt writer preserves text, line breaks and smiley tokens verbatim.
+        val verbatimLabel = link.children.all {
+            it is PostInline.Text || it is PostInline.LineBreak || it is PostInline.Smiley
+        }
+        addPostSelectionLink(PostSelectionLink(ordinal, start, length, verbatimLabel, link.url))
     }
 }
 
@@ -2638,11 +2668,13 @@ internal fun parseColor(hex: String): Color {
  * the AnnotatedString). The parallel walks in [appendInline] and [walkInlinesForMedia] match
  * because they advance the counter under the exact same conditions; do not break that symmetry.
  */
-private class MediaCounter {
+private class MediaCounter(private val trackSourceLinks: Boolean = false) {
     private var image = 0
     private var smiley = 0
+    private var sourceLink = 0
     fun nextImage(): String = "post-image-${image++}"
     fun nextSmiley(): String = "post-smiley-${smiley++}"
+    fun nextSourceLink(): Int? = if (trackSourceLinks) sourceLink++ else null
 }
 
 /** §4 v1.4 (#957) — horizontal padding of an inline CONTENT image, each side. */

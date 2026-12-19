@@ -187,8 +187,14 @@ class PostRendererSegmentedTest {
     }
 
     @Test
-    fun `prose around promoted media shares one selected block path`() {
-        val content = paragraph(text("before"), br, img(imgA, "Photo"), br, text("after"))
+    fun `prose around promoted media keeps source link bounds and one selected block path`() {
+        val target = "https://example.test/guide"
+        val content = paragraph(
+            PostInline.Link(target, listOf(text("before"), br)),
+            img(imgA, "Photo"),
+            PostInline.Link(target, listOf(br, text("after"))),
+            PostInline.Link(target, listOf(text("guide"))),
+        )
         val selection = SelectionState()
         composeTestRule.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
@@ -202,9 +208,12 @@ class PostRendererSegmentedTest {
         composeTestRule.runOnIdle { selection.selectAll() }
         composeTestRule.runOnIdle {
             val selected = selection.selectedTexts
-            assertEquals(listOf("before", "after"), selected.map { it.text })
+            assertEquals(listOf("before", "afterguide"), selected.map { it.text })
             assertEquals(List(2) { PostSelectionBlock("/0") }, selected.map { it.postSelectionBlock() })
-            assertEquals(SelectedPostBbcode.Success("before\nafter"), selectedPostBbcode(selected, previewParser))
+            assertEquals(
+                SelectedPostBbcode.Success("before\nafter[url=$target]guide[/url]"),
+                selectedPostBbcode(selected, previewParser),
+            )
         }
     }
 
