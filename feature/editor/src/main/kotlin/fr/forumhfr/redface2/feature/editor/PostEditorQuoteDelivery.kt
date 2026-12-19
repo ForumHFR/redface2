@@ -11,10 +11,11 @@ internal fun filterInlineQuoteDelivery(
     bodyCategory: Int,
     delivered: String,
     body: String,
+    allowUnclosedParent: Boolean = false,
 ): PostEditorQuoteDelivery {
     require(category > 0 && bodyCategory > 0)
     if (category != bodyCategory) return PostEditorQuoteDelivery(delivered, 0)
-    val filtered = filterEditorQuotes(delivered, body)
+    val filtered = filterEditorQuotes(delivered, body, allowUnclosedParent)
     return PostEditorQuoteDelivery(filtered.body, filtered.duplicates)
 }
 

@@ -558,17 +558,14 @@ class PostEditorViewModel @AssistedInject constructor(
         submission.disarm()
         updateChromeState { it.copy(isLoadingForm = true) }
         viewModelScope.launch {
-            // ED-88: Ignore seals an inserted delivery only while all its quotes remain in the field.
-            val sealsDelivery = pending != null && pending == deliveredInlineQuoteRequest &&
-                !_state.value.unreadableQuoteRequest && hasDeliveredQuotes(pending)
-            val result = if (_state.value.unreadableQuoteRequest) {
-                submission.drafts.discardUnreadableInlineQuoteRequest()
-            } else {
-                if (sealsDelivery) {
-                    submission.drafts.consumeInlineQuoteRequest(checkNotNull(pending), deliveredDraft(),
-                        deliveredBody = deliveredQuoteBody)
-                } else submission.drafts.consumeInlineQuoteRequest(checkNotNull(pending))
+            val unreadable = _state.value.unreadableQuoteRequest
+            if (!unreadable && pending != null && pending == deliveredInlineQuoteRequest) {
+                commitInlineQuoteDelivery(abandonMissingQuotes = true)
+                return@launch
             }
+            val result = if (unreadable) {
+                submission.drafts.discardUnreadableInlineQuoteRequest()
+            } else submission.drafts.consumeInlineQuoteRequest(checkNotNull(pending))
             if (result is EditorDraftStore.StoreWriteResult.Written && !submission.drafts.invalidated) {
                 submission.resolveDraftWrite(result)
                 if (_state.value.unreadableQuoteRequest) {
@@ -576,9 +573,7 @@ class PostEditorViewModel @AssistedInject constructor(
                     resolveQuoteRenderingThenLoad()
                 } else {
                     finishInlineQuoteDelivery()
-                    // Sealed: C was written with Q. Not sealed: edits made while the delivery was
-                    // pending were never autosaved (draftSnapshot is null until now), so persist C.
-                    if (sealsDelivery) _quotesDelivered.trySend(checkNotNull(pending)) else scheduleAutosave()
+                    scheduleAutosave()
                     if (loadedForm == null) {
                         loadReplyFormIfPossible(preserveDraft = true)
                     }
@@ -612,11 +607,11 @@ class PostEditorViewModel @AssistedInject constructor(
         if (inlineQuoteLoadBlocked(insertInline)) return
         submission.disarm()
         if (insertInline) setPendingQuotes(quotes)
-        // #1553: retry a failed CAS without replaying an insertion the user may have edited.
+        // ED-88: settle a failed CAS on Reload without replaying an insertion the user may have edited.
         if (insertInline && submission.drafts.pendingInlineQuoteRequest == deliveredInlineQuoteRequest) {
             updateChromeState { it.copy(isLoadingForm = true) }
             viewModelScope.launch {
-                commitInlineQuoteDelivery()
+                commitInlineQuoteDelivery(abandonMissingQuotes = true)
                 if (loadedForm == null) loadReplyFormIfPossible(preserveDraft = true)
             }
         } else {
@@ -635,6 +630,7 @@ class PostEditorViewModel @AssistedInject constructor(
     private fun finishInlineQuoteDelivery() {
         inlineQuoteDeliveryRequested = false
         deliveredInlineQuoteRequest = null
+        deliveredQuoteBody = null
         savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
         updateChromeState {
             it.copy(
@@ -672,6 +668,11 @@ class PostEditorViewModel @AssistedInject constructor(
                     }
                     draftDecisionCompleted?.await()
                     if (submission.session != opening) return@fold
+                    val pending = submission.drafts.pendingInlineQuoteRequest
+                    if (insertInline && pending?.isDeliveredIn(form.initialContent, form.initialContent) != true) {
+                        handleFetchFailure(IllegalStateException("Invalid inline quote delivery"), quoteFetch = true)
+                        return@fold
+                    }
                     loadedForm = form
                     smileyPicker.refreshFavorites(favoriteStamp)
                     if (_state.value.isAwaitingInitialBody || !acceptMutation(blockDuringUpload = insertInline)) {
@@ -698,10 +699,11 @@ class PostEditorViewModel @AssistedInject constructor(
     private suspend fun deliverInlineQuoteForm(form: ReplyForm) {
         // ED-52: compare content in the live field, including keystrokes made during GET.
         val pending = checkNotNull(submission.drafts.pendingInlineQuoteRequest)
+        val materialized = form.initialContent.trimEnd()
         val existing = bodyFieldState.text.toString()
         val delivery = filterInlineQuoteDelivery(
             pending.cat,
-            checkNotNull(request.cat), form.initialContent.trimEnd(), existing,
+            checkNotNull(request.cat), materialized, existing, allowUnclosedParent = true,
         )
         duplicateQuoteDelivery = delivery.duplicates > 0
         val prefills = delivery.bbcode
@@ -715,7 +717,7 @@ class PostEditorViewModel @AssistedInject constructor(
             BbcodeFormatResult(combined, combined.length, combined.length)
         }
         deliveredInlineQuoteRequest = pending
-        deliveredQuoteBody = form.initialContent.trimEnd()
+        deliveredQuoteBody = materialized
         if (existing.isBlank() && prefills.isNotBlank()) resetUndoBaseline()
         applyFormHydration(form.copy(initialContent = ""))
         val combined = bodyFieldState.text.toString()
@@ -728,23 +730,25 @@ class PostEditorViewModel @AssistedInject constructor(
         commitInlineQuoteDelivery()
     }
 
-    private fun hasDeliveredQuotes(pending: PendingInlineQuoteRequest): Boolean =
-        pending == deliveredInlineQuoteRequest &&
-            pending.isDeliveredIn(bodyFieldState.text.toString(), deliveredQuoteBody.orEmpty())
-
-    /** Settle this request; only a field holding every requested quote seals its delivery. */
-    private suspend fun commitInlineQuoteDelivery(): Unit = quoteCommit.withLock {
+    /** ED-88: an explicit settlement can save the field and clear an incomplete delivery without a seal. */
+    private suspend fun commitInlineQuoteDelivery(abandonMissingQuotes: Boolean = false): Unit = quoteCommit.withLock {
         // A close settling this delivery may queue behind the first CAS: it then finds Q consumed.
-        val pending = submission.drafts.pendingInlineQuoteRequest ?: return@withLock
         submission.flush(null)
-        val sealsDelivery = hasDeliveredQuotes(pending)
-        val result = if (sealsDelivery) {
-            submission.drafts.consumeInlineQuoteRequest(pending, deliveredDraft(), deliveredBody = deliveredQuoteBody)
-        } else submission.drafts.consumeInlineQuoteRequest(pending)
+        val pending = deliveredInlineQuoteRequest?.takeIf { it == submission.drafts.pendingInlineQuoteRequest }
+            ?: return@withLock
+        val materialized = checkNotNull(deliveredQuoteBody)
+        val draft = deliveredDraft()
+        val sealsDelivery = pending.isDeliveredIn(draft.body, materialized, allowUnclosedParent = true)
+        if (!sealsDelivery && !abandonMissingQuotes) {
+            handleFetchFailure(IllegalStateException("Incomplete inline quote delivery"), quoteFetch = true)
+            return@withLock
+        }
+        val result = submission.drafts.consumeInlineQuoteRequest(
+            pending, draft, deliveredBody = materialized.takeIf { sealsDelivery },
+        )
         if (result is EditorDraftStore.StoreWriteResult.Written && !submission.drafts.invalidated) {
             submission.resolveDraftWrite(result)
             finishInlineQuoteDelivery()
-            deliveredQuoteBody = null
             if (sealsDelivery) {
                 _quotesDelivered.trySend(pending)
                 if (duplicateQuoteDelivery) chromeEvents.quoteAlreadyDelivered()
@@ -1085,7 +1089,7 @@ class PostEditorViewModel @AssistedInject constructor(
     private suspend fun saveForClose(): Boolean = try {
         // ED-132: a delivered quote whose C/Q transaction is pending or failed seals the autosave.
         // Settle it first (without a delivery seal if a quote was deleted), then save the live field.
-        if (deliveredInlineQuoteRequest != null) commitInlineQuoteDelivery()
+        if (deliveredInlineQuoteRequest != null) commitInlineQuoteDelivery(abandonMissingQuotes = true)
         // Still not durable: nothing typed since the delivery can be saved without risking a
         // duplicate quote. Otherwise the last write of the field must itself succeed.
         deliveredInlineQuoteRequest == null && submission.flushForClose(
