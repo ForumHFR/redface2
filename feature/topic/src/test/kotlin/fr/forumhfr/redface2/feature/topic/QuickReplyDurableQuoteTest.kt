@@ -1427,6 +1427,77 @@ class QuickReplyDurableQuoteTest {
     }
 
     @Test
+    fun `restoring into an empty sheet keeps both copies of a quote after close and reopen`() = runTest {
+        val scenario = Scenario(quoteNumbers = listOf(202), quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        val quote = "[quotemsg=101]text[/quotemsg]"
+        val draft = "$quote\nFirst reply\n\n$quote\nSecond reply"
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, Draft(draft), 0) is StoreWriteResult.Written)
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+        assertEquals("", sheet.state.value.text.text)
+        assertEquals(draft, sheet.state.value.restorableDraft)
+
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+        sheet.effects.test {
+            sheet.onDismissed()
+            runCurrent()
+            assertTrue(awaitItem() is QuickReplyEffect.CloseCommitted)
+        }
+        val reopened = scenario.open()
+        runCurrent()
+
+        val expected = "$draft\n\n[quotemsg=202]part[/quotemsg]\n"
+        assertEquals(expected, reopened.state.value.text.text)
+        assertEquals(expected, scenario.body)
+        assertNull(reopened.state.value.restorableDraft)
+    }
+
+    @Test
+    fun `restoring over live text removes only matching copies across both sources`() = runTest {
+        val scenario = Scenario(quoteNumbers = listOf(202), quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        val quote = "[quotemsg=101]text[/quotemsg]"
+        val draft = "$quote\nFirst reply\n\n$quote\nSecond reply"
+        val live = "$quote\nLive reply"
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, Draft(draft), 0) is StoreWriteResult.Written)
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+        sheet.onTextChanged(TextFieldValue(live))
+
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+
+        val expected = "$live\n\nFirst reply\n\n$quote\nSecond reply\n\n[quotemsg=202]part[/quotemsg]\n"
+        assertEquals(expected, scenario.body)
+    }
+
+    @Test
+    fun `an excerpt after an unclosed quote survives recreation before autosave`() = runTest {
+        val scenario = Scenario(quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        val draft = "[quotemsg=100]unfinished quote"
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, Draft(draft), 0) is StoreWriteResult.Written)
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+        assertEquals(draft, sheet.state.value.restorableDraft)
+
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+        val expected = "$draft\n\n[quotemsg=101]part[/quotemsg]\n"
+        assertEquals(expected, sheet.state.value.text.text)
+        sheet.viewModelScope.cancel() // No close flush and no advance to the autosave deadline.
+        val recreated = scenario.open()
+        runCurrent()
+
+        assertEquals(expected, recreated.state.value.text.text)
+        assertEquals(expected, scenario.body)
+        assertNull(scenario.pending)
+        assertEquals(listOf(101), scenario.fetches)
+    }
+
+    @Test
     fun `restored full quote and selected excerpt coexist in either order and retry never inserts twice`() = runTest {
         val full = "[quotemsg=101]quote[/quotemsg]"
         val part = "[quotemsg=101]part[/quotemsg]"

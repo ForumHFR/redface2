@@ -25,6 +25,20 @@ class EditorBodyMergeTest {
         assertFalse(request.isDeliveredIn(excerpt.substringBefore("[/quotemsg]"), excerpt))
     }
 
+    @Test
+    fun `an unclosed parent can be ignored without matching quotes inside closed descendants`() {
+        val excerpt = "[quotemsg=101]part[/quotemsg]"
+        val request = PendingInlineQuoteRequest(23, 42, listOf(PendingInlineQuoteRequest.Quote(101, 2)))
+        val nested = "[quotemsg=303][quotemsg=202]$excerpt[/quotemsg]"
+        val delivered = "$nested\n\n$excerpt"
+
+        assertFalse(request.isDeliveredIn(delivered, excerpt))
+        assertFalse(request.isDeliveredIn(nested, excerpt, allowUnclosedParent = true))
+        assertTrue(request.isDeliveredIn(delivered, excerpt, allowUnclosedParent = true))
+        assertEquals(FilteredEditorQuotes(excerpt, 0), filterEditorQuotes(excerpt, nested, allowUnclosedParent = true))
+        assertEquals(FilteredEditorQuotes("", 1), filterEditorQuotes(excerpt, delivered, allowUnclosedParent = true))
+    }
+
     private val scope = QuoteScope.Topic(23, 35421)
     private val q1 = "[quotemsg=101]one[/quotemsg]"
     private val q2 = "[quotemsg=202]two[/quotemsg]"

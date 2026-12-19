@@ -149,27 +149,58 @@ private fun joinEditorParts(first: String, second: String): String = when {
 data class FilteredEditorQuotes(val body: String, val duplicates: Int)
 
 /** A nested quote contributes to its outer block's identity. Only outer blocks count as deliveries. */
-fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes {
-    val present = editorQuoteBlocks(current, outerOnly = true).map { it.identity }.toMutableSet()
+fun filterEditorQuotes(
+    delivered: String, current: String, allowUnclosedParent: Boolean = false,
+): FilteredEditorQuotes {
+    val present = deliveryQuoteBlocks(current, allowUnclosedParent).map { it.identity }.toMutableSet()
+    return filterQuoteBlocks(delivered) { !present.add(it) }
+}
+
+/** Append an offered draft, matching each existing quote with at most one copy in the offer. */
+fun appendRestoredDraft(current: String, offered: String): String {
+    if (current.isBlank() || current == offered) return offered
+
+    val overlaps = editorQuoteBlocks(current, outerOnly = true).groupingBy { it.identity }.eachCount().toMutableMap()
+    val fresh = filterQuoteBlocks(offered) { identity ->
+        val remaining = overlaps[identity] ?: return@filterQuoteBlocks false
+        if (remaining == 1) overlaps.remove(identity) else overlaps[identity] = remaining - 1
+        true
+    }.body
+    return if (fresh.isBlank()) current else joinEditorParts(current.trimEnd(), fresh)
+}
+
+private fun filterQuoteBlocks(body: String, isDuplicate: (Pair<Int, String>) -> Boolean): FilteredEditorQuotes {
     var duplicates = 0
     var cursor = 0
     val filtered = buildString {
-        editorQuoteBlocks(delivered, outerOnly = true).forEach { block ->
-            append(delivered.substring(cursor, block.range.first))
-            if (present.add(block.identity)) append(delivered.substring(block.range)) else duplicates++
+        editorQuoteBlocks(body, outerOnly = true).forEach { block ->
+            append(body.substring(cursor, block.range.first))
+            if (isDuplicate(block.identity)) duplicates++ else append(body.substring(block.range))
             cursor = block.range.last + 1
         }
-        append(delivered.substring(cursor))
+        append(body.substring(cursor))
     }
-    return FilteredEditorQuotes(if (duplicates == 0) delivered else filtered.trim(), duplicates)
+    return FilteredEditorQuotes(if (duplicates == 0) body else filtered.trim(), duplicates)
 }
 
 /** Checks live content against the materialization of this exact request, supplied by the caller. */
-fun PendingInlineQuoteRequest.isDeliveredIn(current: String, delivered: String): Boolean {
+fun PendingInlineQuoteRequest.isDeliveredIn(
+    current: String, delivered: String, allowUnclosedParent: Boolean = false,
+): Boolean {
     val expected = editorQuoteBlocks(delivered, outerOnly = true).map { it.identity }
     val requestedPosts = quotes.map { it.numreponse }.toSet()
-    val present = editorQuoteBlocks(current, outerOnly = true).map { it.identity }.toSet()
+    val present = deliveryQuoteBlocks(current, allowUnclosedParent).map { it.identity }.toSet()
     return expected.map { it.first }.toSet() == requestedPosts && present.containsAll(expected)
+}
+
+private fun deliveryQuoteBlocks(text: String, allowUnclosedParent: Boolean): List<EditorQuoteBlock> {
+    if (!allowUnclosedParent) return editorQuoteBlocks(text, outerOnly = true)
+    // Blocks are emitted at their closing tag. In reverse order a closed parent precedes its children.
+    return buildList<EditorQuoteBlock> {
+        editorQuoteBlocks(text).asReversed().forEach { block ->
+            if (lastOrNull()?.range?.contains(block.range.first) != true) add(block)
+        }
+    }.asReversed()
 }
 
 /** Same content comparison as inline delivery: number AND content, within a known scope. */
