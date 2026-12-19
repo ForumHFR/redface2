@@ -71,7 +71,7 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a selected URL pointing elsewhere becomes plain text`() {
+    fun `a clipped URL pointing elsewhere becomes plain text`() {
         val target = "https://example.test.other.test"
         val paragraph = linkedFragment(target, target)
         val excerpt = "https://example.test"
@@ -80,7 +80,7 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a selected bare domain pointing elsewhere becomes plain text`() {
+    fun `a clipped bare domain pointing elsewhere becomes plain text`() {
         val target = "https://example.test.other.test"
         val label = "example.test.other.test"
         val excerpt = "example.test"
@@ -89,11 +89,13 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `a URL or bare domain matching its target stays linked`() {
+    fun `a matching address stays linked only when its label is complete`() {
         val target = "https://example.test/page"
 
-        assertBbcode("[url=$target]$target[/url]", linkedFragment(target, target))
-        assertBbcode("[url=$target]EXAMPLE.test[/url]", linkedFragment("EXAMPLE.test", target))
+        for (address in listOf(target, "EXAMPLE.test")) {
+            assertBbcode("[url=$target]$address[/url]", linkedFragment(address, target))
+            assertBbcode(address, linkedFragment("$address guide", target).subSequence(0, address.length))
+        }
     }
 
     @Test
@@ -118,40 +120,58 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
-    fun `another domain in a label strips only its misleading link`() {
+    fun `a clipped label loses its link while the next complete label keeps the same target`() {
         val target = "https://example.test/page"
-        val misleading = "example.test et (other.test/page)"
-        val matching = "Voir EXAMPLE.test."
+        val clipped = "example.test et (other.test/page)"
+        val complete = "Voir other.test."
+        val prefix = "Accès à "
         val paragraph = buildAnnotatedString {
-            withLink(LinkAnnotation.Url(target)) { append(misleading) }
+            withLink(LinkAnnotation.Url(target)) { append(prefix + clipped) }
             append(' ')
-            withLink(LinkAnnotation.Url(target)) { append(matching) }
+            withLink(LinkAnnotation.Url(target)) { append(complete) }
         }.withPostSelectionBlock(PostSelectionBlock("/0"))
 
-        assertBbcode("$misleading [url=$target]$matching[/url]", paragraph)
+        assertBbcode("$clipped [url=$target]$complete[/url]", paragraph.subSequence(prefix.length, paragraph.length))
     }
 
     @Test
-    fun `only host shaped dotted labels lose a different link target`() {
+    fun `a version label stays linked only when selected in full`() {
         val target = "https://redface.example/download"
-        val cases = listOf(
-            "Voir example.test" to false,
-            "Voir (SUB.ex-ample.test:8080/path)" to false,
-            "Voir exemple.fr." to false,
-            "Télécharger fichier.txt" to false,
-            "Télécharger Redface 0.76.4" to true,
-            "Release v0.76.4" to true,
-            "Version 1.25" to true,
-            "Voir example.t" to true,
-            "Voir example.test2" to true,
-            "Voir -sub.example.test" to true,
-            "Voir example.test.-sub" to true,
-        )
+        val label = "Redface 0.76.4"
+        val paragraph = linkedFragment(label, target)
 
-        cases.forEach { (label, keepsLink) ->
-            val expected = if (keepsLink) "[url=$target]$label[/url]" else label
-            assertBbcode(expected, linkedFragment(label, target))
+        assertBbcode("[url=$target]$label[/url]", paragraph)
+        assertBbcode(label, linkedFragment("$label release", target).subSequence(0, label.length))
+        assertBbcode("Redface 0.76", paragraph.subSequence(0, "Redface 0.76".length))
+        assertBbcode("[url=$target]Redface[/url]", paragraph.subSequence(0, "Redface".length))
+    }
+
+    @Test
+    fun `a clipped label with repeated dots loses its link`() {
+        val excerpt = "Voir...example.test"
+        val paragraph = linkedFragment("$excerpt pour la suite", "https://redface.example/download")
+
+        assertBbcode(excerpt, paragraph.subSequence(0, excerpt.length))
+    }
+
+    @Test
+    fun `a clipped label with an IPv4 address and port loses its link`() {
+        val excerpt = "192.0.2.1:8080/page"
+        val paragraph = linkedFragment("$excerpt pour la suite", "https://redface.example/download")
+
+        assertBbcode(excerpt, paragraph.subSequence(0, excerpt.length))
+    }
+
+    @Test
+    fun `address punctuation in a clipped label removes the link regardless of context`() {
+        val target = "https://redface.example/download"
+        val labels = ".:/@．：／＠。｡․…⁄∕∶".map { separator -> "a${separator}b" }
+        val results = labels.map { label ->
+            val clipped = linkedFragment("$label guide", target).subSequence(0, label.length)
+            selectedPostBbcode(listOf(clipped), previewParser)
         }
+
+        assertEquals(labels.map { SelectedPostBbcode.Success(it) }, results)
     }
 
     @Test

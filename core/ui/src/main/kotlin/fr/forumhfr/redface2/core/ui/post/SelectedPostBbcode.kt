@@ -8,6 +8,7 @@ import fr.forumhfr.redface2.core.model.BUILTIN_HFR_SMILEYS
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import java.net.URI
+import java.text.Normalizer
 
 internal sealed interface SelectedPostBbcode {
     data class Success(val bbcode: String) : SelectedPostBbcode {
@@ -34,7 +35,7 @@ internal sealed interface SelectedPostBbcode {
 // Empty and refused captures return directly, including when a later fragment cannot be serialized.
 @Suppress("ReturnCount")
 internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: BbcodePreviewParser): SelectedPostBbcode {
-    val visible = texts.map { it.withPostMediaResolved() }
+    val visible = texts.map { it.withoutClippedAddressLinks().withPostMediaResolved() }
     if (visible.all { it.isBlank() }) return SelectedPostBbcode.Empty
 
     val bbcode = StringBuilder()
@@ -49,9 +50,6 @@ internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: Bbc
             return SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.AmbiguousLiteral)
         }
         val links = fragment.serializableLinks()
-        val misleading = links.filterTo(mutableSetOf()) { link ->
-            isMisleadingLinkLabel(fragment.text.substring(link.start, link.end), link.item)
-        }
         val shared = frames.zip(block.frames).takeWhile { (old, new) -> old == new }.size
         bbcode.closeFrames(frames, shared)
         repeat(frames.size - shared) { selection.close() }
@@ -61,9 +59,9 @@ internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: Bbc
             bbcode.append(frame.tag.bbcode.openTag)
             selection.open(frame.tag)
         }
-        bbcode.appendLinkedText(fragment.text, links - misleading)
+        bbcode.appendLinkedText(fragment.text, links)
         if (bbcode.length > QuoteBody.MAX_EXCERPT_BYTES) return SelectedPostBbcode.TooLong
-        selection.append(fragment.withoutLinks(misleading))
+        selection.append(fragment)
         frames = block.frames
     }
     bbcode.closeFrames(frames, 0)
@@ -229,17 +227,34 @@ private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<Stri
     }
 }
 
-private fun AnnotatedString.withoutLinks(removed: Set<AnnotatedString.Range<String>>): AnnotatedString {
-    if (removed.isEmpty()) return this
-    return flatMapAnnotations { range ->
-        val url = (range.item as? LinkAnnotation.Url)?.url ?: return@flatMapAnnotations listOf(range)
-        // A serialized link can cover several adjacent ranges after resolving inline media.
-        if (removed.any { it.item == url && it.start <= range.start && it.end >= range.end }) {
-            emptyList()
-        } else {
-            listOf(range)
-        }
+private fun AnnotatedString.withoutClippedAddressLinks(): AnnotatedString {
+    val links = getLinkAnnotations(0, length)
+    if (links.isEmpty()) return this
+    val lengths = postLinkLabelLengths().associateBy { it.start to it.end }
+    val removed = links.filterTo(mutableSetOf()) { link ->
+        val url = (link.item as? LinkAnnotation.Url)?.url
+        val originalLength = lengths[link.start to link.end]?.item?.toIntOrNull()
+        url != null && link.start < link.end && isSafeBbcodeUrl(url) && hasClippedAddressLabel(link, originalLength)
     }
+    return if (removed.isEmpty()) this else flatMapAnnotations { range ->
+        if (range in removed) emptyList() else listOf(range)
+    }
+}
+
+// NFKC folds compatibility forms such as fullwidth punctuation. Also cover the ideographic full
+// stop used in domains, plus the fraction slash, division slash and ratio sign.
+private const val ADDRESS_PUNCTUATION = ".:/@。⁄∕∶"
+
+private fun AnnotatedString.hasClippedAddressLabel(
+    link: AnnotatedString.Range<LinkAnnotation>,
+    originalLength: Int?,
+): Boolean {
+    if (link.end - link.start == originalLength) return false
+    val label = subSequence(link.start, link.end)
+    // A touched smiley is selected as one visible unit.
+    val restoredLength = label.length + label.postSmileys().sumOf { it.item.length - (it.end - it.start) }
+    return restoredLength != originalLength &&
+        Normalizer.normalize(label.withPostMediaResolved().text, Normalizer.Form.NFKC).any { it in ADDRESS_PUNCTUATION }
 }
 
 private fun StringBuilder.appendLinkedText(text: String, links: List<AnnotatedString.Range<String>>) {
@@ -257,31 +272,6 @@ private fun StringBuilder.appendLink(text: String, link: AnnotatedString.Range<S
     separateUnfinishedAttribute()
     append("[/url]")
     return link.end
-}
-
-private const val QUALIFIED_URL = """(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://|https?:|(?<!:)//)\S*"""
-private const val DOMAIN_PART = """[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?"""
-// A dotted filename can also be a hostname. Apply the same check to both shapes.
-private const val DOMAIN_TLD = """\p{L}{2,}(?![\p{L}\p{M}\p{N}-]|\.[\p{L}\p{M}\p{N}-])"""
-private const val DOMAIN_AUTHORITY = """(?:$DOMAIN_PART\.(?=[\p{L}\p{N}]))++$DOMAIN_TLD\.?(?::[0-9]+)?"""
-private val ADDRESS_IN_LABEL = Regex(
-    """($QUALIFIED_URL)|(?<![\p{L}\p{M}\p{N}.-])($DOMAIN_AUTHORITY)([/?#]\S*)?""",
-    RegexOption.IGNORE_CASE,
-)
-
-private fun isMisleadingLinkLabel(label: String, target: String): Boolean {
-    val uri = URI(target)
-    fun differs(address: String) = runCatching { URI(address) }.getOrNull() != uri
-    // The preview accepts arbitrary link labels. Check visible addresses even inside prose.
-    return ADDRESS_IN_LABEL.findAll(label).any { match ->
-        val (qualified, domain, suffix) = match.destructured
-        when {
-            qualified.startsWith("//") -> differs("${uri.scheme}:$qualified")
-            qualified.isNotEmpty() -> differs(qualified)
-            suffix.isNotEmpty() -> differs("${uri.scheme}://$domain$suffix")
-            else -> !domain.trimEnd('.').equals(uri.rawAuthority.trimEnd('.'), ignoreCase = true)
-        }
-    }
 }
 
 private fun isSafeBbcodeUrl(url: String): Boolean {

@@ -2,11 +2,13 @@ package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import fr.forumhfr.redface2.core.ui.editor.BbcodeAction
 
 private const val BLOCK_ANNOTATION = "fr.forumhfr.redface2.post.block"
 private const val FRAME_ANNOTATION = "fr.forumhfr.redface2.post.frame"
+private const val LINK_LABEL_LENGTH = "fr.forumhfr.redface2.post.linkLabelLength"
 
 internal enum class PostSelectionTag(val bbcode: BbcodeAction) {
     Quote(BbcodeAction.Quote),
@@ -24,7 +26,7 @@ internal data class PostSelectionBlock(
 
 internal val LocalPostSelectionFrames = staticCompositionLocalOf<List<PostSelectionFrame>> { emptyList() }
 
-/** Full-text ranges survive selection clipping and are independent of inline media geometry. */
+/** Selection metadata survives clipping and is independent of inline media geometry. */
 internal fun AnnotatedString.withPostSelectionBlock(block: PostSelectionBlock): AnnotatedString =
     buildAnnotatedString {
         append(this@withPostSelectionBlock)
@@ -32,7 +34,16 @@ internal fun AnnotatedString.withPostSelectionBlock(block: PostSelectionBlock): 
         for (frame in block.frames) {
             addStringAnnotation(FRAME_ANNOTATION, "${frame.tag.name}:${frame.path}", 0, length)
         }
+        // Compose clips both ranges with the selection, leaving the original length in the annotation.
+        for (link in this@withPostSelectionBlock.getLinkAnnotations(0, length)) {
+            if (link.item is LinkAnnotation.Url && link.start < link.end) {
+                addStringAnnotation(LINK_LABEL_LENGTH, (link.end - link.start).toString(), link.start, link.end)
+            }
+        }
     }
+
+internal fun AnnotatedString.postLinkLabelLengths(): List<AnnotatedString.Range<String>> =
+    getStringAnnotations(LINK_LABEL_LENGTH, 0, length)
 
 internal fun AnnotatedString.postSelectionBlock(): PostSelectionBlock? {
     val path = getStringAnnotations(BLOCK_ANNOTATION, 0, length).singleOrNull()?.item ?: return null
