@@ -40,7 +40,7 @@ Sujets ([#477](https://github.com/ForumHFR/redface2/issues/477)) :
 ## `0.76.2` — `internal` (dev) — 2026-12-18
 
 Forum ([#297](https://github.com/ForumHFR/redface2/issues/297)) :
-- Connecté, un appui long sur un sujet dans la liste d'une catégorie ouvre une feuille d'actions avec « Favori sur le dernier message ». Le favori est posé sur le dernier message sans ouvrir le sujet, donc sans le marquer comme lu. Le dernier message est trouvé sans session ; un favori existant est vérifié juste avant et déplacé seulement après « Déplacer le favori ? ».
+- Connecté, un appui long sur un sujet dans la liste d'une catégorie ouvre une feuille d'actions avec « Favori sur le dernier message ». Le favori est posé sur le dernier message sans ouvrir le sujet, ce qui marque le sujet comme lu jusqu'à ce message. Le dernier message est trouvé sans session ; un favori existant est vérifié juste avant et déplacé seulement après « Déplacer le favori ? ».
 
 Sujets ([#394](https://github.com/ForumHFR/redface2/issues/394)) :
 - En ouvrant un sujet depuis un drapeau sur la page du dernier message lu, si ce message a été supprimé, la page s'ouvre sur le message suivant, ou à défaut sur le dernier message de la page, avec un séparateur « Reprise de lecture », au lieu du haut de page sans repère.
