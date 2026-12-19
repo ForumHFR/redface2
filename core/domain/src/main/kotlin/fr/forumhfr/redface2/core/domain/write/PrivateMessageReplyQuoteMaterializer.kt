@@ -37,12 +37,11 @@ class PrivateMessageReplyQuoteMaterializer(
             return MaterializedPrivateMessageReplyForm(firstForm, submitContext)
         }
 
-        requireQuotePrefill(firstForm.initialContent)
-        val prefills = mutableListOf(firstForm.initialContent)
-        quoteContexts.drop(1).forEach { quoteContext ->
+        val first = selections.first()
+        val prefills = mutableListOf(materializeQuoteBody(firstForm.initialContent, first.numreponse, first.body))
+        quoteContexts.drop(1).zip(selections.drop(1)).forEach { (quoteContext, selection) ->
             val prefill = repository.fetchReplyForm(quoteContext, allowEmbeddedFallback).initialContent
-            requireQuotePrefill(prefill)
-            prefills += prefill
+            prefills += materializeQuoteBody(prefill, selection.numreponse, selection.body)
         }
         return MaterializedPrivateMessageReplyForm(
             form = firstForm.copy(initialContent = prefills.joinToString(separator = "\n")),

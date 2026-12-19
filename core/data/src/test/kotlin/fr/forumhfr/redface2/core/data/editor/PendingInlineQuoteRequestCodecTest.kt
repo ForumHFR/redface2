@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.core.data.editor
 
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.UnreadableInlineQuoteRequestException
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,24 +16,72 @@ class PendingInlineQuoteRequestCodecTest {
         """"quotes":[{"numreponse":101,"page":2,"ref":null,"truncate":false}]}"""
 
     @Test
-    fun `version one has the agreed wire format and round trips every coordinate`() {
-        val request = PendingInlineQuoteRequest(23, 35421, listOf(PendingInlineQuoteRequest.Quote(101, 2)))
-        assertEquals(document, PendingInlineQuoteRequestCodec.encode(request, key))
-        assertEquals(request, PendingInlineQuoteRequestCodec.decode(document, key))
-        val extended = PendingInlineQuoteRequest(23, 35421,
-            request.quotes + PendingInlineQuoteRequest.Quote(202, 4, 0, truncate = true))
-        val encoded = PendingInlineQuoteRequestCodec.encode(extended, key)
-        assertEquals(extended, PendingInlineQuoteRequestCodec.decode(encoded, key))
-        for (forbidden in listOf("author", "excerpt", "hash_check", "body")) assertFalse(encoded.contains(forbidden))
+    fun `v1 full and beginning decode and v2 round trips mixed bodies for the same post`() {
+        val full = PendingInlineQuoteRequest.Quote(101, 2)
+        val beginning = full.copy(body = QuoteBody.Beginning)
+        val excerpt = full.copy(body = QuoteBody.Excerpt("[spoiler]é 🐈[/spoiler]"))
+        assertEquals(listOf(full), PendingInlineQuoteRequestCodec.decode(document, key).quotes)
+        assertEquals(
+            listOf(beginning),
+            PendingInlineQuoteRequestCodec.decode(document.replace("false", "true"), key).quotes,
+        )
+        val mixed = PendingInlineQuoteRequest(23, 35421, listOf(full, beginning, excerpt))
+        val encoded = PendingInlineQuoteRequestCodec.encode(mixed, key)
+        assertFalse(encoded.contains("truncate"))
+        assertEquals(mixed, PendingInlineQuoteRequestCodec.decode(encoded, key))
+        for (forbidden in listOf("author", "hash_check")) assertFalse(encoded.contains(forbidden))
+    }
+
+    @Test
+    fun `v2 rejects unknown mismatched or empty body discriminants without reflecting the content`() {
+        val sample = """{"type":"excerpt","bbcode":"selected text"}"""
+        val valid = document.replace(""""version":1""", """"version":2""")
+            .replace(""""truncate":false""", """"body":$sample""")
+        assertEquals(
+            QuoteBody.Excerpt("selected text"), PendingInlineQuoteRequestCodec.decode(valid, key).quotes.single().body,
+        )
+        for (bad in listOf(
+            """{}""", """{"type":"other","bbcode":"selected text"}""", """{"type":"excerpt"}""",
+            """{"type":"excerpt","bbcode":" "}""", """{"type":"excerpt","bbcode":123}""",
+            """{"type":excerpt,"bbcode":"selected text"}""", """{"type":"full","bbcode":"selected text"}""",
+        )) {
+            val error = assertThrows(UnreadableInlineQuoteRequestException::class.java) {
+                PendingInlineQuoteRequestCodec.decode(valid.replace(sample, bad), key)
+            }
+            assertEquals("Invalid pending inline quote request", error.message)
+        }
+    }
+
+    @Test
+    fun `UTF-8 excerpt and serialized request have independent write budgets`() {
+        val atLimit = "é".repeat(QuoteBody.MAX_EXCERPT_BYTES / 2)
+        val quote = PendingInlineQuoteRequest.Quote(101, 2, body = QuoteBody.Excerpt(atLimit))
+        val valid = PendingInlineQuoteRequest(23, 35421, listOf(quote))
+        val encoded = PendingInlineQuoteRequestCodec.encode(valid, key)
+        assertEquals(valid, PendingInlineQuoteRequestCodec.decode(encoded, key))
+        val oversized = PendingInlineQuoteRequest(
+            23, 35421, listOf(quote.copy(body = QuoteBody.Excerpt(atLimit + "é"))),
+        )
+        val batch = PendingInlineQuoteRequest(23, 35421, (101..109).map { quote.copy(numreponse = it) })
+        assertThrows(IOException::class.java) { PendingInlineQuoteRequestCodec.encode(oversized, key) }
+        assertThrows(IOException::class.java) { PendingInlineQuoteRequestCodec.encode(batch, key) }
+        assertThrows(UnreadableInlineQuoteRequestException::class.java) {
+            PendingInlineQuoteRequestCodec.decode(encoded.replace(atLimit, atLimit + "é"), key)
+        }
     }
 
     @Test
     fun `MP scope round trips with required page and reference and rejects public keys`() {
-        val request = PendingInlineQuoteRequest.privateMessage(42,
-            listOf(PendingInlineQuoteRequest.Quote(101, 2, 0), PendingInlineQuoteRequest.Quote(202, 4, 7, true)))
+        val request = PendingInlineQuoteRequest.privateMessage(42, listOf(
+            PendingInlineQuoteRequest.Quote(101, 2, 0),
+            PendingInlineQuoteRequest.Quote(202, 4, 7, QuoteBody.Excerpt("MP")),
+        ))
         val raw = PendingInlineQuoteRequestCodec.encode(request, request.key)
         assertEquals(request, PendingInlineQuoteRequestCodec.decode(raw, request.key))
         assertEquals("mpreply:42", request.key)
+        val legacyMp = document.replace("topic","private_message").replace(""""cat":23,""", "")
+            .replace("35421", "42").replace(""""ref":null""", """"ref":7""").replace("false", "true")
+        assertEquals(QuoteBody.Full, PendingInlineQuoteRequestCodec.decode(legacyMp, request.key).quotes.single().body)
         for (bad in listOf(raw.replace("\"page\":2", "\"page\":0"),
             raw.replace("\"ref\":0", "\"ref\":null"), raw.replace("\"page\":2,", ""))) {
             assertThrows(UnreadableInlineQuoteRequestException::class.java) {
@@ -56,7 +105,7 @@ class PendingInlineQuoteRequestCodecTest {
             "\"quotes\":[", "\"quotes\":[{\"numreponse\":101,\"page\":3,\"ref\":4,\"truncate\":true},",
         )
         val request = PendingInlineQuoteRequestCodec.decode(raw, key)
-        assertEquals(listOf(PendingInlineQuoteRequest.Quote(101, 3, 4, true)), request.quotes)
+        assertEquals(listOf(PendingInlineQuoteRequest.Quote(101, 3, 4, QuoteBody.Beginning)), request.quotes)
     }
 
     @Test

@@ -30,8 +30,10 @@ import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.model.mpstorage.MpStorageFlagEntry
+import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -79,6 +81,13 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     private val mpStorageLocationStore: MpStorageLocationStore,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    internal fun enqueueQuote(selection: QuoteSelection, onReady: (Int, PrivateMessageQuote) -> Unit) {
+        val (page, numreponse, ref) = selection.locator
+        if (ref == null) return
+        val quote = PendingInlineQuoteRequest.Quote(numreponse, page, ref, selection.body)
+        enqueueQuotes(listOf(quote)) { onReady(page, PrivateMessageQuote(numreponse, ref)) }
+    }
 
     /**
      * ED-132 — persist Q before navigation; opening or recreating the reply never enqueues a route

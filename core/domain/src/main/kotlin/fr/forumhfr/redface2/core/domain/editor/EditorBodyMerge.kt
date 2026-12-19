@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.domain.editor
 
+import fr.forumhfr.redface2.core.domain.write.QuotedNumreponses
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 
 /** Durable provenance of C. Contains private content; never put it in a Bundle or diagnostics. */
@@ -89,23 +90,20 @@ fun mergeEditorBody(
         val delivered = provenance.deliveries.flatMap { delivery ->
             editorQuoteBlocks(delivery.body, outerOnly = true).map { delivery.scope to it.identity }
         }
-        val present = editorQuoteBlocks(offered).map { it.identity }.toSet()
+        val present = editorQuoteBlocks(offered, outerOnly = true).map { it.identity }.toMutableSet()
         val retained = mutableListOf<String>()
         var cursor = 0
         var followsQuote = false
         val typing = buildString {
             editorQuoteBlocks(current, outerOnly = true).forEach { block ->
-                val exact = delivered.indexOfFirst { (deliveredScope, identity) ->
-                    deliveredScope == currentScope && identity == block.identity
-                }
-                val source = delivered.getOrNull(exact) ?: delivered.firstOrNull { (deliveredScope, identity) ->
+                // Match by number only to recognize a delivery the user edited in place.
+                val wasDelivered = delivered.any { (deliveredScope, identity) ->
                     deliveredScope == currentScope && identity.first == block.identity.first
                 }
-                if (source != null) {
+                if (wasDelivered) {
                     val between = current.substring(cursor, block.range.first)
                     if (between.isNotBlank()) append(if (followsQuote) removeEditorSeparator(between) else between)
-                    val intact = source.second == block.identity
-                    if (!intact || scope != currentScope || block.identity !in present) {
+                    if (scope != currentScope || present.add(block.identity)) {
                         retained += current.substring(block.range)
                     }
                     cursor = block.range.last + 1
@@ -150,8 +148,9 @@ private fun joinEditorParts(first: String, second: String): String = when {
 /** ED-52: compare intact blocks by number and content inside an already validated owning scope. */
 data class FilteredEditorQuotes(val body: String, val duplicates: Int)
 
+/** A nested quote contributes to its outer block's identity. Only outer blocks count as deliveries. */
 fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes {
-    val present = editorQuoteBlocks(current).map { it.identity }.toMutableSet()
+    val present = editorQuoteBlocks(current, outerOnly = true).map { it.identity }.toMutableSet()
     var duplicates = 0
     var cursor = 0
     val filtered = buildString {
@@ -165,9 +164,17 @@ fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes
     return FilteredEditorQuotes(if (duplicates == 0) delivered else filtered.trim(), duplicates)
 }
 
+/** Checks live content against the materialization of this exact request, supplied by the caller. */
+fun PendingInlineQuoteRequest.isDeliveredIn(current: String, delivered: String): Boolean {
+    val expected = editorQuoteBlocks(delivered, outerOnly = true).map { it.identity }
+    val requestedPosts = quotes.map { it.numreponse }.toSet()
+    val present = editorQuoteBlocks(current, outerOnly = true).map { it.identity }.toSet()
+    return expected.map { it.first }.toSet() == requestedPosts && present.containsAll(expected)
+}
+
 /** Same content comparison as inline delivery: number AND content, within a known scope. */
 data class EditorQuoteBlock(val range: IntRange, val identity: Pair<Int, String>)
-private val quoteTag = Regex("""\[quotemsg=\s*(\d+)\s*(?:,[^\]]*)?]|\[/quotemsg]""", RegexOption.IGNORE_CASE)
+private val quoteTag = Regex(QuotedNumreponses.QUOTEMSG_OPEN_TAG.pattern + """|\[/quotemsg]""", RegexOption.IGNORE_CASE)
 
 fun editorQuoteBlocks(text: String, outerOnly: Boolean = false): List<EditorQuoteBlock> = buildList {
     val stack = mutableListOf<MatchResult>()

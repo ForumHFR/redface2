@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.R
 
@@ -99,7 +100,9 @@ fun QuoteCard(
 @Composable
 private fun QuoteSelection.displayExcerpt(): String {
     val renderedExcerpt = excerpt.ifBlank { stringResource(R.string.editor_quote_no_text) }
-    return if (truncate && !renderedExcerpt.endsWith(" [...]")) "$renderedExcerpt [...]" else renderedExcerpt
+    return if (body == QuoteBody.Beginning && !renderedExcerpt.endsWith(" [...]")) {
+        "$renderedExcerpt [...]"
+    } else renderedExcerpt
 }
 
 /** Reorder/remove affordances of one card, bundled for detekt's parameter budget. */

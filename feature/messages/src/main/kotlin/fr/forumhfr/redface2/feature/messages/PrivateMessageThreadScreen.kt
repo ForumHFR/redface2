@@ -91,6 +91,7 @@ import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.model.postContentExcerpt
 import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
@@ -114,6 +115,7 @@ import fr.forumhfr.redface2.core.ui.post.PostMediaDiskCachePolicy
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
+import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
@@ -264,13 +266,8 @@ fun PrivateMessageThreadScreen(
             onEdit = { message -> onEdit(request.threadId, state.page, message.numreponse) },
             onEditAcknowledgementPresented = viewModel::editAcknowledgementPresented,
             onReply = { onReply(request.threadId, state.page) },
-            onQuote = { message ->
-                message.quoteRef?.let { ref ->
-                    val page = state.page
-                    viewModel.enqueueQuotes(listOf(PendingInlineQuoteRequest.Quote(message.numreponse, page, ref))) {
-                        onQuote(request.threadId, page, PrivateMessageQuote(message.numreponse, ref))
-                    }
-                }
+            onQuote = { selection ->
+                viewModel.enqueueQuote(selection) { page, quote -> onQuote(request.threadId, page, quote) }
             },
             onToggleMultiQuote = onToggleMultiQuote,
             onMultiQuote = {
@@ -278,7 +275,7 @@ fun PrivateMessageThreadScreen(
                 val quotes = multiQuoteSelections.map { selection ->
                     val locator = selection.locator
                     PendingInlineQuoteRequest.Quote(locator.numreponse, locator.page,
-                        requireNotNull(locator.ref), selection.truncate)
+                        requireNotNull(locator.ref), selection.body)
                 }
                 viewModel.enqueueQuotes(quotes) { onMultiQuote(request.threadId, page) }
             },
@@ -543,7 +540,7 @@ internal data class PrivateMessageThreadCallbacks(
     /** Exact page landing applied; the ViewModel performs the compare-and-clear. */
     val onPageLandingConsumed: (PrivateMessagePageLanding) -> Unit = {},
     /** Null only in isolated hosts; production supplies it and the list applies reply/ref gates. */
-    val onQuote: ((Post) -> Unit)? = null,
+    val onQuote: ((QuoteSelection) -> Unit)? = null,
     val onEdit: ((Post) -> Unit)? = null,
     val onEditAcknowledgementPresented: (Long) -> Unit = {},
     val onToggleMultiQuote: (QuoteSelection) -> Unit = {},
@@ -1584,7 +1581,7 @@ private fun Modifier.privateMessageDoubleTapRefresh(
 
 /** Quote callbacks travel together so the hot list cannot grow a third independent capability. */
 internal data class MessageQuoteCallbacks(
-    val onQuote: ((Post) -> Unit)?,
+    val onQuote: ((QuoteSelection) -> Unit)?,
     val onToggleMultiQuote: (QuoteSelection) -> Unit,
 )
 
@@ -1592,6 +1589,7 @@ internal data class MessageQuoteCallbacks(
 internal data class MessageQuoteAffordances(
     val onQuote: () -> Unit,
     val onToggleMultiQuote: () -> Unit,
+    val onQuoteSelection: ((QuoteBody.Excerpt) -> Unit)? = null,
 )
 
 @Composable
@@ -1783,8 +1781,9 @@ private fun messageQuoteAffordances(
         selection == null -> null
         quote == null -> null
         else -> MessageQuoteAffordances(
-            onQuote = { quote(message) },
+            onQuote = { quote(selection) },
             onToggleMultiQuote = { callbacks.onToggleMultiQuote(selection) },
+            onQuoteSelection = { body -> quote(selection.copy(body = body)) },
         )
     }
 }
@@ -1918,6 +1917,7 @@ internal fun MessageCard(
     }
     ReadingPostCard(
         post = message,
+        leadingSelectionActions = quoteSelectionActions(quoteAffordances?.onQuoteSelection),
         presentation = presentation.copy(selected = multiQuoteSelected),
         selectionEpoch = selectionEpoch,
         // #1096 — the singleton Coil loader has no caller identity. Mark the whole MP

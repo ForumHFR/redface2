@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.5` — `internal` (dev) — 2026-12-19
+
+Sujets et MP ([#381](https://github.com/ForumHFR/redface2/issues/381)) :
+- La barre de sélection d'un message propose « Citer », avant « Partager » et « Recherche Web ». Seule la portion sélectionnée est citée, sous l'en-tête de citation fourni par HFR, en BBCode modifiable : dans la réponse rapide ou l'éditeur selon le réglage, dans l'éditeur de réponse en MP. Cela marche aussi avec l'option des cartes de citation, sans passer par le panier « Citer N », qui reste intact.
+- L'extrait garde le texte, les smileys, les spoilers, les citations imbriquées (sans le nom de l'auteur cité), le texte à chasse fixe et le code. Un lien n'est gardé que si tout son texte est sélectionné ; sinon, son texte est cité sans le lien. La mise en forme et les images ne sont pas encore reprises.
+- Une sélection vide, trop longue ou impossible à reprendre fidèlement (texte ressemblant à une balise ou à un smiley) affiche un message. Si HFR renvoie une citation inutilisable, la préparation échoue et propose « Réessayer ».
+- « Partager » et « Recherche Web » ne coupent plus un smiley en bord de sélection.
+
 ## `0.76.4` — `internal` (dev) — 2026-12-19
 
 Sujets et MP ([#929](https://github.com/ForumHFR/redface2/issues/929)) :

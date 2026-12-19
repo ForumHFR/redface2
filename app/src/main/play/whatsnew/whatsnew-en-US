@@ -1,2 +1,2 @@
-Redface 2 v0.76.4 — dev.
-- Topics and PMs: text selection now offers "Partager" (share) and "Recherche Web" (web search). Labels such as quote headers, spoiler and fold toggles are no longer part of the selection.
+Redface 2 v0.76.5 — dev.
+- Topics and PMs: "Citer" (Quote) in the text selection toolbar quotes only the selected part of a post, as editable BBCode in the reply. A link is kept only when its whole text is selected.

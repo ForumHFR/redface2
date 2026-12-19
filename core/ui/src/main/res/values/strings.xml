@@ -53,6 +53,9 @@
     <string name="post_spoiler_default_label">Spoiler</string>
     <string name="post_spoiler_show">(afficher)</string>
     <string name="post_spoiler_hide">(masquer)</string>
+    <string name="post_selection_quote_empty">La sélection ne contient aucun texte à citer.</string>
+    <string name="post_selection_quote_refused">Impossible de citer cette sélection.</string>
+    <string name="post_selection_quote_too_long">La sélection est trop longue pour être citée.</string>
     <string name="post_selection_share_failed">Aucune application pour partager le texte sélectionné</string>
     <string name="post_selection_share_too_long">Sélection trop longue pour le partage. Limite de %1$d caractères.</string>
     <string name="post_selection_web_search">Recherche Web</string>
@@ -240,6 +243,7 @@
     <string name="editor_error_missing_subcat">La page de sujet en cache ne contient pas la sous-catégorie HFR. Actualisez le sujet avant de répondre.</string>
     <string name="editor_summary_empty">Message vide</string>
     <string name="editor_error_quote_fetch">Citation non chargée. Rien n’est parti. Utilisez « Recharger ». Si la citation échoue encore, vous pourrez l’ignorer pour envoyer votre texte seul.</string>
+    <string name="editor_error_selected_quote_fetch">La citation de la sélection n’a pas pu être préparée. Utilisez « Réessayer ».</string>
     <string name="editor_error_quote_ignore">Citation toujours non chargée. « Ignorer la citation » retire la demande sans envoyer ni modifier votre texte.</string>
     <string name="quick_reply_error_quote_fetch">Citation non chargée, envoi bloqué. Utilisez « Recharger ». Après deux échecs, vous pourrez ignorer la citation pour envoyer votre texte seul.</string>
     <string name="quick_reply_error_uncertain">Votre message a peut-être été envoyé : vérifiez le sujet.</string>
@@ -289,6 +293,7 @@
     <string name="editor_action_complete">Compléter</string>
     <string name="editor_action_dismiss">Masquer</string>
     <string name="editor_action_reload">Recharger</string>
+    <string name="editor_action_retry_quote">Réessayer</string>
     <string name="editor_action_ignore_quote">Ignorer la citation</string>
     <string name="editor_draft_offer_title">Brouillon retrouvé</string>
     <string name="editor_draft_offer_message">Un brouillon non envoyé a été retrouvé pour ce message.</string>

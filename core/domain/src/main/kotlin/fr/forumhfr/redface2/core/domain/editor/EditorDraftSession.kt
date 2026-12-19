@@ -90,7 +90,9 @@ class EditorDraftSession(
         private set
     var hasUnreadableInlineQuoteRequest = false
         private set
-    private var unreadableVersion: Long? = null
+    /** The observed row revision that can be discarded without decoding the request. */
+    var unreadableInlineQuoteVersion: Long? = null
+        private set
     var invalidated = false
         private set
 
@@ -104,7 +106,7 @@ class EditorDraftSession(
         protectedOffer = null
         offers = emptyList()
         hasUnreadableInlineQuoteRequest = false
-        unreadableVersion = null
+        unreadableInlineQuoteVersion = null
         val entry = try {
             owner = store.currentOwner()
             key?.let { store.loadEntry(owner, it) }
@@ -112,7 +114,7 @@ class EditorDraftSession(
             // Only an unreadable inline request seals the session until a reload.
             readable = false
             hasUnreadableInlineQuoteRequest = true
-            unreadableVersion = error.contentVersion
+            unreadableInlineQuoteVersion = error.contentVersion
             throw error
         } catch (error: IOException) {
             // Preserve the ordinary best-effort restore contract. Versioned writes still guard the row.
@@ -299,11 +301,14 @@ class EditorDraftSession(
     private fun isResolved(offer: DraftOffer): Boolean = offer.id in resolvedOffers
 
     /** The raw row stays sealed until this explicit abandonment succeeds and the binding reloads. */
-    @Suppress("ComplexCondition") // One guard: sealed flag, live binding, key, and the version found unreadable.
-    suspend fun discardUnreadableInlineQuoteRequest(): StoreWriteResult = writes.withLock {
+    @Suppress("ComplexCondition") // One guard for the sealed row, binding and displayed revision.
+    suspend fun discardUnreadableInlineQuoteRequest(
+        expectedVersion: Long? = unreadableInlineQuoteVersion,
+    ): StoreWriteResult = writes.withLock {
         withContext(NonCancellable) {
-            val expectedVersion = unreadableVersion
-            if (!hasUnreadableInlineQuoteRequest || invalidated || key == null || expectedVersion == null) {
+            if (!hasUnreadableInlineQuoteRequest || invalidated || key == null ||
+                expectedVersion == null || expectedVersion != unreadableInlineQuoteVersion
+            ) {
                 StoreWriteResult.Conflict
             } else {
                 try {

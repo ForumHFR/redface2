@@ -122,6 +122,9 @@ import fr.forumhfr.redface2.core.model.postContentExcerpt
 import fr.forumhfr.redface2.core.model.write.ModerationAlertOutcome
 import fr.forumhfr.redface2.core.model.write.PollVoteChoice
 import fr.forumhfr.redface2.core.model.write.PollVoteForm
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.model.write.QuoteScope
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfacePlaceholderScreen
@@ -147,6 +150,7 @@ import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
+import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
@@ -202,7 +206,8 @@ fun TopicScreen(
         page: Int,
         quotes: List<QuoteSelection>,
         consumesBasket: Boolean,
-    ) -> Unit = { _, _, _, _ -> },
+        consumesInlineBasket: Boolean,
+    ) -> Unit = { _, _, _, _, _ -> },
     /**
      * Open the editor in edit mode (Phase 2D, #147). HFR exposes the edit link on
      * the post's left toolbar only when the post belongs to the current user and
@@ -1262,7 +1267,8 @@ internal fun TopicContent(
         page: Int,
         quotes: List<QuoteSelection>,
         consumesBasket: Boolean,
-    ) -> Unit = { _, _, _, _ -> },
+        consumesInlineBasket: Boolean,
+    ) -> Unit = { _, _, _, _, _ -> },
     prepareSheetQuotes: (List<QuoteSelection>, (List<QuoteSelection>) -> Unit) -> Unit =
         { cards, ready -> ready(cards) },
     onEdit: (subcat: Int, page: Int, numreponse: Int) -> Unit,
@@ -1540,21 +1546,26 @@ internal fun TopicContent(
                                     // the cards are handed over, an existing text draft is offered via the
                                     // restore banner, not silently appended.
                                     onQuoteRequested = { preview ->
-                                        when (writingSurfaceFor(active.writingSurfacePreset, quoteCount = 1)) {
-                                            WritingSurface.SHEET -> prepareSheetQuotes(listOf(preview)) { cards ->
-                                                quickReplyFor = QuickReplyLaunch(
-                                                    request = QuickReplyRequest(
-                                                        cat = active.request.cat,
-                                                        subcat = mode.topic.subcat,
-                                                        topicId = active.request.post,
-                                                        page = mode.topic.page,
-                                                    ),
-                                                    initialQuotes = cards,
-                                                )
-                                            }
-                                            WritingSurface.FULL_EDITOR ->
-                                                onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
-                                        }
+                                        routeTopicQuote(
+                                            preset = active.writingSurfacePreset,
+                                            selection = preview,
+                                            onQuickReply = { quotes ->
+                                                prepareSheetQuotes(quotes) { cards ->
+                                                    quickReplyFor = QuickReplyLaunch(
+                                                        request = QuickReplyRequest(
+                                                            cat = active.request.cat,
+                                                            subcat = mode.topic.subcat,
+                                                            topicId = active.request.post,
+                                                            page = mode.topic.page,
+                                                        ),
+                                                        initialQuotes = cards,
+                                                    )
+                                                }
+                                            },
+                                            onFullEditor = { quotes ->
+                                                onReply(mode.topic.subcat, mode.topic.page, quotes)
+                                            },
+                                        )
                                     },
                                     // #823 — LONG press on « Citer » : one-shot override of the #806
                                     // preset — always the full-screen editor, through the same :app path
@@ -1676,14 +1687,15 @@ internal fun TopicContent(
                     launch.request.page,
                     quotes,
                     launch.consumesBasket,
+                    launch.consumesInlineBasket,
                 )
             },
             // ED-88 (#1616) — the basket is emptied as soon as its citations are durable in the
             // draft (sealed C/Q transaction) : « Citer N » would only offer what is already done.
             // A failed or dormant delivery never signals, so the basket stays armed. Cards (opt-in
             // rendering) are transient and never signal either : they wait for the send below.
-            onQuotesDelivered = {
-                if (launch.consumesBasket) {
+            onQuotesDelivered = { delivery ->
+                if (launch.deliveredBasket(delivery, multiQuoteSelections)) {
                     onQuickReplyBasketConsumed(launch.request.cat, launch.request.topicId)
                 }
             },
@@ -2373,6 +2385,7 @@ private fun TopicLoadedContent(
         } else {
             null
         }
+        val canQuote = shouldShowPostQuoteAction(topic, state.isAuthenticated, post, hiddenNumreponses)
         PostMenuSheet(
             post = post,
             permalink = buildPostPermalink(
@@ -2409,13 +2422,13 @@ private fun TopicLoadedContent(
             // #291 — multi-quote toggle, same gate as « Citer » (quoting is a flavour of
             // replying; a locked topic or an anonymous session has nothing to quote).
             multiQuoteSelected = post.numreponse in multiQuoteSelection,
-            onToggleMultiQuote = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
+            onToggleMultiQuote = if (canQuote) {
                 { onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
             } else {
                 null
             },
-            onQuoteStart = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                { onQuoteRequested(post.toQuoteSelection(topic.page, truncate = true)) }
+            onQuoteStart = if (canQuote) {
+                { onQuoteRequested(post.toQuoteSelection(topic.page, QuoteBody.Beginning)) }
             } else {
                 null
             },
@@ -2608,17 +2621,23 @@ internal fun TopicPostList(
             // both inside the same branch keeps them in lock-step — they can never drift apart — and
             // avoids a second decision point in this already-dense list builder.
             val quoteAction: (() -> Unit)?
+            val quoteSelectionAction: ((QuoteBody.Excerpt) -> Unit)?
             // #823 — the « Citer » long press (full-editor override) is derived INSIDE the same
             // branch as the tap, so the gesture can never outlive or outreach « Citer » itself
             // (a non-postable topic exposes neither).
             val quoteLongPressAction: (() -> Unit)?
             val multiQuoteToggle: (() -> Unit)?
-            if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
+            // Cached cards keep the authenticated layout until revalidation grants write actions.
+            if (shouldShowPostQuoteAction(topic, state.isAuthenticated, post, hiddenNumreponses)) {
                 quoteAction = { if (!projected) onQuoteRequested(post.toQuoteSelection(topic.page)) }
+                quoteSelectionAction = if (projected) null else {
+                    { body -> onQuoteRequested(post.toQuoteSelection(topic.page, body)) }
+                }
                 quoteLongPressAction = { if (!projected) onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
                 multiQuoteToggle = { if (!projected) onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
             } else {
                 quoteAction = null
+                quoteSelectionAction = null
                 quoteLongPressAction = null
                 multiQuoteToggle = null
             }
@@ -2692,6 +2711,7 @@ internal fun TopicPostList(
                         // is on (the signature is always parsed/cached on the Post; this is render-only).
                         showSignature = state.showSignatures,
                         onQuote = quoteAction,
+                        onQuoteSelection = quoteSelectionAction,
                         // #823 — full-editor long-press override, same gate as « Citer »
                         // (derived together above).
                         onQuoteLongPress = quoteLongPressAction,
@@ -3436,6 +3456,7 @@ internal fun TopicPostCard(
      */
     egoPostHighlighted: Boolean = false,
     onQuote: (() -> Unit)?,
+    onQuoteSelection: ((QuoteBody.Excerpt) -> Unit)? = null,
     /**
      * #823 — LONG press on « Citer » : opens the full-screen editor directly, a one-shot override
      * of the #806 writing-surface preset (decided at gesture time ; under the FULL_EDITOR preset
@@ -3508,6 +3529,7 @@ internal fun TopicPostCard(
         stringResource(R.string.topic_post_moderation_state_description)
     ReadingPostCard(
         post = post,
+        leadingSelectionActions = quoteSelectionActions(onQuoteSelection),
         selectionEpoch = selectionEpoch,
         presentation = ReadingPostCardPresentation(
             showSignature = showSignature,
@@ -4368,7 +4390,12 @@ internal data class QuickReplyLaunch(
     val consumesBasket: Boolean = false,
     /** ED-132: an old saver tail was dropped; no legacy coordinates are read. */
     val legacyQuoteRequestDropped: Boolean = false,
-)
+    /** Set at launch since cards can be removed or dropped on restoration. */
+    val consumesInlineBasket: Boolean = consumesBasket && initialQuotes.isEmpty(),
+) {
+    fun deliveredBasket(delivery: PendingInlineQuoteRequest, basket: List<QuoteSelection>): Boolean =
+        consumesInlineBasket && delivery.covers(QuoteScope.Topic(request.cat, request.topicId), basket)
+}
 
 /**
  * The quick-reply sheet's mount-point state — non-null while the sheet is up, null once dismissed
@@ -4399,7 +4426,7 @@ internal val QuickReplyLaunchSaver: Saver<QuickReplyLaunch?, Any> = listSaver<Qu
     save = { launch ->
         if (launch == null) emptyList() else listOf(
             launch.request.cat, launch.request.subcat, launch.request.topicId,
-            launch.request.page, launch.consumesBasket, launch.legacyQuoteRequestDropped,
+            launch.request.page, launch.consumesBasket, launch.legacyQuoteRequestDropped, launch.consumesInlineBasket,
         )
     },
     restore = { saved ->
@@ -4412,6 +4439,7 @@ internal val QuickReplyLaunchSaver: Saver<QuickReplyLaunch?, Any> = listSaver<Qu
             ),
             consumesBasket = saved[4] as Boolean,
             legacyQuoteRequestDropped = saved.getOrNull(5) as? Boolean ?: (saved.size > QUICK_REPLY_SAVER_HEADER_SIZE),
+            consumesInlineBasket = saved.getOrNull(6) as? Boolean ?: false,
         )
     },
 )
@@ -4443,6 +4471,20 @@ internal fun writingSurfaceFor(preset: WritingSurfacePreset, quoteCount: Int): W
         if (quoteCount >= MULTI_QUOTE_FULL_EDITOR_THRESHOLD) WritingSurface.FULL_EDITOR else WritingSurface.SHEET
 }
 
+/** Both direct quote gestures pass through the same single-quote preset. */
+internal fun routeTopicQuote(
+    preset: WritingSurfacePreset,
+    selection: QuoteSelection,
+    onQuickReply: (List<QuoteSelection>) -> Unit,
+    onFullEditor: (List<QuoteSelection>) -> Unit,
+) {
+    val quotes = listOf(selection)
+    when (writingSurfaceFor(preset, quoteCount = quotes.size)) {
+        WritingSurface.SHEET -> onQuickReply(quotes)
+        WritingSurface.FULL_EDITOR -> onFullEditor(quotes)
+    }
+}
+
 /**
  * #604 lot 3 — cadrage Codex : « 3 citations = plein écran », a named constant. Since #806 the
  * user setting is the PRESET above ; this threshold remains a constant guarding the
@@ -4453,11 +4495,11 @@ internal const val MULTI_QUOTE_FULL_EDITOR_THRESHOLD = 3
 // #604/#1074 — typed locator + quote-card snapshot, built AT SELECTION TIME where the full Post and
 // its page are in scope (the cards never re-parse a post; the exact [quotemsg] is fetched at
 // materialisation). The app-level basket completes identity with QuoteScope.
-internal fun Post.toQuoteSelection(page: Int, truncate: Boolean = false): QuoteSelection = QuoteSelection(
+internal fun Post.toQuoteSelection(page: Int, body: QuoteBody = QuoteBody.Full): QuoteSelection = QuoteSelection(
     locator = QuoteLocator(page = page, numreponse = numreponse, ref = quoteRef),
     author = author,
     excerpt = postContentExcerpt(content),
-    truncate = truncate,
+    body = body,
 )
 
 internal fun shouldEnableReply(topic: Topic, isAuthenticated: Boolean): Boolean =
@@ -4471,6 +4513,10 @@ internal fun effectiveMultiQuoteCount(topic: Topic, isAuthenticated: Boolean, se
 
 internal fun shouldShowQuoteAction(topic: Topic, isAuthenticated: Boolean): Boolean =
     topic.canReply && isAuthenticated
+
+private fun shouldShowPostQuoteAction(
+    topic: Topic, isAuthenticated: Boolean, post: Post, hiddenNumreponses: Set<Int>,
+): Boolean = shouldShowQuoteAction(topic, isAuthenticated) && post.numreponse !in hiddenNumreponses
 
 /**
  * #986 — maps the resolved topic-level favourite state to the post-menu row. Authentication and

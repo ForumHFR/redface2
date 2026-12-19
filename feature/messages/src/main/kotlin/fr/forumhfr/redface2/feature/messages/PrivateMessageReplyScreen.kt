@@ -40,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.ui.R as UiR
 import fr.forumhfr.redface2.core.ui.editor.LocalEditorPreviewState
 import fr.forumhfr.redface2.core.ui.editor.EditorDraftOfferDecisionState
@@ -79,7 +80,7 @@ fun PrivateMessageReplyScreen(
     >(creationCallback = { factory -> factory.create(request) }),
     onOpenEditorSettings: () -> Unit = {},
     // ED-88 (#1616) — the inline citations of this reply are durable in its draft row.
-    onQuotesDelivered: () -> Unit = {},
+    onQuotesDelivered: (PendingInlineQuoteRequest) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val currentOnQuotesDelivered by rememberUpdatedState(onQuotesDelivered)
@@ -108,7 +109,7 @@ fun PrivateMessageReplyScreen(
     LaunchedEffect(viewModel) {
         // Delivery collection starts before navigation, including when both survived recreation.
         launch(start = CoroutineStart.UNDISPATCHED) {
-            viewModel.quotesDelivered.collect { currentOnQuotesDelivered() }
+            viewModel.quotesDelivered.collect { currentOnQuotesDelivered(it) }
         }
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -272,8 +273,11 @@ private fun ReplyFormFailure(
                 }
             }
             MessageFormErrorState(onRetry = host::retryFormLoad,
-                retryLabel = stringResource(UiR.string.editor_action_reload),
-                onIgnoreQuote = (host::ignoreQuote).takeIf { state.source.canIgnorePendingQuote },
+                retryLabel = stringResource(
+                    if (state.source.excerptPending) UiR.string.editor_action_retry_quote
+                    else UiR.string.editor_action_reload,
+                ),
+                onIgnoreQuote = state.source.quoteToIgnore?.let { quote -> { host.ignoreQuote(quote) } },
                 onResumeQuote = (host::resumeQuote).takeIf { state.source.hasDormantQuote })
         }
     }

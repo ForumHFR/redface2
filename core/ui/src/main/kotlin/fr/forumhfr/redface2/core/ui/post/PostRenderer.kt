@@ -404,29 +404,45 @@ private fun PostBlocksRenderer(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val parentPath = LocalFoldPath.current
+        val frames = LocalPostSelectionFrames.current
         blocks.forEachIndexed { index, block ->
+            val path = "$parentPath/$index"
             when (block) {
-                is PostBlock.Paragraph -> ParagraphBlock(block.inlines)
-                is PostBlock.Quote -> CompositionLocalProvider(
-                    LocalFoldPath provides "${LocalFoldPath.current}/q$index",
-                ) {
+                is PostBlock.Paragraph -> ParagraphBlock(block.inlines, PostSelectionBlock(path, frames))
+                is PostBlock.Quote -> WithPostSelectionFrame("$parentPath/q$index", PostSelectionTag.Quote) {
                     QuoteBlock(block, quoteDepth, onGoToCitedPost)
                 }
-                is PostBlock.Spoiler -> CompositionLocalProvider(
-                    LocalFoldPath provides "${LocalFoldPath.current}/s$index",
-                ) {
+                is PostBlock.Spoiler -> WithPostSelectionFrame("$parentPath/s$index", PostSelectionTag.Spoiler) {
                     SpoilerBlock(block, quoteDepth, onGoToCitedPost)
                 }
-                is PostBlock.Image -> ImageBlock(block)
-                is PostBlock.Fixed -> FixedBlock(block)
-                is PostBlock.CodeBlock -> CodeBlockBlock(block)
+                is PostBlock.Image -> BlockImage(
+                    url = block.url,
+                    description = block.description,
+                    selectionBlock = PostSelectionBlock(path, frames),
+                )
+                is PostBlock.Fixed -> FixedBlock(
+                    block, PostSelectionBlock(path, frames + PostSelectionFrame(path, PostSelectionTag.Fixed)),
+                )
+                is PostBlock.CodeBlock -> CodeBlockBlock(
+                    block, PostSelectionBlock(path, frames + PostSelectionFrame(path, PostSelectionTag.Code)),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ParagraphBlock(inlines: List<PostInline>) {
+private fun WithPostSelectionFrame(path: String, tag: PostSelectionTag, content: @Composable () -> Unit) {
+    CompositionLocalProvider(
+        LocalFoldPath provides path,
+        LocalPostSelectionFrames provides (LocalPostSelectionFrames.current + PostSelectionFrame(path, tag)),
+        content = content,
+    )
+}
+
+@Composable
+private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelectionBlock) {
     val readingColors = readingContentColors()
     val linkStyles = remember(readingColors.linkColor) {
         TextLinkStyles(
@@ -447,8 +463,10 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE
     // The AnnotatedString is INVARIANT: inline media carry alternate text and IDs (via MediaCounter),
     // so it is never rebuilt when a measurement lands (#175 stability pivot).
-    val annotated = remember(inlines, linkStyles, imageAlt, ignoreColors, isDark) {
-        buildInlineText(inlines, linkStyles, imageAlt, ignoreColors, isDark)
+    val (annotated, inlineOffsets) = remember(inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock) {
+        val offsets = IntArray(inlines.size)
+        val text = buildInlineText(inlines, linkStyles, imageAlt, ignoreColors, isDark, offsets)
+        text.withPostSelectionBlock(selectionBlock) to offsets
     }
     val hasMedia = remember(inlines) { hasInlineMedia(inlines) }
 
@@ -532,8 +550,15 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
         segments.forEach { segment ->
             when (segment) {
                 is ParagraphSegment.InlineSegment -> {
-                    val segmentAnnotated = remember(segment.inlines, linkStyles, imageAlt, ignoreColors, isDark) {
+                    val prose = remember(
+                        segment.inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock,
+                    ) {
                         buildInlineText(segment.inlines, linkStyles, imageAlt, ignoreColors, isDark)
+                            .withPostSelectionBlock(selectionBlock)
+                    }
+                    val sourceStart = inlineOffsets[segment.sourceStart] + segment.trimmedPrefixLength
+                    val segmentAnnotated = remember(prose, annotated, sourceStart) {
+                        prose.withSourceLinks(annotated, sourceStart)
                     }
                     if (segmentAnnotated.text.isNotBlank() || hasInlineMedia(segment.inlines)) {
                         ParagraphProse(
@@ -551,6 +576,7 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
                             url = runImage.image.url,
                             description = runImage.image.description,
                             linkUrl = runImage.linkUrl,
+                            selectionBlock = selectionBlock,
                         )
                     }
                 }
@@ -1145,9 +1171,6 @@ private fun SpoilerBlock(
 internal fun spoilerContainerColor(scheme: ColorScheme): Color =
     if (scheme.surface == Color.Black) scheme.surfaceBright else scheme.surfaceContainerLow
 
-@Composable
-private fun ImageBlock(block: PostBlock.Image) = BlockImage(url = block.url, description = block.description)
-
 /**
  * Centred, bounded block image on its own line. The home of a standalone `PostBlock.Image`, and
  * (#876/#957, contract v1.4 §2) of every [ParagraphSegment.MediaRun] image — the STRUCTURAL
@@ -1177,12 +1200,17 @@ private fun ImageBlock(block: PostBlock.Image) = BlockImage(url = block.url, des
 // contractual branches of ONE render seam — splitting them would scatter the contract.
 @Suppress("CyclomaticComplexMethod")
 @Composable
-private fun BlockImage(url: String, description: String?, linkUrl: String? = null) {
+private fun BlockImage(
+    url: String,
+    description: String?,
+    selectionBlock: PostSelectionBlock,
+    linkUrl: String? = null,
+) {
     // E2 — old persisted ASTs may still contain a cc PostBlock.Image. Route it through the
     // inline #256 fast-path before any block geometry, probe or animation gate is composed.
     if (isCcImageUrl(url)) {
         val image = PostInline.InlineImage(url, description)
-        ParagraphBlock(listOf(if (linkUrl != null) PostInline.Link(linkUrl, listOf(image)) else image))
+        ParagraphBlock(listOf(if (linkUrl != null) PostInline.Link(linkUrl, listOf(image)) else image), selectionBlock)
         return
     }
     val uriHandler = LocalUriHandler.current
@@ -1440,12 +1468,15 @@ internal fun ImageBlockError(description: String?) {
 }
 
 @Composable
-private fun FixedBlock(block: PostBlock.Fixed) {
+private fun FixedBlock(block: PostBlock.Fixed, selectionBlock: PostSelectionBlock) {
     val readingColors = readingContentColors()
+    val annotated = remember(block.text, selectionBlock) {
+        AnnotatedString(block.text).withPostSelectionBlock(selectionBlock)
+    }
     // [fixed] = column-aligned ASCII art/tables → keep no-wrap + horizontal scroll (#244).
     MonospaceContainer(scrollHorizontally = true) {
         Text(
-            text = block.text,
+            text = annotated,
             style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             color = readingColors.onBody,
             softWrap = false,
@@ -1454,8 +1485,11 @@ private fun FixedBlock(block: PostBlock.Fixed) {
 }
 
 @Composable
-private fun CodeBlockBlock(block: PostBlock.CodeBlock) {
+private fun CodeBlockBlock(block: PostBlock.CodeBlock, selectionBlock: PostSelectionBlock) {
     val readingColors = readingContentColors()
+    val annotated = remember(block.text, selectionBlock) {
+        AnnotatedString(block.text).withPostSelectionBlock(selectionBlock)
+    }
     // [code] = often prose / long pasted lines → WRAP within the card width so it stays readable on
     // mobile (#244, dogfood). No horizontal scroll. A left line-number gutter (like HFR's web render)
     // makes the wrap unambiguous: one number per LOGICAL line, wrapped continuations stay unnumbered.
@@ -1471,7 +1505,7 @@ private fun CodeBlockBlock(block: PostBlock.CodeBlock) {
                 }
             }
             CodeWithLineNumbers(
-                code = block.text,
+                code = annotated,
                 codeStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 codeColor = readingColors.onBody,
                 gutterColor = readingColors.onBodyVariant,
@@ -1500,7 +1534,7 @@ private val CodeGutterGap = 8.dp
  */
 @Composable
 private fun CodeWithLineNumbers(
-    code: String,
+    code: AnnotatedString,
     codeStyle: TextStyle,
     codeColor: Color,
     gutterColor: Color,
@@ -1617,6 +1651,7 @@ private fun MonospaceContainer(scrollHorizontally: Boolean, content: @Composable
     }
 }
 
+@Suppress("LongParameterList") // The optional offset table is populated by the same text walk.
 internal fun buildInlineText(
     inlines: List<PostInline>,
     linkStyles: TextLinkStyles,
@@ -1629,9 +1664,13 @@ internal fun buildInlineText(
     // legibility on a dark surface via [ensureReadableColor] (and symmetrically on light).
     // Default false: existing callers/tests keep the light-theme behaviour.
     isDark: Boolean = false,
+    sourceInlineOffsets: IntArray? = null,
 ): AnnotatedString = buildAnnotatedString {
-    val media = MediaCounter()
-    appendInlines(inlines, linkStyles, media, imageAlt, ignoreColors, isDark)
+    val media = MediaCounter(trackSourceLinks = sourceInlineOffsets != null)
+    inlines.forEachIndexed { index, inline ->
+        sourceInlineOffsets?.set(index, length)
+        appendInline(inline, linkStyles, media, imageAlt, ignoreColors, isDark)
+    }
 }
 
 @Suppress("LongParameterList") // Recursive walker — every param is the same threaded context.
@@ -1692,27 +1731,42 @@ private fun AnnotatedString.Builder.appendInline(
         // imageInlineContent), while text, smileys and cc-images (#256) stay under lazily-opened
         // link ranges (never an empty one). A link without content image keeps today's single
         // range — text links and the #256 fast-path are structurally untouched.
-        is PostInline.Link -> if (containsContentImage(inline.children)) {
-            val run = LinkRunState(inline.url, linkStyles)
-            appendLinkedInlinesSplit(
-                inline.children, run, emptyList(), linkStyles, media, imageAlt, ignoreColors, isDark,
-            )
-            run.closeIfOpen(this)
-        } else {
-            withLink(LinkAnnotation.Url(inline.url, linkStyles)) {
-                appendInlines(inline.children, linkStyles, media, imageAlt, ignoreColors, isDark)
+        is PostInline.Link -> withSourceLink(inline, media) {
+            if (containsContentImage(inline.children)) {
+                val run = LinkRunState(inline.url, linkStyles)
+                appendLinkedInlinesSplit(
+                    inline.children, run, emptyList(), linkStyles, media, imageAlt, ignoreColors, isDark,
+                )
+                run.closeIfOpen(this)
+            } else {
+                withLink(LinkAnnotation.Url(inline.url, linkStyles)) {
+                    appendInlines(inline.children, linkStyles, media, imageAlt, ignoreColors, isDark)
+                }
             }
         }
 
         is PostInline.InlineImage -> appendPostInlineImage(media.nextImage(), inline.description ?: imageAlt)
         is PostInline.Smiley -> {
             val token = inline.kind.token()
-            if (inline.imageUrl == null) {
-                append(token)
-            } else {
-                appendInlineContent(media.nextSmiley(), token)
-            }
+            appendPostSmiley(id = inline.imageUrl?.let { media.nextSmiley() }, token = token)
         }
+    }
+}
+
+private inline fun AnnotatedString.Builder.withSourceLink(
+    link: PostInline.Link,
+    media: MediaCounter,
+    appendLabel: () -> Unit,
+) {
+    val ordinal = media.nextSourceLink()
+    val start = length
+    appendLabel()
+    if (ordinal != null && start < length) {
+        // The excerpt writer preserves text, line breaks and smiley tokens verbatim.
+        val verbatimLabel = link.children.all {
+            it is PostInline.Text || it is PostInline.LineBreak || it is PostInline.Smiley
+        }
+        addPostSelectionLink(PostSelectionLink(ordinal, start, length, verbatimLabel, link.url))
     }
 }
 
@@ -2614,11 +2668,13 @@ internal fun parseColor(hex: String): Color {
  * the AnnotatedString). The parallel walks in [appendInline] and [walkInlinesForMedia] match
  * because they advance the counter under the exact same conditions; do not break that symmetry.
  */
-private class MediaCounter {
+private class MediaCounter(private val trackSourceLinks: Boolean = false) {
     private var image = 0
     private var smiley = 0
+    private var sourceLink = 0
     fun nextImage(): String = "post-image-${image++}"
     fun nextSmiley(): String = "post-smiley-${smiley++}"
+    fun nextSourceLink(): Int? = if (trackSourceLinks) sourceLink++ else null
 }
 
 /** §4 v1.4 (#957) — horizontal padding of an inline CONTENT image, each side. */

@@ -21,5 +21,5 @@ internal fun filterInlineQuoteDelivery(
 /** Card content is the captured excerpt, not the locator's page/ref or the author's spelling. */
 internal fun distinctQuoteCards(category: Int, quotes: List<QuoteSelection>): List<QuoteSelection> {
     require(category > 0)
-    return quotes.distinctBy { Triple(it.numreponse, it.excerpt, it.truncate) }
+    return quotes.distinctBy { Triple(it.numreponse, it.excerpt, it.body) }
 }

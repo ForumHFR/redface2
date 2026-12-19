@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.ui.editor
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ fun EditorEventDetails(
     onReturnToBody: () -> Unit,
     modifier: Modifier = Modifier,
     onIgnoreQuote: ((EventKey) -> Unit)? = null,
+    @StringRes retryLabel: Int = R.string.editor_action_reload,
     onDismiss: (EventKey) -> Unit,
     body: @Composable () -> Unit,
     content: @Composable ColumnScope.(EditorEvent) -> Unit = {},
@@ -61,7 +63,7 @@ fun EditorEventDetails(
             content(event)
             val error = (event.content as? EditorEventContent.Problem)?.error
             if (error?.action == EditorErrorAction.Reload) TextButton(onClick = { onReload(event.key) }) {
-                Text(stringResource(R.string.editor_action_reload))
+                Text(stringResource(retryLabel))
             }
             if (error?.cause == EditorCause.QuoteFetchFailed && onIgnoreQuote != null) {
                 TextButton(onClick = { onIgnoreQuote(event.key) }) {

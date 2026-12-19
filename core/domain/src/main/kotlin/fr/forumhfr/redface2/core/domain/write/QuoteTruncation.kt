@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.core.domain.write
 
+import fr.forumhfr.redface2.core.model.write.QuoteBody
+
 /**
  * Truncates one HFR `[quotemsg=...]...[/quotemsg]` prefill while preserving the outer citation
  * shell. Malformed or composite input is returned unchanged: the caller only gets a shortened quote
@@ -18,16 +20,42 @@ fun truncateQuote(bbcode: String, limit: Int = DEFAULT_TRUNCATED_QUOTE_LIMIT): S
     }
 }
 
+/** Replace only the body of a complete, nonempty server quote for this post. */
+fun replaceQuoteBody(bbcode: String, numreponse: Int, replacement: String): String {
+    val quote = singleOuterQuote(bbcode)
+    check(quote != null && quote.numreponse == numreponse && quote.content.isNotBlank() &&
+        QUOTEMSG_TAG_START.findAll(bbcode).none { tag ->
+            !QuotedNumreponses.QUOTEMSG_OPEN_TAG.matchesAt(bbcode, tag.range.first) &&
+                !QUOTEMSG_CLOSE_TAG.matchesAt(bbcode, tag.range.first)
+        }
+    ) {
+        "Invalid quote prefill"
+    }
+    require(replacement.isNotBlank()) { "An excerpt must contain BBCode" }
+    return quote.renderContent(replacement)
+}
+
+internal fun materializeQuoteBody(prefill: String, numreponse: Int, body: QuoteBody): String {
+    check(prefill.isNotBlank()) { "Quote prefill came back blank" }
+    return when (body) {
+        QuoteBody.Full -> prefill
+        QuoteBody.Beginning -> truncateQuote(prefill.trimEnd())
+        is QuoteBody.Excerpt -> replaceQuoteBody(prefill, numreponse, body.bbcode)
+    }
+}
+
 private fun singleOuterQuote(bbcode: String): QuoteShell? {
     val open = QuotedNumreponses.QUOTEMSG_OPEN_TAG.find(bbcode)
+    val numreponse = open?.groupValues?.get(1)?.toIntOrNull()
     val openRange = open?.range
     val close = openRange?.let { matchingQuoteClose(bbcode, it.last + 1) }
 
     return when {
-        openRange == null || close == null -> null
+        numreponse == null || openRange == null || close == null -> null
         bbcode.substring(0, openRange.first).isNotBlank() -> null
         bbcode.substring(close.last + 1).isNotBlank() -> null
         else -> QuoteShell(
+            numreponse = numreponse,
             leading = bbcode.substring(0, openRange.first),
             openTag = bbcode.substring(openRange.first, openRange.last + 1),
             content = bbcode.substring(openRange.last + 1, close.first),
@@ -204,6 +232,7 @@ private fun isWordOrLineBoundary(codePoint: Int): Boolean =
     Character.isWhitespace(codePoint) || codePoint in WORD_BOUNDARY_PUNCTUATION
 
 private data class QuoteShell(
+    val numreponse: Int,
     val leading: String,
     val openTag: String,
     val content: String,
@@ -253,6 +282,7 @@ const val DEFAULT_TRUNCATED_QUOTE_LIMIT = 300
 
 private const val TRUNCATION_MARKER = " [...]"
 
+private val QUOTEMSG_TAG_START = Regex("""\[/?quotemsg\b""", RegexOption.IGNORE_CASE)
 private val QUOTEMSG_CLOSE_TAG = Regex("""\[/quotemsg]""", RegexOption.IGNORE_CASE)
 
 private val BBCODE_TAG = Regex("""\[(/?)([#a-z][#a-z0-9]*)(?:=[^\]]*)?]""", RegexOption.IGNORE_CASE)

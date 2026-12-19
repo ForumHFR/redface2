@@ -11,9 +11,15 @@ import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuild
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.ui.R
 
 /** An action with a unique [key] whose [onClick] receives the selected text in reading order. */
@@ -22,6 +28,29 @@ class PostSelectionAction(
     val label: String,
     val onClick: (List<AnnotatedString>) -> Unit,
 )
+
+/** Supplies the editor preview parser to reading surfaces hosted in the app. */
+val LocalQuoteSelectionPreviewParser = staticCompositionLocalOf<BbcodePreviewParser?> { null }
+
+/** Shared body action for reading surfaces that can quote the source post. */
+@Composable
+fun quoteSelectionActions(onQuote: ((QuoteBody.Excerpt) -> Unit)?): List<PostSelectionAction> {
+    val previewParser = LocalQuoteSelectionPreviewParser.current
+    if (onQuote == null || previewParser == null) return emptyList()
+    val context = LocalContext.current
+    return listOf(PostSelectionAction(QuoteSelectionKey, stringResource(R.string.post_header_quote)) { texts ->
+        when (val result = selectedPostBbcode(texts, previewParser)) {
+            SelectedPostBbcode.Empty -> context.showQuoteSelectionMessage(R.string.post_selection_quote_empty)
+            SelectedPostBbcode.TooLong -> context.showQuoteSelectionMessage(R.string.post_selection_quote_too_long)
+            is SelectedPostBbcode.Refused -> context.showQuoteSelectionMessage(R.string.post_selection_quote_refused)
+            is SelectedPostBbcode.Success -> onQuote(QuoteBody.Excerpt(result.bbcode))
+        }
+    })
+}
+
+private fun Context.showQuoteSelectionMessage(@StringRes message: Int) {
+    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+}
 
 internal fun Modifier.postSelectionActions(
     state: SelectionState,
@@ -139,5 +168,6 @@ private fun Context.launchSelectionIntent(
     }
 }
 
+private data object QuoteSelectionKey
 private data object ShareSelectionKey
 private data object WebSearchSelectionKey

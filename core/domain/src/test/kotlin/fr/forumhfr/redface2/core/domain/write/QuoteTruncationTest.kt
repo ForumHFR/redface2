@@ -1,10 +1,44 @@
 package fr.forumhfr.redface2.core.domain.write
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuoteTruncationTest {
+    @Test
+    fun `replacement preserves the exact outer shell and exterior whitespace`() {
+        val shell = " \n[QuoteMsg=101,opaque,7]full [quotemsg=202]nested[/quotemsg][/QuoteMsg]\r\n "
+        assertEquals(
+            " \n[QuoteMsg=101,opaque,7][spoiler]part[/spoiler][/QuoteMsg]\r\n ",
+            replaceQuoteBody(shell, 101, "[spoiler]part[/spoiler]"),
+        )
+    }
+
+    @Test
+    fun `replacement rejects unusable server shells`() {
+        val valid = "[quotemsg=101]body[/quotemsg]"
+        val invalid = listOf(
+            "", "[quotemsg=101] [/quotemsg]", valid + valid, "prefix $valid",
+            "[quotemsg=101]body", "[quotemsg=101]body[quotemsg=bad][/quotemsg]",
+            valid.replace("101", "202"),
+        )
+        invalid.forEach { shell ->
+            assertThrows(IllegalStateException::class.java) {
+                replaceQuoteBody(shell, 101, "part")
+            }
+        }
+    }
+
+    @Test
+    fun `an unterminated opening cannot absorb another opening tag`() {
+        val malformed = "[quotemsg=101,1,7[quotemsg=202,2,8]texte[/quotemsg]"
+
+        assertThrows(IllegalStateException::class.java) {
+            replaceQuoteBody(malformed, 101, "part")
+        }
+        assertEquals(malformed, truncateQuote(malformed, limit = 2))
+    }
 
     @Test
     fun `long quote truncates with the default limit and keeps the quote shell`() {

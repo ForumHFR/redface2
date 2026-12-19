@@ -36,8 +36,12 @@ import fr.forumhfr.redface2.core.model.isCcImageUrl
  *   this function only ever sees one paragraph's inline list.
  */
 internal sealed interface ParagraphSegment {
-    /** Prose slice, rendered as today's inline flow (text, smileys, links, inline images…). */
-    data class InlineSegment(val inlines: List<PostInline>) : ParagraphSegment
+    /** Prose slice with its original inline index and the length trimmed from its leading edge. */
+    data class InlineSegment(
+        val inlines: List<PostInline>,
+        val sourceStart: Int,
+        val trimmedPrefixLength: Int,
+    ) : ParagraphSegment
 
     /** Block gallery : each image gets its own centred line, §4 spacing between them. */
     data class MediaRun(val images: List<RunImage>) : ParagraphSegment
@@ -59,14 +63,15 @@ internal fun partitionParagraph(inlines: List<PostInline>): List<ParagraphSegmen
 
     fun flushProse(beforeBlock: Boolean = false) {
         var emitted = prose.toList()
+        var trimmedPrefixLength = 0
         if (segments.lastOrNull() is ParagraphSegment.MediaRun) {
-            emitted = trimBlockEdgeSeparators(emitted, leading = true)
+            emitted = trimBlockEdgeSeparators(emitted, leading = true) { trimmedPrefixLength += it }
         }
         if (beforeBlock) {
             emitted = trimBlockEdgeSeparators(emitted, leading = false)
         }
         if (emitted.isNotEmpty()) {
-            segments += ParagraphSegment.InlineSegment(emitted)
+            segments += ParagraphSegment.InlineSegment(emitted, index - prose.size, trimmedPrefixLength)
         }
         prose.clear()
     }
@@ -117,12 +122,16 @@ internal fun partitionParagraph(inlines: List<PostInline>): List<ParagraphSegmen
  * edge is removed recursively, preserving style parameters and link targets.
  */
 @Suppress("ReturnCount") // Edge loop with three verdicts: removed, unchanged, replaced.
-private fun trimBlockEdgeSeparators(nodes: List<PostInline>, leading: Boolean): List<PostInline> {
+private fun trimBlockEdgeSeparators(
+    nodes: List<PostInline>,
+    leading: Boolean,
+    onTrim: (Int) -> Unit = {},
+): List<PostInline> {
     val remaining = nodes.toMutableList()
     while (remaining.isNotEmpty()) {
         val index = if (leading) 0 else remaining.lastIndex
         val original = remaining[index]
-        val trimmed = trimBlockEdgeSeparators(original, leading)
+        val trimmed = trimBlockEdgeSeparators(original, leading, onTrim)
         when {
             trimmed == null -> remaining.removeAt(index)
             trimmed == original -> return remaining
@@ -135,16 +144,24 @@ private fun trimBlockEdgeSeparators(nodes: List<PostInline>, leading: Boolean): 
     return emptyList()
 }
 
-private fun trimBlockEdgeSeparators(node: PostInline, leading: Boolean): PostInline? {
+private fun trimBlockEdgeSeparators(node: PostInline, leading: Boolean, onTrim: (Int) -> Unit): PostInline? {
     fun trimmed(children: List<PostInline>): List<PostInline> =
-        trimBlockEdgeSeparators(children, leading)
+        trimBlockEdgeSeparators(children, leading, onTrim)
 
     fun keep(children: List<PostInline>, copy: (List<PostInline>) -> PostInline): PostInline? =
         children.takeIf { it.isNotEmpty() }?.let(copy)
 
     return when (node) {
-        is PostInline.LineBreak -> null
-        is PostInline.Text -> node.takeUnless { it.value.isBlank() }
+        is PostInline.LineBreak -> {
+            onTrim(1)
+            null
+        }
+        is PostInline.Text -> if (node.value.isBlank()) {
+            onTrim(node.value.length)
+            null
+        } else {
+            node
+        }
         is PostInline.Strong -> keep(trimmed(node.children)) { node.copy(children = it) }
         is PostInline.Emphasis -> keep(trimmed(node.children)) { node.copy(children = it) }
         is PostInline.Underline -> keep(trimmed(node.children)) { node.copy(children = it) }

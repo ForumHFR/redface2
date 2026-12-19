@@ -1,2 +1,2 @@
-Redface 2 v0.76.4 — dev.
-- Sujets et MP : la sélection de texte propose « Partager » et « Recherche Web ». Les libellés comme « Citation de … », « (afficher) » ou « Déplier » ne font plus partie de la sélection.
+Redface 2 v0.76.5 — dev.
+- Sujets et MP : « Citer » dans la barre de sélection cite seulement la portion sélectionnée d'un message, en BBCode modifiable dans la réponse. Un lien n'est gardé que si tout son texte est sélectionné.

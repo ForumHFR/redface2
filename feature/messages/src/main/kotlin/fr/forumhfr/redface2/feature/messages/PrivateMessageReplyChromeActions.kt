@@ -19,7 +19,7 @@ internal data class PrivateMessageReplyChromeActions(
     val reloadForm: () -> Unit,
     val restoreOffer: (String) -> Unit = { restoreDraft() },
     val discardOffer: (String) -> Unit = { discardDraft() },
-    val ignoreQuote: () -> Unit = {},
+    val ignoreQuote: (PendingReplyQuote) -> Unit = {},
     val resumeQuote: () -> Unit = {},
 )
 

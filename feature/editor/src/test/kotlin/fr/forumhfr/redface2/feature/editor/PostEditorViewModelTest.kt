@@ -78,6 +78,7 @@ import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.ReplyFailureReason
@@ -580,7 +581,8 @@ class PostEditorViewModelTest {
         val notice = EditorEventContent.Information(EditorText(R.string.editor_quote_already_delivered))
 
         fun deliver(truncate: Boolean): PostEditorViewModel {
-            val vm = newReplyViewModel(initialQuotes = listOf(card(101).copy(truncate = truncate)),
+            val body = if (truncate) QuoteBody.Beginning else QuoteBody.Full
+            val vm = newReplyViewModel(initialQuotes = listOf(card(101).copy(body = body)),
                 userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false))
             settleBody()
             if (vm.state.value.restorableDraft != null) {
@@ -617,6 +619,45 @@ class PostEditorViewModelTest {
         assertEquals(expected, persisted.body)
         assertNull(persisted.pendingInlineQuoteRequest)
         assertEquals(0, replyRepository.submitCalls)
+    }
+
+    @Test
+    fun `a restored excerpt and full quote coexist and replay in both orders`() = runTest {
+        val full = "[quotemsg=101,opaque,7]full[/quotemsg]"
+        val part = "[quotemsg=101,opaque,7]part[/quotemsg]"
+        val choices = listOf(QuoteBody.Full, QuoteBody.Excerpt("part"))
+        replyRepository.formResult = Result.success(authenticatedForm(full))
+
+        for ((first, second) in listOf(choices[0] to choices[1], choices[1] to choices[0])) {
+            val opening = newReplyViewModel(
+                initialQuotes = listOf(card(101).copy(body = first)),
+                userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false),
+            )
+            settleBody()
+            val initial = opening.bodyFieldState.text.toString().trimEnd()
+            assertEquals(if (first == QuoteBody.Full) full else part, initial)
+            opening.editBody(TextFieldValue("$initial\n\nreply"))
+            settleBody()
+            opening.viewModelScope.cancel()
+
+            repeat(2) {
+                val reopened = newReplyViewModel(
+                    initialQuotes = listOf(card(101).copy(body = second)),
+                    userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false),
+                )
+                settleBody()
+                reopened.dispatch(PostEditorIntent.DraftRestoreRequested)
+                settleBody()
+                val body = reopened.bodyFieldState.text.toString()
+                assertEquals(1, Regex(Regex.escape(full)).findAll(body).count())
+                assertEquals(1, Regex(Regex.escape(part)).findAll(body).count())
+                val added = if (second == QuoteBody.Full) full else part
+                assertTrue(body.indexOf(initial) < body.indexOf(added))
+                assertTrue(body.contains("reply"))
+                reopened.viewModelScope.cancel()
+            }
+            draftStore.delete("tester", EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_TOPIC_ID))
+        }
     }
 
     @Test
@@ -3778,7 +3819,7 @@ class PostEditorViewModelTest {
                 it.attempt?.status == EditorDraftStore.AttemptStatus.PUBLISHED
             }
             val pending = PendingInlineQuoteRequest(SAMPLE_CAT, SAMPLE_TOPIC_ID, initialQuotes.map {
-                PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.truncate)
+                PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.body)
             })
             val draft = (entry?.draft ?: EditorDraftStore.Draft("")).copy(pendingInlineQuoteRequest = pending)
             draftStore.entries[key] = EditorDraftStore.DraftEntry(draft, (entry?.version ?: 0) + 1, entry?.attempt)
@@ -6001,7 +6042,7 @@ class PostEditorViewModelTest {
             101 to Result.success(authenticatedForm(initialContent = prefill)),
         )
         val viewModel = newReplyViewModel(
-            initialQuotes = listOf(card(101).copy(truncate = true)),
+            initialQuotes = listOf(card(101).copy(body = QuoteBody.Beginning)),
             userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false),
         )
         settleBody()

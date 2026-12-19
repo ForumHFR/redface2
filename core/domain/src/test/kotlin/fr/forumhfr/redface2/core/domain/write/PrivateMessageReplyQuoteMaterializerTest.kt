@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.core.domain.write
 
 import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyForm
@@ -107,6 +108,27 @@ class PrivateMessageReplyQuoteMaterializerTest {
             }
         }
         assertEquals(emptyList<PrivateMessageReplyContext>(), repository.fetchedContexts)
+    }
+
+    @Test
+    fun `excerpt keeps the first MP form and its submission coordinates`() = runBlocking {
+        val repository = RecordingPrivateMessageWriteRepository()
+        val selections = listOf(
+            selection(303, 8, 2).copy(body = QuoteBody.Excerpt("part")),
+            selection(101, 3, 9),
+        )
+        val result = PrivateMessageReplyQuoteMaterializer(repository)
+            .fetchFormWithQuotes(replyContext, selections, true)
+
+        assertEquals(
+            "[quotemsg=303,2,1]part[/quotemsg]\n\n[quotemsg=101,9,1]un[/quotemsg]\n", result.form.initialContent,
+        )
+        assertEquals(replyContext.copy(page = 8, quote = PrivateMessageQuote(303, 2)), result.submitContext)
+        assertEquals(
+            replyContext.copy(page = 3, quote = PrivateMessageQuote(101, 9)), repository.fetchedContexts.last(),
+        )
+        assertEquals("hash-303", result.form.hashCheck)
+        assertEquals(mapOf("first" to "303"), result.form.hiddenFields)
     }
 
     private fun selection(numreponse: Int, page: Int, ref: Int?): QuoteSelection = QuoteSelection(

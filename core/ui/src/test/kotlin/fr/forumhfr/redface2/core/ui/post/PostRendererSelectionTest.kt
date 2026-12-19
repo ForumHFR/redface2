@@ -19,14 +19,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
+import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.editor.NoopBbcodeTextFieldShadowMagnifier
@@ -47,6 +50,8 @@ import org.robolectric.annotation.GraphicsMode
 )
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PostRendererSelectionTest {
+
+    private val previewParser = BbcodePreviewParser(BbcodeContentParser()::parse)
 
     @get:Rule
     val compose = createComposeRule()
@@ -82,6 +87,105 @@ class PostRendererSelectionTest {
         assertSelected(quoteBody)
         selectAll()
         assertSelected(quoteBody, spoilerBody, code)
+    }
+
+    @Test
+    fun `selected ranges retain block provenance links and clipped smileys`() {
+        val linkUrl = "https://example.test/linked"
+        val smileyUrl = "https://example.test/smiley.gif"
+        val ledger = MediaAttemptLedger().apply {
+            settleFailure(
+                smileyUrl, generation = 0, kind = MediaAttemptKind.PAINTER, nowMillis = System.currentTimeMillis(),
+            )
+        }
+        val prose = PostBlock.Paragraph(
+            listOf(
+                PostInline.Link(linkUrl, listOf(PostInline.Text("a link"))),
+                PostInline.Text(" then "),
+                PostInline.Smiley(SmileyKind.Builtin(":jap:"), smileyUrl),
+            ),
+        )
+        val spoiler = PostBlock.Spoiler(label = null, content = PostContent(listOf(prose)))
+        val post = PostContent(
+            listOf(quote("Author", spoiler, PostBlock.Fixed("fixed"), PostBlock.CodeBlock("code", "Kotlin"))),
+        )
+        setSelectableContent {
+            CompositionLocalProvider(LocalMediaAttemptLedger provides ledger) {
+                PostRenderer(post)
+            }
+        }
+        compose.onNodeWithTag(POST_RENDERER_SPOILER_CONTAINER_TAG).performClick()
+
+        val quote = PostSelectionFrame("/q0", PostSelectionTag.Quote)
+        val spoilerFrame = PostSelectionFrame("/q0/s0", PostSelectionTag.Spoiler)
+        val proseBlock = PostSelectionBlock("/q0/s0/0", listOf(quote, spoilerFrame))
+        compose.runOnIdle { selection.select(TextRange(2, "a link then :".length)) }
+        compose.runOnIdle {
+            val clipped = selection.selectedTexts.single()
+            assertEquals("link then :", clipped.text)
+            assertEquals(proseBlock, clipped.postSelectionBlock())
+            val link = clipped.getLinkAnnotations(0, clipped.length).single()
+            assertEquals(linkUrl, (link.item as LinkAnnotation.Url).url)
+            assertEquals(0 to 4, link.start to link.end)
+            val smiley = clipped.postSmileys().single()
+            assertEquals(":jap:", smiley.item)
+            assertEquals(clipped.length - 1 to clipped.length, smiley.start to smiley.end)
+            assertEquals(
+                SelectedPostBbcode.Success("[quote][spoiler]link then :jap:[/spoiler][/quote]"),
+                selectedPostBbcode(selection.selectedTexts, previewParser),
+            )
+        }
+
+        selectAll()
+        compose.runOnIdle {
+            val texts = selection.selectedTexts
+            assertEquals(listOf("a link then :jap:", "fixed", "code"), texts.map { it.text })
+            assertEquals(
+                listOf(
+                    proseBlock,
+                    PostSelectionBlock("/q0/1", listOf(quote, PostSelectionFrame("/q0/1", PostSelectionTag.Fixed))),
+                    PostSelectionBlock("/q0/2", listOf(quote, PostSelectionFrame("/q0/2", PostSelectionTag.Code))),
+                ),
+                texts.map { it.postSelectionBlock() },
+            )
+            assertEquals(":jap:", texts.first().postSmileys().single().item)
+            val fullLink = texts.first().getLinkAnnotations(0, texts.first().length).single()
+            assertEquals(linkUrl, (fullLink.item as LinkAnnotation.Url).url)
+        }
+
+        val reverseEnd = "a link then :jap:".length + "fixed".length + "cod".length
+        compose.runOnIdle { selection.select(TextRange(reverseEnd, 2)) }
+        compose.runOnIdle {
+            assertEquals(listOf("link then :jap:", "fixed", "cod"), selection.selectedTexts.map { it.text })
+            assertEquals(
+                SelectedPostBbcode.Success(
+                    "[quote][spoiler]link then :jap:[/spoiler]\n" +
+                        "[fixed]fixed[/fixed]\n[cpp]cod[/cpp][/quote]",
+                ),
+                selectedPostBbcode(selection.selectedTexts, previewParser),
+            )
+        }
+    }
+
+    @Test
+    fun `a backwards selection of a complete two line link keeps its target`() {
+        val target = "https://example.test/guide"
+        val prefix = "See "
+        val label = "First line\nSecond line"
+        val prose = PostBlock.Paragraph(listOf(
+            PostInline.Text(prefix),
+            PostInline.Link(target, listOf(
+                PostInline.Text("First line"), PostInline.LineBreak, PostInline.Text("Second line"),
+            )),
+            PostInline.Text(" here"),
+        ))
+        setSelectableContent { PostRenderer(PostContent(listOf(prose))) }
+
+        compose.runOnIdle { selection.select(TextRange(prefix.length + label.length, prefix.length)) }
+        compose.runOnIdle {
+            assertEquals(SelectedPostBbcode.Success("[url=$target]$label[/url]"),
+                selectedPostBbcode(selection.selectedTexts, previewParser))
+        }
     }
 
     @Test
@@ -279,6 +383,32 @@ class PostRendererSelectionTest {
 
         selectAll()
         assertSelected("Reply :jap:")
+    }
+
+    @Test
+    fun `sharing restores the smiley cut at the end of a selection`() {
+        val url = "https://example.test/smiley.gif"
+        val ledger = MediaAttemptLedger().apply {
+            settleFailure(url, generation = 0, kind = MediaAttemptKind.PAINTER, nowMillis = System.currentTimeMillis())
+        }
+        val post = PostContent(
+            listOf(
+                PostBlock.Paragraph(
+                    listOf(PostInline.Text("beta then "), PostInline.Smiley(SmileyKind.Builtin(":o"), url)),
+                ),
+            ),
+        )
+        setSelectableContent {
+            CompositionLocalProvider(LocalMediaAttemptLedger provides ledger) {
+                PostRenderer(post)
+            }
+        }
+
+        compose.runOnIdle { selection.select(TextRange(0, "beta then :".length)) }
+        compose.runOnIdle {
+            assertEquals("beta then :", selection.selectedTexts.single().text)
+            assertEquals("beta then :o", selectedPostPlainText(selection.selectedTexts))
+        }
     }
 
     @Test

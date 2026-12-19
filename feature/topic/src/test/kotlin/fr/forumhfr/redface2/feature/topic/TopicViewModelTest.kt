@@ -67,6 +67,7 @@ import fr.forumhfr.redface2.core.model.blacklist.BlacklistEntry
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.write.EditPostContext
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
@@ -158,6 +159,30 @@ class TopicViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(emptyList<QuoteSelection>()), openings)
         assertEquals(1, drafts.writes)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `selected quote is stored inline even with cards enabled`() = runTest {
+        val drafts = VersionedEditorDraftStore()
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 1)))),
+            authRepository = FakeAuthRepository(AuthState.Authenticated("tester")),
+            userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = true),
+            draftStore = drafts,
+        )
+        val body = QuoteBody.Excerpt("[b]part[/b]")
+        val selected = QuoteSelection(QuoteLocator(2, 101, null), "alice", "preview", body)
+        val openings = mutableListOf<List<QuoteSelection>>()
+        model.prepareEditorQuotes(listOf(selected), openings::add)
+        advanceUntilIdle()
+        assertEquals(listOf(emptyList<QuoteSelection>()), openings)
+        val key = EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_POST)
+        assertEquals(body, drafts.entries[key]?.draft?.pendingInlineQuoteRequest?.quotes?.single()?.body)
+        model.prepareEditorQuotes(listOf(selected.copy(body = QuoteBody.Full)), openings::add)
+        advanceUntilIdle()
+        assertEquals(listOf(selected.copy(body = QuoteBody.Full)), openings.last())
         destroyViewModel(model)
     }
 

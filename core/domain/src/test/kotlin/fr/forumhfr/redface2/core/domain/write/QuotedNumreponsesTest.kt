@@ -25,6 +25,13 @@ class QuotedNumreponsesTest {
     }
 
     @Test
+    fun `an unterminated opening does not hide the next cited post`() {
+        val bbcode = "[quotemsg=101,1,7[quotemsg=202,2,8]texte[/quotemsg]"
+
+        assertEquals(listOf(202), QuotedNumreponses.fromBbcode(bbcode))
+    }
+
+    @Test
     fun `deduplicates a post cited twice and returns empty without any tag`() {
         assertEquals(
             listOf(101, 202),

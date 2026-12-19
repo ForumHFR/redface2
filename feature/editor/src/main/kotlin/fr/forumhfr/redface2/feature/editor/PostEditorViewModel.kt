@@ -36,6 +36,7 @@ import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionState
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.SubmissionRequest
 import fr.forumhfr.redface2.core.domain.editor.insertEditorQuotes
+import fr.forumhfr.redface2.core.domain.editor.isDeliveredIn
 import fr.forumhfr.redface2.core.domain.editor.mergeEditorBody
 import fr.forumhfr.redface2.core.domain.editor.narrowDraftOffers
 import fr.forumhfr.redface2.core.domain.editor.validateBbcodeDraft
@@ -59,6 +60,7 @@ import fr.forumhfr.redface2.core.model.editor.ImagePickerEvent
 import fr.forumhfr.redface2.core.model.write.EditPostContext
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.model.write.PrivateMessageEditContext
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
@@ -214,8 +216,8 @@ class PostEditorViewModel @AssistedInject constructor(
      * together) : `:app` empties the multi-quote basket on it. Its own conflated channel, not an
      * effect : a delivery is not a navigation outcome and must never precede one in that queue.
      */
-    private val _quotesDelivered: Channel<Unit> = Channel(capacity = Channel.CONFLATED)
-    val quotesDelivered: Flow<Unit> = _quotesDelivered.receiveAsFlow()
+    private val _quotesDelivered: Channel<PendingInlineQuoteRequest> = Channel(capacity = Channel.CONFLATED)
+    val quotesDelivered: Flow<PendingInlineQuoteRequest> = _quotesDelivered.receiveAsFlow()
 
     // Keep the last served capability across token invalidation; null means no form has loaded yet.
     private var servedSubjectEditable: Boolean? = null
@@ -496,9 +498,9 @@ class PostEditorViewModel @AssistedInject constructor(
         if (!quoteCardsDelivered) {
             // Room owns the rendering of this durable handoff; never also deliver it as a card.
             // Consume cards once, including across Room reconciliation after a failed write.
-            val inlinePosts = pending?.quotes?.map { it.numreponse }.orEmpty().toSet()
+            val inlineQuotes = pending?.quotes?.map { it.numreponse to it.body }.orEmpty().toSet()
             val delivered = request.initialQuotes.takeUnless { restoration.isRecreation }.orEmpty()
-                .filterNot { it.numreponse in inlinePosts }
+                .filterNot { (it.numreponse to it.body) in inlineQuotes }
             val cards = distinctQuoteCards(checkNotNull(request.cat), delivered)
             _state.update { it.copy(quotes = cards) }
             quoteCardsDelivered = true
@@ -506,7 +508,7 @@ class PostEditorViewModel @AssistedInject constructor(
         }
         if (pending != null) {
             setPendingQuotes(pending.quotes.map {
-                QuoteSelection(QuoteLocator(it.page, it.numreponse, it.ref), "", "", it.truncate)
+                QuoteSelection(QuoteLocator(it.page, it.numreponse, it.ref), "", "", it.body)
             })
             _state.update { it.copy(isInitializing = false) }
             servePendingInlineQuoteIfEligible(requestDelivery = true)
@@ -558,7 +560,7 @@ class PostEditorViewModel @AssistedInject constructor(
         viewModelScope.launch {
             // ED-88: Ignore seals an inserted delivery only while all its quotes remain in the field.
             val sealsDelivery = pending != null && pending == deliveredInlineQuoteRequest &&
-                !_state.value.unreadableQuoteRequest && containsAllRequestedQuotes(pending)
+                !_state.value.unreadableQuoteRequest && hasDeliveredQuotes(pending)
             val result = if (_state.value.unreadableQuoteRequest) {
                 submission.drafts.discardUnreadableInlineQuoteRequest()
             } else {
@@ -576,7 +578,7 @@ class PostEditorViewModel @AssistedInject constructor(
                     finishInlineQuoteDelivery()
                     // Sealed: C was written with Q. Not sealed: edits made while the delivery was
                     // pending were never autosaved (draftSnapshot is null until now), so persist C.
-                    if (sealsDelivery) _quotesDelivered.trySend(Unit) else scheduleAutosave()
+                    if (sealsDelivery) _quotesDelivered.trySend(checkNotNull(pending)) else scheduleAutosave()
                     if (loadedForm == null) {
                         loadReplyFormIfPossible(preserveDraft = true)
                     }
@@ -658,8 +660,7 @@ class PostEditorViewModel @AssistedInject constructor(
             val outcome = runCatching {
                 quoteMaterializer.fetchFormWithQuotes(
                     context = quoteContext,
-                    extraQuoteNumreponses = quotes.drop(1).map { it.numreponse },
-                    truncate = quotes.any { it.truncate },
+                    selections = quotes,
                 ).also { currentCoroutineContext().ensureActive() }
             }
             if (submission.session != opening) return@launch
@@ -727,16 +728,16 @@ class PostEditorViewModel @AssistedInject constructor(
         commitInlineQuoteDelivery()
     }
 
-    private fun containsAllRequestedQuotes(pending: PendingInlineQuoteRequest): Boolean =
-        QuotedNumreponses.fromBbcode(bodyFieldState.text.toString())
-            .containsAll(pending.quotes.map { it.numreponse })
+    private fun hasDeliveredQuotes(pending: PendingInlineQuoteRequest): Boolean =
+        pending == deliveredInlineQuoteRequest &&
+            pending.isDeliveredIn(bodyFieldState.text.toString(), deliveredQuoteBody.orEmpty())
 
     /** Settle this request; only a field holding every requested quote seals its delivery. */
     private suspend fun commitInlineQuoteDelivery(): Unit = quoteCommit.withLock {
         // A close settling this delivery may queue behind the first CAS: it then finds Q consumed.
         val pending = submission.drafts.pendingInlineQuoteRequest ?: return@withLock
         submission.flush(null)
-        val sealsDelivery = containsAllRequestedQuotes(pending)
+        val sealsDelivery = hasDeliveredQuotes(pending)
         val result = if (sealsDelivery) {
             submission.drafts.consumeInlineQuoteRequest(pending, deliveredDraft(), deliveredBody = deliveredQuoteBody)
         } else submission.drafts.consumeInlineQuoteRequest(pending)
@@ -745,7 +746,7 @@ class PostEditorViewModel @AssistedInject constructor(
             finishInlineQuoteDelivery()
             deliveredQuoteBody = null
             if (sealsDelivery) {
-                _quotesDelivered.trySend(Unit) // ED-88: all citations are durable, the basket may go.
+                _quotesDelivered.trySend(pending)
                 if (duplicateQuoteDelivery) chromeEvents.quoteAlreadyDelivered()
             }
             duplicateQuoteDelivery = false
@@ -839,7 +840,7 @@ class PostEditorViewModel @AssistedInject constructor(
                 unreadableQuoteRequest = unreadable,
                 // A successful Room reread is authoritative, including a request consumed elsewhere.
                 pendingQuotes = if (submission.isInitialized) pending?.quotes?.map { quote ->
-                    QuoteSelection(QuoteLocator(quote.page, quote.numreponse, quote.ref), "", "", quote.truncate)
+                    QuoteSelection(QuoteLocator(quote.page, quote.numreponse, quote.ref), "", "", quote.body)
                 }.orEmpty() else it.pendingQuotes,
                 quoteFetchFailures = if (requestResolved) 0 else it.quoteFetchFailures,
                 submitError = when {
@@ -1660,6 +1661,8 @@ class PostEditorViewModel @AssistedInject constructor(
         val mapped = when (error) {
             is SessionExpiredException -> EditorErrors.sessionExpired
             else -> when {
+                quoteFetch && _state.value.pendingQuotes.any { it.body is QuoteBody.Excerpt } ->
+                    EditorErrors.selectedQuoteFetchFailed
                 quoteFetch ->
                     EditorErrors.quoteFetchFailed(inline = _state.value.pendingQuotes.isNotEmpty())
                 error is IOException -> EditorErrors.formNetwork
@@ -1860,8 +1863,7 @@ class PostEditorViewModel @AssistedInject constructor(
         val reason = try {
             return quoteMaterializer.fetchFormWithQuotes(
                 context = context,
-                extraQuoteNumreponses = quotes.drop(1).map { it.numreponse },
-                truncate = quotes.any { it.truncate },
+                selections = quotes,
             )
         } catch (_: SessionExpiredException) {
             EditorPreparationException.Reason.SESSION_EXPIRED

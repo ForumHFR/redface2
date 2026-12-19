@@ -29,6 +29,7 @@ import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.write.ReplyRepository
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.ReplyForm
@@ -187,17 +188,19 @@ class QuickReplyRestorationTest {
     }
 
     @Test
-    fun `saving a launch writes metadata and a dropped flag without any quote data`() {
+    fun `saving a launch writes basket provenance without any quote data`() {
         val launch = QuickReplyLaunch(
             REQUEST,
-            initialQuotes = listOf(QuoteSelection(QuoteLocator(3, 101, 7), "alice", "private preview", true)),
+            initialQuotes = listOf(
+                QuoteSelection(QuoteLocator(3, 101, 7), "alice", "private preview", QuoteBody.Beginning),
+            ),
             consumesBasket = true,
         )
         val scope = object : SaverScope {
             override fun canBeSaved(value: Any): Boolean = true
         }
         val saved = with(QuickReplyLaunchSaver) { scope.save(launch) }
-        assertEquals(listOf(23, 401, 35421, 3, true, false), saved)
+        assertEquals(listOf(23, 401, 35421, 3, true, false, false), saved)
     }
 
     @Test
@@ -209,7 +212,9 @@ class QuickReplyRestorationTest {
             listOf<Any>("unreadable old quote fields"),
         ).forEach { tail ->
             val restored = QuickReplyLaunchSaver.restore(listOf(23, 401, 35421, 3, true) + tail)
-            assertEquals(QuickReplyLaunch(REQUEST, consumesBasket = true, legacyQuoteRequestDropped = true), restored)
+            assertEquals(QuickReplyLaunch(
+                REQUEST, consumesBasket = true, legacyQuoteRequestDropped = true, consumesInlineBasket = false,
+            ), restored)
         }
     }
 

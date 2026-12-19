@@ -7,6 +7,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -65,6 +70,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.test.FakeImageLoaderEngine
 import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
@@ -72,9 +78,11 @@ import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.domain.messages.MessagesRepository
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPreview
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
 import fr.forumhfr.redface2.core.ui.post.POST_CARD_SHELL_DIVIDER_TAG
 import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import fr.forumhfr.redface2.feature.messages.NoopShadowMagnifier
@@ -764,11 +772,74 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
+    fun `MP selection quotes through the direct reply with source page and ref`() {
+        val text = "Selected"
+        val post = message(101, "Alice", text).copy(quoteRef = 4)
+        val initial = contentState(messages = listOf(post), page = 2, totalPages = 2, canReply = true)
+        val state = mutableStateOf(initial)
+        val direct = mutableListOf<QuoteSelection>()
+        var menu: TextContextMenuDataProvider? = null
+        val previewParser = BbcodePreviewParser { bbcode ->
+            assertEquals("[quotemsg=1,1,1]$text[/quotemsg]", bbcode)
+            PostContent(listOf(PostBlock.Quote(null, 1, 1, post.content)))
+        }
+        val toolbar = object : TextContextMenuProvider {
+            override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                menu = dataProvider
+                awaitCancellation()
+            }
+        }
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(
+                    LocalTextContextMenuToolbarProvider provides toolbar,
+                    LocalQuoteSelectionPreviewParser provides previewParser,
+                ) {
+                    PrivateMessageThreadContent(
+                        state = state.value,
+                        isMultiRecipientHint = false,
+                        callbacks = NO_OP_CALLBACKS.copy(onQuote = { direct += it },
+                            onToggleMultiQuote = { error("Selected quote must not enter the basket") }),
+                    )
+                }
+            }
+        }
+        val body = compose.onNodeWithText(text)
+        val layouts = mutableListOf<TextLayoutResult>()
+        body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val point = layouts.single().getBoundingBox(0).center
+        body.performTouchInput { longClick(point) }
+
+        fun quoteAction(): TextContextMenuItem? = checkNotNull(menu).data().components
+            .filterIsInstance<TextContextMenuItem>().singleOrNull { it.label == "Citer" }
+
+        compose.runOnIdle {
+            assertTrue(direct.isEmpty())
+            state.value = contentState(messages = listOf(post.copy(quoteRef = null)), page = 2, canReply = true)
+        }
+        compose.runOnIdle {
+            assertNull(quoteAction())
+            state.value = contentState(messages = listOf(post), page = 2, canReply = false)
+        }
+        compose.runOnIdle {
+            assertNull(quoteAction())
+            state.value = initial
+        }
+        compose.runOnIdle {
+            checkNotNull(quoteAction()).onClick(object : TextContextMenuSession {
+                override fun close() = Unit
+            })
+        }
+        assertEquals(QuoteLocator(2, 101, 4), direct.single().locator)
+        assertEquals("Selected", (direct.single().body as QuoteBody.Excerpt).bbcode)
+    }
+
+    @Test
     fun `quote actions move between footer and header and send identical message coordinates`() {
         val post = message(101, "Alice", "Message citable").copy(quoteRef = 4)
         val state = mutableStateOf(contentState(messages = listOf(post), canReply = true))
         val basket = mutableStateOf(emptyList<QuoteSelection>())
-        val quotedMessages = mutableListOf<Post>()
+        val quotedMessages = mutableListOf<QuoteSelection>()
         val toggledSelections = mutableListOf<QuoteSelection>()
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
@@ -811,8 +882,8 @@ class PrivateMessageThreadContentTest {
             .performClick()
         add.assert(button).assertIsNotSelected().performClick()
 
-        assertEquals(listOf(post, post), quotedMessages)
         val locator = QuoteLocator(page = 1, numreponse = 101, ref = 4)
+        assertEquals(listOf(locator, locator), quotedMessages.map { it.locator })
         assertEquals(listOf(locator, locator, locator), toggledSelections.map { it.locator })
     }
 

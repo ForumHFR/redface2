@@ -1228,7 +1228,7 @@ class PostEditorRestorationTest {
 
     private fun request() = PostEditorRequest(PostEditorMode.Reply, 23, 35421, null, 1, 0)
     private fun form(body: String) = ReplyForm("hash", "topic", emptyMap(), false, body)
-    private fun card() = QuoteSelection(QuoteLocator(1, 101, null), "author", "preview", false)
+    private fun card() = QuoteSelection(QuoteLocator(1, 101, null), "author", "preview")
     private fun pending() = PendingInlineQuoteRequest(23, 35421, listOf(PendingInlineQuoteRequest.Quote(101, 1)))
 
     private class GatedStore : VersionedEditorDraftStore() {

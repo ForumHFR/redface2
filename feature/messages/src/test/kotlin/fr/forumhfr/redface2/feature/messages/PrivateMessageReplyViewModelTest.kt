@@ -24,6 +24,7 @@ import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.SubmissionBodyMutation
 import fr.forumhfr.redface2.core.domain.editor.SubmissionErrorProbe
 import fr.forumhfr.redface2.core.domain.editor.SubmissionProbe
+import fr.forumhfr.redface2.core.domain.editor.UnreadableInlineQuoteRequestException
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.smiley.SmileyLocalCollectionSnapshot
@@ -45,6 +46,7 @@ import fr.forumhfr.redface2.core.model.editor.ImagePickerEvent
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyFailureReason
@@ -127,7 +129,7 @@ class PrivateMessageReplyViewModelTest {
     private suspend fun enqueueQuoteLaunch(source: PrivateMessageReplyRequest) {
         val quotes = source.quote?.let { listOf(PendingInlineQuoteRequest.Quote(it.numreponse, source.page, it.ref)) }
             ?: source.initialQuotes.map { PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page,
-                requireNotNull(it.locator.ref), it.truncate) }
+                requireNotNull(it.locator.ref), it.body) }
         val pending = PendingInlineQuoteRequest.privateMessage(source.threadId, quotes)
         val drafts = fr.forumhfr.redface2.core.domain.editor.EditorDraftSession(draftStore, pending.key)
         drafts.load()
@@ -265,12 +267,12 @@ class PrivateMessageReplyViewModelTest {
         draftStore.preload(pending.key, EditorDraftStore.Draft("D", isPrivate = true,
             pendingInlineQuoteRequest = pending))
         val vm = viewModel(repository)
-        assertFalse(vm.state.value.canIgnorePendingQuote)
+        assertNull(vm.state.value.quoteToIgnore)
         vm.editBody(TextFieldValue("typed C"))
         vm.retryFormLoad()
         runCurrent()
-        assertTrue(vm.state.value.canIgnorePendingQuote)
-        vm.onPendingQuoteIgnored()
+        assertNotNull(vm.state.value.quoteToIgnore)
+        ignoreDisplayedQuote(vm)
         runCurrent()
         assertEquals("typed C", vm.bodyFieldState.text.toString())
         assertEquals("D", vm.state.value.restorableDraft)
@@ -540,21 +542,178 @@ class PrivateMessageReplyViewModelTest {
         vm.editBody(TextFieldValue("typed C"))
         vm.retryFormLoad()
         runCurrent()
-        assertTrue(vm.state.value.canIgnorePendingQuote)
+        assertNotNull(vm.state.value.quoteToIgnore)
         // Another editor consumes the request and moves the row on.
         val entry = checkNotNull(draftStore.entries[pending.key])
         draftStore.entries[pending.key] = entry.copy(
             draft = entry.draft.copy(pendingInlineQuoteRequest = null), version = entry.version + 1,
         )
-        vm.onPendingQuoteIgnored()
+        ignoreDisplayedQuote(vm)
         runCurrent()
         // Nothing is left to ignore: the reply is released, loads its form and keeps the field.
         assertFalse(vm.state.value.quotePending)
-        assertFalse(vm.state.value.canIgnorePendingQuote)
+        assertNull(vm.state.value.quoteToIgnore)
         assertFalse(vm.state.value.formError)
         assertEquals("typed C", vm.bodyFieldState.text.toString())
         assertNull(draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
         coVerify(exactly = 0) { repository.submitReply(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `MP Ignore leaves a concurrently expanded request pending - ED132`() = runTest {
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers {
+            if (firstArg<PrivateMessageReplyContext>().quote != null) throw IOException("offline")
+            form()
+        }
+        val full = PendingInlineQuoteRequest.Quote(101, 2, 7)
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId, listOf(full))
+        draftStore.preload(pending.key, EditorDraftStore.Draft("", isPrivate = true,
+            pendingInlineQuoteRequest = pending))
+        val vm = viewModel(repository)
+        vm.retryFormLoad()
+        runCurrent()
+        assertNotNull(vm.state.value.quoteToIgnore)
+
+        val excerpt = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(full.copy(body = QuoteBody.Excerpt("part"))))
+        val other = EditorDraftSession(draftStore, pending.key)
+        other.load()
+        assertTrue(other.enqueueInlineQuoteRequest(excerpt) is EditorDraftStore.StoreWriteResult.Written)
+
+        ignoreDisplayedQuote(vm)
+        runCurrent()
+
+        assertEquals(pending.merge(excerpt), draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
+        assertTrue(vm.state.value.excerptPending)
+        assertNull(vm.state.value.quoteToIgnore)
+        coVerify(exactly = 2) { repository.fetchReplyForm(any(), any()) }
+    }
+
+    @Test
+    fun `MP double Ignore during conflict recovery keeps the expanded request - ED132`() = runTest {
+        val offersReadStarted = CompletableDeferred<Unit>()
+        val releaseOffersRead = CompletableDeferred<Unit>()
+        var pauseOffersRead = false
+        draftStore = object : VersionedEditorDraftStore() {
+            override suspend fun loadOffers(owner: String?, key: String): List<EditorDraftStore.DraftOffer> {
+                if (pauseOffersRead) {
+                    offersReadStarted.complete(Unit)
+                    releaseOffersRead.await()
+                }
+                return super.loadOffers(owner, key)
+            }
+        }
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers {
+            if (firstArg<PrivateMessageReplyContext>().quote != null) throw IOException("offline")
+            form()
+        }
+        val full = PendingInlineQuoteRequest.Quote(101, 2, 7)
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId, listOf(full))
+        draftStore.preload(pending.key, EditorDraftStore.Draft("", isPrivate = true,
+            pendingInlineQuoteRequest = pending))
+        val vm = viewModel(repository)
+        vm.retryFormLoad()
+        runCurrent()
+        assertNotNull(vm.state.value.quoteToIgnore)
+
+        val excerpt = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(full.copy(body = QuoteBody.Excerpt("part"))))
+        val other = EditorDraftSession(draftStore, pending.key)
+        other.load()
+        assertTrue(other.enqueueInlineQuoteRequest(excerpt) is EditorDraftStore.StoreWriteResult.Written)
+
+        val displayedQuote = checkNotNull(vm.state.value.quoteToIgnore)
+        pauseOffersRead = true
+        vm.onPendingQuoteIgnored(displayedQuote)
+        runCurrent()
+        assertTrue(offersReadStarted.isCompleted)
+        // The row already exposes the expanded request while the first action is still suspended.
+        vm.onPendingQuoteIgnored(displayedQuote)
+        releaseOffersRead.complete(Unit)
+        runCurrent()
+
+        assertEquals(pending.merge(excerpt), draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
+        assertTrue(vm.state.value.excerptPending)
+        assertNull(vm.state.value.quoteToIgnore)
+        coVerify(exactly = 2) { repository.fetchReplyForm(any(), any()) }
+    }
+
+    @Test
+    fun `MP stale Ignore after an uncertain draft reread leaves the expanded quote available to resume`() = runTest {
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } returns form(
+            initialContent = "[quotemsg=101]original[/quotemsg]",
+        )
+        val full = PendingInlineQuoteRequest.Quote(101, 2, 7)
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId, listOf(full))
+        val key = pending.key
+        val token = EditorDraftStore.AttemptToken(checkNotNull(draftStore.activeOwner), key, "uncertain", 1)
+        draftStore.entries[key] = EditorDraftStore.DraftEntry(
+            draft = EditorDraftStore.Draft("typed C", isPrivate = true, pendingInlineQuoteRequest = pending),
+            version = token.version,
+            attempt = EditorDraftStore.Attempt(token, EditorDraftStore.AttemptStatus.UNCERTAIN),
+        )
+        val vm = viewModel(repository)
+        assertTrue(vm.state.value.hasDormantQuote)
+        assertNotNull(vm.state.value.quoteToIgnore)
+        val displayedQuote = checkNotNull(vm.state.value.quoteToIgnore)
+        val ignoreDisplayedQuote = { vm.onPendingQuoteIgnored(displayedQuote) }
+
+        val excerpt = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(full.copy(body = QuoteBody.Excerpt("part"))))
+        val other = EditorDraftSession(draftStore, key)
+        other.load()
+        assertTrue(other.enqueueInlineQuoteRequest(excerpt) is EditorDraftStore.StoreWriteResult.Written)
+
+        ignoreDisplayedQuote()
+        runCurrent()
+        assertTrue(vm.state.value.excerptPending)
+        val expanded = pending.merge(excerpt)
+        assertEquals(PendingReplyQuote.Readable(expanded), vm.state.value.quoteToIgnore)
+
+        ignoreDisplayedQuote()
+        runCurrent()
+        assertEquals(expanded, draftStore.saved[key]?.pendingInlineQuoteRequest)
+        assertTrue(vm.state.value.hasDormantQuote)
+        coVerify(exactly = 0) { repository.fetchReplyForm(any(), any()) }
+
+        vm.onPendingQuoteResumed()
+        runCurrent()
+        assertNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
+        assertTrue(vm.bodyFieldState.text.contains("[quotemsg=101]part[/quotemsg]"))
+        assertTrue(vm.bodyFieldState.text.contains("typed C"))
+        coVerify(exactly = 0) { repository.submitReply(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `MP Ignore for an unreadable quote stays bound to its displayed revision`() = runTest {
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } returns form()
+        val key = EditorDraftKey.mpReply(request.threadId)
+        draftStore.preload(key, EditorDraftStore.Draft("D", isPrivate = true))
+        draftStore.loadFailure = UnreadableInlineQuoteRequestException()
+        val vm = viewModel(repository)
+        val displayedQuote = checkNotNull(vm.state.value.quoteToIgnore)
+
+        val entry = checkNotNull(draftStore.entries[key])
+        val replacement = entry.copy(version = entry.version + 1)
+        draftStore.entries[key] = replacement
+        vm.onPendingQuoteIgnored(displayedQuote)
+        runCurrent()
+        assertEquals(PendingReplyQuote.Unreadable(replacement.version), vm.state.value.quoteToIgnore)
+
+        vm.onPendingQuoteIgnored(displayedQuote)
+        runCurrent()
+        assertEquals(replacement, draftStore.entries[key])
+        assertNotNull(draftStore.loadFailure)
+
+        ignoreDisplayedQuote(vm)
+        runCurrent()
+        assertNull(draftStore.loadFailure)
+        assertFalse(vm.state.value.quotePending)
+        assertTrue(vm.state.value.formAvailable)
     }
 
     @Test
@@ -666,6 +825,47 @@ class PrivateMessageReplyViewModelTest {
         assertEquals(delivered, draftStore.saved[key]?.body)
         assertNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
         assertFalse(vm.state.value.formError)
+    }
+
+    @Test
+    fun `MP close during reload cannot seal a newly requested excerpt with the staged full quote`() = runTest {
+        val key = EditorDraftKey.mpReply(request.threadId)
+        val full = PendingInlineQuoteRequest.privateMessage(
+            request.threadId, listOf(PendingInlineQuoteRequest.Quote(101, 2, 7)),
+        )
+        val excerpt = PendingInlineQuoteRequest.privateMessage(
+            request.threadId, listOf(full.quotes.single().copy(body = QuoteBody.Excerpt("part"))),
+        )
+        draftStore.preload(key, EditorDraftStore.Draft("", isPrivate = true, pendingInlineQuoteRequest = full))
+        val firstGet = CompletableDeferred<ReplyForm>()
+        val retryGet = CompletableDeferred<ReplyForm>()
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers { firstGet.await() }
+        val vm = viewModel(repository)
+        runCurrent()
+
+        val other = EditorDraftSession(draftStore, key)
+        other.load()
+        assertTrue(other.enqueueInlineQuoteRequest(excerpt) is EditorDraftStore.StoreWriteResult.Written)
+        val expandedRequest = full.merge(excerpt)
+        val quote = "[quotemsg=101,1,7]full[/quotemsg]"
+        firstGet.complete(form(initialContent = quote))
+        runCurrent()
+        assertTrue(vm.state.value.quoteCommitPending)
+        assertEquals(expandedRequest, draftStore.saved[key]?.pendingInlineQuoteRequest)
+
+        coEvery { repository.fetchReplyForm(any(), any()) } coAnswers { retryGet.await() }
+        vm.retryFormLoad()
+        runCurrent()
+        assertTrue(vm.state.value.isLoadingForm)
+        vm.quotesDelivered.test {
+            vm.onCloseRequested()
+            runCurrent()
+            assertEquals(expandedRequest, draftStore.saved[key]?.pendingInlineQuoteRequest)
+            assertEquals("$quote\n", draftStore.saved[key]?.body)
+            expectNoEvents()
+        }
+        vm.effects.test { assertEquals(PrivateMessageReplyEffect.CloseCommitted, awaitItem()) }
     }
 
     @Test
@@ -1083,7 +1283,7 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
-    fun `multi quote hydrates every server prefill and submits with the first locator`() = runTest {
+    fun `mixed full and excerpt quote hydrates both bodies and submits with the first locator`() = runTest {
         val repository = mockk<PrivateMessageWriteRepository>()
         val firstPrefill = "[quotemsg=303,2,1]Trois[/quotemsg]\n"
         val secondPrefill = "[quotemsg=101,9,1]Un[/quotemsg]\n"
@@ -1091,7 +1291,9 @@ class PrivateMessageReplyViewModelTest {
             threadId = 3_000_001,
             page = 6,
             initialQuotes = listOf(
-                QuoteSelection(QuoteLocator(page = 8, numreponse = 303, ref = 2), "Carol", "Trois"),
+                QuoteSelection(
+                    QuoteLocator(page = 8, numreponse = 303, ref = 2), "Carol", "Trois", QuoteBody.Excerpt("part"),
+                ),
                 QuoteSelection(QuoteLocator(page = 3, numreponse = 101, ref = 9), "Alice", "Un"),
             ),
         )
@@ -1115,7 +1317,7 @@ class PrivateMessageReplyViewModelTest {
             smileyRepository(), favoriteRepository, localCollections,
         ).also(::trackViewModel)
 
-        val expected = firstPrefill + "\n" + secondPrefill
+        val expected = firstPrefill.replace("Trois", "part") + "\n" + secondPrefill
         assertEquals(expected, viewModel.bodyFieldState.text.toString())
         viewModel.onSubmit()
 
@@ -1147,11 +1349,12 @@ class PrivateMessageReplyViewModelTest {
             smileyRepository(), favoriteRepository, localCollections,
         ).also(::trackViewModel)
         val key = EditorDraftKey.mpReply(quoteRequest.threadId)
+        val pending = checkNotNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
         viewModel.quotesDelivered.test {
             runCurrent()
             expectNoEvents() // Requested, not delivered: the basket stays armed.
             formGate.complete(form(initialContent = prefill))
-            awaitItem()
+            assertEquals(pending, awaitItem())
             assertNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
             assertEquals(prefill, draftStore.saved[key]?.body)
             advanceUntilIdle()
@@ -1203,12 +1406,12 @@ class PrivateMessageReplyViewModelTest {
 
     @Test
     fun `ED88 MP Ignore consumes a deleted quote without a seal`() =
-        assertMpQuoteSettlement(PrivateMessageReplyViewModel::onPendingQuoteIgnored,
+        assertMpQuoteSettlement(::ignoreDisplayedQuote,
             intact = false, quoteNumbers = listOf(101))
 
     @Test
     fun `ED88 MP Ignore consumes a partial two-quote delivery without a seal`() =
-        assertMpQuoteSettlement(PrivateMessageReplyViewModel::onPendingQuoteIgnored, intact = false)
+        assertMpQuoteSettlement(::ignoreDisplayedQuote, intact = false)
 
     @Test
     fun `ED88 MP close consumes a partial two-quote delivery without a seal`() =
@@ -1220,7 +1423,7 @@ class PrivateMessageReplyViewModelTest {
 
     @Test
     fun `ED88 MP Ignore seals an intact two-quote delivery`() =
-        assertMpQuoteSettlement(PrivateMessageReplyViewModel::onPendingQuoteIgnored, intact = true)
+        assertMpQuoteSettlement(::ignoreDisplayedQuote, intact = true)
 
     @Test
     fun `ED88 MP close seals an intact two-quote delivery`() =
@@ -1229,6 +1432,10 @@ class PrivateMessageReplyViewModelTest {
     @Test
     fun `ED88 MP Reload seals an intact two-quote delivery`() =
         assertMpQuoteSettlement(PrivateMessageReplyViewModel::retryFormLoad, intact = true)
+
+    private fun ignoreDisplayedQuote(vm: PrivateMessageReplyViewModel) {
+        vm.onPendingQuoteIgnored(checkNotNull(vm.state.value.quoteToIgnore))
+    }
 
     private fun assertMpQuoteSettlement(
         action: (PrivateMessageReplyViewModel) -> Unit,
@@ -1287,7 +1494,7 @@ class PrivateMessageReplyViewModelTest {
         assertEquals(pending, draftStore.saved[pending.key]?.pendingInlineQuoteRequest)
         quoteNumbers.forEach { assertTrue(vm.bodyFieldState.text.contains("[quotemsg=$it]quote[/quotemsg]")) }
         assertTrue(vm.state.value.quoteCommitPending)
-        assertTrue(vm.state.value.canIgnorePendingQuote)
+        assertNotNull(vm.state.value.quoteToIgnore)
         return vm
     }
 
