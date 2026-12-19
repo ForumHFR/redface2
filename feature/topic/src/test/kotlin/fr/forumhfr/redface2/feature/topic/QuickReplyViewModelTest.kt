@@ -1488,7 +1488,7 @@ private class GatedQuoteFormRepository(
     ): ReplySubmitResult = ReplySubmitResult.Success(refreshUrl = null, targetPage = null)
 }
 
-private class FakeQuickReplyRepository(
+internal class FakeQuickReplyRepository(
     private val results: MutableList<ReplySubmitResult> = mutableListOf(),
     private val quotePrefills: Map<Int, String> = emptyMap(),
 ) : ReplyRepository {

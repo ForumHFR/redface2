@@ -148,6 +148,7 @@ private fun joinEditorParts(first: String, second: String): String = when {
 /** ED-52: compare intact blocks by number and content inside an already validated owning scope. */
 data class FilteredEditorQuotes(val body: String, val duplicates: Int)
 
+/** A nested quote contributes to its outer block's identity. Only outer blocks count as deliveries. */
 fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes {
     val present = editorQuoteBlocks(current, outerOnly = true).map { it.identity }.toMutableSet()
     var duplicates = 0

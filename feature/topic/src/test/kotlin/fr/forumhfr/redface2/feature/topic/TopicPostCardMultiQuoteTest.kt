@@ -36,16 +36,15 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsClock
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.Draft
 import fr.forumhfr.redface2.core.domain.editor.EditorSessionResources
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.media.PostImageSaver
-import fr.forumhfr.redface2.core.domain.write.ReplyRepository
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.Post
-import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
@@ -53,14 +52,8 @@ import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
-import fr.forumhfr.redface2.core.model.write.ReplyContext
-import fr.forumhfr.redface2.core.model.write.ReplyForm
-import fr.forumhfr.redface2.core.model.write.ReplySubmitResult
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.mockk
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -344,12 +337,7 @@ class TopicPostCardMultiQuoteTest {
         drafts.preload(key, Draft("", pendingInlineQuoteRequest = pending))
         val full = "[quotemsg=${post.numreponse}]full[/quotemsg]"
         val excerpt = full.replace("]full", "]part")
-        val replies = mockk<ReplyRepository>()
-        coEvery { replies.fetchReplyForm(any()) } coAnswers {
-            val context = firstArg<ReplyContext>()
-            ReplyForm("hash", "topic", emptyMap(), false, full.takeIf { context.quotedNumreponse != null }.orEmpty())
-        }
-        coEvery { replies.submitReply(any(), any(), any(), any()) } returns ReplySubmitResult.Success(null, null)
+        val replies = FakeQuickReplyRepository(quotePrefills = mapOf(post.numreponse to full))
         val request = QuickReplyRequest(topic.cat, topic.subcat, topic.post, topic.page)
         var consumed = 0
         lateinit var sheet: QuickReplyViewModel
@@ -386,7 +374,7 @@ class TopicPostCardMultiQuoteTest {
         composeTestRule.onNodeWithText("Envoyer").performClick()
         composeTestRule.waitForIdle()
         assertEquals(1, consumed)
-        coVerify(exactly = 1) { replies.submitReply(any(), any(), "$full\n\n$excerpt\n", any()) }
+        assertEquals(listOf("$full\n\n$excerpt\n"), replies.submittedBodies)
     }
 
     @Test
