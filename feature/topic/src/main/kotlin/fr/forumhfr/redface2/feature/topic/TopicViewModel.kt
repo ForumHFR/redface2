@@ -353,7 +353,10 @@ class TopicViewModel @AssistedInject constructor(
         val initialScrollTo: Boolean = false,
     ) {
         val pending = TopicUiState.Landing.Pending(
-            id, page, pageStep = landing is PendingLanding.PageStep, flagRead = landing is PendingLanding.FlagRead,
+            id,
+            page,
+            pageStep = landing is PendingLanding.PageStep,
+            flagRead = landing is PendingLanding.FlagRead || (landing is PendingLanding.Anchor && landing.restoreFlag),
         )
     }
 
@@ -398,7 +401,7 @@ class TopicViewModel @AssistedInject constructor(
         data object Stay : PendingLanding
         data class PostOrBottom(val numreponse: Int) : PendingLanding
         data class PostOrTop(val numreponse: Int) : PendingLanding
-        data class Anchor(val anchor: TopicScrollAnchor) : PendingLanding
+        data class Anchor(val anchor: TopicScrollAnchor, val restoreFlag: Boolean = false) : PendingLanding
         data class PageStep(val source: Int) : PendingLanding
         data object Bottom : PendingLanding
         data object Top : PendingLanding
@@ -477,7 +480,8 @@ class TopicViewModel @AssistedInject constructor(
         val entryLanding: PendingLanding? = when {
             flagRead && restoredAnchor != null -> {
                 savedStateHandle[KEY_SCROLL_TO_CONSUMED] = true
-                PendingLanding.Anchor(restoredAnchor)
+                // A provisional page can still contain a post that the settled page will lose.
+                PendingLanding.Anchor(restoredAnchor, restoreFlag = restoredAnchor.postId != null)
             }
             flagRead && initialScrollTo != null -> PendingLanding.FlagRead(initialScrollTo)
             initialScrollTo != null -> PendingLanding.Post(initialScrollTo, lastRead = request.forceRefresh)
@@ -1486,7 +1490,7 @@ class TopicViewModel @AssistedInject constructor(
         armLanding(if (visit.applied) null else PendingLanding.Stay)
     }
 
-    /** A session or route transition ends the visit, even if its page is retained. */
+    /** Settle any flag landing that belonged to the previous account. */
     private fun endFlagVisit() {
         if (landingVisit?.flagRead == true) {
             invalidateFlagLanding()
@@ -1633,7 +1637,7 @@ class TopicViewModel @AssistedInject constructor(
     }
 
     private fun LandingVisit.needsNewFlagTarget(topic: Topic): Boolean {
-        val read = armed.landing as PendingLanding.FlagRead
+        val read = armed.landing as? PendingLanding.FlagRead ?: return false
         val exactFound = marker?.exact != true && topic.posts.any { it.numreponse == read.numreponse }
         return if (marker == null) {
             effect is TopicEffect.LandingResolvedWithoutScroll && exactFound
@@ -1653,12 +1657,14 @@ class TopicViewModel @AssistedInject constructor(
             // Acknowledging the cache consumed this route target for the old page only.
             savedStateHandle[KEY_SCROLL_TO_CONSUMED] = false
         }
+        val restoredFlag = (intent?.landing as? PendingLanding.Anchor)?.takeIf { it.restoreFlag }
         removeSnapshot(request.page)
-        updateCanonicalPage(page)
+        // Keep the post id in saved state if the process dies again before the corrected landing is applied.
+        updateCanonicalPage(page, anchor = restoredFlag?.anchor ?: pageAnchors[page])
         val landing = when (val previous = intent?.landing) {
             is PendingLanding.Post, is PendingLanding.PostOrTop, is PendingLanding.PostOrBottom,
             is PendingLanding.FlagRead, is PendingLanding.PageStep -> previous
-            else -> pageAnchors[page]?.let { PendingLanding.Anchor(it) } ?: PendingLanding.Top
+            else -> restoredFlag ?: pageAnchors[page]?.let { PendingLanding.Anchor(it) } ?: PendingLanding.Top
         }
         armLanding(landing, initialScrollTo = intent?.initialScrollTo == true)
     }
@@ -1809,7 +1815,8 @@ class TopicViewModel @AssistedInject constructor(
 
     /** #1296 — a retained nav-entry VM starts a fresh visit when its route is left. */
     fun onTopicRouteLeft() {
-        endFlagVisit()
+        // A temporary departure can interrupt delivery before the first landing is acknowledged.
+        if (landingVisit?.applied == true) invalidateFlagLanding()
         submitAcknowledgements.clear()
         clearPollVisit()
     }
@@ -1946,7 +1953,7 @@ class TopicViewModel @AssistedInject constructor(
                 }
             is PendingLanding.PostOrTop -> postOrTopLandingEffect(topic, landing, armed.page, terminal)
             is PendingLanding.PageStep -> resolveSwipeLanding(landing.source, armed.page, pageAnchors[armed.page])
-            is PendingLanding.Anchor -> anchorLandingEffect(landing.anchor, topic, armed.page, terminal)
+            is PendingLanding.Anchor -> anchorLandingEffect(landing, topic, armed.page, terminal)
             PendingLanding.Bottom -> TopicEffect.ScrollToEndOfPage(armed.page)
             PendingLanding.Top -> TopicEffect.ScrollToTop(armed.page)
             PendingLanding.Stay -> TopicEffect.LandingResolvedWithoutScroll(armed.page)
@@ -1954,12 +1961,25 @@ class TopicViewModel @AssistedInject constructor(
         }
 
     private fun anchorLandingEffect(
-        anchor: TopicScrollAnchor,
+        landing: PendingLanding.Anchor,
         topic: Topic,
         page: Int,
         terminal: Boolean,
-    ): TopicEffect? =
-        anchor.takeIf { it.canRestoreOn(topic.posts, terminal) }?.let { TopicEffect.ScrollToAnchor(it, page) }
+    ): TopicEffect? = when {
+        !landing.restoreFlag -> landing.anchor
+            .takeIf { it.canRestoreOn(topic.posts, terminal) }
+            ?.let { TopicEffect.ScrollToAnchor(it, page) }
+        terminal -> TopicEffect.ScrollToAnchor(resolveRestoredFlagAnchor(landing.anchor, topic), page)
+        else -> null
+    }
+
+    private fun resolveRestoredFlagAnchor(anchor: TopicScrollAnchor, topic: Topic): TopicScrollAnchor {
+        val targetId = anchor.postId
+            ?.let { postId -> flagReadTarget(topic, postId, allowFallback = true)?.takeUnless { it == postId } }
+            ?: return anchor
+        val index = requireNotNull(topic.posts.itemIndex(targetId))
+        return TopicScrollAnchor(index, offset = 0, postId = targetId)
+    }
 
     private fun postOrTopLandingEffect(
         topic: Topic,
@@ -2599,9 +2619,9 @@ class TopicViewModel @AssistedInject constructor(
 
     /**
      * F1 — the single writer of the canonical current page outside init : `request`/state,
-     * [KEY_CURRENT_PAGE], and the persisted anchor keys (they described the DEPARTED page).
+     * [KEY_CURRENT_PAGE], and the [anchor] to restore for the new page.
      */
-    private fun updateCanonicalPage(target: Int) {
+    private fun updateCanonicalPage(target: Int, anchor: TopicScrollAnchor? = pageAnchors[target]) {
         if (target != request.page) {
             clearPollVisit()
         }
@@ -2610,7 +2630,7 @@ class TopicViewModel @AssistedInject constructor(
         // Gate Sol PR1 r2 (réserve) — the persisted anchor must describe the NEW current page :
         // a known RAM anchor is copied immediately (a process death before the screen's next
         // reportPageAnchor would otherwise lose the restorable position) ; unknown → cleared.
-        persistPageAnchor(pageAnchors[target])
+        persistPageAnchor(anchor)
         // Only the current page's anchor can change. Refresh projections on departure even
         // if a quick A -> B -> A is conflated before the next composition.
         _state.update { it.copy(request = request, previewRevision = it.previewRevision + 1) }

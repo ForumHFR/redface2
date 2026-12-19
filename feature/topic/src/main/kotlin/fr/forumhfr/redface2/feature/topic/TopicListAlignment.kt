@@ -111,9 +111,10 @@ internal class TopicListAlignment {
         }
     }
 
-    /** Land on the first measured content, cache included, as every landing did before the swipe. */
+    /** A pager step may use the swipe's measured rows. Other landings wait for the current placement. */
     suspend fun applyPosition(model: TopicViewModel, list: LazyListState, effect: TopicEffect.PagePosition) {
-        val loaded = awaitPage(model, effect.page, pageStep = true) ?: return
+        val pending = model.state.value.landing as? TopicUiState.Landing.Pending
+        val loaded = awaitPage(model, effect.page, pageStep = pending?.pageStep == true) ?: return
         if (!model.ownsLanding(effect)) return
         val posts = loaded.topic.posts
         effect.position(posts.size)?.resolve(posts)?.let { list.scrollToItem(it.index, it.offset) }
