@@ -1965,19 +1965,18 @@ class TopicViewModel @AssistedInject constructor(
         topic: Topic,
         page: Int,
         terminal: Boolean,
-    ): TopicEffect? {
-        val anchor = landing.anchor
-        if (landing.restoreFlag) {
-            if (!terminal) return null
-            return TopicEffect.ScrollToAnchor(resolveRestoredFlagAnchor(anchor, topic), page)
-        }
-        return anchor.takeIf { it.canRestoreOn(topic.posts, terminal) }?.let { TopicEffect.ScrollToAnchor(it, page) }
+    ): TopicEffect? = when {
+        !landing.restoreFlag -> landing.anchor
+            .takeIf { it.canRestoreOn(topic.posts, terminal) }
+            ?.let { TopicEffect.ScrollToAnchor(it, page) }
+        terminal -> TopicEffect.ScrollToAnchor(resolveRestoredFlagAnchor(landing.anchor, topic), page)
+        else -> null
     }
 
     private fun resolveRestoredFlagAnchor(anchor: TopicScrollAnchor, topic: Topic): TopicScrollAnchor {
-        val postId = anchor.postId ?: return anchor
-        val targetId = flagReadTarget(topic, postId, allowFallback = true)
-            ?.takeUnless { it == postId } ?: return anchor
+        val targetId = anchor.postId
+            ?.let { postId -> flagReadTarget(topic, postId, allowFallback = true)?.takeUnless { it == postId } }
+            ?: return anchor
         val index = requireNotNull(topic.posts.itemIndex(targetId))
         return TopicScrollAnchor(index, offset = 0, postId = targetId)
     }
