@@ -474,19 +474,17 @@ class SelectedPostBbcodeTest {
         val inner = PostSelectionFrame("/q0/q0", PostSelectionTag.Quote)
         val spoiler = PostSelectionFrame("/q0/q0/s0", PostSelectionTag.Spoiler)
         val nextSpoiler = PostSelectionFrame("/q0/q0/s1", PostSelectionTag.Spoiler)
-        val linkedMedia = buildAnnotatedString {
-            withLink(LinkAnnotation.Url("https://example.test")) {
-                append("lien ")
-                appendPostSmiley(id = "smiley", token = ":jap:")
-            }
-            appendPostInlineImage("photo", "A photo")
-            append("suite")
-        }
+        val linkedMedia = sourceFragment(
+            PostInline.Link("https://example.test", listOf(PostInline.Text("lien "), builtinSmiley(":jap:"))),
+            PostInline.InlineImage("https://example.test/photo.png", "A photo"),
+            PostInline.Text("suite"),
+            block = PostSelectionBlock("/q0/q0/s0/0", listOf(outer, inner, spoiler)),
+        )
         val punctuationPost = punctuationPost()
         val posts = listOf(
             punctuationPost,
             listOf(
-                linkedMedia.withPostSelectionBlock(PostSelectionBlock("/q0/q0/s0/0", listOf(outer, inner, spoiler))),
+                linkedMedia,
                 fragment("second", "/q0/q0/s1/0", outer, inner, nextSpoiler),
                 fragment("  X", "/q0/1", outer, PostSelectionFrame("/q0/1", PostSelectionTag.Fixed)),
                 fragment("val n = a[0]", "/2", PostSelectionFrame("/2", PostSelectionTag.Code)),
@@ -501,11 +499,13 @@ class SelectedPostBbcodeTest {
         var successes = 0
         var refusals = 0
         for (post in posts) {
+            var retainedLink = false
             for (selection in subranges(post)) {
                 when (val result = selectedPostBbcode(selection, previewParser)) {
                     is SelectedPostBbcode.Success -> {
                         assertPreview(selection, parser, result.bbcode)
                         successes++
+                        retainedLink = retainedLink || "[url=" in result.bbcode
                     }
                     is SelectedPostBbcode.Refused -> {
                         assertTrue("Unexpected refusal for $selection: $result", post !== punctuationPost)
@@ -514,6 +514,7 @@ class SelectedPostBbcodeTest {
                     else -> Unit
                 }
             }
+            assertTrue("Expected a retained link in $post", retainedLink)
         }
         assertTrue("Expected broad successful coverage, got $successes", successes > 1_000)
         assertTrue("Expected unsafe selections to be refused", refusals > 0)
@@ -521,21 +522,23 @@ class SelectedPostBbcodeTest {
 
     private fun punctuationPost(): List<AnnotatedString> {
         val spoiler = PostSelectionFrame("/s0", PostSelectionTag.Spoiler)
+        val linkedSmileys = buildList {
+            punctuationSmileys.forEach { token ->
+                add(builtinSmiley(token))
+                add(PostInline.Text(" "))
+            }
+            add(builtinSmiley(":jap:"))
+        }
         return listOf(
             buildAnnotatedString {
                 append("before")
                 punctuationSmileys.forEach { appendPostSmiley(id = it, token = it) }
                 append("after")
             }.withPostSelectionBlock(PostSelectionBlock("/0")),
-            buildAnnotatedString {
-                withLink(LinkAnnotation.Url("https://example.test")) {
-                    punctuationSmileys.forEach {
-                        appendPostSmiley(id = it, token = it)
-                        append(' ')
-                    }
-                    appendPostSmiley(id = "builtin", token = ":jap:")
-                }
-            }.withPostSelectionBlock(PostSelectionBlock("/s0/0", listOf(spoiler))),
+            sourceFragment(
+                PostInline.Link("https://example.test", linkedSmileys),
+                block = PostSelectionBlock("/s0/0", listOf(spoiler)),
+            ),
         )
     }
 
@@ -617,10 +620,16 @@ class SelectedPostBbcodeTest {
 
     private fun link(target: String, label: String) = PostInline.Link(target, listOf(PostInline.Text(label)))
 
-    private fun sourceFragment(vararg inlines: PostInline): AnnotatedString =
+    private fun builtinSmiley(token: String) =
+        PostInline.Smiley(SmileyKind.Builtin(token), "https://example.test/smiley.gif")
+
+    private fun sourceFragment(
+        vararg inlines: PostInline,
+        block: PostSelectionBlock = PostSelectionBlock("/0"),
+    ): AnnotatedString =
         buildInlineText(
             inlines.toList(), TextLinkStyles(), imageAlt = "Image", sourceInlineOffsets = IntArray(inlines.size),
-        ).withPostSelectionBlock(PostSelectionBlock("/0"))
+        ).withPostSelectionBlock(block)
 
     private fun assertBbcode(expected: String, vararg fragments: AnnotatedString) {
         assertEquals(SelectedPostBbcode.Success(expected), selectedPostBbcode(fragments.toList(), previewParser))
