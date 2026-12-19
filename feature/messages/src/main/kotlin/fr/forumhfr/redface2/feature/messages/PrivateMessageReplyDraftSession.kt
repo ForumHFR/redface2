@@ -419,22 +419,25 @@ internal class PrivateMessageReplyDraftSession(
     }
 
     /**
-     * ED-132: release the reply from [request]. An empty row after a conflict also releases the
-     * reply. A replacement request stays pending for the user to retry.
+     * ED-132: release the reply from the displayed [quote]. An empty row after a conflict also
+     * releases the reply. A replacement request stays pending for the user to retry.
      */
-    suspend fun ignoreQuote(request: PendingInlineQuoteRequest?): Boolean {
+    suspend fun ignoreQuote(quote: PendingReplyQuote): Boolean {
         // An unreadable row can only be discarded at the version the session originally saw.
-        var result = if (request == null && submission.drafts.hasUnreadableInlineQuoteRequest) {
-            quoteCommit.withLock { submission.drafts.discardUnreadableInlineQuoteRequest() }
-        } else {
-            reconcileAfterConflict()
-            writeIgnoredQuote(request)
+        var result = when (quote) {
+            is PendingReplyQuote.Unreadable -> quoteCommit.withLock {
+                submission.drafts.discardUnreadableInlineQuoteRequest(quote.version)
+            }
+            is PendingReplyQuote.Readable -> {
+                reconcileAfterConflict()
+                writeIgnoredQuote(quote.request)
+            }
         }
         if (result is EditorDraftStore.StoreWriteResult.Conflict) {
             // Retry a stale version once, keeping the identity of the request the user ignored.
             recordQuoteWrite(result)
             reconcileAfterConflict()
-            result = writeIgnoredQuote(request)
+            result = (quote as? PendingReplyQuote.Readable)?.let { writeIgnoredQuote(it.request) }
         }
         recordQuoteWrite(result)
         submission.resolveDraftWrite(result)
@@ -443,11 +446,9 @@ internal class PrivateMessageReplyDraftSession(
         return result is EditorDraftStore.StoreWriteResult.Written || alreadyConsumed
     }
 
-    private suspend fun writeIgnoredQuote(request: PendingInlineQuoteRequest?): EditorDraftStore.StoreWriteResult? =
+    private suspend fun writeIgnoredQuote(request: PendingInlineQuoteRequest): EditorDraftStore.StoreWriteResult? =
         quoteCommit.withLock {
-            if (!submission.isInitialized || request == null ||
-                submission.drafts.pendingInlineQuoteRequest != request
-            ) {
+            if (!submission.isInitialized || submission.drafts.pendingInlineQuoteRequest != request) {
                 return@withLock null
             }
             val delivered = stagedDeliveryFor(request)

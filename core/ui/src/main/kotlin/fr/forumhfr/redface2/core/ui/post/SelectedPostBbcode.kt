@@ -261,9 +261,11 @@ private fun StringBuilder.appendLink(text: String, link: AnnotatedString.Range<S
 
 private const val QUALIFIED_URL = """(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*+://|https?:|(?<!:)//)\S*"""
 private const val DOMAIN_PART = """[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?"""
-private const val DOMAIN_AUTHORITY = """(?:$DOMAIN_PART\.(?=[\p{L}\p{N}]))++$DOMAIN_PART\.?(?::[0-9]+)?"""
+// A dotted filename can also be a hostname. Apply the same check to both shapes.
+private const val DOMAIN_TLD = """\p{L}{2,}(?![\p{L}\p{M}\p{N}-]|\.[\p{L}\p{M}\p{N}-])"""
+private const val DOMAIN_AUTHORITY = """(?:$DOMAIN_PART\.(?=[\p{L}\p{N}]))++$DOMAIN_TLD\.?(?::[0-9]+)?"""
 private val ADDRESS_IN_LABEL = Regex(
-    """($QUALIFIED_URL)|(?<![\p{L}\p{N}-])($DOMAIN_AUTHORITY)([/?#]\S*)?""",
+    """($QUALIFIED_URL)|(?<![\p{L}\p{M}\p{N}.-])($DOMAIN_AUTHORITY)([/?#]\S*)?""",
     RegexOption.IGNORE_CASE,
 )
 

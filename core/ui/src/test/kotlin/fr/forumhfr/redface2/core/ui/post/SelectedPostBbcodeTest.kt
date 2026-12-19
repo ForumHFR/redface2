@@ -132,6 +132,29 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
+    fun `only host shaped dotted labels lose a different link target`() {
+        val target = "https://redface.example/download"
+        val cases = listOf(
+            "Voir example.test" to false,
+            "Voir (SUB.ex-ample.test:8080/path)" to false,
+            "Voir exemple.fr." to false,
+            "Télécharger fichier.txt" to false,
+            "Télécharger Redface 0.76.4" to true,
+            "Release v0.76.4" to true,
+            "Version 1.25" to true,
+            "Voir example.t" to true,
+            "Voir example.test2" to true,
+            "Voir -sub.example.test" to true,
+            "Voir example.test.-sub" to true,
+        )
+
+        cases.forEach { (label, keepsLink) ->
+            val expected = if (keepsLink) "[url=$target]$label[/url]" else label
+            assertBbcode(expected, linkedFragment(label, target))
+        }
+    }
+
+    @Test
     fun `preview cannot reassemble a smiley across an omitted linked image`() {
         val paragraph = buildAnnotatedString {
             withLink(LinkAnnotation.Url("https://example.test")) {

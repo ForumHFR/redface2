@@ -47,7 +47,6 @@ import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.editor.EditorImageInsert
 import fr.forumhfr.redface2.core.model.editor.ImagePickerEvent
-import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
@@ -311,7 +310,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
                     updateState {
                         it.copy(formAvailable = false, isUploading = false, uploadProgress = null,
                             restorableDraft = null, draftOffers = emptyList(), conversationTitle = "",
-                            canManageRecipients = false,
+                            canManageRecipients = false, pendingQuote = null,
                             recipients = emptyList(), recipientsDirty = false)
                     }
                 }
@@ -379,15 +378,15 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
 
     private fun refreshQuoteState() {
         val request = submission.drafts.pendingInlineQuoteRequest
-        val pending = request != null
         val unreadable = submission.drafts.hasUnreadableInlineQuoteRequest
-        val dormant = pending && _state.value.submission is EditorSubmissionState.Uncertain
+        val pending = if (unreadable) PendingReplyQuote.Unreadable(submission.drafts.unreadableInlineQuoteVersion)
+            else request?.let { PendingReplyQuote.Readable(it) }
+        val dormant = request != null && _state.value.submission is EditorSubmissionState.Uncertain
         val recovery = unreadable || dormant
-        updateState { it.copy(quotePending = pending || unreadable, unreadableQuoteRequest = unreadable,
-            excerptPending = request?.quotes.orEmpty().any { quote -> quote.body is QuoteBody.Excerpt },
+        updateState { it.copy(pendingQuote = pending,
             quoteStorageUnavailable = !submission.isInitialized,
             formError = it.formError || recovery, isLoadingForm = if (recovery) false else it.isLoadingForm,
-            quoteFetchFailures = if (pending) savedStateHandle[QUOTE_FAILURES_KEY] ?: 0 else 0) }
+            quoteFetchFailures = if (request != null) savedStateHandle[QUOTE_FAILURES_KEY] ?: 0 else 0) }
     }
 
     /** #803 pattern — one-shot latch : a committed close is never re-emitted. */
@@ -460,11 +459,11 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         submission.acknowledge { loadForm() }
     }
 
-    fun onPendingQuoteIgnored() {
-        if (!_state.value.canIgnorePendingQuote || !acceptMutation()) return
+    fun onPendingQuoteIgnored(quote: PendingReplyQuote) {
+        if (_state.value.quoteToIgnore != quote || !acceptMutation()) return
         val pending = submission.drafts.pendingInlineQuoteRequest
         launchQuoteRecovery {
-            if (draftSession.ignoreQuote(pending)) {
+            if (draftSession.ignoreQuote(quote)) {
                 savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
                 if (!submission.isInitialized) draftSession.restore()
                 refreshQuoteState()
@@ -484,13 +483,9 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         if (pending != null && _state.value.submission is EditorSubmissionState.Uncertain) return
         formJob?.cancel()
         val favoriteStamp = smileyPicker.favoriteFormStamp()
-        updateState { it.copy(isLoadingForm = true, formError = false) }
         val opening = submission.session
-        updateState {
-            it.copy(quotePending = pending != null, excerptPending = pending?.quotes.orEmpty().any { quote ->
-                quote.body is QuoteBody.Excerpt
-            })
-        }
+        updateState { it.copy(isLoadingForm = true, formError = false,
+            pendingQuote = pending?.let { request -> PendingReplyQuote.Readable(request) }) }
         formJob = viewModelScope.launch {
             try {
                 // #618 — when the user came specifically to MANAGE recipients, the form MUST be the
@@ -543,7 +538,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         if (committed is EditorDraftStore.StoreWriteResult.Written) {
             savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
             applyFormHydration(form.copy(initialContent = ""))
-            updateState { it.copy(quotePending = false, excerptPending = false, quoteFetchFailures = 0) }
+            updateState { it.copy(pendingQuote = null, quoteFetchFailures = 0) }
         } else formLoadFailed()
     }
 

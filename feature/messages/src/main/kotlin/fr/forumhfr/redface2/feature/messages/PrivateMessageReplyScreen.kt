@@ -277,7 +277,7 @@ private fun ReplyFormFailure(
                     if (state.source.excerptPending) UiR.string.editor_action_retry_quote
                     else UiR.string.editor_action_reload,
                 ),
-                onIgnoreQuote = (host::ignoreQuote).takeIf { state.source.canIgnorePendingQuote },
+                onIgnoreQuote = state.source.quoteToIgnore?.let { quote -> { host.ignoreQuote(quote) } },
                 onResumeQuote = (host::resumeQuote).takeIf { state.source.hasDormantQuote })
         }
     }
