@@ -812,7 +812,6 @@ class FlagsViewModelTest {
         assertFalse(vm.recallListToTop.value)
         assertNull(vm.refreshWarning.value)
         assertTrue(flags.refreshCalls.isEmpty())
-        assertEquals(listOf(FlagType.CYAN), flags.activeObservations)
         assertEquals(0, forum.observeActiveCategoriesSubscriptions)
         assertEquals(0, forum.refreshCategoriesCalls)
         assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
@@ -822,7 +821,6 @@ class FlagsViewModelTest {
         flags.emit(FlagType.RED, FlagsResult.Loading)
         vm.selectTab(FlagTab.Red)
         advanceUntilIdle()
-        assertEquals(listOf(FlagType.CYAN, FlagType.RED), flags.activeObservations)
         assertNull(vm.refreshWarning.value)
         flags.emit(FlagType.RED, result)
         advanceUntilIdle()
@@ -841,7 +839,7 @@ class FlagsViewModelTest {
         assertEquals("Pinned", (preview.flags as FlagsContent.Flat).rows.single().title)
         assertTrue(flags.findFlagCalls.isEmpty())
         assertTrue(flags.refreshCalls.isEmpty())
-        assertEquals(listOf(FlagType.CYAN), flags.activeObservations)
+        assertEquals(setOf(FlagType.CYAN), flags.cacheObservations.toSet())
         assertEquals(FlagTab.Cyan, vm.selectedTab.value)
     }
 
@@ -3693,12 +3691,12 @@ class FlagsViewModelTest {
         var observationResults: Map<FlagType, FlagsResult> = emptyMap()
 
         var emptyObservationType: FlagType? = null
-        val activeObservations = mutableListOf<FlagType>()
+        val cacheObservations = mutableListOf<FlagType>()
 
-        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type, active = true)
+        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type)
 
-        override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> = flow {
-            if (active) activeObservations += type
+        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
+            cacheObservations += type
             if (type == emptyObservationType) return@flow
             if (perType.getValue(type).replayCache.isEmpty()) {
                 observationResults[type]?.let { this@FakeFlagRepository.emit(type, it) }
@@ -3741,7 +3739,11 @@ class FlagsViewModelTest {
             cachedFlags = emptyList()
         }
 
-        override suspend fun addFlag(context: FlagAddContext, expectedAccount: String?): Result<Unit> {
+        override suspend fun addFlag(
+            context: FlagAddContext,
+            expectedAccount: String,
+            allowMove: Boolean,
+        ): Result<Unit> {
             // #986 — not exercised by the Drapeaux-view tests (posting a favourite is a topic-screen
             // action); present to satisfy the interface.
             return Result.success(Unit)
@@ -3758,7 +3760,7 @@ class FlagsViewModelTest {
         var removeFlagCompletions: List<Flag> = emptyList()
             private set
 
-        override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
+        override suspend fun removeFlag(flag: Flag, expectedAccount: String): Result<Unit> {
             removeFlagCalls = removeFlagCalls + flag
             val result = removeFlagResult.await()
             removeFlagCompletions = removeFlagCompletions + flag

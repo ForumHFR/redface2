@@ -12,6 +12,8 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.model.FlagFailureKind
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -170,13 +172,35 @@ class FlagCacheStoreTest {
     }
 
     @Test
-    fun `complete empty cache is fresh but invalidate then load means no cache`() = runTest {
-        database.flagDao().replaceSnapshot("alice", FlagType.CYAN,
-            FlagCacheSnapshot(emptyList(), coverage(listOf(13), now)))
+    fun `unknown favourite position survives reopening and stays stale until a successful read`() = runTest {
+        val target = row(13).copy(source = FlagSource.LEGACY_UNKNOWN, lastPostReadId = 12L)
+        val other = row(23)
+        val dao = database.flagDao()
+        val coverage = coverage(listOf(13, 23), now)
+        dao.replaceSnapshot("alice", FlagType.CYAN, FlagCacheSnapshot(listOf(target, other), coverage))
         assertTrue(requireNotNull(store.load(FlagType.CYAN, "alice")).isFresh)
-        store.invalidate("alice", FlagType.CYAN)
-        assertNull(store.load(FlagType.CYAN, "alice"))
-        assertTrue(database.flagDao().getCoverage("alice", FlagType.CYAN).isEmpty())
+
+        store.updateFavoritePosition("alice", FlagType.CYAN, FlagAddContext(13, null, 1, 2, 42, 3))
+        database.close()
+        open()
+
+        val cached = requireNotNull(store.load(FlagType.CYAN, "alice"))
+        assertFalse(cached.isFresh)
+        assertTrue(cached.result.flags.single { it.cat == 13 }.isFavorite)
+        assertEquals(12L, cached.result.flags.single { it.cat == 13 }.lastPostReadId)
+        val reopenedDao = database.flagDao()
+        assertEquals(other, reopenedDao.getFlags("alice", FlagType.CYAN).single { it.cat == 23 })
+        assertEquals(coverage.toSet(), reopenedDao.getCoverage("alice", FlagType.CYAN).toSet())
+        val offline = FlagRefreshBatch(null, emptyList(), now, cause = IOException("offline"))
+        val retained = store.merge("alice", FlagType.CYAN, offline).snapshot.rows
+        assertEquals(STALE_FLAG_POSITION, retained.single { it.cat == 13 }.fetchedAt)
+        val refreshed = FlagRefreshBatch(listOf(13, 23), listOf(
+            CategoryRefreshOutcome(13, FlagSource.BUCKET, listOf(target.toFlag().copy(lastPostReadId = 42L)), now),
+        ), now)
+        store.save("alice", FlagType.CYAN, store.merge("alice", FlagType.CYAN, refreshed).snapshot)
+        val loaded = requireNotNull(store.load(FlagType.CYAN, "alice"))
+        assertTrue(loaded.isFresh)
+        assertEquals(42L, loaded.result.flags.single { it.cat == 13 }.lastPostReadId)
     }
 
     @Test

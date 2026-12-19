@@ -121,6 +121,31 @@ class FlagsRefreshTriggerBudgetTest {
     }
 
     @Test
+    fun `adding a favourite leaves the selected and recently visited tabs inside their refresh window`() = runTest {
+        scenario {
+            startOnCyan()
+            visit(FlagTab.Red)
+            assertCalls(refreshes = listOf(FlagType.RED))
+            visit(FlagTab.Cyan)
+            assertCalls()
+            advance(10_000)
+
+            val context = FlagAddContext(CATEGORY_ID, 1, PINNED_TOPIC_ID, 4, 40_580, 2)
+            assertTrue(flags.addFlag(context, "xat", allowMove = false).isSuccess)
+            settle()
+            assertEquals(context.numreponse.toLong(), displayedRow().flag.lastPostReadId)
+            assertCalls()
+
+            visit(FlagTab.Red)
+            assertEquals(context.numreponse.toLong(), displayedRow().flag.lastPostReadId)
+            assertCalls()
+
+            resumeAfter(111_000)
+            assertCalls(refreshes = listOf(FlagType.RED))
+        }
+    }
+
+    @Test
     fun recreatedFlagsKeepsCacheAndCadence() = runTest {
         for (elapsed in listOf(10_000L, 121_000L)) {
             scenario {
@@ -1071,12 +1096,12 @@ class FlagsRefreshTriggerBudgetTest {
         }
     }
 
-    private fun TestScope.scenario(
+    private suspend fun TestScope.scenario(
         beforeAutoRefreshCheck: suspend () -> Unit = {},
         beforeCooldownCheck: suspend () -> Unit = {},
         scrollTopOnTopicReturn: Boolean = false,
         beforeScrollTopCheck: suspend () -> Unit = {},
-        block: Scenario.() -> Unit,
+        block: suspend Scenario.() -> Unit,
     ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
@@ -1413,10 +1438,10 @@ class FlagsRefreshTriggerBudgetTest {
                 emit(FlagsResult.Loading)
                 publish(owner, pinnedFlag(type, INITIAL_ANCHOR))
             }
-            emitAll(observeCached(type, active = true))
+            emitAll(observeCached(type))
         }
 
-        override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> = flow {
+        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
             val owner = currentAccount()
             cachedReadGate?.await()
             emitAll(snapshots.getValue(type).map { it?.takeIf { it.owner == owner }?.result ?: FlagsResult.NotLoaded })
@@ -1501,9 +1526,29 @@ class FlagsRefreshTriggerBudgetTest {
             FlagType.entries.asSequence().flatMap { cachedSuccess(it, currentAccount())?.flags.orEmpty().asSequence() }
                 .firstOrNull { it.cat == cat && it.topicId == topicId }
 
-        override suspend fun addFlag(context: FlagAddContext, expectedAccount: String?): Result<Unit> =
-            error("Unexpected addFlag")
-        override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> =
+        override suspend fun addFlag(
+            context: FlagAddContext,
+            expectedAccount: String,
+            allowMove: Boolean,
+        ): Result<Unit> {
+            val owner = currentAccount()
+            if (owner?.lowercase() != expectedAccount) return Result.failure(IllegalStateException("Account changed"))
+            for ((type, flow) in snapshots) {
+                val cached = cachedSuccess(type, owner) ?: continue
+                val rows = cached.flags.map { row ->
+                    if (row.cat == context.cat && row.topicId == context.topicId) {
+                        row.copy(isFavorite = true, lastPostReadId = context.numreponse.toLong())
+                    } else {
+                        row
+                    }
+                }
+                staleTypes += type
+                flow.value = Snapshot(owner, cached.copy(flags = rows))
+                cacheUpdates.emit(type)
+            }
+            return Result.success(Unit)
+        }
+        override suspend fun removeFlag(flag: Flag, expectedAccount: String): Result<Unit> =
             error("Unexpected removeFlag")
         override suspend fun resolveFavorite(cat: Int, topicId: Int): Result<Boolean> =
             error("Unexpected resolveFavorite")

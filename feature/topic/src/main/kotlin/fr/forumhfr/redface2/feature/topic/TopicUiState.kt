@@ -747,7 +747,7 @@ sealed interface TopicEffect {
 sealed interface RemoveTopicFlagState {
     data object Idle : RemoveTopicFlagState
     data object Resolving : RemoveTopicFlagState
-    data class Confirming(val flag: Flag) : RemoveTopicFlagState
+    data class Confirming(val flag: Flag, val account: String) : RemoveTopicFlagState
     data class Removing(val flag: Flag) : RemoveTopicFlagState
 }
 
@@ -773,9 +773,9 @@ sealed interface ClosePollState {
  * favourite, never which post position carries it; [Ready.topicHasFavorite] deliberately models
  * that topic-level fact and nothing more.
  *
- * [ConfirmingMove] is reachable only from `Ready(true)`, so `addflag.php` cannot replace an existing
- * position without the explicit confirmation used by the #809/#887 removal precedent. A failed
- * lookup becomes [Unavailable], not `Ready(false)`: the UI fails closed instead of guessing.
+ * [ConfirmingMove] can follow the menu lookup or the fresh check at write time. Either path
+ * requires explicit confirmation before replacing an existing favourite. A failed menu lookup
+ * becomes [Unavailable].
  */
 sealed interface FavoriteAtPostState {
     data object Unknown : FavoriteAtPostState

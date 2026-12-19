@@ -10,6 +10,7 @@ import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.coroutines.ApplicationScope
 import fr.forumhfr.redface2.core.domain.coroutines.awaitDetached
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
+import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FavoritePositionResolver
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
@@ -603,7 +604,7 @@ class CategoryViewModel @AssistedInject constructor(
                 existing.isFailure -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
                 existing.getOrThrow() || current.flagType == FlagType.FAVORITE ->
                     _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(current, session)
-                else -> addFavoriteOnLastPost(current, session)
+                else -> addFavoriteOnLastPost(current, session, allowMove = false)
             }
         }
     }
@@ -618,7 +619,7 @@ class CategoryViewModel @AssistedInject constructor(
         val confirmation = _favoriteAction.value as? CategoryFavoriteAction.ConfirmingMove ?: return
         val topic = activeTopic(confirmation.topic)
         if (authState.value == confirmation.session && topic != null) {
-            runFavoriteAction { addFavoriteOnLastPost(topic, confirmation.session) }
+            runFavoriteAction { addFavoriteOnLastPost(topic, confirmation.session, allowMove = true) }
         } else {
             cancelMoveFavorite()
         }
@@ -643,7 +644,11 @@ class CategoryViewModel @AssistedInject constructor(
         }
     }
 
-    private suspend fun addFavoriteOnLastPost(topic: TopicSummary, session: AuthState.Authenticated) {
+    private suspend fun addFavoriteOnLastPost(
+        topic: TopicSummary,
+        session: AuthState.Authenticated,
+        allowMove: Boolean,
+    ) {
         val position = runCatching { favorites.positions.resolveLastPost(topic).getOrThrow() }
         (position.exceptionOrNull() as? CancellationException)?.let { throw it }
         if (authState.value != session) return
@@ -658,14 +663,22 @@ class CategoryViewModel @AssistedInject constructor(
         val expectedAccount = session.pseudo.lowercase()
         val result = runCatching {
             // #1144 — keep the mutation and its cache reconciliation alive after navigation.
-            favorites.externalScope.awaitDetached { flags.addFlag(context, expectedAccount) }.getOrThrow()
+            favorites.externalScope.awaitDetached { flags.addFlag(context, expectedAccount, allowMove) }.getOrThrow()
         }
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
         if (authState.value == session) {
-            _favoriteFeedback.send(
-                if (result.isSuccess) CategoryFavoriteFeedback.Added else CategoryFavoriteFeedback.AddFailed,
-            )
-            if (result.isSuccess) refreshActiveTopicList()
+            when {
+                result.exceptionOrNull() is FavoriteMoveConfirmationRequired -> {
+                    activeTopic(topic)?.let {
+                        _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(it, session)
+                    }
+                }
+                result.isSuccess -> {
+                    _favoriteFeedback.send(CategoryFavoriteFeedback.Added)
+                    refreshActiveTopicList()
+                }
+                else -> _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+            }
         }
     }
 

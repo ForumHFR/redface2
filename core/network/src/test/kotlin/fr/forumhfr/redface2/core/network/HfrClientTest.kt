@@ -486,7 +486,7 @@ class HfrClientTest {
             ref = 3,
         )
 
-        val html = client.addFlag(context)
+        val html = withContext(FlagMutationAccount("alice")) { client.addFlag(context) }
 
         assertTrue(html.contains("Favori positionné"))
         val request = server.takeRequest()
@@ -505,9 +505,11 @@ class HfrClientTest {
     fun `addFlag emits an empty subcat when the topic has none`() = runTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>ok</body></html>"))
 
-        client.addFlag(
-            FlagAddContext(cat = 5, subcat = null, topicId = 1000, page = 1, numreponse = 4242, ref = 1),
-        )
+        withContext(FlagMutationAccount("alice")) {
+            client.addFlag(
+                FlagAddContext(cat = 5, subcat = null, topicId = 1000, page = 1, numreponse = 4242, ref = 1),
+            )
+        }
 
         val url = requireNotNull(server.takeRequest().requestUrl)
         assertEquals("", url.queryParameter("subcat"))
@@ -530,7 +532,9 @@ class HfrClientTest {
         server.enqueue(MockResponse().setResponseCode(200))
         val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
 
-        val error = runCatching { client.addFlag(context) }.exceptionOrNull()
+        val error = runCatching {
+            withContext(FlagMutationAccount("alice")) { client.addFlag(context) }
+        }.exceptionOrNull()
 
         assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
         assertEquals(1, server.requestCount)
@@ -542,7 +546,7 @@ class HfrClientTest {
         server.enqueue(MockResponse().setResponseCode(404))
         val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
 
-        assertTrue(runCatching { client.addFlag(context) }.isFailure)
+        assertTrue(runCatching { withContext(FlagMutationAccount("alice")) { client.addFlag(context) } }.isFailure)
         assertEquals(1, server.requestCount)
         assertEquals("/user/addflag.php", server.takeRequest().requestUrl?.encodedPath)
     }
@@ -593,7 +597,9 @@ class HfrClientTest {
                 MockResponse().setResponseCode(200).setBody("<html><body>Drapeau effacé avec succès</body></html>"),
             )
 
-            val html = client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = type, page = 7)
+            val html = withContext(FlagMutationAccount("alice")) {
+                client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = type, page = 7)
+            }
 
             assertTrue(html.contains("Drapeau effacé avec succès"))
             val request = server.takeRequest()
@@ -616,7 +622,9 @@ class HfrClientTest {
     fun `removeFlag emits an empty subcat when the flag has none`() = runTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>ok</body></html>"))
 
-        client.removeFlag(cat = 5, subcat = null, topicId = 1000, type = FlagType.FAVORITE, page = 1)
+        withContext(FlagMutationAccount("alice")) {
+            client.removeFlag(cat = 5, subcat = null, topicId = 1000, type = FlagType.FAVORITE, page = 1)
+        }
 
         val url = requireNotNull(server.takeRequest().requestUrl)
         // A null subcat serialises as `subcat=` (empty) rather than being dropped, mirroring
@@ -630,7 +638,9 @@ class HfrClientTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("<html>login</html>"))
 
         val error = runCatching {
-            client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = FlagType.CYAN, page = 1)
+            withContext(FlagMutationAccount("alice")) {
+                client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = FlagType.CYAN, page = 1)
+            }
         }.exceptionOrNull()
 
         assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
@@ -659,6 +669,21 @@ class HfrClientTest {
         val result = withContext(FlagMutationAccount("bob")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
         assertEquals("<html>ok</html>", result)
         assertEquals("md_user=Bob", server.takeRequest().getHeader("Cookie"))
+    }
+
+    @Test
+    fun `the mutation client rejects untagged flag writes even with a valid cookie`() {
+        val url = server.url("/")
+        cookies.saveFromResponse(url, listOf(Cookie.Builder().name("md_user").value("Alice").hostOnlyDomain(url.host)
+            .build()))
+        val guarded = NetworkModule.provideMutationClient(taggedClient("mutation"), cookies, testClientListeners())
+        listOf("/user/addflag.php", "/user/delflag.php").forEach { path ->
+            server.enqueue(MockResponse().setBody("ok"))
+            val request = Request.Builder().url(server.url(path)).build()
+            val error = runCatching { guarded.newCall(request).execute().close() }.exceptionOrNull()
+            assertEquals("HFR account changed before a flag mutation", error?.message)
+            assertEquals(0, server.requestCount)
+        }
     }
 
     @Test

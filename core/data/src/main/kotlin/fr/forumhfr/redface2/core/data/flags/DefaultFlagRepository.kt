@@ -3,9 +3,9 @@ package fr.forumhfr.redface2.core.data.flags
 import android.util.Log
 import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
 import fr.forumhfr.redface2.core.data.forum.RestTopic
+import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
-import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagFetchTrace
@@ -17,11 +17,12 @@ import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshTrigger
 import fr.forumhfr.redface2.core.domain.diagnostics.HfrRequestQueued
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
+import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
-import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
+import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
@@ -150,13 +151,16 @@ class DefaultFlagRepository @Inject constructor(
     /**
      * Per-bucket generation + write lock. A successful mutation can invalidate one bucket while an
      * older REST fetch is still running; the generation rejects that stale result, and the mutex
-     * serializes its Room write with the purge (#986).
+     * serializes its Room write with cache reconciliation (#986).
      */
     private val cacheGenerations: MutableMap<FlagType, Int> =
         EnumMap<FlagType, Int>(FlagType::class.java).apply {
             FlagType.entries.forEach { put(it, 0) }
         }
     private val cacheWriteMutexes: Map<FlagType, Mutex> = FlagType.entries.associateWith { Mutex() }
+    // A cached inventory can predate a favourite for which we have no row to update.
+    // Guarded by cachedSuccesses; only relevant to explicit topic lookups.
+    private val pendingFavoriteMembership = mutableSetOf<Pair<Int, Int>>()
     // A category lookup may commit during an inventory. Keep the newest observations per source.
     private val sourceReadSequence = AtomicLong()
     private val committedSourceReads = mutableMapOf<Triple<FlagType, Int, FlagSource>, Long>()
@@ -170,8 +174,6 @@ class DefaultFlagRepository @Inject constructor(
     // lock. A fetch that began before a switch must not write its result into the (type-keyed)
     // singleton cache afterwards (#501 Codex P1) — it compares this generation at write time.
     private var cacheSession = CacheSession(userId = null, generation = 0)
-    // Guarded by cachedSuccesses. Previews share the publications but never own a replacement fetch.
-    private val activeObservers = EnumMap<FlagType, Int>(FlagType::class.java)
     private val sessionGeneration: Int get() = cacheSession.generation
 
     private data class CacheSession(val userId: String?, val generation: Int)
@@ -271,32 +273,25 @@ class DefaultFlagRepository @Inject constructor(
     private val inFlightFavoriteResolutions: MutableMap<FavoriteResolutionFetchKey, Deferred<Result<Boolean>>> =
         mutableMapOf()
 
-    override fun observe(type: FlagType): Flow<FlagsResult> = observe(type, revalidate = true, active = true)
+    override fun observe(type: FlagType): Flow<FlagsResult> = observe(type, revalidate = true)
 
-    override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> =
-        observe(type, revalidate = false, active = active)
+    override fun observeCached(type: FlagType): Flow<FlagsResult> =
+        observe(type, revalidate = false)
 
-    private fun observe(type: FlagType, revalidate: Boolean, active: Boolean): Flow<FlagsResult> =
+    private fun observe(type: FlagType, revalidate: Boolean): Flow<FlagsResult> =
         channelFlow<PublishedFlags> {
             // Subscribe before reading the session or Room so mutations cannot race the initial snapshot.
             val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 refreshes.getValue(type).asSharedFlow().collect { send(it) }
             }
             val session = currentCacheSession()
-            // Signing in can bind the anonymous session to a user without resetting the cache.
-            val ownsRefresh = active && session.userId != null
-            if (ownsRefresh) readCache(session) { activeObservers.merge(type, 1, Int::plus) }
-            try {
-                val cached = readCache(session) { cachedSuccesses[type] }
-                when {
-                    cached != null -> send(PublishedFlags(session, cached))
-                    session.userId == null -> send(PublishedFlags(session, notAuthenticatedFailure()))
-                    else -> sendInitialSnapshot(type, session, revalidate)
-                }
-                refreshJob.join()
-            } finally {
-                if (ownsRefresh) readCache(session) { activeObservers.merge(type, -1, Int::plus) }
+            val cached = readCache(session) { cachedSuccesses[type] }
+            when {
+                cached != null -> send(PublishedFlags(session, cached))
+                session.userId == null -> send(PublishedFlags(session, notAuthenticatedFailure()))
+                else -> sendInitialSnapshot(type, session, revalidate)
             }
+            refreshJob.join()
         }.filter { isCurrentSession(it.session) }.map { it.result }
 
     private suspend fun ProducerScope<PublishedFlags>.sendInitialSnapshot(
@@ -475,8 +470,8 @@ class DefaultFlagRepository @Inject constructor(
 
     /** Must be called under the cache monitor. */
     private fun resetSessionCache(userId: String?): CacheSession {
-        activeObservers.clear()
         cachedSuccesses.clear()
+        pendingFavoriteMembership.clear()
         refreshFailures.clear()
         cachedFetchTraces.clear()
         cachedFetchKeys.clear()
@@ -508,6 +503,27 @@ class DefaultFlagRepository @Inject constructor(
         FlagType.entries.forEach(::publishCacheUpdate)
     }
 
+    private class TopicMutation {
+        val mutex = Mutex()
+        var users = 0
+    }
+
+    private val topicMutations = mutableMapOf<Pair<Int, Int>, TopicMutation>()
+
+    private suspend fun <T> withTopicMutation(cat: Int, topicId: Int, action: suspend () -> T): T {
+        val key = cat to topicId
+        val mutation = synchronized(topicMutations) {
+            topicMutations.getOrPut(key, ::TopicMutation).also { it.users++ }
+        }
+        try {
+            return mutation.mutex.withLock { action() }
+        } finally {
+            synchronized(topicMutations) {
+                if (--mutation.users == 0) topicMutations.remove(key)
+            }
+        }
+    }
+
     /**
      * Removes [flag] via `delflag.php` (#99) and reconciles the caches on success only.
      *
@@ -528,15 +544,17 @@ class DefaultFlagRepository @Inject constructor(
      * as a failed [Result] via [runCatching] — no cache is mutated, matching the read path's
      * "never trust a half-finished mutation" stance.
      */
-    override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
+    override suspend fun removeFlag(flag: Flag, expectedAccount: String): Result<Unit> =
+        withTopicMutation(flag.cat, flag.topicId) { removeOwnedFlag(flag, expectedAccount) }
+
+    private suspend fun removeOwnedFlag(flag: Flag, expectedAccount: String): Result<Unit> {
         val session = currentCacheSession()
-        if (session.userId == null || (expectedAccount != null && session.userId != expectedAccount)) {
+        if (session.userId != expectedAccount) {
             return Result.failure(IllegalStateException("Removing a flag requires the original HFR account"))
         }
 
         return runCatching {
-            val context = expectedAccount?.let { ioDispatcher + FlagMutationAccount(it) } ?: ioDispatcher
-            val result = withContext(context) {
+            val result = withContext(ioDispatcher + FlagMutationAccount(expectedAccount)) {
                 check(isCurrentSession(session)) { "HFR account changed before removing a flag" }
                 val response = hfrClient.removeFlag(
                     cat = flag.cat,
@@ -577,20 +595,27 @@ class DefaultFlagRepository @Inject constructor(
         }
     }
 
-    /**
-     * Adds a favourite via `addflag.php` (#986) using the owning session. A confirmed success
-     * invalidates flag snapshots because HFR updates the topic's reading position as well (#297).
-     */
-    override suspend fun addFlag(context: FlagAddContext, expectedAccount: String?): Result<Unit> {
+    override suspend fun addFlag(
+        context: FlagAddContext,
+        expectedAccount: String,
+        allowMove: Boolean,
+    ): Result<Unit> = withTopicMutation(context.cat, context.topicId) {
+        addOwnedFlag(context, expectedAccount, allowMove)
+    }
+
+    private suspend fun addOwnedFlag(
+        context: FlagAddContext,
+        expectedAccount: String,
+        allowMove: Boolean,
+    ): Result<Unit> {
         val session = currentCacheSession()
-        val userId = session.userId
-        if (userId == null || (expectedAccount != null && userId != expectedAccount)) {
+        if (session.userId != expectedAccount) {
             return Result.failure(IllegalStateException("Adding a favourite requires the original HFR account"))
         }
 
         return runCatching {
-            val result = withContext(ioDispatcher + FlagMutationAccount(userId)) {
-                check(isCurrentSession(session)) { "HFR account changed before adding a favourite" }
+            val result = withContext(ioDispatcher + FlagMutationAccount(expectedAccount)) {
+                checkFavoriteWrite(session, context, expectedAccount, allowMove)
                 val response = hfrClient.addFlag(context)
                 flagAddResponseParser.parse(response)
             }
@@ -601,6 +626,7 @@ class DefaultFlagRepository @Inject constructor(
         }.onFailure { raised ->
             // #1144 — same rule as [removeFlag]: cancellation propagates, it is not a failed add.
             if (raised is CancellationException) throw raised
+            if (raised is FavoriteMoveConfirmationRequired) return@onFailure
             diagnostics.record(
                 DiagnosticsLog.Level.WARN,
                 LOG_TAG,
@@ -617,8 +643,20 @@ class DefaultFlagRepository @Inject constructor(
             // A session change while addflag.php was in flight must not reconcile the previous
             // account's mutation into the current account's caches. The UI independently guards its
             // own state token; this is the repository-side ownership fence.
-            reconcileFavoriteCaches(session)
+            reconcileFavoriteCaches(session, context)
         }
+    }
+
+    private suspend fun checkFavoriteWrite(
+        session: CacheSession,
+        context: FlagAddContext,
+        expectedAccount: String,
+        allowMove: Boolean,
+    ) {
+        check(isCurrentSession(session)) { "HFR account changed before checking the favourite" }
+        val found = resolveFavoriteFromNetwork(context.cat, context.topicId, expectedAccount).getOrThrow()
+        check(isCurrentSession(session)) { "HFR account changed before adding a favourite" }
+        if (found && !allowMove) throw FavoriteMoveConfirmationRequired()
     }
 
     /**
@@ -804,8 +842,10 @@ class DefaultFlagRepository @Inject constructor(
 
     private suspend fun lookupFlag(session: CacheSession, cat: Int, topicId: Int): FlagLookup {
         val (cachedMatch, warmTypes) = readCache(session) {
-            scanCachedFlags(cat, topicId) to cachedSuccesses.filterValues {
-                !it.coverage.isGlobalObservation && it.coverage.covers(cat)
+            val pendingFavorite = (cat to topicId) in pendingFavoriteMembership
+            scanCachedFlags(cat, topicId) to cachedSuccesses.filter { (type, result) ->
+                !(pendingFavorite && type == FlagType.FAVORITE) &&
+                    !result.coverage.isGlobalObservation && result.coverage.covers(cat)
             }.keys.toSet()
         } ?: return FlagLookup.Unavailable
 
@@ -829,7 +869,8 @@ class DefaultFlagRepository @Inject constructor(
         if (!isCurrentSession(session)) return FlagLookup.Unavailable
         return readCache(session) {
             val found = scanCachedFlags(cat, topicId)
-            val coveredNow = FlagType.entries.all { cachedSuccesses[it]?.coverage?.covers(cat) == true }
+            val coveredNow = (cat to topicId) !in pendingFavoriteMembership &&
+                FlagType.entries.all { cachedSuccesses[it]?.coverage?.covers(cat) == true }
             when {
                 found != null -> FlagLookup.Found(found)
                 coveredNow && resolutions.all { it is FlagsResult.Success && it.coverage.covers(cat) } ->
@@ -898,6 +939,7 @@ class DefaultFlagRepository @Inject constructor(
         // topics/last may still contain the deleted flag; never reuse that sweep.
         sweepGeneration++
         if (flag.type == FlagType.FAVORITE) {
+            pendingFavoriteMembership -= flag.cat to flag.topicId
             synchronized(favoriteResolutionMemos) { favoriteResolutionMemos.clear() }
         }
         val current = cachedSuccesses[flag.type] ?: return null
@@ -906,48 +948,57 @@ class DefaultFlagRepository @Inject constructor(
         }).also { cachedSuccesses[flag.type] = it }
     }
 
-    /** Invalidate read positions and membership after addflag.php moves the HFR read marker. */
-    private suspend fun reconcileFavoriteCaches(session: CacheSession) {
-        val userId = checkNotNull(session.userId)
-        // Retire the shared sticky sweep with the favourite bucket, before any bucket can refetch.
-        val types = listOf(FlagType.FAVORITE, FlagType.CYAN, FlagType.RED)
-        types.forEach { type ->
-            cacheWriteMutexes.getValue(type).withLock {
-                generationMutex.withLock {
-                    if (!isCurrentSession(session)) return
-                    readCache(session) {
-                        cachedSuccesses.remove(type)
-                        cachedFetchTraces.remove(type)
-                        refreshFailures.remove(type)
-                        if (type == FlagType.FAVORITE) {
-                            sweepGeneration++
-                            synchronized(favoriteResolutionMemos) { favoriteResolutionMemos.clear() }
-                        }
-                        bumpCacheGeneration(type)
-                    } ?: return
-                    runCatching {
-                        flagCacheStore.invalidate(userId, type)
-                    }.onFailure { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        Log.w(LOG_TAG, "Could not invalidate the Room cache for $type after addflag", throwable)
-                    }
+    private suspend fun reconcileFavoriteCaches(session: CacheSession, context: FlagAddContext) {
+        // Acquire every per-type lock in enum order before taking the shared generation lock.
+        // An admitted inventory can restart only after all of the topic's cached rows are updated.
+        val acquired = mutableListOf<Mutex>()
+        try {
+            FlagType.entries.forEach { type ->
+                val mutex = cacheWriteMutexes.getValue(type)
+                mutex.lock()
+                acquired += mutex
+            }
+            generationMutex.withLock {
+                if (!isCurrentSession(session)) return
+                val snapshots = markFavoriteAdded(session, context) ?: return
+                cancelSupersededFetches()
+                FlagType.entries.forEach { type ->
+                    val disk = updateRoomFavorite(session, type, context)
+                    val updated = snapshots[type] ?: disk
                     publishCacheUpdate(type)
+                    if (updated != null) publishRefresh(type, session, updated)
                 }
             }
+        } finally {
+            acquired.asReversed().forEach { it.unlock() }
         }
+    }
 
-        // A destination kept STARTED under another pane may still be collecting the old list.
-        // Refresh active tabs; cold and preview tabs can load the new position when selected.
-        val activeTypes = readCache(session) { types.filter { activeObservers.getOrDefault(it, 0) > 0 } }.orEmpty()
-        activeTypes.forEach { type ->
-            fetchScope.launch {
-                publishRefresh(type, session, FlagsResult.Loading)
-                fetchDeduplicated(type, session) {
-                    publishRefresh(type, session, it)
-                }
+    private fun markFavoriteAdded(session: CacheSession, context: FlagAddContext) = readCache(session) {
+        // A pre-mutation sticky sweep cannot repopulate any of the three buckets.
+        sweepGeneration++
+        synchronized(favoriteResolutionMemos) { favoriteResolutionMemos.clear() }
+        pendingFavoriteMembership += context.cat to context.topicId
+        FlagType.entries.associateWith { type ->
+            bumpCacheGeneration(type)
+            cachedFetchTraces.remove(type)
+            cachedSuccesses[type]?.let { snapshot ->
+                snapshot.copy(flags = snapshot.flags.map { row -> row.afterFavoriteAdded(context) })
+                    .also { cachedSuccesses[type] = it }
             }
         }
-        generationMutex.withLock { cancelSupersededFetches() }
+    }
+
+    private suspend fun updateRoomFavorite(
+        session: CacheSession,
+        type: FlagType,
+        context: FlagAddContext,
+    ): FlagsResult.Success? = runCatching {
+        flagCacheStore.updateFavoritePosition(checkNotNull(session.userId), type, context)
+    }.getOrElse { throwable ->
+        if (throwable is CancellationException) throw throwable
+        Log.w(LOG_TAG, "Could not update the Room flag for topic ${context.topicId} after addflag", throwable)
+        null
     }
 
     /** Must be called under [cachedSuccesses]' monitor. */
@@ -1374,11 +1425,23 @@ class DefaultFlagRepository @Inject constructor(
                 committedSourceReads.merge(source, outcome.readOrder, ::maxOf)
             }
             cachedSuccesses[type] = result
+            if (type == FlagType.FAVORITE && pendingFavoriteMembership.isNotEmpty()) {
+                clearResolvedFavoriteMembership(batch)
+            }
             cachedFetchKeys[type] = key.takeIf { it.resolutionCat == null } ?: fetchKey(type)
             if (trace != null) cachedFetchTraces[type] = trace else cachedFetchTraces.remove(type)
         }
         publishCacheUpdate(type)
         return true
+    }
+
+    /** Only fresh category sources can certify that a newly placed favourite is absent. */
+    private fun clearResolvedFavoriteMembership(batch: FlagRefreshBatch) {
+        val categories = batch.outcomes.filter { it.failure == null }.groupBy { it.cat }
+        pendingFavoriteMembership.removeAll { (cat, _) ->
+            val sources = categories[cat].orEmpty()
+            sources.any { it.source == FlagSource.BUCKET } && sources.any { it.source == FlagSource.STICKY }
+        }
     }
 
     private fun orderedBatch(key: FetchKey, batch: FlagRefreshBatch): FlagRefreshBatch? =

@@ -550,7 +550,7 @@ class FlagsViewModel @Inject constructor(
     private fun authenticatedFlagsListState(type: FlagType): Flow<FlagsListUiState?> {
         val session = flagsSessionGeneration
         val pseudo = observedPseudo
-        val snapshots = flagRepository.observeCached(type, active = true).onEach { result ->
+        val snapshots = flagRepository.observeCached(type).onEach { result ->
             // Explicit refreshes are reported by their returned outcome, once per requesting
             // view after the serialized queue (Super included). Initial and stale-disk
             // observations have no such owner.

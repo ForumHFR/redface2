@@ -15,9 +15,14 @@ internal class FlagMutationAccountInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val expected = request.tag(FlagMutationAccount::class.java)
-        if (expected != null && request.hfrCookieOwner() != expected.pseudo) {
+        val isFlagMutation = request.url.encodedPath in FLAG_MUTATION_PATHS
+        if (isFlagMutation && (expected == null || request.hfrCookieOwner() != expected.pseudo)) {
             throw IOException("HFR account changed before a flag mutation")
         }
         return chain.proceed(request)
+    }
+
+    private companion object {
+        val FLAG_MUTATION_PATHS = setOf("/user/addflag.php", "/user/delflag.php")
     }
 }

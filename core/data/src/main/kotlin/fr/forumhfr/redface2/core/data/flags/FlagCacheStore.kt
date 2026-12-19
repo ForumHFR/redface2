@@ -11,6 +11,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagSource
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import java.time.Clock
 import java.time.Instant
 import javax.inject.Inject
@@ -29,7 +30,7 @@ class FlagCacheStore @Inject constructor(
             return@withContext null
         }
         val result = snapshot.toResult()
-        CachedFlags(result, isFresh(result))
+        CachedFlags(result, isFresh(result) && snapshot.rows.none { it.fetchedAt == STALE_FLAG_POSITION })
     }
 
     fun isFresh(result: FlagsResult.Success): Boolean = result.coverage.isComplete &&
@@ -64,15 +65,28 @@ class FlagCacheStore @Inject constructor(
         }
     }
 
-    /**
-     * Invalidates a cached bucket after a mutation whose response cannot provide a full
-     * replacement row (#986). The next observation must fetch REST instead of serving a fresh but
-     * incomplete Room snapshot.
-     */
-    suspend fun invalidate(userId: String, type: FlagType) {
-        withContext(ioDispatcher) {
-            flagDao.deleteForType(userId = userId, type = type)
-        }
+    /** Updates only an existing topic row; a later inventory resolves new bucket membership. */
+    internal suspend fun updateFavoritePosition(
+        userId: String,
+        type: FlagType,
+        context: FlagAddContext,
+    ): FlagsResult.Success? = withContext(ioDispatcher) {
+        val snapshot = flagDao.getSnapshot(userId, type)
+        val row = snapshot.rows.firstOrNull { it.cat == context.cat && it.topicId == context.topicId }
+            ?: return@withContext null
+        val flag = row.toFlag().afterFavoriteAdded(context)
+        val updated = row.copy(
+            isFavorite = flag.isFavorite,
+            hasUnread = flag.hasUnread,
+            totalPages = flag.totalPages,
+            replyCount = flag.replyCount,
+            lastReadPage = flag.lastReadPage,
+            lastPosition = flag.lastPosition,
+            lastPostReadId = flag.lastPostReadId,
+            fetchedAt = if (flag.lastPostReadId == context.numreponse.toLong()) row.fetchedAt else STALE_FLAG_POSITION,
+        )
+        flagDao.updateFlag(updated)
+        snapshot.copy(rows = snapshot.rows.map { if (it === row) updated else it }).toResult()
     }
 
     internal suspend fun purgeUser(userId: String) {
@@ -83,6 +97,29 @@ class FlagCacheStore @Inject constructor(
         val result: FlagsResult.Success,
         val isFresh: Boolean,
     )
+}
+
+// Keep the last complete REST reading tuple when the post's absolute rank is unknown.
+// Mark only that Room row stale until an authorized refresh can replace it.
+internal val STALE_FLAG_POSITION: Instant = Instant.EPOCH
+
+internal fun Flag.afterFavoriteAdded(context: FlagAddContext): Flag {
+    if (cat != context.cat || topicId != context.topicId) return this
+    val position = context.postIndex
+    return if (position == null || postsPerPage <= 0) {
+        copy(isFavorite = true)
+    } else {
+        val page = (position - 1) / postsPerPage + 1
+        copy(
+            isFavorite = true,
+            hasUnread = position <= replyCount,
+            totalPages = maxOf(totalPages, page),
+            replyCount = maxOf(replyCount, position - 1),
+            lastReadPage = page,
+            lastPosition = position,
+            lastPostReadId = context.numreponse.toLong(),
+        )
+    }
 }
 
 internal fun FlagTopicEntity.toFlag(): Flag = Flag(

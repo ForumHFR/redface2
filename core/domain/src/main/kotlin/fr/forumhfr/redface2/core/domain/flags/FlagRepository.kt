@@ -37,10 +37,9 @@ interface FlagRepository {
 
     /**
      * Observe memory, Room and refresh publications without revalidating missing or stale data.
-     * Only the selected screen sets [active] to request reconciliation after a favourite mutation.
-     * Previews and one-shot cache probes never cause a network read.
+     * Local mutations publish cache changes. The caller owns the network refresh cadence.
      */
-    fun observeCached(type: FlagType, active: Boolean = false): Flow<FlagsResult>
+    fun observeCached(type: FlagType): Flow<FlagsResult>
 
     /**
      * Force a fresh network fetch, update the session cache, and broadcast it to current
@@ -80,10 +79,10 @@ interface FlagRepository {
      * as a failed [Result] wrapping the underlying exception, like the read path.
      *
      * Returns [Result.success] with [Unit] on a confirmed deletion, [Result.failure]
-     * otherwise — including transport / session-expiry errors. When supplied, [expectedAccount]
+     * otherwise — including transport / session-expiry errors. [expectedAccount]
      * is the canonical owner of the displayed row and must match the sending session.
      */
-    suspend fun removeFlag(flag: Flag, expectedAccount: String? = null): Result<Unit>
+    suspend fun removeFlag(flag: Flag, expectedAccount: String): Result<Unit>
 
     /**
      * Add a favourite on one exact topic position (#986). Per ADR-003 the mutation stays
@@ -92,16 +91,26 @@ interface FlagRepository {
      * « Favori positionné » response sentence. `addflag.php` is favourite-only :
      * `owntopic` is ignored by HFR, so callers do not choose a [FlagType].
      *
-     * On **success**, invalidate cached flag snapshots: HFR may move the read position
-     * in any bucket, and a fresh REST read is authoritative for the updated rows.
+     * Mutations from this app are serialized per topic. A fresh REST lookup inside that
+     * lock precedes the write. If a favourite already exists and [allowMove] is false,
+     * the result carries [FavoriteMoveConfirmationRequired]. Set [allowMove] only after
+     * explicit confirmation. HFR offers no conditional write, so another client can
+     * still change the favourite between the lookup and the write.
+     *
+     * On **success**, reconcile the topic's cached rows and leave the next inventory
+     * to the normal refresh cadence.
      * On **failure** (refused or unexpected page) no cache is touched and the [Result]
      * carries the cause. A session-expired GET surfaces as a failed [Result], like [removeFlag].
      *
      * Returns [Result.success] with [Unit] on a confirmed add, [Result.failure] otherwise
-     * — including transport / session-expiry errors. When supplied, [expectedAccount] is
+     * — including transport / session-expiry errors. [expectedAccount] is
      * the canonical owner of the action and must match the sending session.
      */
-    suspend fun addFlag(context: FlagAddContext, expectedAccount: String? = null): Result<Unit>
+    suspend fun addFlag(
+        context: FlagAddContext,
+        expectedAccount: String,
+        allowMove: Boolean = false,
+    ): Result<Unit>
 
     /**
      * Resolve whether one topic already has a server-side HFR favourite (#986). This is a
@@ -168,6 +177,9 @@ data class FlagRefreshIssue(
 
 /** The catalogue already supplies the name; no extra request is made for warning labels. */
 data class FlagRefreshCategory(val id: Int, val name: String?)
+
+/** A favourite exists at write time and moving it requires user confirmation. */
+class FavoriteMoveConfirmationRequired : Exception("Moving a favourite requires confirmation")
 
 /** Absence is certified separately from an incomplete or failed lookup. */
 sealed interface FlagLookup {

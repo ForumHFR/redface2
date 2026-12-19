@@ -795,7 +795,7 @@ class HfrClient @Inject constructor(
      * success carries « Favori positionné », anything else does not. HFR returns HTTP 200
      * in both cases, so the body text is the only signal.
      *
-     * The mutation client checks the outgoing cookie against [FlagMutationAccount] when supplied
+     * The mutation client checks the outgoing cookie against the required [FlagMutationAccount]
      * in the coroutine context. A session expiry reported by HFR raises [SessionExpiredException].
      */
     suspend fun addFlag(context: FlagAddContext): String {
@@ -814,7 +814,9 @@ class HfrClient @Inject constructor(
             .addQueryParameter("subcat", context.subcat?.toString().orEmpty())
             .build()
         val request = Request.Builder().url(url).get()
-            .tag(FlagMutationAccount::class.java, currentCoroutineContext()[FlagMutationAccount])
+            .tag(FlagMutationAccount::class.java, checkNotNull(currentCoroutineContext()[FlagMutationAccount]) {
+                "Flag mutations require an HFR account"
+            })
             .build()
         return mutationNoRedirect.newDiagnosticCall(request)
             .executeAuthenticatedHtml(loginRedirect = Response::addFlagLoginRedirect)
@@ -875,7 +877,9 @@ class HfrClient @Inject constructor(
             .addQueryParameter("new", "0")
             .build()
         val request = Request.Builder().url(url).get()
-            .tag(FlagMutationAccount::class.java, currentCoroutineContext()[FlagMutationAccount])
+            .tag(FlagMutationAccount::class.java, checkNotNull(currentCoroutineContext()[FlagMutationAccount]) {
+                "Flag mutations require an HFR account"
+            })
             .build()
         return mutation.newDiagnosticCall(request).executeAuthenticatedHtml()
     }

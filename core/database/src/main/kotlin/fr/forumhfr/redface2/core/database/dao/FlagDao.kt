@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.database.dao
 import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import androidx.room.Upsert
 import fr.forumhfr.redface2.core.database.entities.FlagCategoryCoverageEntity
 import fr.forumhfr.redface2.core.database.entities.FlagTopicEntity
@@ -48,6 +49,9 @@ interface FlagDao {
         "SELECT MAX(fetchedAt) FROM flag_topics WHERE userId = :userId AND type = :type",
     )
     suspend fun getLastFetchedAt(userId: String, type: FlagType): Instant?
+
+    @Update
+    suspend fun updateFlag(row: FlagTopicEntity)
 
     @Upsert
     suspend fun upsertAll(rows: List<FlagTopicEntity>)
