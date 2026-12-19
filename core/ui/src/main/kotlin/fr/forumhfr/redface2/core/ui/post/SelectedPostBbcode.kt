@@ -45,10 +45,10 @@ internal fun selectedPostBbcode(texts: List<AnnotatedString>, previewParser: Bbc
         if (fragment.length > QuoteBody.MAX_EXCERPT_BYTES) return SelectedPostBbcode.TooLong
         val block = texts[index].postSelectionBlock()
             ?: return SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.MissingBlockProvenance)
-        if (fragment.hasAmbiguousLiteral(block.frames)) {
+        val links = fragment.serializableLinks()
+        if (fragment.hasAmbiguousLiteral(block.frames, links)) {
             return SelectedPostBbcode.Refused(SelectedPostBbcode.Reason.AmbiguousLiteral)
         }
-        val links = fragment.serializableLinks()
         val shared = frames.zip(block.frames).takeWhile { (old, new) -> old == new }.size
         bbcode.closeFrames(frames, shared)
         repeat(frames.size - shared) { selection.close() }
@@ -181,39 +181,70 @@ private fun StringBuilder.separateUnfinishedAttribute() {
     if (UNFINISHED_ATTRIBUTE.find(this, lastIndexOf(']') + 1) != null) append('\n')
 }
 
-// The preview leaves punctuation smileys as text. Check the full HFR builtin set here.
-private val SMILEY_TOKEN = Regex(
-    BUILTIN_HFR_SMILEYS.sortedByDescending { it.token.length }
-        .joinToString(separator = "|", prefix = """\[:[^\[\]]+]|""") { smiley ->
-            // Prefer a complete token like :pfff: to :p, and keep ordinary words like :orange literal.
-            val token = Regex.escape(smiley.token)
-            if (smiley.token.last().isLetter()) "$token(?![\\p{L}\\p{M}\\p{N}_])" else token
-        },
+private val PREVIEW_SMILEY_TOKEN = Regex(
+    BUILTIN_HFR_SMILEYS.filter { it.token.endsWith(':') }
+        .joinToString(separator = "|", prefix = """\[:[^\[\]]+]|""") { Regex.escape(it.token) },
 )
 
-private fun AnnotatedString.hasAmbiguousLiteral(frames: List<PostSelectionFrame>): Boolean {
-    val rawText = frames.any { it.tag == PostSelectionTag.Fixed || it.tag == PostSelectionTag.Code }
-    return LITERAL_TAG.containsMatchIn(text) || hasUnannotatedSmiley(rawText)
+private const val WORD_OR_PATH = """[\p{L}\p{M}\p{N}_/]"""
+private const val BARE_URL = """(?i:(?<![\p{L}\p{N}_])(?:[a-z][a-z0-9+.-]*+://|www\.)[^\s\p{Z}\u001C-\u001F<>]*)"""
+
+// The preview leaves short smileys as text. Use the word/path boundaries and URL exclusions
+// from SmileyUsageExtractor, and keep doubled punctuation such as the semicolons in for(;;) literal.
+private val URL_OR_SHORT_SMILEY = run {
+    val tokens = BUILTIN_HFR_SMILEYS.filterNot { it.token.endsWith(':') }
+        .joinToString(separator = "|") { smiley ->
+            val token = Regex.escape(smiley.token)
+            if (smiley.token.startsWith(';')) "(?<!;)$token" else token
+        }
+    Regex("""$BARE_URL|(?<!$WORD_OR_PATH)(?<!:)($tokens)(?!$WORD_OR_PATH)""")
 }
 
-private fun AnnotatedString.hasUnannotatedSmiley(rawText: Boolean): Boolean {
+private fun AnnotatedString.hasAmbiguousLiteral(
+    frames: List<PostSelectionFrame>,
+    links: List<AnnotatedString.Range<String>>,
+): Boolean {
+    val rawText = frames.any { it.tag == PostSelectionTag.Fixed || it.tag == PostSelectionTag.Code }
     val smileys = postSmileys().associateBy { it.start }
-    return SMILEY_TOKEN.findAll(text).any { match ->
-        val annotated = smileys[match.range.first]
-        (!rawText || match.value.startsWith("[:")) &&
-            (annotated?.end != match.range.last + 1 || annotated.item != match.value)
+    return LITERAL_TAG.containsMatchIn(text) || PREVIEW_SMILEY_TOKEN.findAll(text).any { match ->
+        (!rawText || match.value.startsWith("[:")) && match.isUnannotated(smileys)
+    } || (!rawText && hasUnannotatedShortSmiley(links, smileys))
+}
+
+private fun AnnotatedString.hasUnannotatedShortSmiley(
+    links: List<AnnotatedString.Range<String>>,
+    smileys: Map<Int, AnnotatedString.Range<String>>,
+): Boolean {
+    // Generated URL tags delimit text runs. Their destinations are markup, and their labels are text.
+    val boundaries = buildList {
+        add(0)
+        for (link in links) {
+            add(link.start)
+            add(link.end)
+        }
+        add(length)
+    }
+    return boundaries.zipWithNext().any { (start, end) ->
+        URL_OR_SHORT_SMILEY.findAll(text.substring(start, end)).any { match ->
+            match.groups[1] != null && match.isUnannotated(smileys, start)
+        }
     }
 }
 
-private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<String>> =
-    getLinkAnnotations(0, length).mapNotNull { range ->
+private fun MatchResult.isUnannotated(smileys: Map<Int, AnnotatedString.Range<String>>, offset: Int = 0): Boolean {
+    val annotated = smileys[offset + range.first]
+    return annotated?.end != offset + range.last + 1 || annotated.item != value
+}
+
+private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<String>> = buildList {
+    for (range in getLinkAnnotations(0, length).sortedBy { it.start }) {
         val url = (range.item as? LinkAnnotation.Url)?.url
-        if (range.start < range.end && url != null && isSafeBbcodeUrl(url)) {
-            AnnotatedString.Range(url, range.start, range.end)
-        } else {
-            null
+        val previousEnd = lastOrNull()?.end ?: 0
+        if (range.start in previousEnd until range.end && url != null && isSafeBbcodeUrl(url)) {
+            add(AnnotatedString.Range(url, range.start, range.end))
         }
-    }.sortedBy { it.start }
+    }
+}
 
 private fun AnnotatedString.withoutIncompleteSourceLinks(): AnnotatedString {
     val links = getLinkAnnotations(0, length)
@@ -239,16 +270,13 @@ private fun AnnotatedString.isVerbatimLink(
 
 private fun StringBuilder.appendLinkedText(text: String, links: List<AnnotatedString.Range<String>>) {
     var offset = 0
-    for (link in links) offset = appendLink(text, link, offset)
+    for (link in links) {
+        append(text, offset, link.start)
+        separateUnfinishedAttribute()
+        append("[url=").append(link.item).append(']').append(text, link.start, link.end).append("[/url]")
+        offset = link.end
+    }
     append(text, offset, text.length)
-}
-
-private fun StringBuilder.appendLink(text: String, link: AnnotatedString.Range<String>, offset: Int): Int {
-    if (link.start < offset) return offset
-    append(text, offset, link.start)
-    separateUnfinishedAttribute()
-    append("[url=").append(link.item).append(']').append(text, link.start, link.end).append("[/url]")
-    return link.end
 }
 
 private fun isSafeBbcodeUrl(url: String): Boolean {

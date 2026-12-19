@@ -300,6 +300,37 @@ class SelectedPostBbcodeTest {
     }
 
     @Test
+    fun `a visible URL containing a wink stays literal`() {
+        val url = "https://example.test/a;)b"
+
+        assertBbcode("[url=$url]$url[/url]", linkedFragment(url, url))
+        assertBbcode(url, fragment(url))
+    }
+
+    @Test
+    fun `short smileys embedded in ordinary text stay literal`() {
+        val prose = "for(;;) word:D 10:o0 /:o"
+
+        assertBbcode("for(;;)", fragment("for(;;)"))
+        assertBbcode(prose, fragment(prose))
+    }
+
+    @Test
+    fun `URL exclusion ends at the edge of a retained link`() {
+        val url = "https://example.test/?q=;)"
+        val bareAddress = "www.example.test/?q=;)"
+
+        assertBbcode("[url=$url]$url[/url]", linkedFragment(url, url))
+        assertBbcode(bareAddress, fragment(bareAddress))
+        assertRefused(sourceFragment(link(url, url), PostInline.Text(":D")))
+    }
+
+    @Test
+    fun `a retained link label still refuses standalone literal punctuation`() {
+        assertRefused(sourceFragment(PostInline.Text("word"), link("https://example.test", ":D")))
+    }
+
+    @Test
     fun `linked image alternates disappear even when only part of the image is selected`() {
         val paragraph = buildAnnotatedString {
             withLink(LinkAnnotation.Url("https://example.test/image")) {
