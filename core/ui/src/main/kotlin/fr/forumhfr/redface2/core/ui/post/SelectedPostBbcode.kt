@@ -181,8 +181,15 @@ private fun StringBuilder.separateUnfinishedAttribute() {
     if (UNFINISHED_ATTRIBUTE.find(this, lastIndexOf(']') + 1) != null) append('\n')
 }
 
-private val SMILEY_CANDIDATE = Regex("""\[:[^\[\]]+]|:[A-Za-z0-9_?]+:""")
-private val BUILTIN_SMILEY_TOKENS = BUILTIN_HFR_SMILEYS.mapTo(mutableSetOf()) { it.token }
+// The preview leaves punctuation smileys as text. Check the full HFR builtin set here.
+private val SMILEY_TOKEN = Regex(
+    BUILTIN_HFR_SMILEYS.sortedByDescending { it.token.length }
+        .joinToString(separator = "|", prefix = """\[:[^\[\]]+]|""") { smiley ->
+            // Prefer a complete token like :pfff: to :p, and keep ordinary words like :orange literal.
+            val token = Regex.escape(smiley.token)
+            if (smiley.token.last().isLetter()) "$token(?![\\p{L}\\p{M}\\p{N}_])" else token
+        },
+)
 
 private fun AnnotatedString.hasAmbiguousLiteral(frames: List<PostSelectionFrame>): Boolean {
     val rawText = frames.any { it.tag == PostSelectionTag.Fixed || it.tag == PostSelectionTag.Code }
@@ -191,17 +198,11 @@ private fun AnnotatedString.hasAmbiguousLiteral(frames: List<PostSelectionFrame>
 
 private fun AnnotatedString.hasUnannotatedSmiley(rawText: Boolean): Boolean {
     val smileys = postSmileys().associateBy { it.start }
-    var match = SMILEY_CANDIDATE.find(text)
-    while (match != null) {
-        val end = match.range.last + 1
+    return SMILEY_TOKEN.findAll(text).any { match ->
         val annotated = smileys[match.range.first]
-        val isSmiley = match.value.startsWith("[:") || (!rawText && match.value in BUILTIN_SMILEY_TOKENS)
-        if (isSmiley && (annotated?.end != end || annotated.item != match.value)) return true
-
-        // An unknown candidate can share its last colon with the next builtin, as in the preview.
-        match = SMILEY_CANDIDATE.find(text, if (isSmiley) end else match.range.first + 1)
+        (!rawText || match.value.startsWith("[:")) &&
+            (annotated?.end != match.range.last + 1 || annotated.item != match.value)
     }
-    return false
 }
 
 private fun AnnotatedString.serializableLinks(): List<AnnotatedString.Range<String>> =

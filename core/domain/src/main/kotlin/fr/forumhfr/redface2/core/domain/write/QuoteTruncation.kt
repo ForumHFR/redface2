@@ -22,7 +22,8 @@ fun truncateQuote(bbcode: String, limit: Int = DEFAULT_TRUNCATED_QUOTE_LIMIT): S
 
 /** Replace only the body of a complete, nonempty server quote for this post. */
 fun replaceQuoteBody(bbcode: String, numreponse: Int, replacement: String): String {
-    val quote = singleOuterQuote(bbcode)
+    // The preview tokenizer rejects line breaks inside a tag.
+    val quote = singleOuterQuote(bbcode)?.takeUnless { '\n' in it.openTag || '\r' in it.openTag }
     check(quote != null && quote.numreponse == numreponse && quote.content.isNotBlank() &&
         QUOTEMSG_TAG_START.findAll(bbcode).none { tag ->
             !QuotedNumreponses.QUOTEMSG_OPEN_TAG.matchesAt(bbcode, tag.range.first) &&

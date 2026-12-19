@@ -31,6 +31,17 @@ class QuoteTruncationTest {
     }
 
     @Test
+    fun `replacement rejects line breaks inside the server quote opening`() {
+        for (lineBreak in listOf("\n", "\r", "\r\n")) {
+            val shell = "[quotemsg=101,1,${lineBreak}7]body[/quotemsg]"
+
+            assertThrows(IllegalStateException::class.java) {
+                replaceQuoteBody(shell, 101, "part")
+            }
+        }
+    }
+
+    @Test
     fun `an unterminated opening cannot absorb another opening tag`() {
         val malformed = "[quotemsg=101,1,7[quotemsg=202,2,8]texte[/quotemsg]"
 
