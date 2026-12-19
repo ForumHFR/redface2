@@ -21,6 +21,7 @@ import fr.forumhfr.redface2.core.domain.editor.UnreadableInlineQuoteRequestExcep
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.write.ReplyRepository
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
@@ -370,7 +371,7 @@ class QuickReplyDurableQuoteTest {
         scenario.enqueue()
         scenario.quoteGate = CompletableDeferred()
         val sheet = scenario.open()
-        val manual = "[quotemsg=101]manual quote[/quotemsg]\nmy text"
+        val manual = "[quotemsg=101]quote[/quotemsg]\nmy text"
         sheet.onTextChanged(TextFieldValue(manual))
         scenario.quoteGate?.complete(Unit)
         runCurrent()
@@ -1399,7 +1400,7 @@ class QuickReplyDurableQuoteTest {
         val fetch = CompletableDeferred<Unit>().also { scenario.quoteGate = it }
         val sheet = scenario.open()
         runCurrent()
-        val manual = "[quotemsg=101]manual quote[/quotemsg]\nmy text"
+        val manual = "[quotemsg=101]quote[/quotemsg]\nmy text"
         sheet.onTextChanged(TextFieldValue(manual))
         scenario.store.saveFailure = IOException("disk")
         fetch.complete(Unit)
@@ -1425,17 +1426,72 @@ class QuickReplyDurableQuoteTest {
         assertEquals(listOf(101), scenario.fetches)
     }
 
+    @Test
+    fun `restored full quote and selected excerpt coexist in either order and retry never inserts twice`() = runTest {
+        val full = "[quotemsg=101]quote[/quotemsg]"
+        val part = "[quotemsg=101]part[/quotemsg]"
+        for ((existing, requested) in listOf(part to QuoteBody.Full, full to QuoteBody.Excerpt("part"))) {
+            val scenario = Scenario(quoteBodies = listOf(requested))
+            scenario.store.saveIfVersion("tester", scenario.key, Draft("typed\n\n$existing"), 0)
+            scenario.enqueue()
+            val gate = CompletableDeferred<Unit>().also { scenario.quoteGate = it }
+            val sheet = scenario.open()
+            runCurrent()
+            sheet.onDraftRestoreRequested()
+            runCurrent()
+            scenario.store.saveFailure = IOException("disk")
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(scenario.request, scenario.pending)
+            scenario.store.saveFailure = null
+            sheet.onQuoteReloadRequested()
+            runCurrent()
+
+            val text = sheet.state.value.text.text
+            assertEquals(1, Regex(Regex.escape(full)).findAll(text).count())
+            assertEquals(1, Regex(Regex.escape(part)).findAll(text).count())
+            assertEquals(listOf(101), scenario.fetches)
+            assertNull(scenario.pending)
+            val added = if (requested == QuoteBody.Full) full else part
+            assertTrue(text.indexOf(existing) < text.indexOf(added))
+            assertTrue(text.contains("typed"))
+        }
+    }
+
+    @Test
+    fun `invalid excerpt shell keeps the request pending and retry rewrites the correct shell`() = runTest {
+        val scenario = Scenario(quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        scenario.quotePrefill = "[quotemsg=202]wrong post[/quotemsg]"
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+
+        assertEquals("", sheet.state.value.text.text)
+        assertEquals(EditorErrors.selectedQuoteFetchFailed, sheet.state.value.submitError)
+        assertEquals(scenario.request, scenario.pending)
+
+        scenario.quotePrefill = "[quotemsg=101,opaque,7]full[/quotemsg]"
+        sheet.onQuoteReloadRequested()
+        runCurrent()
+        assertEquals("[quotemsg=101,opaque,7]part[/quotemsg]\n", scenario.body)
+        assertNull(scenario.pending)
+    }
+
     private inner class Scenario(
         val store: VersionedEditorDraftStore = VersionedEditorDraftStore(),
         quoteNumbers: List<Int> = listOf(101),
+        quoteBodies: List<QuoteBody> = List(quoteNumbers.size) { QuoteBody.Full },
     ) {
         val key = EditorDraftKey.reply(23, 35421)
-        val request = PendingInlineQuoteRequest(23, 35421, quoteNumbers.map { PendingInlineQuoteRequest.Quote(it, 1) })
+        val request = PendingInlineQuoteRequest(23, 35421, quoteNumbers.zip(quoteBodies) { number, body ->
+            PendingInlineQuoteRequest.Quote(number, 1, body = body)
+        })
         val body get() = store.saved[key]?.body
         val pending get() = store.saved[key]?.pendingInlineQuoteRequest
         val fetches = mutableListOf<Int>()
         var quoteGate: CompletableDeferred<Unit>? = null
         var offline = false
+        var quotePrefill: String? = null
         var posts = 0
         var formFetches = 0
         private val repository = object : ReplyRepository {
@@ -1447,8 +1503,9 @@ class QuickReplyDurableQuoteTest {
                     quoteGate?.await()
                     if (offline) throw IOException("offline")
                 }
+                val prefill = number?.let { quotePrefill ?: "[quotemsg=$it]quote[/quotemsg]" }.orEmpty()
                 return ReplyForm(hashCheck = "hash", sujet = "topic", hiddenFields = emptyMap(),
-                    isAnonymous = false, initialContent = number?.let { "[quotemsg=$it]quote[/quotemsg]" }.orEmpty())
+                    isAnonymous = false, initialContent = prefill)
             }
             override suspend fun submitReply(
                 context: ReplyContext, form: ReplyForm, bbcodeContent: String, options: ReplyFormOptions,

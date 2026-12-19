@@ -31,6 +31,7 @@ data class PrivateMessageReplyUiState(
     val formError: Boolean = false,
     /** ED-132 — a durable quote request (Q) is still owed to this reply; Send stays off until it lands. */
     val quotePending: Boolean = false,
+    val excerptPending: Boolean = false,
     /** The served quote is being written to the draft row; Restore waits for that write (ED-89). */
     val quoteCommitPending: Boolean = false,
     /** Q exists but cannot be decoded: only "ignore the quote" can release the reply. */

@@ -28,6 +28,7 @@ import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.domain.write.truncateQuote
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.ReplyFailureReason
@@ -801,6 +802,22 @@ class QuickReplyViewModelTest {
     }
 
     @Test
+    fun `card submit preserves a different portion and omits an identical outer quote`() = runTest {
+        val repository = FakeQuickReplyRepository()
+        val viewModel = quickReplyViewModel(replyRepository = repository)
+        advanceUntilIdle()
+        viewModel.onQuoteAdded(preview(101, "alice"))
+        viewModel.onQuoteAdded(preview(202, "bob"))
+        val body = "[quotemsg=101]part[/quotemsg]\n\n[quotemsg=202,8,7]corps[/quotemsg]\n\nreply"
+        viewModel.onTextChanged(TextFieldValue(body))
+
+        viewModel.onSubmitClicked()
+        advanceUntilIdle()
+
+        assertEquals("[quotemsg=101]corps[/quotemsg]\n\n$body", repository.submittedBodies.single())
+    }
+
+    @Test
     fun `a quotes-only submit pins the exact BBCode without trailing blank lines`() = runTest {
         val repository = FakeQuickReplyRepository(
             results = mutableListOf(ReplySubmitResult.Success(refreshUrl = null, targetPage = null)),
@@ -928,7 +945,7 @@ class QuickReplyViewModelTest {
         val repository = FakeQuickReplyRepository(quotePrefills = mapOf(101 to prefill))
         val viewModel = quickReplyViewModel(replyRepository = repository, quoteCardsEnabled = false)
 
-        viewModel.openForTest(listOf(preview(101, "alice", truncate = true)))
+        viewModel.openForTest(listOf(preview(101, "alice", body = QuoteBody.Beginning)))
         advanceUntilIdle()
 
         assertEquals(truncateQuote(prefill) + "\n", viewModel.state.value.text.text)
@@ -1222,12 +1239,12 @@ class QuickReplyViewModelTest {
     private fun preview(
         numreponse: Int,
         author: String,
-        truncate: Boolean = false,
+        body: QuoteBody = QuoteBody.Full,
     ): QuoteSelection = QuoteSelection(
         locator = QuoteLocator(page = 3, numreponse = numreponse, ref = 1),
         author = author,
         excerpt = "extrait",
-        truncate = truncate,
+        body = body,
     )
 
     private fun longQuoteBody(): String = (1..120).joinToString(separator = " ") { "mot" }
@@ -1365,7 +1382,7 @@ class QuickReplyViewModelTest {
             val drafts = EditorDraftSession(store, EditorDraftKey.reply(23, 35421))
             drafts.load()
             val pending = PendingInlineQuoteRequest(23, 35421, initialQuotes.map {
-                PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.truncate)
+                PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.body)
             })
             assertTrue(drafts.enqueueInlineQuoteRequest(pending) is EditorDraftStore.StoreWriteResult.Written)
         }

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionState
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.editor.EditorError
 import fr.forumhfr.redface2.core.ui.editor.EditorSubmissionSummary
@@ -368,7 +369,10 @@ internal fun QuickReplyStatus(state: QuickReplyUiState, callbacks: QuickReplyQuo
     val quoteNeedsReload = state.pendingQuotes.isNotEmpty() && state.restorableDraft == null && !state.hasDormantQuote
     if (!state.isLoadingDraft && (state.quoteStorageUnavailable || quoteNeedsReload)) {
         TextButton(onClick = callbacks.onReload, enabled = !state.isPreparingQuotes && !state.isDiscardingDraft) {
-            Text(stringResource(fr.forumhfr.redface2.core.ui.R.string.editor_action_reload))
+            val retry = if (state.pendingQuotes.any { it.body is QuoteBody.Excerpt }) {
+                fr.forumhfr.redface2.core.ui.R.string.editor_action_retry_quote
+            } else fr.forumhfr.redface2.core.ui.R.string.editor_action_reload
+            Text(stringResource(retry))
         }
     }
     if (state.canIgnorePendingQuote) {

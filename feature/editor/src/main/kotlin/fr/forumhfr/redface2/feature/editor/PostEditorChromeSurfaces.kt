@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.ui.R as UiR
 import fr.forumhfr.redface2.core.ui.editor.EditorDraftOfferSheet
 import fr.forumhfr.redface2.core.ui.editor.EditorErrorAction
@@ -42,6 +43,9 @@ internal fun PostEditorChromeSurfaces(
         bodyState, adapter::closeDetails, adapter::reload,
         { adapter.returnToBody(onReturnToBody) },
         onIgnoreQuote = if (source.canIgnorePendingQuote && !source.hasDormantQuote) adapter::ignoreQuote else null,
+        retryLabel = if (source.pendingQuotes.any { it.body is QuoteBody.Excerpt }) {
+            UiR.string.editor_action_retry_quote
+        } else UiR.string.editor_action_reload,
         onDismiss = adapter::dismissDetails,
         body = {
             PostEditorSubjectPanel(adapter, bodyState, onReturnToBody) {

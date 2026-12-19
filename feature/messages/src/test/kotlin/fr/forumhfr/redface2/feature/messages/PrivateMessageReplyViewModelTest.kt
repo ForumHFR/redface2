@@ -45,6 +45,7 @@ import fr.forumhfr.redface2.core.model.editor.ImagePickerEvent
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyFailureReason
@@ -127,7 +128,7 @@ class PrivateMessageReplyViewModelTest {
     private suspend fun enqueueQuoteLaunch(source: PrivateMessageReplyRequest) {
         val quotes = source.quote?.let { listOf(PendingInlineQuoteRequest.Quote(it.numreponse, source.page, it.ref)) }
             ?: source.initialQuotes.map { PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page,
-                requireNotNull(it.locator.ref), it.truncate) }
+                requireNotNull(it.locator.ref), it.body) }
         val pending = PendingInlineQuoteRequest.privateMessage(source.threadId, quotes)
         val drafts = fr.forumhfr.redface2.core.domain.editor.EditorDraftSession(draftStore, pending.key)
         drafts.load()
@@ -1083,7 +1084,7 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
-    fun `multi quote hydrates every server prefill and submits with the first locator`() = runTest {
+    fun `mixed full and excerpt quote hydrates both bodies and submits with the first locator`() = runTest {
         val repository = mockk<PrivateMessageWriteRepository>()
         val firstPrefill = "[quotemsg=303,2,1]Trois[/quotemsg]\n"
         val secondPrefill = "[quotemsg=101,9,1]Un[/quotemsg]\n"
@@ -1091,7 +1092,9 @@ class PrivateMessageReplyViewModelTest {
             threadId = 3_000_001,
             page = 6,
             initialQuotes = listOf(
-                QuoteSelection(QuoteLocator(page = 8, numreponse = 303, ref = 2), "Carol", "Trois"),
+                QuoteSelection(
+                    QuoteLocator(page = 8, numreponse = 303, ref = 2), "Carol", "Trois", QuoteBody.Excerpt("part"),
+                ),
                 QuoteSelection(QuoteLocator(page = 3, numreponse = 101, ref = 9), "Alice", "Un"),
             ),
         )
@@ -1115,7 +1118,7 @@ class PrivateMessageReplyViewModelTest {
             smileyRepository(), favoriteRepository, localCollections,
         ).also(::trackViewModel)
 
-        val expected = firstPrefill + "\n" + secondPrefill
+        val expected = firstPrefill.replace("Trois", "part") + "\n" + secondPrefill
         assertEquals(expected, viewModel.bodyFieldState.text.toString())
         viewModel.onSubmit()
 

@@ -27,6 +27,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.write.PrivateMessageWriteRepository
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -145,7 +146,7 @@ class PrivateMessageThreadViewModelTest {
         val returned = kotlinx.coroutines.CompletableDeferred<Unit>()
         drafts.saveReturnGate = returned
         var navigated = false
-        val quotes = listOf(PendingInlineQuoteRequest.Quote(202, 4, 8),
+        val quotes = listOf(PendingInlineQuoteRequest.Quote(202, 4, 8, QuoteBody.Excerpt("part")),
             PendingInlineQuoteRequest.Quote(101, 2, 7))
         vm.enqueueQuotes(quotes) { navigated = true }
         val stored = checkNotNull(drafts.saved[EditorDraftKey.mpReply(42)])

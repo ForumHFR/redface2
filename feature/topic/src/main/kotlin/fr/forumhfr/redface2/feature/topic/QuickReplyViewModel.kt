@@ -26,10 +26,13 @@ import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionErrors
 import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionState
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.SubmissionRequest
+import fr.forumhfr.redface2.core.domain.editor.filterEditorQuotes
+import fr.forumhfr.redface2.core.domain.editor.isDeliveredIn
 import fr.forumhfr.redface2.core.domain.write.QuotedNumreponses
 import fr.forumhfr.redface2.core.domain.write.ReplyRepository
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
@@ -362,6 +365,8 @@ class QuickReplyViewModel @AssistedInject constructor(
         sheetOpen = true
         closeStarted = false
         // Both flows reject buffered signals from older openings. A restored mount keeps this id.
+        val retrySeal = quoteSeal.takeIf { retainedText != null }
+        val retryOwner = submission.drafts.owner
         openingId++
         materializeJob?.cancel()
         autosaveJob?.cancel()
@@ -376,7 +381,7 @@ class QuickReplyViewModel @AssistedInject constructor(
         savedStateHandle.remove<Boolean>("quickReply.pendingTransferred")
         _state.value = QuickReplyUiState(
             isLoadingDraft = true,
-            quotes = initialQuotes.distinctBy { it.numreponse },
+            quotes = initialQuotes.distinctBy { it.numreponse to it.body },
             quoteFetchFailures = savedStateHandle[KEY_QUOTE_FAILURES] ?: 0,
             legacyQuoteRequestDropped = _state.value.legacyQuoteRequestDropped || legacy?.isNotEmpty() == true,
         )
@@ -406,8 +411,12 @@ class QuickReplyViewModel @AssistedInject constructor(
             if (entry != null && offer != body) opening.drafts.resumeContent()
             seedDraft(if (offer == body) "" else body)
             retainedText?.takeIf { it.text.isNotBlank() }?.let { value -> _state.update { it.copy(text = value) } }
+            quoteSeal = retrySeal?.takeIf {
+                it.request == pending && retryOwner == opening.drafts.owner &&
+                    it.request.isDeliveredIn(_state.value.text.text, it.prefill)
+            }
             _state.update { current ->
-                val inlinePosts = pending?.quotes?.map { it.numreponse }.orEmpty().toSet()
+                val inlineQuotes = pending?.quotes?.map { it.numreponse to it.body }.orEmpty().toSet()
                 current.copy(
                     quoteStorageUnavailable = !opening.isInitialized,
                     isLoadingDraft = false,
@@ -417,7 +426,7 @@ class QuickReplyViewModel @AssistedInject constructor(
                     } else { current.submitError },
                     restorableDraft = offer,
                     pendingQuotes = pending.toSelections(),
-                    quotes = current.quotes.filterNot { it.numreponse in inlinePosts },
+                    quotes = current.quotes.filterNot { (it.numreponse to it.body) in inlineQuotes },
                 )
             }
             ready.complete(Unit)
@@ -428,13 +437,8 @@ class QuickReplyViewModel @AssistedInject constructor(
     }
 
     private fun PendingInlineQuoteRequest?.toSelections(): List<QuoteSelection> = this?.quotes?.map {
-        QuoteSelection(QuoteLocator(it.page, it.numreponse, it.ref), "", "", it.truncate)
+        QuoteSelection(QuoteLocator(it.page, it.numreponse, it.ref), "", "", it.body)
     }.orEmpty()
-
-    private fun missingInlineQuotes(): List<QuoteSelection> {
-        val present = QuotedNumreponses.fromBbcode(_state.value.text.text).toSet()
-        return _state.value.pendingQuotes.filterNot { it.numreponse in present }
-    }
 
     @Suppress("ComplexCondition") // One guard per state that must not resume the inline quote fetch.
     private fun resumePendingInlineQuotes() {
@@ -446,12 +450,8 @@ class QuickReplyViewModel @AssistedInject constructor(
         materializeInlineQuotes()
     }
 
-    /**
-     * A C/Q transaction this opening attempted and has not sealed yet. [prefill] is the quote
-     * block the GET inserted, null when the expected tags were already in the field. Any resolution
-     * of Q retires it : a sealed delivery, a successful Ignore, a new opening.
-     */
-    private class QuoteSeal(val prefill: String?)
+    /** A materialized delivery awaiting its body/request transaction for this opening. */
+    private class QuoteSeal(val request: PendingInlineQuoteRequest, val prefill: String)
     private var quoteSeal: QuoteSeal? = null
     private var restoredOfferAwaitingWrite: String? = null
     private var mergedDraftOffer: String? = null
@@ -461,37 +461,29 @@ class QuickReplyViewModel @AssistedInject constructor(
         submission.disarm()
         val opening = submission
         val baseContext = replyContext()
-        // GETs may suspend while the user types; reconcile against the LIVE body before committing.
-        val missing = missingInlineQuotes()
+        val pending = opening.drafts.pendingInlineQuoteRequest ?: return
+        val quotes = pending.toSelections()
         launchQuoteWork(opening) {
             try {
-                if (missing.isNotEmpty()) {
-                    val quoteContext = baseContext.copy(quotedNumreponse = missing.first().numreponse, quoteRef = null)
-                    val form = quoteMaterializer.fetchFormWithQuotes(
-                        context = quoteContext,
-                        extraQuoteNumreponses = missing.drop(1).map { it.numreponse },
-                        truncate = missing.any { it.truncate },
-                    )
+                if (quoteSeal?.request != pending) {
+                    val quoteContext = baseContext.copy(quotedNumreponse = quotes.first().numreponse, quoteRef = null)
+                    val form = quoteMaterializer.fetchFormWithQuotes(quoteContext, quotes)
                     currentCoroutineContext().ensureActive()
-                    check(form.initialContent.isNotBlank()) { "empty quote prefill" }
                     if (!canCompleteQuotePreparation(opening)) return@launchQuoteWork
                     rememberLoadedForm(form, quoteContext.page)
-                    if (missingInlineQuotes() != missing) {
-                        _state.update { it.copy(isPreparingQuotes = false) }
-                        resumePendingInlineQuotes()
-                        return@launchQuoteWork
-                    }
                     val prefills = form.initialContent.trimEnd()
-                    quoteSeal = QuoteSeal(prefills)
+                    quoteSeal = QuoteSeal(pending, prefills)
+                    // GETs may suspend while the user types. Compare the materialized blocks with the live field.
                     _state.update { current ->
                         val existing = current.text.text
-                        val combined =
-                            (if (existing.isBlank()) prefills else existing.trimEnd() + "\n\n" + prefills) + "\n"
-                        current.copy(text = TextFieldValue(combined, TextRange(combined.length)))
+                        val fresh = filterEditorQuotes(prefills, existing).body
+                        if (fresh.isBlank()) current else {
+                            val combined = listOf(existing.trimEnd(), fresh).filter { it.isNotBlank() }
+                                .joinToString("\n\n", postfix = "\n")
+                            current.copy(text = TextFieldValue(combined, TextRange(combined.length)))
+                        }
                     }
                 }
-                // Tags already in the field seal the same transaction as an inserted prefill.
-                quoteSeal = quoteSeal ?: QuoteSeal(prefill = null)
                 commitInlineQuoteDelivery(opening)
             } catch (cancelled: CancellationException) {
                 throw cancelled // An IllegalStateException on the JVM : never a failed preparation.
@@ -528,11 +520,19 @@ class QuickReplyViewModel @AssistedInject constructor(
     }
 
     private suspend fun commitInlineQuoteDelivery(opening: EditorSubmissionBinding<QuickReplyEffect, EditorError>) {
-        val pending = opening.drafts.pendingInlineQuoteRequest ?: return
+        val seal = quoteSeal?.takeIf { it.request == opening.drafts.pendingInlineQuoteRequest } ?: return
+        val pending = seal.request
         val deliveryOpeningId = openingId
         autosaveJob?.cancel()
-        val result = opening.drafts.consumeInlineQuoteRequest(pending, EditorDraftStore.Draft(_state.value.text.text),
-            deliveredBody = quoteSeal?.prefill)
+        val body = _state.value.text.text
+        val delivered = pending.isDeliveredIn(body, seal.prefill)
+        val result = if (delivered) {
+            opening.drafts.consumeInlineQuoteRequest(
+                pending, EditorDraftStore.Draft(body), deliveredBody = seal.prefill,
+            )
+        } else {
+            opening.drafts.consumeInlineQuoteRequest(pending)
+        }
         // A cancelled GET may already be committing its non-cancellable C/Q transaction. Its
         // delivery belongs to THIS opening even when the sheet is now hidden awaiting that write.
         if (submission !== opening || opening.drafts.invalidated) return
@@ -540,7 +540,7 @@ class QuickReplyViewModel @AssistedInject constructor(
             opening.resolveDraftWrite(result)
             finishInlineQuoteDelivery()
             quoteSeal = null
-            _quotesDelivered.trySend(QuickReplyQuotesDelivered(deliveryOpeningId))
+            if (delivered) _quotesDelivered.trySend(QuickReplyQuotesDelivered(deliveryOpeningId))
             if (sheetOpen) scheduleAutosave() // A close owns its final snapshot instead.
         } else {
             // A refused non-cancellable write must release busy state even on the hidden sheet.
@@ -564,7 +564,9 @@ class QuickReplyViewModel @AssistedInject constructor(
         submission === opening && !opening.blocksMutation && !opening.drafts.invalidated && sheetOpen
 
     private fun quotePreparationFailed(
-        error: EditorError = EditorErrors.quoteFetchFailed(inline = true, quickReply = true),
+        error: EditorError = if (_state.value.pendingQuotes.any { it.body is QuoteBody.Excerpt }) {
+            EditorErrors.selectedQuoteFetchFailed
+        } else EditorErrors.quoteFetchFailed(inline = true, quickReply = true),
     ) {
         val failures = _state.value.quoteFetchFailures + 1
         savedStateHandle[KEY_QUOTE_FAILURES] = failures
@@ -603,7 +605,7 @@ class QuickReplyViewModel @AssistedInject constructor(
         autosaveJob?.cancel()
         launchQuoteWork(opening) {
             // ED-88: Ignore seals an inserted delivery only while all its quotes remain in the field.
-            if (quoteSeal != null && !unreadable && missingInlineQuotes().isEmpty()) {
+            if (quoteSeal != null && quoteSeal?.request == pending && !unreadable) {
                 commitInlineQuoteDelivery(opening)
             } else {
                 val result = if (unreadable) opening.drafts.discardUnreadableInlineQuoteRequest() else {
@@ -869,12 +871,13 @@ class QuickReplyViewModel @AssistedInject constructor(
     }
 
     /**
-     * An attempted C/Q transaction is still owed : Q is pending in THIS session and the field
-     * holds every quote it asks for. Anything else closes through the ordinary final save.
+     * Settle an attempted C/Q transaction for this session before the final save.
      */
     private fun awaitsQuoteSeal(session: EditorSubmissionBinding<QuickReplyEffect, EditorError>): Boolean =
-        submission === session && quoteSeal != null && session.drafts.pendingInlineQuoteRequest != null &&
-            missingInlineQuotes().isEmpty()
+        submission === session && quoteSeal?.let { seal ->
+            seal.request == session.drafts.pendingInlineQuoteRequest &&
+                seal.request.isDeliveredIn(_state.value.text.text, seal.prefill)
+        } == true
 
     /**
      * What a refused final save does (#1450, option A chosen by XaTriX on 13/11) : keep the hidden
@@ -967,10 +970,9 @@ class QuickReplyViewModel @AssistedInject constructor(
         )
         val form = prepareForm(context, quotes)
         val body = snapshot.text.text
-        val content = when {
-            quotes.isEmpty() -> body
-            body.isBlank() -> form.initialContent.trimEnd()
-            else -> form.initialContent.trimEnd() + "\n\n" + body
+        val content = if (quotes.isEmpty()) body else {
+            val prefills = filterEditorQuotes(form.initialContent.trimEnd(), body).body
+            listOf(prefills, body).filter { it.isNotBlank() }.joinToString("\n\n")
         }
         return when (val result = replyRepository.submitReply(context, form, content, form.options)) {
             is ReplySubmitResult.Success -> EditorDelivery(
@@ -1007,8 +1009,7 @@ class QuickReplyViewModel @AssistedInject constructor(
             }
         } else {
             quoteMaterializer.fetchFormWithQuotes(
-                context = context, extraQuoteNumreponses = quotes.drop(1).map { it.numreponse },
-                truncate = quotes.any { it.truncate },
+                context = context, selections = quotes,
             )
         }
     } catch (_: SessionExpiredException) {

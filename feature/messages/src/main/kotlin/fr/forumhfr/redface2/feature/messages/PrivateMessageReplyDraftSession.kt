@@ -12,12 +12,12 @@ import androidx.lifecycle.SavedStateHandle
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.filterEditorQuotes
 import fr.forumhfr.redface2.core.domain.editor.insertEditorQuotes
+import fr.forumhfr.redface2.core.domain.editor.isDeliveredIn
 import fr.forumhfr.redface2.core.domain.editor.narrowDraftOffers
 import fr.forumhfr.redface2.core.domain.editor.visibleOver
 import fr.forumhfr.redface2.core.domain.editor.mergeEditorBody
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionBinding
-import fr.forumhfr.redface2.core.domain.write.QuotedNumreponses
 import fr.forumhfr.redface2.core.ui.editor.BbcodeFormatResult
 import fr.forumhfr.redface2.core.ui.editor.EditorError
 import fr.forumhfr.redface2.core.ui.editor.EditorSessionCheckpoint
@@ -159,7 +159,7 @@ internal class PrivateMessageReplyDraftSession(
         val snapshot = EditorDraftStore.Draft(bodyFieldState.text.toString(), isPrivate = true,
             bodyProvenance = submission.drafts.provenanceFor(bodyFieldState.text.toString()),
             offerToResolve = pendingOfferResolution())
-        val sealsDelivery = containsAllRequestedQuotes(request)
+        val sealsDelivery = request.isDeliveredIn(snapshot.body, deliveredBody)
         val result = if (sealsDelivery) {
             submission.drafts.consumeInlineQuoteRequest(request, snapshot, deliveredBody)
         } else submission.drafts.consumeInlineQuoteRequest(request)
@@ -174,10 +174,6 @@ internal class PrivateMessageReplyDraftSession(
         if (!deliveryPending) scheduleAutosave()
         return result
     }
-
-    private fun containsAllRequestedQuotes(pending: PendingInlineQuoteRequest): Boolean =
-        QuotedNumreponses.fromBbcode(bodyFieldState.text.toString())
-            .containsAll(pending.quotes.map { it.numreponse })
 
     init {
         submission.drafts.checkpointObserver = { draft, version, result ->

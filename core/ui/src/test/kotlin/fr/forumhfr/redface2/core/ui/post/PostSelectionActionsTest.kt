@@ -34,6 +34,7 @@ import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.editor.NoopBbcodeTextFieldShadowMagnifier
@@ -96,6 +97,45 @@ class PostSelectionActionsTest {
         assertEquals("text/plain", send.type)
         assertEquals(EXCERPT, send.getStringExtra(Intent.EXTRA_TEXT))
         assertNull(activities.nextStartedActivity)
+    }
+
+    @Test
+    fun `quote action captures the selected word before closing and precedes share and search`() {
+        val quotes = mutableListOf<QuoteBody.Excerpt>()
+        setMenuContent {
+            PostRenderer(PostContent(listOf(paragraph("Excerpt then more"))), selectable = true,
+                leadingSelectionActions = quoteSelectionActions {
+                    assertFalse(toolbar.isClosed)
+                    quotes += it
+                })
+        }
+        longPressExcerpt("Excerpt then more")
+
+        compose.runOnIdle {
+            val labels = toolbar.items.map { it.label }
+            val quote = application.getString(R.string.post_header_quote)
+            val share = application.getString(R.string.post_image_menu_share)
+            val search = application.getString(R.string.post_selection_web_search)
+            assertEquals(listOf(quote, share, search), labels.filter { it in listOf(quote, share, search) })
+            toolbar.item(quote).onClick(toolbar)
+            assertTrue(toolbar.isClosed)
+        }
+        assertEquals(listOf(QuoteBody.Excerpt("Excerpt")), quotes)
+    }
+
+    @Test
+    fun `ambiguous BBCode refuses citation without calling the editor callback`() {
+        val literal = "[b]"
+        setMenuContent {
+            PostRenderer(PostContent(listOf(paragraph(literal))), selectable = true,
+                leadingSelectionActions = quoteSelectionActions { error("Refused selection opened the editor") })
+        }
+        longPressExcerpt(literal)
+        compose.runOnIdle {
+            requireNotNull(toolbar.items.singleOrNull { it.key == TextContextMenuKeys.SelectAllKey }).onClick(toolbar)
+            toolbar.item(application.getString(R.string.post_header_quote)).onClick(toolbar)
+        }
+        assertEquals(application.getString(R.string.post_selection_quote_refused), ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -187,7 +227,10 @@ class PostSelectionActionsTest {
         }
         lateinit var selection: SelectionState
         setMenuContent {
-            ResettableSelectionContainer(selectionEpoch = 0) {
+            ResettableSelectionContainer(
+                selectionEpoch = 0,
+                leadingSelectionActions = quoteSelectionActions { error("Empty selection opened the editor") },
+            ) {
                 val state = requireNotNull(LocalPostSelectionState.current)
                 SideEffect { selection = state }
                 Text(text)
@@ -203,7 +246,9 @@ class PostSelectionActionsTest {
             selection.select(TextRange(EXCERPT.length, text.length))
             assertEquals("  [image]", selection.selectedTexts.single().text)
             assertNoPlainTextActions()
+            toolbar.item(application.getString(R.string.post_header_quote)).onClick(toolbar)
         }
+        assertEquals(application.getString(R.string.post_selection_quote_empty), ShadowToast.getTextOfLatestToast())
     }
 
     @Test

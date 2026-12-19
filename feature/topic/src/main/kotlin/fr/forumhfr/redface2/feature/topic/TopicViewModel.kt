@@ -51,6 +51,7 @@ import fr.forumhfr.redface2.core.model.write.PollVoteFailureReason
 import fr.forumhfr.redface2.core.model.write.PollVoteForm
 import fr.forumhfr.redface2.core.model.write.PollVoteResult
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyFailureReason
 import java.io.IOException
@@ -148,12 +149,13 @@ class TopicViewModel @AssistedInject constructor(
         preparingEditorQuotes = true
         viewModelScope.launch {
             try {
-                val cards = quotes.isEmpty() || userPreferencesRepository.observeQuoteCardsEnabled().first()
+                val cards = quotes.none { it.body is QuoteBody.Excerpt } &&
+                    userPreferencesRepository.observeQuoteCardsEnabled().first()
                 if (quotes.isEmpty() || cards) {
                     onPrepared(quotes)
                 } else {
                     val pending = PendingInlineQuoteRequest(request.cat, request.post, quotes.map {
-                        PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.truncate)
+                        PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.body)
                     })
                     val drafts = EditorDraftSession(draftStore, EditorDraftKey.reply(request.cat, request.post))
                     drafts.load()
@@ -166,7 +168,7 @@ class TopicViewModel @AssistedInject constructor(
                             EditorDraftStore.StoreWriteResult.OwnerChanged
                         }
                     }
-                    if (result is EditorDraftStore.StoreWriteResult.Written) {
+                    if (result is EditorDraftStore.StoreWriteResult.Written && drafts.ownsCurrentAccount()) {
                         onPrepared(emptyList())
                     } else {
                         _effects.send(TopicEffect.QuotePreparationFailed)

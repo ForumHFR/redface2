@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.AttemptToken
 import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionState
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
@@ -56,6 +57,31 @@ class PostEditorQuoteRetryUiTest {
         compose.onNodeWithTag("editor-bar-event").performClick()
         compose.onNodeWithText("Citation non chargée.", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Recharger").performClick()
+        assertEquals(listOf(PostEditorIntent.ReloadRequested), intents)
+    }
+
+    @Test
+    fun `selected quote preparation failure offers Retry and only reloads the quote`() {
+        val intents = mutableListOf<PostEditorIntent>()
+        val pending = QuoteSelection(QuoteLocator(1, 101, null), "alice", "", QuoteBody.Excerpt("part"))
+        compose.setContent {
+            RedfaceTheme(darkTheme = false) {
+                Column {
+                    PostEditorTestContent(
+                        PostEditorState(
+                            mode = PostEditorMode.Reply, cat = 23, topicId = 35421,
+                            numreponse = null, page = 1, subcat = 0,
+                            pendingQuotes = listOf(pending),
+                            submitError = EditorErrors.selectedQuoteFetchFailed,
+                        ),
+                        onIntent = intents::add,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("editor-bar-event").performClick()
+        compose.onNodeWithText("La citation de la sélection", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Réessayer").performClick()
         assertEquals(listOf(PostEditorIntent.ReloadRequested), intents)
     }
 

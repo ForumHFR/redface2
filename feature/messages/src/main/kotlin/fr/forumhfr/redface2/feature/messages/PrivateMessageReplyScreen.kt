@@ -272,7 +272,10 @@ private fun ReplyFormFailure(
                 }
             }
             MessageFormErrorState(onRetry = host::retryFormLoad,
-                retryLabel = stringResource(UiR.string.editor_action_reload),
+                retryLabel = stringResource(
+                    if (state.source.excerptPending) UiR.string.editor_action_retry_quote
+                    else UiR.string.editor_action_reload,
+                ),
                 onIgnoreQuote = (host::ignoreQuote).takeIf { state.source.canIgnorePendingQuote },
                 onResumeQuote = (host::resumeQuote).takeIf { state.source.hasDormantQuote })
         }

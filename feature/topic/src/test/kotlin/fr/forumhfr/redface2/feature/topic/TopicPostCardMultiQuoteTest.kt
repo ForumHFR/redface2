@@ -1,8 +1,15 @@
 package fr.forumhfr.redface2.feature.topic
 
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -20,13 +27,22 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,7 +61,7 @@ import java.time.Instant
  * turns that gate into a tappable control.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi", shadows = [NoopTopicShadowMagnifier::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @OptIn(ExperimentalTestApi::class)
 class TopicPostCardMultiQuoteTest {
@@ -201,6 +217,76 @@ class TopicPostCardMultiQuoteTest {
         composeTestRule.runOnIdle { state.value = initialState.copy(isAuthenticated = false) }
         quote.assertDoesNotExist()
         add.assertDoesNotExist()
+    }
+
+    @Test
+    fun `selected quote uses the same full editor and quick reply routing as the tap`() {
+        val text = "Selected"
+        val post = samplePost().copy(content = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text(text))))))
+        val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(post))
+        val initial = TopicUiState(
+            request = TopicRequest(cat = topic.cat, post = topic.post, page = topic.page, scrollTo = null),
+            mode = TopicUiState.Mode.Loaded(topic),
+            isAuthenticated = true,
+            availablePages = listOf(1, 2),
+            writingSurfacePreset = WritingSurfacePreset.FULL_EDITOR,
+        )
+        val state = mutableStateOf(initial)
+        val full = mutableListOf<QuoteSelection>()
+        val quick = mutableListOf<QuoteSelection>()
+        var menu: TextContextMenuDataProvider? = null
+        val toolbar = object : TextContextMenuProvider {
+            override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                menu = dataProvider
+                awaitCancellation()
+            }
+        }
+        val session = object : TextContextMenuSession {
+            override fun close() = Unit
+        }
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
+                    TopicPostList(
+                        state = state.value, listState = rememberLazyListState(), pollManualExpanded = null,
+                        multiQuoteSelection = emptyList(),
+                        onQuoteRequested = { selection ->
+                            routeTopicQuote(
+                                state.value.writingSurfacePreset, selection, { quick += it }, { full += it },
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        val body = composeTestRule.onNodeWithText(text)
+        val layouts = mutableListOf<TextLayoutResult>()
+        body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val point = layouts.single().getBoundingBox(0).center
+        fun quoteAction(): TextContextMenuItem? = checkNotNull(menu).data().components
+            .filterIsInstance<TextContextMenuItem>().singleOrNull { it.label == "Citer" }
+
+        body.performTouchInput { longClick(point) }
+        composeTestRule.runOnIdle {
+            assertTrue(full.isEmpty())
+            state.value = initial.copy(isAuthenticated = false)
+        }
+        composeTestRule.runOnIdle {
+            assertEquals(null, quoteAction())
+            state.value = initial.copy(mode = TopicUiState.Mode.Loaded(topic.copy(canReply = false)))
+        }
+        composeTestRule.runOnIdle {
+            assertEquals(null, quoteAction())
+            state.value = initial
+        }
+        composeTestRule.runOnIdle { checkNotNull(quoteAction()).onClick(session) }
+        assertEquals("Selected", (full.single().body as QuoteBody.Excerpt).bbcode)
+        assertTrue(quick.isEmpty())
+
+        composeTestRule.runOnIdle { state.value = initial.copy(writingSurfacePreset = WritingSurfacePreset.SHEET) }
+        body.performTouchInput { longClick(point) }
+        composeTestRule.runOnIdle { checkNotNull(quoteAction()).onClick(session) }
+        assertEquals(full, quick)
     }
 
     private fun samplePost(): Post = Post(

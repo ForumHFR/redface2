@@ -47,6 +47,7 @@ import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.editor.EditorImageInsert
 import fr.forumhfr.redface2.core.model.editor.ImagePickerEvent
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
@@ -453,7 +454,12 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         viewModelScope.launch {
             if (draftSession.ignoreQuote()) {
                 savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
-                updateState { it.copy(quotePending = false, quoteFetchFailures = 0, quoteStorageUnavailable = false) }
+                updateState {
+                    it.copy(
+                        quotePending = false, excerptPending = false, quoteFetchFailures = 0,
+                        quoteStorageUnavailable = false,
+                    )
+                }
                 if (!submission.isInitialized) draftSession.restore()
                 loadForm()
             }
@@ -468,7 +474,11 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         val favoriteStamp = smileyPicker.favoriteFormStamp()
         updateState { it.copy(isLoadingForm = true, formError = false) }
         val opening = submission.session
-        updateState { it.copy(quotePending = pending != null) }
+        updateState {
+            it.copy(quotePending = pending != null, excerptPending = pending?.quotes.orEmpty().any { quote ->
+                quote.body is QuoteBody.Excerpt
+            })
+        }
         formJob = viewModelScope.launch {
             try {
                 // #618 — when the user came specifically to MANAGE recipients, the form MUST be the
@@ -526,7 +536,7 @@ class PrivateMessageReplyViewModel @AssistedInject constructor(
         if (committed is EditorDraftStore.StoreWriteResult.Written) {
             savedStateHandle.remove<Int>(QUOTE_FAILURES_KEY)
             applyFormHydration(form.copy(initialContent = ""))
-            updateState { it.copy(quotePending = false, quoteFetchFailures = 0) }
+            updateState { it.copy(quotePending = false, excerptPending = false, quoteFetchFailures = 0) }
         } else formLoadFailed()
     }
 
@@ -960,5 +970,5 @@ private fun PrivateMessageReplyUiState.withLoadedForm(
 }
 
 private fun pendingSelections(request: PendingInlineQuoteRequest): List<QuoteSelection> = request.quotes.map {
-    QuoteSelection(QuoteLocator(it.page, it.numreponse, it.ref), "", "", it.truncate)
+    QuoteSelection(QuoteLocator(it.page, it.numreponse, it.ref), "", "", it.body)
 }

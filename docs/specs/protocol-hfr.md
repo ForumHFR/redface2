@@ -580,6 +580,13 @@ HFR préremplit ensuite `content_form` :
 
 Le premier paramètre est le `numreponse` cité. Le troisième paramètre observé correspond à l'ID utilisateur de l'auteur cité. Le second paramètre (`768` dans la capture du post `2784595`, `640` dans une capture antérieure page 16) est une position/index HFR à traiter comme **opaque** tant que son calcul exact n'a pas été confirmé. Pour le MVP, Redface 2 doit récupérer le formulaire quote côté HFR et réutiliser le `content_form` prérempli, au lieu de reconstruire `[quotemsg=...]` localement.
 
+Pour « Citer » depuis une sélection (#381), le client récupère le même formulaire en sujet et
+en MP (avec la page et le `ref` de la source en MP). Il remplace seulement le corps BBCode de
+l’unique bloc externe `[quotemsg]` complet et non vide dont le premier paramètre correspond au
+`numreponse` demandé. Les balises serveur et leurs blancs extérieurs sont conservés.
+Une coquille vide, composite, mal fermée ou portant un autre numéro fait échouer la préparation
+avec réessai. Un lot conserve le premier formulaire et son contexte pour l’envoi.
+
 #### Succès et erreurs reply
 
 Réponse succès observée après POST `bddpost.php?config=hfr.inc` :

@@ -89,23 +89,20 @@ fun mergeEditorBody(
         val delivered = provenance.deliveries.flatMap { delivery ->
             editorQuoteBlocks(delivery.body, outerOnly = true).map { delivery.scope to it.identity }
         }
-        val present = editorQuoteBlocks(offered).map { it.identity }.toSet()
+        val present = editorQuoteBlocks(offered, outerOnly = true).map { it.identity }.toMutableSet()
         val retained = mutableListOf<String>()
         var cursor = 0
         var followsQuote = false
         val typing = buildString {
             editorQuoteBlocks(current, outerOnly = true).forEach { block ->
-                val exact = delivered.indexOfFirst { (deliveredScope, identity) ->
-                    deliveredScope == currentScope && identity == block.identity
-                }
-                val source = delivered.getOrNull(exact) ?: delivered.firstOrNull { (deliveredScope, identity) ->
+                // Match by number only to recognize a delivery the user edited in place.
+                val wasDelivered = delivered.any { (deliveredScope, identity) ->
                     deliveredScope == currentScope && identity.first == block.identity.first
                 }
-                if (source != null) {
+                if (wasDelivered) {
                     val between = current.substring(cursor, block.range.first)
                     if (between.isNotBlank()) append(if (followsQuote) removeEditorSeparator(between) else between)
-                    val intact = source.second == block.identity
-                    if (!intact || scope != currentScope || block.identity !in present) {
+                    if (scope != currentScope || present.add(block.identity)) {
                         retained += current.substring(block.range)
                     }
                     cursor = block.range.last + 1
@@ -151,7 +148,7 @@ private fun joinEditorParts(first: String, second: String): String = when {
 data class FilteredEditorQuotes(val body: String, val duplicates: Int)
 
 fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes {
-    val present = editorQuoteBlocks(current).map { it.identity }.toMutableSet()
+    val present = editorQuoteBlocks(current, outerOnly = true).map { it.identity }.toMutableSet()
     var duplicates = 0
     var cursor = 0
     val filtered = buildString {
@@ -163,6 +160,14 @@ fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes
         append(delivered.substring(cursor))
     }
     return FilteredEditorQuotes(if (duplicates == 0) delivered else filtered.trim(), duplicates)
+}
+
+/** A delivery is sealed only while the materialized outer blocks for the request are all present. */
+fun PendingInlineQuoteRequest.isDeliveredIn(current: String, delivered: String): Boolean {
+    val expected = editorQuoteBlocks(delivered, outerOnly = true).map { it.identity }
+    val requestedPosts = quotes.map { it.numreponse }.toSet()
+    val present = editorQuoteBlocks(current, outerOnly = true).map { it.identity }.toSet()
+    return expected.map { it.first }.toSet() == requestedPosts && present.containsAll(expected)
 }
 
 /** Same content comparison as inline delivery: number AND content, within a known scope. */

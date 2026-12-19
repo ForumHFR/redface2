@@ -122,6 +122,7 @@ import fr.forumhfr.redface2.core.model.postContentExcerpt
 import fr.forumhfr.redface2.core.model.write.ModerationAlertOutcome
 import fr.forumhfr.redface2.core.model.write.PollVoteChoice
 import fr.forumhfr.redface2.core.model.write.PollVoteForm
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfacePlaceholderScreen
@@ -147,6 +148,7 @@ import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
+import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
@@ -1540,21 +1542,26 @@ internal fun TopicContent(
                                     // the cards are handed over, an existing text draft is offered via the
                                     // restore banner, not silently appended.
                                     onQuoteRequested = { preview ->
-                                        when (writingSurfaceFor(active.writingSurfacePreset, quoteCount = 1)) {
-                                            WritingSurface.SHEET -> prepareSheetQuotes(listOf(preview)) { cards ->
-                                                quickReplyFor = QuickReplyLaunch(
-                                                    request = QuickReplyRequest(
-                                                        cat = active.request.cat,
-                                                        subcat = mode.topic.subcat,
-                                                        topicId = active.request.post,
-                                                        page = mode.topic.page,
-                                                    ),
-                                                    initialQuotes = cards,
-                                                )
-                                            }
-                                            WritingSurface.FULL_EDITOR ->
-                                                onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
-                                        }
+                                        routeTopicQuote(
+                                            preset = active.writingSurfacePreset,
+                                            selection = preview,
+                                            onQuickReply = { quotes ->
+                                                prepareSheetQuotes(quotes) { cards ->
+                                                    quickReplyFor = QuickReplyLaunch(
+                                                        request = QuickReplyRequest(
+                                                            cat = active.request.cat,
+                                                            subcat = mode.topic.subcat,
+                                                            topicId = active.request.post,
+                                                            page = mode.topic.page,
+                                                        ),
+                                                        initialQuotes = cards,
+                                                    )
+                                                }
+                                            },
+                                            onFullEditor = { quotes ->
+                                                onReply(mode.topic.subcat, mode.topic.page, quotes)
+                                            },
+                                        )
                                     },
                                     // #823 — LONG press on « Citer » : one-shot override of the #806
                                     // preset — always the full-screen editor, through the same :app path
@@ -2415,7 +2422,7 @@ private fun TopicLoadedContent(
                 null
             },
             onQuoteStart = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                { onQuoteRequested(post.toQuoteSelection(topic.page, truncate = true)) }
+                { onQuoteRequested(post.toQuoteSelection(topic.page, QuoteBody.Beginning)) }
             } else {
                 null
             },
@@ -2608,17 +2615,22 @@ internal fun TopicPostList(
             // both inside the same branch keeps them in lock-step — they can never drift apart — and
             // avoids a second decision point in this already-dense list builder.
             val quoteAction: (() -> Unit)?
+            val quoteSelectionAction: ((QuoteBody.Excerpt) -> Unit)?
             // #823 — the « Citer » long press (full-editor override) is derived INSIDE the same
             // branch as the tap, so the gesture can never outlive or outreach « Citer » itself
             // (a non-postable topic exposes neither).
             val quoteLongPressAction: (() -> Unit)?
             val multiQuoteToggle: (() -> Unit)?
-            if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                quoteAction = { if (!projected) onQuoteRequested(post.toQuoteSelection(topic.page)) }
-                quoteLongPressAction = { if (!projected) onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
-                multiQuoteToggle = { if (!projected) onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
+            if (!projected && shouldShowQuoteAction(topic, state.isAuthenticated) &&
+                post.numreponse !in hiddenNumreponses
+            ) {
+                quoteAction = { onQuoteRequested(post.toQuoteSelection(topic.page)) }
+                quoteSelectionAction = { body -> onQuoteRequested(post.toQuoteSelection(topic.page, body)) }
+                quoteLongPressAction = { onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
+                multiQuoteToggle = { onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
             } else {
                 quoteAction = null
+                quoteSelectionAction = null
                 quoteLongPressAction = null
                 multiQuoteToggle = null
             }
@@ -2692,6 +2704,7 @@ internal fun TopicPostList(
                         // is on (the signature is always parsed/cached on the Post; this is render-only).
                         showSignature = state.showSignatures,
                         onQuote = quoteAction,
+                        onQuoteSelection = quoteSelectionAction,
                         // #823 — full-editor long-press override, same gate as « Citer »
                         // (derived together above).
                         onQuoteLongPress = quoteLongPressAction,
@@ -3436,6 +3449,7 @@ internal fun TopicPostCard(
      */
     egoPostHighlighted: Boolean = false,
     onQuote: (() -> Unit)?,
+    onQuoteSelection: ((QuoteBody.Excerpt) -> Unit)? = null,
     /**
      * #823 — LONG press on « Citer » : opens the full-screen editor directly, a one-shot override
      * of the #806 writing-surface preset (decided at gesture time ; under the FULL_EDITOR preset
@@ -3508,6 +3522,7 @@ internal fun TopicPostCard(
         stringResource(R.string.topic_post_moderation_state_description)
     ReadingPostCard(
         post = post,
+        leadingSelectionActions = quoteSelectionActions(onQuoteSelection),
         selectionEpoch = selectionEpoch,
         presentation = ReadingPostCardPresentation(
             showSignature = showSignature,
@@ -4443,6 +4458,20 @@ internal fun writingSurfaceFor(preset: WritingSurfacePreset, quoteCount: Int): W
         if (quoteCount >= MULTI_QUOTE_FULL_EDITOR_THRESHOLD) WritingSurface.FULL_EDITOR else WritingSurface.SHEET
 }
 
+/** Both direct quote gestures pass through the same single-quote preset. */
+internal fun routeTopicQuote(
+    preset: WritingSurfacePreset,
+    selection: QuoteSelection,
+    onQuickReply: (List<QuoteSelection>) -> Unit,
+    onFullEditor: (List<QuoteSelection>) -> Unit,
+) {
+    val quotes = listOf(selection)
+    when (writingSurfaceFor(preset, quoteCount = quotes.size)) {
+        WritingSurface.SHEET -> onQuickReply(quotes)
+        WritingSurface.FULL_EDITOR -> onFullEditor(quotes)
+    }
+}
+
 /**
  * #604 lot 3 — cadrage Codex : « 3 citations = plein écran », a named constant. Since #806 the
  * user setting is the PRESET above ; this threshold remains a constant guarding the
@@ -4453,11 +4482,11 @@ internal const val MULTI_QUOTE_FULL_EDITOR_THRESHOLD = 3
 // #604/#1074 — typed locator + quote-card snapshot, built AT SELECTION TIME where the full Post and
 // its page are in scope (the cards never re-parse a post; the exact [quotemsg] is fetched at
 // materialisation). The app-level basket completes identity with QuoteScope.
-internal fun Post.toQuoteSelection(page: Int, truncate: Boolean = false): QuoteSelection = QuoteSelection(
+internal fun Post.toQuoteSelection(page: Int, body: QuoteBody = QuoteBody.Full): QuoteSelection = QuoteSelection(
     locator = QuoteLocator(page = page, numreponse = numreponse, ref = quoteRef),
     author = author,
     excerpt = postContentExcerpt(content),
-    truncate = truncate,
+    body = body,
 )
 
 internal fun shouldEnableReply(topic: Topic, isAuthenticated: Boolean): Boolean =

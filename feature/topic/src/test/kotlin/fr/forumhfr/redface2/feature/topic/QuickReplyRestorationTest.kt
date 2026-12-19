@@ -29,6 +29,7 @@ import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.write.ReplyRepository
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.ReplyForm
@@ -190,7 +191,9 @@ class QuickReplyRestorationTest {
     fun `saving a launch writes metadata and a dropped flag without any quote data`() {
         val launch = QuickReplyLaunch(
             REQUEST,
-            initialQuotes = listOf(QuoteSelection(QuoteLocator(3, 101, 7), "alice", "private preview", true)),
+            initialQuotes = listOf(
+                QuoteSelection(QuoteLocator(3, 101, 7), "alice", "private preview", QuoteBody.Beginning),
+            ),
             consumesBasket = true,
         )
         val scope = object : SaverScope {
