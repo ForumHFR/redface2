@@ -701,7 +701,7 @@ private fun QuoteHeader(
             text = text,
             style = MaterialTheme.typography.labelMedium,
             color = readingColors.linkColor,
-            modifier = Modifier.clickable(
+            modifier = Modifier.postControlClickable(
                 onClickLabel = stringResource(R.string.post_quote_go_to),
             ) { onGoToCitedPost(page, numreponse) },
         )
@@ -740,7 +740,7 @@ private fun FoldableQuoteBlock(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable(
+        modifier = Modifier.postControlClickable(
             onClickLabel = stringResource(
                 if (expanded) R.string.post_quote_collapse_label else R.string.post_quote_expand_label,
             ),
@@ -980,7 +980,7 @@ private fun CollapsedQuoteBlock(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable(onClick = toggle),
+        modifier = Modifier.postControlClickable(onClick = toggle),
     ) {
         DisableSelection {
             Row(
@@ -1042,7 +1042,7 @@ private fun BlockedQuoteBlock(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable(onClick = toggle),
+        modifier = Modifier.postControlClickable(onClick = toggle),
     ) {
         DisableSelection {
             Row(
@@ -1095,7 +1095,7 @@ private fun SpoilerBlock(
         modifier = Modifier
             .testTag(POST_RENDERER_SPOILER_CONTAINER_TAG)
             .semantics { this[PostRendererContainerColorKey] = containerColor }
-            .clickable(onClick = toggle),
+            .postControlClickable(onClick = toggle),
     ) {
         Column(
             modifier = Modifier

@@ -701,7 +701,7 @@ class PrivateMessageThreadContentTest {
         compose.onNodeWithText("Citation de Bob").performTouchInput { doubleClick() }
 
         assertEquals(0, refreshCount)
-        // The first tap navigates once; selection consumes the second and may emit platform haptics.
+        // The header handles both taps without triggering the refresh confirmation haptic.
         assertTrue(HapticFeedbackType.Confirm !in haptics.events)
         assertEquals(listOf(2 to 99), citedTargets)
     }

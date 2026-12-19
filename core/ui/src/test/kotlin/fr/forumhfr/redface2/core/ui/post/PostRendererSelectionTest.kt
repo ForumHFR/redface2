@@ -11,6 +11,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -87,13 +88,110 @@ class PostRendererSelectionTest {
     fun `folded long quote contributes no text until expanded`() {
         setLongQuote()
 
-        compose.onNodeWithTag(LONG_QUOTE_PREVIEW_TAG).assertExists()
+        val preview = compose.onNodeWithTag(LONG_QUOTE_PREVIEW_TAG, useUnmergedTree = true)
+        preview.assertExists()
         selectAll()
         assertSelected("Reply")
 
-        compose.onNodeWithText(context.getString(R.string.post_quote_expand)).performClick()
+        compose.onNodeWithText(context.getString(R.string.post_quote_expand))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        preview.assertDoesNotExist()
         selectAll()
         assertSelected("Reply", longQuoteBody)
+    }
+
+    @Test
+    fun `separate taps on the same quote header both navigate`() {
+        val targets = mutableListOf<Pair<Int, Int>>()
+        val post = PostContent(listOf(quote("Author", paragraph("Quoted text"))))
+        setSelectableContent {
+            PostRenderer(post, onGoToCitedPost = { page, numreponse -> targets += page to numreponse })
+        }
+        val header = compose.onNodeWithText(context.getString(R.string.post_quote_author, "Author"))
+
+        header.performTouchInput { click() }
+        assertEquals(listOf(1 to 42), targets)
+
+        header.performTouchInput {
+            advanceEventTime(viewConfiguration.doubleTapTimeoutMillis + 1)
+            click()
+        }
+        assertEquals(listOf(1 to 42, 1 to 42), targets)
+    }
+
+    @Test
+    fun `double tapping spoiler labels toggles once in each direction`() {
+        val body = "Spoiler body"
+        val spoiler = PostBlock.Spoiler(label = null, content = PostContent(listOf(paragraph(body))))
+        setSelectableContent { PostRenderer(PostContent(listOf(spoiler))) }
+
+        compose.onNodeWithText(context.getString(R.string.post_spoiler_show), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+        compose.onNodeWithText(body).assertExists()
+
+        compose.onNodeWithText(context.getString(R.string.post_spoiler_hide), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+        compose.onNodeWithText(body).assertDoesNotExist()
+    }
+
+    @Test
+    fun `double tapping long quote labels toggles once in each direction`() {
+        setLongQuote()
+        val preview = compose.onNodeWithTag(LONG_QUOTE_PREVIEW_TAG, useUnmergedTree = true)
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_expand), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+        preview.assertDoesNotExist()
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_collapse), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+        preview.assertExists()
+    }
+
+    @Test
+    fun `double tapping the folded preview expands the quote once`() {
+        setLongQuote()
+        val preview = compose.onNodeWithTag(LONG_QUOTE_PREVIEW_TAG, useUnmergedTree = true)
+
+        preview.performTouchInput { doubleClick() }
+
+        preview.assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.post_quote_collapse)).assertExists()
+        assertSelected()
+    }
+
+    @Test
+    fun `double tapping a depth fold label reveals the quote once`() {
+        val body = "Deep quote body"
+        setSelectableContent { PostRenderer(PostContent(listOf(depthFold(body)))) }
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_collapsed), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+
+        compose.onNodeWithText(body).assertExists()
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_hide), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+        compose.onNodeWithText(body).assertDoesNotExist()
+    }
+
+    @Test
+    fun `double tapping a blocked quote label reveals the quote once`() {
+        val body = "Blocked quote body"
+        setSelectableContent {
+            CompositionLocalProvider(LocalBlockedQuoteAuthors provides setOf("muted")) {
+                PostRenderer(PostContent(listOf(quote("Muted", paragraph(body)))))
+            }
+        }
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_blocked_author, "Muted"), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+
+        compose.onNodeWithText(body).assertExists()
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_hide), useUnmergedTree = true)
+            .performTouchInput { doubleClick() }
+        compose.onNodeWithText(body).assertDoesNotExist()
     }
 
     @Test
@@ -110,10 +208,7 @@ class PostRendererSelectionTest {
 
     @Test
     fun `depth and blocked quote labels stay outside the selection in both states`() {
-        val depthFold = quote("Deep author", paragraph("Deep quote body"))
-        val nested = (1..MAX_VISIBLE_QUOTE_DEPTH).fold(depthFold) { inner, level ->
-            quote("Author $level", inner)
-        }
+        val nested = depthFold("Deep quote body")
         val blocked = quote("Muted", paragraph("Blocked quote body"))
         setSelectableContent {
             CompositionLocalProvider(LocalBlockedQuoteAuthors provides setOf("muted")) {
@@ -230,6 +325,11 @@ class PostRendererSelectionTest {
 
     private fun quote(author: String, vararg blocks: PostBlock): PostBlock.Quote =
         PostBlock.Quote(author = author, numreponse = 42, page = 1, content = PostContent(blocks.toList()))
+
+    private fun depthFold(body: String): PostBlock.Quote =
+        (1..MAX_VISIBLE_QUOTE_DEPTH).fold(quote("Deep author", paragraph(body))) { inner, level ->
+            quote("Author $level", inner)
+        }
 
     private fun paragraph(text: String): PostBlock.Paragraph =
         PostBlock.Paragraph(listOf(PostInline.Text(text)))

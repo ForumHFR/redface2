@@ -1,12 +1,43 @@
 package fr.forumhfr.redface2.core.ui.post
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+
+/**
+ * Keeps clicks on post controls immediate when their labels are outside text selection.
+ * The inner pointer modifier sees unclaimed events before clickable on the Main pass. Consuming
+ * only the repeated up cancels its click while leaving child links and text selection in control.
+ */
+internal fun Modifier.postControlClickable(
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+): Modifier = clickable(onClickLabel = onClickLabel, onClick = onClick).pointerInput(Unit) {
+    var previousTap: ObservedTap? = null
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        val firstTap = previousTap
+        previousTap = null
+        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+        val isRepeatedTap = firstTap?.matches(
+            uptimeMillis = down.uptimeMillis,
+            position = down.position,
+            doubleTapTimeoutMillis = viewConfiguration.doubleTapTimeoutMillis,
+            touchSlop = viewConfiguration.touchSlop,
+        ) == true
+        if (isRepeatedTap) {
+            up.consume()
+        } else {
+            previousTap = ObservedTap(up.uptimeMillis, down.position)
+        }
+    }
+}
 
 /**
  * Observes selection-release gestures on a reading list without consuming descendants' events.
