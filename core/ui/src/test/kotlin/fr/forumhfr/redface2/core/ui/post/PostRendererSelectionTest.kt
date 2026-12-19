@@ -1,0 +1,221 @@
+package fr.forumhfr.redface2.core.ui.post
+
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import fr.forumhfr.redface2.core.model.PostBlock
+import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.SmileyKind
+import fr.forumhfr.redface2.core.ui.R
+import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.editor.NoopBbcodeTextFieldShadowMagnifier
+import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(
+    sdk = [34],
+    qualifiers = "w360dp-h780dp-xxhdpi",
+    shadows = [NoopBbcodeTextFieldShadowMagnifier::class],
+)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PostRendererSelectionTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private lateinit var selection: SelectionState
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val longQuoteBody = "The beginning of the quoted message.\n".repeat(10) + QUOTE_TAIL
+
+    @Test
+    fun `quote spoiler and code expose only their body text to selection`() {
+        val quoteBody = "Quoted text"
+        val spoilerBody = "Revealed text"
+        val code = "val answer = 42\nprintln(answer)"
+        val post = PostContent(
+            listOf(
+                quote("Author", paragraph(quoteBody)),
+                PostBlock.Spoiler(label = "Spoiler title", content = PostContent(listOf(paragraph(spoilerBody)))),
+                PostBlock.CodeBlock(text = code, language = "Kotlin"),
+            ),
+        )
+        var target: Pair<Int, Int>? = null
+        setSelectableContent {
+            PostRenderer(post, onGoToCitedPost = { page, numreponse -> target = page to numreponse })
+        }
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_author, "Author")).performTouchInput { click() }
+        assertEquals(1 to 42, target)
+        compose.onNodeWithTag(POST_RENDERER_SPOILER_CONTAINER_TAG).performClick()
+        compose.onNodeWithText(context.getString(R.string.post_spoiler_hide)).assertExists()
+        compose.onNodeWithText("Kotlin").assertExists()
+
+        compose.runOnIdle { selection.select(TextRange(0, quoteBody.length)) }
+        assertSelected(quoteBody)
+        selectAll()
+        assertSelected(quoteBody, spoilerBody, code)
+    }
+
+    @Test
+    fun `folded long quote contributes no text until expanded`() {
+        setLongQuote()
+
+        compose.onNodeWithTag(LONG_QUOTE_PREVIEW_TAG).assertExists()
+        selectAll()
+        assertSelected("Reply")
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_expand)).performClick()
+        selectAll()
+        assertSelected("Reply", longQuoteBody)
+    }
+
+    @Test
+    fun `toggling a long quote clears the current selection on both transitions`() {
+        setLongQuote()
+        compose.runOnIdle { selection.select(TextRange(0, "Reply".length)) }
+        assertSelected("Reply")
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_expand)).performClick()
+        assertSelected()
+        compose.runOnIdle {
+            val texts = selection.getSelectableTexts()
+            val quoteStart = texts.takeWhile { it.text != longQuoteBody }.sumOf { it.length }
+            val quoteEnd = quoteStart + longQuoteBody.length
+            selection.select(TextRange(quoteEnd - QUOTE_TAIL.length, quoteEnd))
+        }
+        assertSelected(QUOTE_TAIL)
+
+        compose.onNodeWithText(context.getString(R.string.post_quote_collapse)).performClick()
+        assertSelected()
+    }
+
+    @Test
+    fun `depth and blocked quote labels stay outside the selection in both states`() {
+        val depthFold = quote("Deep author", paragraph("Deep quote body"))
+        val nested = (1..MAX_VISIBLE_QUOTE_DEPTH).fold(depthFold) { inner, level ->
+            quote("Author $level", inner)
+        }
+        val blocked = quote("Muted", paragraph("Blocked quote body"))
+        setSelectableContent {
+            CompositionLocalProvider(LocalBlockedQuoteAuthors provides setOf("muted")) {
+                PostRenderer(PostContent(listOf(paragraph("Reply"), nested, blocked)))
+            }
+        }
+
+        selectAll()
+        assertSelected("Reply")
+        compose.onNodeWithText(context.getString(R.string.post_quote_collapsed)).performClick()
+        compose.onNodeWithText(context.getString(R.string.post_quote_blocked_author, "Muted")).performClick()
+        selectAll()
+        assertSelected("Reply", "Deep quote body", "Blocked quote body")
+    }
+
+    @Test
+    fun `block image error stays visible and outside the selection`() {
+        setSelectableContent {
+            Column {
+                PostRenderer(PostContent(listOf(paragraph("Reply"))))
+                Box(Modifier.size(120.dp)) { ImageBlockError(description = "Photo") }
+            }
+        }
+
+        compose.onNodeWithText(context.getString(R.string.post_image_error_with_alt, "Photo")).assertExists()
+        selectAll()
+        assertSelected("Reply")
+    }
+
+    @Test
+    fun `a failed smiley contributes its token only once`() {
+        val url = "https://example.test/smiley.gif"
+        val ledger = MediaAttemptLedger().apply {
+            settleFailure(url, generation = 0, kind = MediaAttemptKind.PAINTER, nowMillis = System.currentTimeMillis())
+        }
+        val smiley = PostInline.Smiley(kind = SmileyKind.Builtin(":jap:"), imageUrl = url)
+        val post = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text("Reply "), smiley))))
+        setSelectableContent {
+            CompositionLocalProvider(LocalMediaAttemptLedger provides ledger) {
+                PostRenderer(post)
+            }
+        }
+
+        selectAll()
+        assertSelected("Reply :jap:")
+    }
+
+    @Test
+    fun `first long press exposes the selected word without moving either handle`() {
+        val line = "An excerpt follows"
+        setSelectableContent { PostRenderer(PostContent(listOf(paragraph(line)))) }
+
+        val text = compose.onNodeWithText(line)
+        val layouts = mutableListOf<TextLayoutResult>()
+        text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val position = layouts.single().getBoundingBox(line.indexOf("excerpt")).center
+        text.performTouchInput { longClick(position) }
+
+        compose.waitForIdle()
+        assertSelected("excerpt")
+    }
+
+    private fun setSelectableContent(content: @Composable () -> Unit) {
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                ResettableSelectionContainer(selectionEpoch = 0) {
+                    val state = requireNotNull(LocalPostSelectionState.current)
+                    SideEffect { selection = state }
+                    content()
+                }
+            }
+        }
+    }
+
+    private fun selectAll() {
+        compose.runOnIdle { selection.selectAll() }
+    }
+
+    private fun setLongQuote() {
+        val post = PostContent(listOf(paragraph("Reply"), quote("Author", paragraph(longQuoteBody))))
+        setSelectableContent { PostRenderer(post) }
+    }
+
+    private fun assertSelected(vararg texts: String) {
+        compose.runOnIdle { assertEquals(texts.toList(), selection.selectedTexts.map { it.text }) }
+    }
+
+    private fun quote(author: String, vararg blocks: PostBlock): PostBlock.Quote =
+        PostBlock.Quote(author = author, numreponse = 42, page = 1, content = PostContent(blocks.toList()))
+
+    private fun paragraph(text: String): PostBlock.Paragraph =
+        PostBlock.Paragraph(listOf(PostInline.Text(text)))
+
+    private companion object {
+        const val QUOTE_TAIL = "Hidden tail"
+    }
+}

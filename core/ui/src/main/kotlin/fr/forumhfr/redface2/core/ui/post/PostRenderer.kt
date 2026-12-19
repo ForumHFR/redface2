@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.material3.Card
@@ -40,6 +41,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -340,6 +342,8 @@ fun PostRenderer(
     }
 }
 
+internal val LocalPostSelectionState = staticCompositionLocalOf<SelectionState?> { null }
+
 /**
  * Recreates the selection owner when [selectionEpoch] changes without recreating its content.
  * [movableContentOf] gives the post body its own composition identity, so nested remember state
@@ -362,7 +366,9 @@ internal fun ResettableSelectionContainer(
             state = state,
             modifier = modifier.postSelectionActions(state, context, currentLeadingActions),
         ) {
-            movableContent(content)
+            CompositionLocalProvider(LocalPostSelectionState provides state) {
+                movableContent(content)
+            }
         }
     }
 }
@@ -663,7 +669,7 @@ private fun QuoteBlock(
 private fun QuoteHeader(
     block: PostBlock.Quote,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
-) {
+) = DisableSelection {
     val readingColors = readingContentColors()
     val page = block.page
     val numreponse = block.numreponse
@@ -728,15 +734,17 @@ private fun FoldableQuoteBlock(
             // #699 — the header keeps its own go-to-cited-post tap INSIDE the frame's fold toggle:
             // its clickable consumes the tap, the rest of the frame still folds/unfolds.
             QuoteHeader(block, onGoToCitedPost)
-            Text(
-                text = if (expanded) {
-                    stringResource(R.string.post_quote_collapse)
-                } else {
-                    stringResource(R.string.post_quote_expand)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.linkColor,
-            )
+            DisableSelection {
+                Text(
+                    text = if (expanded) {
+                        stringResource(R.string.post_quote_collapse)
+                    } else {
+                        stringResource(R.string.post_quote_expand)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.linkColor,
+                )
+            }
         }
         if (expanded) {
             PostBlocksRenderer(
@@ -809,11 +817,14 @@ private fun LongQuotePreview(
                 }
             },
     ) {
-        PostBlocksRenderer(
-            blocks = block.content.blocks,
-            quoteDepth = quoteDepth + 1,
-            onGoToCitedPost = onGoToCitedPost,
-        )
+        // The layout clips the preview, but its Text nodes still hold their full contents.
+        DisableSelection {
+            PostBlocksRenderer(
+                blocks = block.content.blocks,
+                quoteDepth = quoteDepth + 1,
+                onGoToCitedPost = onGoToCitedPost,
+            )
+        }
     }
 }
 
@@ -951,28 +962,30 @@ private fun CollapsedQuoteBlock(
         isBareQuote = isBareQuote(block),
         modifier = Modifier.clickable(onClick = toggle),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (revealed) {
-                    stringResource(R.string.post_quote_collapsed_revealed)
-                } else {
-                    stringResource(R.string.post_quote_collapsed)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = readingColors.onBodyVariant,
-            )
-            Text(
-                text = if (revealed) {
-                    stringResource(R.string.post_quote_hide)
-                } else {
-                    stringResource(R.string.post_quote_show)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.linkColor,
-            )
+        DisableSelection {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (revealed) {
+                        stringResource(R.string.post_quote_collapsed_revealed)
+                    } else {
+                        stringResource(R.string.post_quote_collapsed)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = readingColors.onBodyVariant,
+                )
+                Text(
+                    text = if (revealed) {
+                        stringResource(R.string.post_quote_hide)
+                    } else {
+                        stringResource(R.string.post_quote_show)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.linkColor,
+                )
+            }
         }
         if (revealed) {
             // #252 — same "Citation"/"Citation de X" header rule as the expanded QuoteBlock.
@@ -1011,25 +1024,27 @@ private fun BlockedQuoteBlock(
         isBareQuote = isBareQuote(block),
         modifier = Modifier.clickable(onClick = toggle),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                // isBlockedQuoteAuthor never matches a null author, so the fallback is defensive.
-                text = stringResource(R.string.post_quote_blocked_author, block.author.orEmpty()),
-                style = MaterialTheme.typography.bodySmall,
-                color = readingColors.onBodyVariant,
-            )
-            Text(
-                text = if (revealed) {
-                    stringResource(R.string.post_quote_hide)
-                } else {
-                    stringResource(R.string.post_quote_show)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.linkColor,
-            )
+        DisableSelection {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    // isBlockedQuoteAuthor never matches a null author, so the fallback is defensive.
+                    text = stringResource(R.string.post_quote_blocked_author, block.author.orEmpty()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = readingColors.onBodyVariant,
+                )
+                Text(
+                    text = if (revealed) {
+                        stringResource(R.string.post_quote_hide)
+                    } else {
+                        stringResource(R.string.post_quote_show)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.linkColor,
+                )
+            }
         }
         if (revealed) {
             // #252/#699 — same header rule as the expanded QuoteBlock (and same jump affordance).
@@ -1068,25 +1083,27 @@ private fun SpoilerBlock(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = block.label ?: stringResource(R.string.post_spoiler_default_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = readingColors.onBodyVariant,
-                )
-                Text(
-                    text = if (revealed) {
-                        stringResource(R.string.post_spoiler_hide)
-                    } else {
-                        stringResource(R.string.post_spoiler_show)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = readingColors.linkColor,
-                )
+            DisableSelection {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = block.label ?: stringResource(R.string.post_spoiler_default_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = readingColors.onBodyVariant,
+                    )
+                    Text(
+                        text = if (revealed) {
+                            stringResource(R.string.post_spoiler_hide)
+                        } else {
+                            stringResource(R.string.post_spoiler_show)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = readingColors.linkColor,
+                    )
+                }
             }
             if (revealed) {
                 PostBlocksRenderer(
@@ -1383,13 +1400,15 @@ internal fun ImageBlockError(description: String?) {
                 tint = readingColors.onBodyVariant,
                 modifier = Modifier.size(24.dp),
             )
-            Text(
-                text = description?.takeIf(String::isNotBlank)?.let {
-                    stringResource(R.string.post_image_error_with_alt, it)
-                } ?: stringResource(R.string.post_image_error),
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.onBodyVariant,
-            )
+            DisableSelection {
+                Text(
+                    text = description?.takeIf(String::isNotBlank)?.let {
+                        stringResource(R.string.post_image_error_with_alt, it)
+                    } ?: stringResource(R.string.post_image_error),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.onBodyVariant,
+                )
+            }
         }
     }
 }
@@ -1417,11 +1436,13 @@ private fun CodeBlockBlock(block: PostBlock.CodeBlock) {
     MonospaceContainer(scrollHorizontally = false) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             block.language?.let { lang ->
-                Text(
-                    text = lang,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = readingColors.onBodyVariant,
-                )
+                DisableSelection {
+                    Text(
+                        text = lang,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = readingColors.onBodyVariant,
+                    )
+                }
             }
             CodeWithLineNumbers(
                 code = block.text,
@@ -2404,12 +2425,15 @@ internal fun smileyInlineContent(
             // HFR 404s any unknown `:code:`) and the box was sized for the token by deadSmileyTokenBox,
             // so render the token at body size — no image attempt, no ellipsis budget needed (Clip is
             // a guard for extreme fontScale).
-            Text(
-                text = description,
-                fontSize = DEAD_SMILEY_TOKEN_FONT_SP.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
+            // The paragraph already contributes the token through the placeholder's alternate text.
+            DisableSelection {
+                Text(
+                    text = description,
+                    fontSize = DEAD_SMILEY_TOKEN_FONT_SP.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                )
+            }
             return@InlineTextContent
         }
         val url = smiley.imageUrl
@@ -2458,7 +2482,7 @@ internal fun smileyInlineContent(
  * paragraph's dead-token path (the readable body-sized swap happens on the next recomposition).
  */
 @Composable
-private fun TransientSmileyToken(description: String) {
+private fun TransientSmileyToken(description: String) = DisableSelection {
     Text(
         text = description,
         fontSize = 10.sp,
