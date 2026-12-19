@@ -88,16 +88,11 @@ private fun TextContextMenuBuilderScope.plainTextItem(
     state: SelectionState,
     key: Any,
     label: String,
-    onClick: (String) -> Unit,
+    onClick: (String) -> Boolean,
 ) {
     selectionItem(state, key, label) { texts ->
         val text = selectedPostPlainText(texts)
-        if (text.isEmpty()) {
-            false
-        } else {
-            onClick(text)
-            true
-        }
+        text.isNotEmpty() && onClick(text)
     }
 }
 
@@ -122,7 +117,7 @@ private const val MAX_SHARED_TEXT_LENGTH = 65_536
 // Search handlers may turn the query into a URL. Allow a short excerpt with room for percent encoding.
 private const val MAX_WEB_QUERY_LENGTH = 512
 
-internal fun Context.sharePostSelection(text: String) {
+internal fun Context.sharePostSelection(text: String): Boolean =
     launchSelectionIntent(
         text.length,
         MAX_SHARED_TEXT_LENGTH,
@@ -135,9 +130,8 @@ internal fun Context.sharePostSelection(text: String) {
         }
         Intent.createChooser(send, getString(R.string.post_image_menu_share))
     }
-}
 
-internal fun Context.searchPostSelection(text: String) {
+internal fun Context.searchPostSelection(text: String): Boolean =
     launchSelectionIntent(
         text.length,
         MAX_WEB_QUERY_LENGTH,
@@ -146,7 +140,6 @@ internal fun Context.searchPostSelection(text: String) {
     ) {
         Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, text)
     }
-}
 
 private fun Context.launchSelectionIntent(
     textLength: Int,
@@ -154,18 +147,25 @@ private fun Context.launchSelectionIntent(
     @StringRes tooLongMessage: Int,
     @StringRes failureMessage: Int,
     createIntent: () -> Intent,
-) {
+): Boolean {
     if (textLength > maxLength) {
         Toast.makeText(this, getString(tooLongMessage, maxLength), Toast.LENGTH_SHORT).show()
-        return
+        return false
     }
     val intent = createIntent()
     if (this !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
+    val launched = try {
         startActivity(intent)
+        true
     } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+    if (!launched) {
         Toast.makeText(this, failureMessage, Toast.LENGTH_SHORT).show()
     }
+    return launched
 }
 
 private data object QuoteSelectionKey
