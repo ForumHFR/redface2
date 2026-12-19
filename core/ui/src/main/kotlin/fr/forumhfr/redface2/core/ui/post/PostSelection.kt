@@ -8,15 +8,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.unit.IntSize
 
 /**
  * Keeps clicks on post controls immediate when their labels are outside text selection.
  * The inner pointer modifier sees unclaimed events before clickable on the Main pass. Consuming
  * only the repeated up cancels its click while leaving child links and text selection in control.
+ * Use [postControlLabelHitTarget] on a frame's label row when it shares the frame with selectable text.
  */
 internal fun Modifier.postControlClickable(
     tapState: PostControlTapState,
@@ -24,6 +29,25 @@ internal fun Modifier.postControlClickable(
     onClick: () -> Unit,
 ): Modifier = clickable(onClickLabel = onClickLabel, onClick = onClick).pointerInput(tapState) {
     tapState.detectTaps(this)
+}
+
+/**
+ * Gives labels inside a clickable frame a direct pointer hit. `DisableSelection` only removes
+ * their own selection handlers, so nearby selectable text can otherwise reach into the label
+ * row through its minimum touch target. The frame still handles clicks and their semantics.
+ */
+internal fun Modifier.postControlLabelHitTarget(): Modifier = then(PostControlLabelElement)
+
+private data object PostControlLabelElement : ModifierNodeElement<PostControlLabelNode>() {
+    override fun create() = PostControlLabelNode()
+
+    override fun update(node: PostControlLabelNode) = Unit
+}
+
+private class PostControlLabelNode : Modifier.Node(), PointerInputModifierNode {
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) = Unit
+
+    override fun onCancelPointerInput() = Unit
 }
 
 /** The movable post body keeps this state when resetting selection detaches the pointer handler. */

@@ -128,10 +128,29 @@ class PostRendererSelectionTest {
         compose.onNodeWithText(context.getString(R.string.post_spoiler_show), useUnmergedTree = true)
             .performTouchInput { doubleClick() }
         compose.onNodeWithText(body).assertExists()
+        assertSelected()
 
         compose.onNodeWithText(context.getString(R.string.post_spoiler_hide), useUnmergedTree = true)
-            .performTouchInput { doubleClick() }
+            .performTouchInput {
+                // Start a new gesture while the revealed text can still count consecutive taps.
+                advanceEventTime(viewConfiguration.doubleTapTimeoutMillis / 2)
+                doubleClick()
+            }
         compose.onNodeWithText(body).assertDoesNotExist()
+        assertSelected()
+    }
+
+    @Test
+    fun `long pressing the revealed spoiler body selects a word without hiding it`() {
+        val body = "Spoiler"
+        val spoiler = PostBlock.Spoiler(label = "Label", content = PostContent(listOf(paragraph(body))))
+        setSelectableContent { PostRenderer(PostContent(listOf(spoiler))) }
+        compose.onNodeWithTag(POST_RENDERER_SPOILER_CONTAINER_TAG).performClick()
+
+        compose.onNodeWithText(body, useUnmergedTree = true).performTouchInput { longClick() }
+
+        compose.onNodeWithText(context.getString(R.string.post_spoiler_hide)).assertExists()
+        assertSelected(body)
     }
 
     @Test
@@ -142,10 +161,12 @@ class PostRendererSelectionTest {
         compose.onNodeWithText(context.getString(R.string.post_quote_expand), useUnmergedTree = true)
             .performTouchInput { doubleClick() }
         preview.assertDoesNotExist()
+        assertSelected()
 
         compose.onNodeWithText(context.getString(R.string.post_quote_collapse), useUnmergedTree = true)
             .performTouchInput { doubleClick() }
         preview.assertExists()
+        assertSelected()
     }
 
     @Test
@@ -169,10 +190,12 @@ class PostRendererSelectionTest {
             .performTouchInput { doubleClick() }
 
         compose.onNodeWithText(body).assertExists()
+        assertSelected()
 
         compose.onNodeWithText(context.getString(R.string.post_quote_hide), useUnmergedTree = true)
             .performTouchInput { doubleClick() }
         compose.onNodeWithText(body).assertDoesNotExist()
+        assertSelected()
     }
 
     @Test
@@ -188,10 +211,12 @@ class PostRendererSelectionTest {
             .performTouchInput { doubleClick() }
 
         compose.onNodeWithText(body).assertExists()
+        assertSelected()
 
         compose.onNodeWithText(context.getString(R.string.post_quote_hide), useUnmergedTree = true)
             .performTouchInput { doubleClick() }
         compose.onNodeWithText(body).assertDoesNotExist()
+        assertSelected()
     }
 
     @Test

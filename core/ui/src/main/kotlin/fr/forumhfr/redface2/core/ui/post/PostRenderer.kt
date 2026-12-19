@@ -750,6 +750,7 @@ private fun FoldableQuoteBlock(
         ),
     ) { containerColor ->
         Row(
+            modifier = Modifier.postControlLabelHitTarget(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -986,6 +987,7 @@ private fun CollapsedQuoteBlock(
     ) {
         DisableSelection {
             Row(
+                modifier = Modifier.postControlLabelHitTarget(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1048,6 +1050,7 @@ private fun BlockedQuoteBlock(
     ) {
         DisableSelection {
             Row(
+                modifier = Modifier.postControlLabelHitTarget(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1107,6 +1110,7 @@ private fun SpoilerBlock(
         ) {
             DisableSelection {
                 Row(
+                    modifier = Modifier.postControlLabelHitTarget(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
