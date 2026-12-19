@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ColorScheme
@@ -37,6 +38,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +56,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -301,13 +304,15 @@ fun PostRenderer(
     // `selectable = true` through ReadingPostCard, which keeps the capability structurally
     // constant over the card's lifetime (#946).
     selectable: Boolean = false,
-    // #1391 — Topic increments this epoch after a plain list tap. Re-keying only the selection
-    // host drops its private selection while movable content below keeps spoiler/media state.
+    // #1391 — The reading list increments this epoch on a plain tap after a selection gesture.
+    // Re-keying the selection host drops its selection while movable content keeps spoiler/media state.
     selectionEpoch: Int = 0,
     // #699 — invoked with the cited post's `(page, numreponse)` when the reader taps a sourced
     // quote's header. Null (default) keeps the header inert — only the topic reading surface wires
     // it (the editor preview, MP threads and signatures have nowhere meaningful to navigate).
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
+    // Ordered actions before Share and Web search, only for selectable content.
+    leadingSelectionActions: List<PostSelectionAction> = emptyList(),
     // #813/#960 — media failure/retry state is NOT a parameter anymore: the per-URL
     // MediaAttemptLedger (ambient, process-wide) carries it, and the hosting screen retries
     // through the scoped public seam `retryFailedPostMedia(urls)` instead of the pre-#960
@@ -316,10 +321,13 @@ fun PostRenderer(
     if (selectable) {
         // #281 — allow selecting / copying a post's text. The SelectionContainer is wrapped at this
         // ENTRY POINT only, never inside the recursive PostBlocksRenderer (Quote/Spoiler): a nested
-        // SelectionContainer silently breaks selection. Links (LinkAnnotation.Url) stay tappable
-        // inside a SelectionContainer; inline media carry a U+FFFC placeholder that can pollute a
-        // copied selection spanning them (known, acceptable limitation).
-        ResettableSelectionContainer(selectionEpoch = selectionEpoch, modifier = modifier) {
+        // SelectionContainer silently breaks selection. Links (LinkAnnotation.Url) stay tappable.
+        // Inline media contribute their alternate text to the selection, including native Copy.
+        ResettableSelectionContainer(
+            selectionEpoch = selectionEpoch,
+            modifier = modifier,
+            leadingSelectionActions = leadingSelectionActions,
+        ) {
             PostBlocksRenderer(blocks = content.blocks, quoteDepth = 0, onGoToCitedPost = onGoToCitedPost)
         }
     } else {
@@ -341,11 +349,19 @@ fun PostRenderer(
 internal fun ResettableSelectionContainer(
     selectionEpoch: Int,
     modifier: Modifier = Modifier,
+    leadingSelectionActions: List<PostSelectionAction> = emptyList(),
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    val currentLeadingActions = rememberUpdatedState(leadingSelectionActions)
     val movableContent = remember { movableContentOf<@Composable () -> Unit> { it() } }
     key(selectionEpoch) {
-        SelectionContainer(modifier = modifier) {
+        // Keep the selected post excerpts out of saved instance state.
+        val state = remember { SelectionState() }
+        SelectionContainer(
+            state = state,
+            modifier = modifier.postSelectionActions(state, context, currentLeadingActions),
+        ) {
             movableContent(content)
         }
     }
@@ -403,8 +419,8 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
     // (same rule as CreatorHighlight). isDark keys the remember so a live theme switch rebuilds
     // the spans; it never changes during media measurements, so the #175 invariance holds.
     val isDark = MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE
-    // The AnnotatedString is INVARIANT — it carries only the U+FFFC markers + IDs (via MediaCounter),
-    // never a size — so it is never rebuilt when a measurement lands (#175 stability pivot).
+    // The AnnotatedString is INVARIANT: inline media carry alternate text and IDs (via MediaCounter),
+    // so it is never rebuilt when a measurement lands (#175 stability pivot).
     val annotated = remember(inlines, linkStyles, imageAlt, ignoreColors, isDark) {
         buildInlineText(inlines, linkStyles, imageAlt, ignoreColors, isDark)
     }
@@ -1641,7 +1657,7 @@ private fun AnnotatedString.Builder.appendInline(
             }
         }
 
-        is PostInline.InlineImage -> appendInlineContent(media.nextImage(), inline.description ?: imageAlt)
+        is PostInline.InlineImage -> appendPostInlineImage(media.nextImage(), inline.description ?: imageAlt)
         is PostInline.Smiley -> {
             val token = inline.kind.token()
             if (inline.imageUrl == null) {
