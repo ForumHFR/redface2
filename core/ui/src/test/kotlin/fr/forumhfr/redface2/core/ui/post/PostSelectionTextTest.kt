@@ -3,8 +3,11 @@ package fr.forumhfr.redface2.core.ui.post
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
+import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.SmileyKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -34,14 +37,29 @@ class PostSelectionTextTest {
     }
 
     @Test
-    fun `joins text nodes in order and removes replacement characters`() {
+    fun `joins nodes and preserves literal Unicode replacement characters`() {
         val first = AnnotatedString("First\uFFFC line\nSecond line")
         val second = buildAnnotatedString {
-            appendInlineContent("placeholder")
-            append("Third line")
+            appendPostInlineImage("image", "\uFFFC")
+            append("Third line\uFFFD")
         }
 
-        assertEquals("First line\nSecond line\nThird line", selectedPostPlainText(listOf(first, second)))
+        assertEquals("First\uFFFC line\nSecond line\nThird line\uFFFD", selectedPostPlainText(listOf(first, second)))
+    }
+
+    @Test
+    fun `restores the full smiley when either end of the range clips it`() {
+        val paragraph = buildInlineText(
+            inlines = listOf(
+                PostInline.Smiley(SmileyKind.Builtin(":jap:"), "https://example.test/first.gif"),
+                PostInline.Text(" reply "),
+                PostInline.Smiley(SmileyKind.Builtin(":o"), "https://example.test/last.gif"),
+            ),
+            linkStyles = TextLinkStyles(),
+            imageAlt = "[image]",
+        )
+
+        assertEquals(":jap: reply :o", selectedPostPlainText(listOf(paragraph.subSequence(1, paragraph.length - 1))))
     }
 
     @Test
@@ -49,6 +67,6 @@ class PostSelectionTextTest {
         val imageOnly = buildAnnotatedString { appendPostInlineImage("image", "A bicycle") }
 
         assertEquals("", selectedPostPlainText(emptyList()))
-        assertEquals("", selectedPostPlainText(listOf(imageOnly, AnnotatedString(" \n\t\uFFFC\uFFFD"))))
+        assertEquals("", selectedPostPlainText(listOf(imageOnly, AnnotatedString(" \n\t"))))
     }
 }

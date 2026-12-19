@@ -1,6 +1,8 @@
 package fr.forumhfr.redface2.core.ui.post
 
 import android.content.Context
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
@@ -178,6 +180,28 @@ class PostRendererSegmentedTest {
         assertEquals(8f, (b.top - a.bottom).value, 0.51f)
         assertEquals(8f, (a.top - before.bottom).value, 0.51f)
         assertEquals(8f, (after.top - b.bottom).value, 0.51f)
+    }
+
+    @Test
+    fun `prose around promoted media shares one selected block path`() {
+        val content = paragraph(text("before"), br, img(imgA, "Photo"), br, text("after"))
+        val selection = SelectionState()
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                SelectionContainer(state = selection) {
+                    PostRenderer(content)
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag(BLOCK_IMAGE_TEST_TAG).assertExists()
+
+        composeTestRule.runOnIdle { selection.selectAll() }
+        composeTestRule.runOnIdle {
+            val selected = selection.selectedTexts
+            assertEquals(listOf("before", "after"), selected.map { it.text })
+            assertEquals(List(2) { PostSelectionBlock("/0") }, selected.map { it.postSelectionBlock() })
+            assertEquals(SelectedPostBbcode.Success("before\nafter"), selectedPostBbcode(selected))
+        }
     }
 
     @Test

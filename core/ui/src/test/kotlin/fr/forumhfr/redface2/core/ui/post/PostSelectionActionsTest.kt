@@ -130,7 +130,9 @@ class PostSelectionActionsTest {
             assertTrue(secondIndex < keys.indexOf(share.key))
 
             toolbar.item(first.label).onClick(toolbar)
-            assertEquals(listOf(AnnotatedString(EXCERPT)), captured)
+            val excerpt = captured.single()
+            assertEquals(EXCERPT, excerpt.text)
+            assertEquals(PostSelectionBlock("/0"), excerpt.postSelectionBlock())
             assertTrue(toolbar.isClosed)
         }
     }
