@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.4` — `internal` (dev) — 2026-12-19
+
+Sujets et MP ([#929](https://github.com/ForumHFR/redface2/issues/929)) :
+- Quand du texte est sélectionné dans un message, la barre de sélection propose « Partager » et « Recherche Web », en plus de « Copier ». Le texte envoyé garde les codes des smileys et le texte des liens, sans les images. « Recherche Web » ouvre l'application de recherche du téléphone ; un message s'affiche si aucune ne répond, ou si la sélection dépasse la limite (65 536 caractères pour le partage, 512 pour la recherche).
+- Les libellés de mise en forme ne font plus partie de la sélection : « Citation de … », « (afficher) » / « (masquer) » des spoilers, « Déplier » / « Replier », « Afficher » / « Masquer » des citations imbriquées ou masquées, langue d'un bloc de code, erreur d'image. Une longue citation repliée n'est sélectionnable qu'une fois dépliée.
+- Un double-tap sur un en-tête de citation, un spoiler ou une citation repliée ne sélectionne plus un mot du libellé ; l'action reste déclenchée une seule fois.
+- Une sélection en cours disparaît à la rotation de l'écran, à l'ouverture ou à la fermeture d'un spoiler ou d'une citation, ou quand le message change (actualisation, liste noire).
+
 ## `0.76.3` — `internal` (dev) — 2026-12-19
 
 Sujets ([#477](https://github.com/ForumHFR/redface2/issues/477)) :

@@ -1,2 +1,2 @@
-Redface 2 v0.76.3 — dev.
-- Sujets : à l'ouverture d'un drapeau, le haut de la page ne s'affiche plus avant le dernier message lu ; avec une page en cache, le sujet s'ouvre directement au bon endroit.
+Redface 2 v0.76.4 — dev.
+- Sujets et MP : la sélection de texte propose « Partager » et « Recherche Web ». Les libellés comme « Citation de … », « (afficher) » ou « Déplier » ne font plus partie de la sélection.
