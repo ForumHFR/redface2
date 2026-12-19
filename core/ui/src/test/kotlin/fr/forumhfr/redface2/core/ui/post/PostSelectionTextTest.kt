@@ -37,6 +37,20 @@ class PostSelectionTextTest {
     }
 
     @Test
+    fun `adjacent omitted images leave one space between text runs`() {
+        val selected = buildAnnotatedString {
+            append(":ja")
+            appendPostInlineImage("first", "First photo")
+            appendPostInlineImage("second", "Second photo")
+            append("p:")
+            appendPostInlineImage("third", "Third photo")
+            append(" already spaced")
+        }
+
+        assertEquals(":ja p: already spaced", selectedPostPlainText(listOf(selected)))
+    }
+
+    @Test
     fun `joins nodes and preserves literal Unicode replacement characters`() {
         val first = AnnotatedString("First\uFFFC line\nSecond line")
         val second = buildAnnotatedString {
