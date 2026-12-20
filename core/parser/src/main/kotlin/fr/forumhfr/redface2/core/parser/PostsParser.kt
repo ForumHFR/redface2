@@ -36,6 +36,7 @@ class PostsParser(
     fun parsePosts(
         document: Document,
     ): List<Post> {
+        val quotePage = parseQuotePage(document)
         val postTables = document
             .select(HfrSelectors.POST_TABLE)
             .filter { postTable -> postTable.selectFirst(HfrSelectors.POST_ANCHOR) != null }
@@ -43,12 +44,14 @@ class PostsParser(
         return postTables.map { postTable ->
             parsePost(
                 postTable = postTable,
+                quotePage = quotePage,
             )
         }
     }
 
     private fun parsePost(
         postTable: Element,
+        quotePage: QuotePage?,
     ): Post {
         val numreponse = postTable.selectFirst(HfrSelectors.POST_ANCHOR)
             ?.attr("name")
@@ -80,7 +83,7 @@ class PostsParser(
             quotedAuthors = content.quotedAuthors,
             // #1055 — reserved legacy field: HFR exposes no proven stable global index here.
             postIndex = null,
-            quoteRef = parseQuoteRef(postTable, numreponse),
+            quoteRef = parseQuoteRef(postTable, numreponse, quotePage),
             profileId = parseProfileId(postTable),
             editedAt = parseEditedAt(postTable),
             citedCount = parseCitedCount(postTable),
@@ -173,34 +176,48 @@ class PostsParser(
     // #146 / #297 — the materialized quote link in the left toolbar carries the page rank
     // as ref in the legacy URL or as the last component of the rewritten citer- path.
     // HFR uses rank 0 for the recap row. Post bodies can contain links to other posts.
-    private fun parseQuoteRef(postTable: Element, numreponse: Int): Int? {
+    private fun parseQuoteRef(postTable: Element, numreponse: Int, quotePage: QuotePage?): Int? {
         val toolbar = postTable.selectFirst(HfrSelectors.POST_TOOLBAR_LEFT) ?: return null
         val legacy = toolbar.select("a[href*=numrep=]").firstNotNullOfOrNull { anchor ->
             QUOTE_REF_REGEX.find(anchor.attr("href"))
         }
         return if (legacy != null) {
             legacy.groupValues[1].toIntOrNull()
-        } else {
+        } else if (quotePage != null) {
             toolbar.select("a[href*=/citer-]")
                 .firstNotNullOfOrNull { anchor -> REWRITTEN_QUOTE_REGEX.matchEntire(anchor.attr("href")) }
                 ?.destructured
-                ?.let { (quotedNumreponse, rank) ->
-                    rank.toIntOrNull().takeIf { quotedNumreponse.toIntOrNull() == numreponse }
+                ?.let { (quotedTopic, quotedNumreponse, quotedPage, rank) ->
+                    rank.toIntOrNull()?.takeIf {
+                        quotedTopic.toIntOrNull() == quotePage.topicId &&
+                            quotedNumreponse.toIntOrNull() == numreponse &&
+                            quotedPage.toIntOrNull() == quotePage.page
+                    }
                 }
+        } else {
+            null
         }
     }
 
-    fun parsePageInfo(document: Document): PageInfo {
-        val pagerLeft = document
-            .select(HfrSelectors.TOP_PAGER)
-            .firstOrNull()
-            ?.selectFirst(HfrSelectors.TOP_PAGER_LEFT)
+    private data class QuotePage(val topicId: Int, val page: Int)
 
-        val current = pagerLeft
-            ?.select(HfrSelectors.TOP_PAGER_CURRENT)
-            ?.mapNotNull { it.text().trim().toIntOrNull() }
-            ?.lastOrNull()
-            ?: 1
+    private fun parseQuotePage(document: Document): QuotePage? {
+        val pager = document.selectFirst(HfrSelectors.TOP_PAGER) ?: return null
+        // The post input also carries the conversation id on private-message pages.
+        val topicId = document.selectFirst(HfrSelectors.TOPIC_ID_INPUT)
+            ?.attr("value")
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
+        // A single-page thread has a top pager row without a pagination block.
+        val pagerLeft = pager.selectFirst(HfrSelectors.TOP_PAGER_LEFT)
+        val page = if (pagerLeft == null) 1 else parseCurrentPage(pagerLeft)?.takeIf { it > 0 }
+        return if (topicId != null && page != null) QuotePage(topicId, page) else null
+    }
+
+    fun parsePageInfo(document: Document): PageInfo {
+        val pagerLeft = document.selectFirst(HfrSelectors.TOP_PAGER)
+            ?.selectFirst(HfrSelectors.TOP_PAGER_LEFT)
+        val current = parseCurrentPage(pagerLeft) ?: 1
         val linkedPages = pagerLeft
             ?.select(HfrSelectors.TOP_PAGER_LINK)
             ?.mapNotNull { it.text().trim().toIntOrNull() }
@@ -210,12 +227,20 @@ class PostsParser(
         return PageInfo(current = current, total = total)
     }
 
+    private fun parseCurrentPage(pagerLeft: Element?): Int? = pagerLeft
+        ?.select(HfrSelectors.TOP_PAGER_CURRENT)
+        ?.mapNotNull { it.text().trim().toIntOrNull() }
+        ?.lastOrNull()
+
     private companion object {
         // #863 — « Message cité N fois » in the div.edited trailer. `[\s ]+` : Jsoup's
         // text() keeps HFR's non-breaking spaces, which are NOT matched by a plain space.
         val CITED_COUNT_REGEX: Regex = Regex("""Message[\s ]+cité[\s ]+(\d+)[\s ]+fois""")
         val QUOTE_REF_REGEX: Regex = Regex("""[?&]ref=(\d+)""")
-        val REWRITTEN_QUOTE_REGEX: Regex = Regex("""[^?#]*/citer-\d+-(\d+)-\d+-(\d+)\.htm(?:#formulaire)?""")
+        val REWRITTEN_QUOTE_REGEX: Regex = Regex(
+            """(?i:https://forum\.hardware\.fr(?::443)?|http://forum\.hardware\.fr(?::80)?)?""" +
+                """/hfr/[a-zA-Z0-9_-]+/citer-(\d+)-(\d+)-(\d+)-(\d+)\.htm(?:#formulaire)?""",
+        )
         val EDIT_NUMREPONSE_REGEX: Regex = Regex("""[?&]numreponse=(\d+)""")
         // #227 — authenticated pages serve the toolbar edit link as a pretty URL
         // `/hfr/<cat>/editer-<a>-<numreponse>-<page>.htm` instead of `message.php?numreponse=…`.
