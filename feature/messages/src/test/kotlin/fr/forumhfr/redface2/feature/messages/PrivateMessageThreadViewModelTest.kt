@@ -53,10 +53,12 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -451,19 +453,30 @@ class PrivateMessageThreadViewModelTest {
         assertEquals(emptySet<Int>(), initial.hiddenNumreponses)
         assertEquals(emptySet<String>(), initial.blockedQuoteAuthors)
 
-        blacklist.emit(setOf(canonicalizePseudo(" Alice ")))
+        val alice = BlacklistEntry(canonical = "alice", display = "Alice", addedAt = 1L)
+        blacklist.emit(listOf(alice))
         advanceUntilIdle()
 
         val blocked = viewModel.state.value.mode as PrivateMessageThreadUiState.Mode.Content
         assertEquals(setOf(7), blocked.hiddenNumreponses)
         assertEquals(setOf("alice"), blocked.blockedQuoteAuthors)
+        assertEquals(mapOf("alice" to 1L), blocked.blockedAuthorsAddedAt)
         assertEquals(
             "filtering must not remove or reorder messages",
             listOf(7, 8),
             blocked.thread.messages.map { it.numreponse },
         )
 
-        blacklist.emit(emptySet())
+        // A reader can see just the final snapshot when both writes happened outside it.
+        blacklist.emit(listOf(alice.copy(addedAt = 2L)))
+        advanceUntilIdle()
+
+        val reblocked = viewModel.state.value.mode as PrivateMessageThreadUiState.Mode.Content
+        assertEquals(mapOf("alice" to 2L), reblocked.blockedAuthorsAddedAt)
+        assertEquals(blocked.hiddenNumreponses, reblocked.hiddenNumreponses)
+        assertEquals(blocked.blockedQuoteAuthors, reblocked.blockedQuoteAuthors)
+
+        blacklist.emit(emptyList())
         advanceUntilIdle()
 
         val unblocked = viewModel.state.value.mode as PrivateMessageThreadUiState.Mode.Content
@@ -580,7 +593,7 @@ class PrivateMessageThreadViewModelTest {
         val write = mockk<PrivateMessageWriteRepository>()
         coEvery { write.fetchReplyForm(any(), any()) } returns replyForm(newdest = "bob, carol")
         val egoQuote = MutableStateFlow(false)
-        val blacklist = FakeBlacklistRepository(setOf("alice"))
+        val blacklist = FakeBlacklistRepository(listOf(BlacklistEntry("alice", "Alice", 1L)))
         val viewModel = threadViewModel(
             repository = repository,
             authRepository = authRepository,
@@ -2545,31 +2558,38 @@ class PrivateMessageThreadViewModelTest {
     }
 
     private class FakeBlacklistRepository(
-        initial: Set<String> = emptySet(),
+        initial: List<BlacklistEntry> = emptyList(),
     ) : BlacklistRepository {
-        private val canonicals = MutableStateFlow(initial)
+        private val entries = MutableStateFlow(initial)
+        private var nextAddedAt = (initial.maxOfOrNull { it.addedAt } ?: 0L) + 1L
         var subscriptions: Int = 0
             private set
 
-        override fun observeEntries(): Flow<List<BlacklistEntry>> =
-            error("entry management is not used by the thread VM")
+        override fun observeEntries(): Flow<List<BlacklistEntry>> = entries.onStart { subscriptions += 1 }
 
-        override fun observeBlockedCanonicals(): Flow<Set<String>> = canonicals
-            .onStart { subscriptions += 1 }
+        override fun observeBlockedCanonicals(): Flow<Set<String>> = observeEntries()
+            .map { blocked -> blocked.mapTo(mutableSetOf()) { it.canonical } }
+            .distinctUntilChanged()
 
-        override suspend fun isBlocked(pseudo: String): Boolean =
-            canonicalizePseudo(pseudo) in canonicals.value
+        override suspend fun isBlocked(pseudo: String): Boolean {
+            val canonical = canonicalizePseudo(pseudo)
+            return entries.value.any { it.canonical == canonical }
+        }
 
         override suspend fun block(pseudo: String) {
-            canonicals.value = canonicals.value + canonicalizePseudo(pseudo)
+            val canonical = canonicalizePseudo(pseudo)
+            if (canonical.isNotEmpty() && !isBlocked(pseudo)) {
+                entries.value += BlacklistEntry(canonical, pseudo.trim(), nextAddedAt++)
+            }
         }
 
         override suspend fun unblock(pseudo: String) {
-            canonicals.value = canonicals.value - canonicalizePseudo(pseudo)
+            val canonical = canonicalizePseudo(pseudo)
+            entries.value = entries.value.filterNot { it.canonical == canonical }
         }
 
-        suspend fun emit(blocked: Set<String>) {
-            canonicals.emit(blocked)
+        suspend fun emit(blocked: List<BlacklistEntry>) {
+            entries.emit(blocked)
         }
     }
 

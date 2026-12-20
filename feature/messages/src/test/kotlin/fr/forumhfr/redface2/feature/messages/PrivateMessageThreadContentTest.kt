@@ -498,7 +498,7 @@ class PrivateMessageThreadContentTest {
             state = contentState(
                 messages = listOf(message(101, "Alice", "Secret")),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
             ),
             callbacks = NO_OP_CALLBACKS.copy(onRefresh = { refreshCount += 1 }),
         )
@@ -518,7 +518,7 @@ class PrivateMessageThreadContentTest {
             state = contentState(
                 messages = listOf(message(101, "Alice", "Secret révélé")),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
             ),
             callbacks = NO_OP_CALLBACKS.copy(onRefresh = { refreshCount += 1 }),
             hapticFeedback = haptics,
@@ -558,7 +558,7 @@ class PrivateMessageThreadContentTest {
             state = contentState(
                 messages = listOf(message(101, "Alice", "Secret")),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
             ),
             callbacks = NO_OP_CALLBACKS.copy(onRefresh = { refreshCount += 1 }),
             hapticFeedback = haptics,
@@ -778,7 +778,7 @@ class PrivateMessageThreadContentTest {
         val initial = contentState(
             messages = listOf(post),
             hiddenNumreponses = setOf(101),
-            blockedQuoteAuthors = setOf("alice"),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
             page = 2,
             totalPages = 2,
             canReply = true,
@@ -853,7 +853,7 @@ class PrivateMessageThreadContentTest {
             contentState(
                 messages = listOf(post),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 canReply = true,
             ),
         )
@@ -877,7 +877,7 @@ class PrivateMessageThreadContentTest {
                     ),
                     presentation = PrivateMessageThreadPresentation(
                         multiQuoteSelections = basket.value,
-                        appliedBlockedAuthors = setOf("alice"),
+                        appliedBlockedAuthors = mapOf("alice" to 1L),
                     ),
                 )
             }
@@ -1108,7 +1108,7 @@ class PrivateMessageThreadContentTest {
                 message(102, "Bob", "Masqué avec rang").copy(quoteRef = 2),
             ),
             hiddenNumreponses = setOf(102),
-            blockedQuoteAuthors = setOf("bob"),
+            blockedAuthorsAddedAt = mapOf("bob" to 1L),
             page = 2,
             totalPages = 2,
             canReply = true,
@@ -1155,7 +1155,7 @@ class PrivateMessageThreadContentTest {
         val state = contentState(
             messages = listOf(message(102, "Bob", "Masqué").copy(quoteRef = 2)),
             hiddenNumreponses = setOf(102),
-            blockedQuoteAuthors = setOf("bob"),
+            blockedAuthorsAddedAt = mapOf("bob" to 1L),
             canReply = true,
         )
         mountState(
@@ -1204,7 +1204,7 @@ class PrivateMessageThreadContentTest {
         compose.runOnIdle {
             val mode = state.value.mode as PrivateMessageThreadUiState.Mode.Content
             state.value = state.value.copy(
-                mode = mode.copy(hiddenNumreponses = setOf(102), blockedQuoteAuthors = setOf("bob")),
+                mode = mode.copy(hiddenNumreponses = setOf(102), blockedAuthorsAddedAt = mapOf("bob" to 1L)),
             )
         }
 
@@ -1219,7 +1219,7 @@ class PrivateMessageThreadContentTest {
         val state = mutableStateOf(
             contentState(
                 messages = listOf(bob),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 page = 2,
                 totalPages = 2,
                 canReply = true,
@@ -1234,7 +1234,7 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `the basket FAB excludes hidden selections before the host applies the purge`() {
+    fun `the basket FAB excludes collapsed and reblocked selections before the host applies the purge`() {
         val alice = message(101, "Alice", "First page message").copy(quoteRef = 4)
         val otherAlice = message(201, "Alice", "Second page message").copy(quoteRef = 2)
         val bob = message(301, "Bob", "Third page message").copy(quoteRef = 3)
@@ -1245,7 +1245,7 @@ class PrivateMessageThreadContentTest {
         val state = contentState(
             messages = listOf(otherAlice),
             hiddenNumreponses = setOf(201),
-            blockedQuoteAuthors = setOf("alice", "bob"),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L, "bob" to 2L),
             page = 2,
             totalPages = 3,
             canReply = true,
@@ -1259,7 +1259,7 @@ class PrivateMessageThreadContentTest {
                     callbacks = NO_OP_CALLBACKS.copy(onMultiQuote = { page, quotes -> delivered += page to quotes }),
                     presentation = PrivateMessageThreadPresentation(
                         multiQuoteSelections = selections,
-                        appliedBlockedAuthors = setOf("alice"),
+                        appliedBlockedAuthors = mapOf("alice" to 1L, "bob" to 1L),
                     ),
                 )
             }
@@ -1283,7 +1283,7 @@ class PrivateMessageThreadContentTest {
             contentState(
                 messages = listOf(message(102, "Bob", "Revealed message").copy(quoteRef = 2)),
                 hiddenNumreponses = setOf(102),
-                blockedQuoteAuthors = setOf("bob"),
+                blockedAuthorsAddedAt = mapOf("bob" to 1L),
                 canReply = true,
             ),
         )
@@ -1406,7 +1406,7 @@ class PrivateMessageThreadContentTest {
             contentState(
                 messages = messages,
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 isMultiRecipient = false,
             ),
         )
@@ -1431,7 +1431,7 @@ class PrivateMessageThreadContentTest {
             state.value = contentState(
                 messages = messages,
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 isMultiRecipient = true,
             )
         }
@@ -1447,7 +1447,7 @@ class PrivateMessageThreadContentTest {
         val firstPage = contentState(
             messages = listOf(post),
             hiddenNumreponses = setOf(101),
-            blockedQuoteAuthors = setOf("alice"),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
             totalPages = 2,
             canReply = true,
         )
@@ -1466,7 +1466,7 @@ class PrivateMessageThreadContentTest {
             state.value = contentState(
                 messages = listOf(post.copy(quoteRef = 0), message(201, "Bob", "Second page message")),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 page = 2,
                 totalPages = 2,
                 canReply = true,
@@ -1478,7 +1478,10 @@ class PrivateMessageThreadContentTest {
         compose.runOnIdle {
             val mode = state.value.mode as PrivateMessageThreadUiState.Mode.Content
             state.value = state.value.copy(
-                mode = mode.copy(hiddenNumreponses = setOf(101, 201), blockedQuoteAuthors = setOf("alice", "bob")),
+                mode = mode.copy(
+                    hiddenNumreponses = setOf(101, 201),
+                    blockedAuthorsAddedAt = mapOf("alice" to 1L, "bob" to 1L),
+                ),
             )
         }
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
@@ -1486,9 +1489,18 @@ class PrivateMessageThreadContentTest {
 
         // A fullscreen viewer can dispose the reader without touching the navigation-owned basket.
         compose.runOnIdle { showReader.value = false }
-        compose.onNodeWithText("Visionneuse plein écran").assertIsDisplayed()
+        compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).assertDoesNotExist()
         compose.onNodeWithText("Citer 1").assertDoesNotExist()
+        val secondPage = compose.runOnIdle { state.value }
+        val secondPageMode = secondPage.mode as PrivateMessageThreadUiState.Mode.Content
+        compose.runOnIdle {
+            state.value = secondPage.copy(
+                mode = secondPageMode.copy(hiddenNumreponses = emptySet(), blockedAuthorsAddedAt = null),
+            )
+        }
         compose.runOnIdle { showReader.value = true }
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.runOnIdle { state.value = secondPage }
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
         compose.onNodeWithText("Citer 1").assertIsDisplayed()
 
@@ -1499,12 +1511,63 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
+    fun `reblocking outside the reader drops only that author's selection on return`() {
+        val alice = message(101, "Alice", "First page message").copy(quoteRef = 4)
+        val bob = message(201, "Bob", "Second page message").copy(quoteRef = 2)
+        val firstPage = contentState(
+            messages = listOf(alice),
+            hiddenNumreponses = setOf(101),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
+            totalPages = 2,
+            canReply = true,
+        )
+        val secondPage = contentState(
+            messages = listOf(bob),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
+            page = 2,
+            totalPages = 2,
+            canReply = true,
+        )
+        val state = mutableStateOf(firstPage)
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        val showReader = mutableStateOf(true)
+        val delivered = mutableListOf<Pair<Int, List<QuoteSelection>>>()
+        mountQuoteBasket(state, basket, showReader, onMultiQuote = { page, quotes -> delivered += page to quotes })
+
+        compose.onNodeWithText("Afficher").performClick()
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.runOnIdle { state.value = secondPage }
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
+        compose.onNodeWithText("Citer 2").assertIsDisplayed()
+
+        compose.runOnIdle { showReader.value = false }
+        compose.onNodeWithText("Citer 2").assertDoesNotExist()
+        val secondPageMode = secondPage.mode as PrivateMessageThreadUiState.Mode.Content
+        // The repository emits both Settings writes while the reader is absent.
+        compose.runOnIdle {
+            state.value = secondPage.copy(mode = secondPageMode.copy(blockedAuthorsAddedAt = emptyMap()))
+        }
+        compose.runOnIdle {
+            state.value = secondPage.copy(mode = secondPageMode.copy(blockedAuthorsAddedAt = mapOf("alice" to 2L)))
+        }
+        compose.runOnIdle { showReader.value = true }
+
+        val bobSelection = checkNotNull(bob.toPrivateMessageQuoteSelectionOrNull(page = 2))
+        compose.onNodeWithText("Citer 1").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(bobSelection), basket.value)
+            assertEquals(listOf(2 to listOf(bobSelection)), delivered)
+        }
+    }
+
+    @Test
     fun `unblocking forgets a reveal before reblocking on the same page`() {
         val post = message(101, "Alice", "Revealed message").copy(quoteRef = 4)
         val blocked = contentState(
             messages = listOf(post),
             hiddenNumreponses = setOf(101),
-            blockedQuoteAuthors = setOf("alice"),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
             canReply = true,
         )
         val state = mutableStateOf(blocked)
@@ -1546,7 +1609,7 @@ class PrivateMessageThreadContentTest {
         val state = contentState(
             messages = listOf(quotingMessage),
             hiddenNumreponses = emptySet(),
-            blockedQuoteAuthors = setOf("alice"),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
         )
 
         compose.setContent {
@@ -2892,13 +2955,11 @@ class PrivateMessageThreadContentTest {
         state: MutableState<PrivateMessageThreadUiState>,
         basket: MutableState<List<QuoteSelection>>,
         showReader: MutableState<Boolean> = mutableStateOf(true),
+        onMultiQuote: (Int, List<QuoteSelection>) -> Unit = { _, _ -> },
     ) {
-        val appliedBlockedAuthors = mutableStateOf(emptySet<String>())
+        val appliedBlockedAuthors = mutableStateOf(emptyMap<String, Long>())
         compose.setContent {
-            if (!showReader.value) {
-                Text("Visionneuse plein écran")
-                return@setContent
-            }
+            if (!showReader.value) return@setContent
             val threadState = state.value
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 PrivateMessageThreadContent(
@@ -2910,11 +2971,12 @@ class PrivateMessageThreadContentTest {
                             val current = basket.value
                             if (current.isEmpty()) {
                                 val mode = threadState.mode as PrivateMessageThreadUiState.Mode.Content
-                                appliedBlockedAuthors.value = mode.blockedQuoteAuthors
+                                appliedBlockedAuthors.value = mode.blockedAuthorsAddedAt.orEmpty()
                             }
                             val remaining = current.filterNot { it.numreponse == selection.numreponse }
                             basket.value = if (remaining == current) current + selection else remaining
                         },
+                        onMultiQuote = onMultiQuote,
                         onPruneMultiQuotes = { ids, blockedAuthors ->
                             basket.value = basket.value.filterNot { it.numreponse in ids }
                             appliedBlockedAuthors.value = blockedAuthors
@@ -3003,7 +3065,7 @@ class PrivateMessageThreadContentTest {
     private fun contentState(
         messages: List<Post>,
         hiddenNumreponses: Set<Int> = emptySet(),
-        blockedQuoteAuthors: Set<String> = emptySet(),
+        blockedAuthorsAddedAt: Map<String, Long>? = emptyMap(),
         page: Int = 1,
         totalPages: Int = 1,
         isMultiRecipient: Boolean = false,
@@ -3025,7 +3087,7 @@ class PrivateMessageThreadContentTest {
                 ),
                 source = PrivateMessageThreadPage.Source.NETWORK,
                 hiddenNumreponses = hiddenNumreponses,
-                blockedQuoteAuthors = blockedQuoteAuthors,
+                blockedAuthorsAddedAt = blockedAuthorsAddedAt,
             ),
             page = page,
             totalPages = totalPages,

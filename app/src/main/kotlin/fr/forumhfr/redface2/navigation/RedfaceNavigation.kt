@@ -1628,12 +1628,12 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                 onToggle = { scope, selection ->
                                     multiQuoteBasket = multiQuoteBasket.toggled(scope, selection)
                                 },
-                                onTogglePrivateMessage = { scope, selection, blockedAuthors ->
-                                    multiQuoteBasket = multiQuoteBasket.toggled(scope, selection, blockedAuthors)
+                                onTogglePrivateMessage = { scope, selection, blockedAuthorsAddedAt ->
+                                    multiQuoteBasket = multiQuoteBasket.toggled(scope, selection, blockedAuthorsAddedAt)
                                 },
-                                onPrunePrivateMessage = { scope, numreponses, blockedAuthors ->
+                                onPrunePrivateMessage = { scope, numreponses, blockedAuthorsAddedAt ->
                                     multiQuoteBasket = multiQuoteBasket.withoutSelections(
-                                        scope, numreponses, blockedAuthors,
+                                        scope, numreponses, blockedAuthorsAddedAt,
                                     )
                                 },
                                 onClear = { multiQuoteBasket = null },
@@ -2092,8 +2092,8 @@ private data class PrivateMessageSubmitNavState(
 private data class MultiQuoteNavState(
     val basket: MultiQuoteBasket?,
     val onToggle: (scope: QuoteScope, selection: QuoteSelection) -> Unit,
-    val onTogglePrivateMessage: (QuoteScope.PrivateMessage, QuoteSelection, Set<String>) -> Unit,
-    val onPrunePrivateMessage: (QuoteScope.PrivateMessage, Set<Int>, Set<String>) -> Unit,
+    val onTogglePrivateMessage: (QuoteScope.PrivateMessage, QuoteSelection, Map<String, Long>) -> Unit,
+    val onPrunePrivateMessage: (QuoteScope.PrivateMessage, Set<Int>, Map<String, Long>) -> Unit,
     val onClear: () -> Unit,
     val onConsume: (scope: QuoteScope) -> Unit,
     val pendingEditorQuotes: EditorQuotesHandoff? = null,
@@ -2201,13 +2201,13 @@ private fun ResetNavBarScrollOffTopic(topRoute: NavKey?, onReset: () -> Unit) {
  * numreponses to card snapshots captured at selection time so the quote cards never re-parse a
  * post. #1074 types both the owning [scope] and every selection's locator; uniqueness is the
  * `(scope, numreponse)` pair because HFR only guarantees `numreponse` inside one category.
- * [appliedBlockedAuthors] is the last blacklist applied to the MP basket. It follows the selections
- * across reader compositions and is discarded with the basket.
+ * [appliedBlockedAuthors] maps canonical pseudos to their block timestamps in the last blacklist
+ * applied to the MP basket. It follows the selections across reader compositions.
  */
 internal data class MultiQuoteBasket(
     val scope: QuoteScope,
     val selections: List<QuoteSelection>,
-    val appliedBlockedAuthors: Set<String> = emptySet(),
+    val appliedBlockedAuthors: Map<String, Long> = emptyMap(),
 ) {
     fun matches(scope: QuoteScope): Boolean = this.scope == scope
 }
@@ -2223,7 +2223,7 @@ internal data class MultiQuoteBasket(
 internal fun MultiQuoteBasket?.toggled(
     scope: QuoteScope,
     selection: QuoteSelection,
-    blockedAuthorsOnSelection: Set<String> = emptySet(),
+    blockedAuthorsOnSelection: Map<String, Long> = emptyMap(),
 ): MultiQuoteBasket? {
     val current = this?.takeIf { it.matches(scope) }
         ?: return MultiQuoteBasket(scope, listOf(selection), blockedAuthorsOnSelection)
@@ -2256,7 +2256,7 @@ internal fun MultiQuoteBasket?.consumedBy(scope: QuoteScope): MultiQuoteBasket? 
 internal fun MultiQuoteBasket?.withoutSelections(
     scope: QuoteScope,
     numreponses: Set<Int>,
-    appliedBlockedAuthors: Set<String>? = null,
+    appliedBlockedAuthors: Map<String, Long>? = null,
 ): MultiQuoteBasket? {
     val current = this?.takeIf { it.matches(scope) } ?: return this
     val remaining = current.selections.filterNot { selection ->

@@ -164,11 +164,11 @@ fun PrivateMessageThreadScreen(
     // #1074 — scope-filtered basket state is owned by :app; this feature only renders and mutates
     // the current conversation's selections. Complete locators stay inside each QuoteSelection.
     multiQuoteSelections: List<QuoteSelection> = emptyList(),
-    appliedBlockedAuthors: Set<String> = emptySet(),
-    onToggleMultiQuote: (QuoteSelection, Set<String>) -> Unit = { _, _ -> },
+    appliedBlockedAuthors: Map<String, Long> = emptyMap(),
+    onToggleMultiQuote: (QuoteSelection, Map<String, Long>) -> Unit = { _, _ -> },
     onMultiQuote: (threadId: Int, page: Int) -> Unit = { _, _ -> },
     onClearMultiQuote: () -> Unit = {},
-    onPruneMultiQuotes: (Set<Int>, Set<String>) -> Unit = { _, _ -> },
+    onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit = { _, _ -> },
     // #618 — owner-only entry to the recipient editor, from the « Participants » sheet. Navigates to
     // the reply composer with the recipient-manager sheet auto-opened (member changes ship as a reply).
     onManageRecipients: (threadId: Int, page: Int) -> Unit = { _, _ -> },
@@ -272,8 +272,8 @@ fun PrivateMessageThreadScreen(
                 viewModel.enqueueQuote(selection) { page, quote -> onQuote(request.threadId, page, quote) }
             },
             onToggleMultiQuote = { selection ->
-                val blockedAuthors = (mode as? PrivateMessageThreadUiState.Mode.Content)?.blockedQuoteAuthors.orEmpty()
-                onToggleMultiQuote(selection, blockedAuthors)
+                val content = mode as? PrivateMessageThreadUiState.Mode.Content
+                onToggleMultiQuote(selection, content?.blockedAuthorsAddedAt.orEmpty())
             },
             onMultiQuote = { page, selections ->
                 val quotes = selections.map { selection ->
@@ -359,7 +359,7 @@ internal fun PrivateMessageThreadUiState.Mode.networkLoadedThreadOrNull() =
  */
 internal data class PrivateMessageThreadPresentation(
     val multiQuoteSelections: List<QuoteSelection> = emptyList(),
-    val appliedBlockedAuthors: Set<String> = emptySet(),
+    val appliedBlockedAuthors: Map<String, Long> = emptyMap(),
 )
 
 /** Landing value + its compare-and-clear callback travel as one screen-owned protocol. */
@@ -553,7 +553,7 @@ internal data class PrivateMessageThreadCallbacks(
     val onToggleMultiQuote: (QuoteSelection) -> Unit = {},
     val onMultiQuote: (page: Int, selections: List<QuoteSelection>) -> Unit = { _, _ -> },
     val onClearMultiQuote: () -> Unit = {},
-    val onPruneMultiQuotes: (Set<Int>, Set<String>) -> Unit = { _, _ -> },
+    val onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit = { _, _ -> },
     // #1042 — defaulted (unlike its siblings) so the pre-#1042 characterization mounts compile
     // unchanged; a host that does not navigate keeps the tap a no-op, like the topic screen default.
     val onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
@@ -844,6 +844,13 @@ private class PrivateMessagePageReveals(val page: Int) {
     var numreponses by mutableStateOf(emptySet<Int>())
 }
 
+private class PrivateMessagePageVisibility(
+    val content: PrivateMessageThreadUiState.Mode.Content,
+    revealedNumreponses: Set<Int>,
+) {
+    val collapsedNumreponses = content.hiddenNumreponses - revealedNumreponses
+}
+
 /** Chrome selection plus departure-anchor capture also reused by the committed swipe path. */
 private data class PrivateMessagePageInteraction(
     val alignedDepartureAnchor: () -> PrivateMessageScrollAnchor?,
@@ -1038,18 +1045,16 @@ private fun PrivateMessageThreadReader(
         reveals.numreponses = reveals.numreponses.intersect(hiddenNumreponses)
     }
     val revealedNumreponses = reveals.numreponses
-    val collapsedNumreponses = remember(hiddenNumreponses, revealedNumreponses) {
-        hiddenNumreponses - revealedNumreponses
+    val visibility = remember(mode, revealedNumreponses) {
+        PrivateMessagePageVisibility(mode, revealedNumreponses)
     }
     // Only the active reader owns this effect, even when a preview list is also composed.
     PruneHiddenMultiQuotesEffect(
-        page = page,
-        collapsedNumreponses = collapsedNumreponses,
-        blockedQuoteAuthors = mode.blockedQuoteAuthors,
+        visibility = visibility,
         basket = presentation.quoteBasket,
         onPruneMultiQuotes = callbacks.onPruneMultiQuotes,
     )
-    ThreadMessageMenuHost(state, mode, collapsedNumreponses, presentation, callbacks, pageInteraction)
+    ThreadMessageMenuHost(state, visibility, presentation, callbacks, pageInteraction)
     // #335/#351/#1040 — PullToRefreshBox cannot disable its gesture. The low-level modifier prevents
     // nested-scroll pull consumption and indicator arming while zoomed; gating only
     // callbacks.onRefresh would be too late.
@@ -1094,7 +1099,7 @@ private fun PrivateMessageThreadReader(
                 onOpenImageViewer = presentation.onOpenImageViewer,
                 zoomState = zoomState,
                 onDoubleTapRefresh = onDoubleTapRefresh,
-                collapsedNumreponses = collapsedNumreponses,
+                collapsedNumreponses = visibility.collapsedNumreponses,
                 onRevealHiddenMessage = { reveals.numreponses = reveals.numreponses + it },
             )
         }
@@ -1187,13 +1192,13 @@ private fun ThreadZoomResetChip(
 @Composable
 private fun ThreadMessageMenuHost(
     state: PrivateMessageThreadUiState,
-    mode: PrivateMessageThreadUiState.Mode.Content,
-    collapsedNumreponses: Set<Int>,
+    visibility: PrivateMessagePageVisibility,
     presentation: PrivateMessageReaderPresentation,
     callbacks: PrivateMessageThreadCallbacks,
     pageInteraction: PrivateMessagePageInteraction,
 ) {
     val target = presentation.messageMenuTarget ?: return
+    val mode = visibility.content
     val connectedPseudo = state.connectedPseudo
     // Resolve every action and metadata line against the displayed page, including a refresh
     // that changes edit permission while the sheet is open.
@@ -1209,7 +1214,7 @@ private fun ThreadMessageMenuHost(
             connectedPseudo?.let(::canonicalizePseudo)
         }
         val authorBlocked = authorCanonical in mode.blockedQuoteAuthors
-        val contentVisible = message.numreponse !in collapsedNumreponses
+        val contentVisible = message.numreponse !in visibility.collapsedNumreponses
         val quoteSelection = message.toPrivateMessageQuoteSelectionOrNull(mode.thread.page)
         MessageMenuSheet(
             message = message,
@@ -1808,32 +1813,33 @@ internal fun hiddenMultiQuoteNumreponses(
 
 @Composable
 private fun PruneHiddenMultiQuotesEffect(
-    page: Int,
-    collapsedNumreponses: Set<Int>,
-    blockedQuoteAuthors: Set<String>,
+    visibility: PrivateMessagePageVisibility,
     basket: PrivateMessageThreadPresentation,
-    onPruneMultiQuotes: (Set<Int>, Set<String>) -> Unit,
+    onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit,
 ) {
-    LaunchedEffect(page, collapsedNumreponses, blockedQuoteAuthors, basket) {
-        basket.pruneHiddenMultiQuotes(page, collapsedNumreponses, blockedQuoteAuthors, onPruneMultiQuotes)
+    val content = visibility.content
+    LaunchedEffect(content.thread.page, visibility.collapsedNumreponses, content.blockedAuthorsAddedAt, basket) {
+        basket.pruneHiddenMultiQuotes(visibility, onPruneMultiQuotes)
     }
 }
 
 private fun PrivateMessageThreadPresentation.pruneHiddenMultiQuotes(
-    page: Int,
-    collapsedNumreponses: Set<Int>,
-    blockedQuoteAuthors: Set<String>,
-    onPruneMultiQuotes: (Set<Int>, Set<String>) -> Unit,
+    visibility: PrivateMessagePageVisibility,
+    onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit,
 ): Set<Int> {
-    if (multiQuoteSelections.isEmpty()) return emptySet()
+    val blockedAuthors = visibility.content.blockedAuthorsAddedAt
+    if (multiQuoteSelections.isEmpty() || blockedAuthors == null) return emptySet()
+    val newlyBlockedAuthors = blockedAuthors.keys.filterTo(mutableSetOf()) { author ->
+        blockedAuthors[author] != appliedBlockedAuthors[author]
+    }
     val hiddenSelections = hiddenMultiQuoteNumreponses(
         selections = multiQuoteSelections,
-        page = page,
-        collapsedNumreponses = collapsedNumreponses,
-        newlyBlockedAuthors = blockedQuoteAuthors - appliedBlockedAuthors,
+        page = visibility.content.thread.page,
+        collapsedNumreponses = visibility.collapsedNumreponses,
+        newlyBlockedAuthors = newlyBlockedAuthors,
     )
-    if (hiddenSelections.isNotEmpty() || blockedQuoteAuthors != appliedBlockedAuthors) {
-        onPruneMultiQuotes(hiddenSelections, blockedQuoteAuthors)
+    if (hiddenSelections.isNotEmpty() || blockedAuthors != appliedBlockedAuthors) {
+        onPruneMultiQuotes(hiddenSelections, blockedAuthors)
     }
     return hiddenSelections
 }
@@ -1849,14 +1855,13 @@ private fun submitVisibleMultiQuotes(
     val content = live.mode as? PrivateMessageThreadUiState.Mode.Content ?: return
     val page = content.thread.page
     if (activeReveals == null || activeReveals.page != page || !content.thread.canReply ||
+        content.blockedAuthorsAddedAt == null ||
         live.sessionGeneration != state.sessionGeneration
     ) return
 
     // Prune before navigation can dispose the effect, so delivery is checked against the filtered basket.
     val hiddenSelections = basket.pruneHiddenMultiQuotes(
-        page = page,
-        collapsedNumreponses = content.hiddenNumreponses - activeReveals.numreponses,
-        blockedQuoteAuthors = content.blockedQuoteAuthors,
+        visibility = PrivateMessagePageVisibility(content, activeReveals.numreponses),
         onPruneMultiQuotes = callbacks.onPruneMultiQuotes,
     )
     val visibleSelections = basket.multiQuoteSelections.filterNot { it.numreponse in hiddenSelections }

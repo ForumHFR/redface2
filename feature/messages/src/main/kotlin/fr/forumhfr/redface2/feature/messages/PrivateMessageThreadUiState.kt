@@ -133,17 +133,20 @@ data class PrivateMessageThreadUiState(
              */
             val hiddenNumreponses: Set<Int> = emptySet(),
             /**
-             * The canonical blacklist snapshot used to compute [hiddenNumreponses]. Supplied to
-             * `LocalBlockedQuoteAuthors` by the thread screen so quoted content cannot bypass the
-             * message-level mask. Both sets are built together by the ViewModel.
+             * The blacklist snapshot used to compute [hiddenNumreponses], keyed by canonical pseudo.
+             * Each timestamp identifies a block even after an unblock and reblock off screen.
+             * Null while the first blacklist snapshot of the session is pending.
              */
-            val blockedQuoteAuthors: Set<String> = emptySet(),
+            val blockedAuthorsAddedAt: Map<String, Long>? = emptyMap(),
             /**
              * #221 — annuaire staff global décoratif, indexé par pseudo canonique. Son chargement
              * best-effort est indépendant de la conversation et ne bloque jamais son affichage.
              */
             val staffByPseudo: Map<String, AuthorRole> = emptyMap(),
-        ) : Mode
+        ) : Mode {
+            /** Also masks nested quotes through `LocalBlockedQuoteAuthors`. */
+            val blockedQuoteAuthors: Set<String> get() = blockedAuthorsAddedAt.orEmpty().keys
+        }
 
         /**
          * A load failure. Carries NO raw throwable message on purpose (#316): a network or auth
