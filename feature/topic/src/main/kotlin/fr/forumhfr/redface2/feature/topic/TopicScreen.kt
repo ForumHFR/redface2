@@ -144,13 +144,14 @@ import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
 import fr.forumhfr.redface2.core.ui.post.PostImageMenuSheet
 import fr.forumhfr.redface2.core.ui.post.PostImageTarget
+import fr.forumhfr.redface2.core.ui.post.PostSelectionQuote
 import fr.forumhfr.redface2.core.ui.post.PostListScaffold
 import fr.forumhfr.redface2.core.ui.post.PostMoodIcon
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
-import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
+import fr.forumhfr.redface2.core.ui.post.richQuoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
@@ -679,6 +680,15 @@ fun TopicScreen(
         prepareSheetQuotes = { quotes, onPrepared ->
             viewModel.prepareEditorQuotes(quotes) { cards ->
                 if (currentRouteCheck.value()) onPrepared(cards)
+            }
+        },
+        prepareSelectionQuote = { target, selected, openSheet ->
+            viewModel.prepareSelectionQuote(
+                TopicExcerptRequest(target, selected.selection, selected.fallback),
+                isVisible = { currentRouteCheck.value() && selected.isStillVisible() },
+                onRefused = selected.showRefusal,
+            ) { subcat, page ->
+                if (openSheet == null) onReply(subcat, page, emptyList()) else openSheet(subcat, page)
             }
         },
         // Vague 4 (#604) lot 1 / #895 étape 4 — a reply POSTed from the quick-reply sheet goes
@@ -1271,6 +1281,7 @@ internal fun TopicContent(
     ) -> Unit = { _, _, _, _, _ -> },
     prepareSheetQuotes: (List<QuoteSelection>, (List<QuoteSelection>) -> Unit) -> Unit =
         { cards, ready -> ready(cards) },
+    prepareSelectionQuote: ((TopicExcerptTarget, PostSelectionQuote, ((Int, Int) -> Unit)?) -> Unit)? = null,
     onEdit: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onEditFirstPost: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onOpenPage: (Int) -> Unit,
@@ -1575,6 +1586,28 @@ internal fun TopicContent(
                                     // decision (identical to the tap under the FULL_EDITOR preset).
                                     onQuoteFullEditorRequested = { preview ->
                                         onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
+                                    },
+                                    onQuoteExcerpt = prepareSelectionQuote?.let { prepare ->
+                                        { target, selected ->
+                                            val surface = writingSurfaceFor(active.writingSurfacePreset, quoteCount = 1)
+                                            val openSheet: ((Int, Int) -> Unit)? = if (
+                                                surface == WritingSurface.SHEET
+                                            ) {
+                                                { subcat, page ->
+                                                    quickReplyFor = QuickReplyLaunch(
+                                                        request = QuickReplyRequest(
+                                                            cat = active.request.cat,
+                                                            subcat = subcat,
+                                                            topicId = active.request.post,
+                                                            page = page,
+                                                        ),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            }
+                                            prepare(target, selected, openSheet)
+                                        }
                                     },
                                     onEdit = onEdit,
                                     onEditFirstPost = onEditFirstPost,
@@ -2165,6 +2198,7 @@ private fun TopicLoadedContent(
     // STRAIGHT to the full-screen editor by the caller (never through writingSurfaceFor — the
     // gesture IS the one-shot routing decision, overriding the #806 preset).
     onQuoteFullEditorRequested: (selection: QuoteSelection) -> Unit,
+    onQuoteExcerpt: ((TopicExcerptTarget, PostSelectionQuote) -> Unit)?,
     onEdit: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onEditFirstPost: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onOpenPage: (Int) -> Unit,
@@ -2318,6 +2352,7 @@ private fun TopicLoadedContent(
         pollManualExpanded = pollManualExpanded,
         onQuoteRequested = onQuoteRequested,
         onQuoteFullEditorRequested = onQuoteFullEditorRequested,
+        onQuoteExcerpt = onQuoteExcerpt,
         onToggleMultiQuote = onToggleMultiQuote,
         onEdit = onEdit,
         onOpenPage = onOpenPage,
@@ -2488,6 +2523,7 @@ internal fun TopicPostList(
     selectionEpoch: Int = 0,
     onQuoteRequested: (QuoteSelection) -> Unit = {},
     onQuoteFullEditorRequested: (QuoteSelection) -> Unit = {},
+    onQuoteExcerpt: ((TopicExcerptTarget, PostSelectionQuote) -> Unit)? = null,
     onToggleMultiQuote: (QuoteSelection) -> Unit = {},
     onEdit: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onOpenPage: (Int) -> Unit = {},
@@ -2714,6 +2750,14 @@ internal fun TopicPostList(
                         showSignature = state.showSignatures,
                         onQuote = quoteAction,
                         onQuoteSelection = quoteSelectionAction,
+                        onQuoteExcerpt = onQuoteExcerpt?.takeIf { quoteSelectionAction != null }?.let { quote ->
+                            { selected ->
+                                quote(
+                                    TopicExcerptTarget(post, topic.page, post.numreponse in revealedHiddenPosts),
+                                    selected,
+                                )
+                            }
+                        },
                         // #823 — full-editor long-press override, same gate as « Citer »
                         // (derived together above).
                         onQuoteLongPress = quoteLongPressAction,
@@ -3459,6 +3503,7 @@ internal fun TopicPostCard(
     egoPostHighlighted: Boolean = false,
     onQuote: (() -> Unit)?,
     onQuoteSelection: ((QuoteBody.Excerpt) -> Unit)? = null,
+    onQuoteExcerpt: ((PostSelectionQuote) -> Unit)? = null,
     /**
      * #823 — LONG press on « Citer » : opens the full-screen editor directly, a one-shot override
      * of the #806 writing-surface preset (decided at gesture time ; under the FULL_EDITOR preset
@@ -3531,7 +3576,7 @@ internal fun TopicPostCard(
         stringResource(R.string.topic_post_moderation_state_description)
     ReadingPostCard(
         post = post,
-        leadingSelectionActions = quoteSelectionActions(onQuoteSelection),
+        leadingSelectionActions = richQuoteSelectionActions(onQuoteExcerpt, onQuoteSelection),
         selectionEpoch = selectionEpoch,
         presentation = ReadingPostCardPresentation(
             showSignature = showSignature,

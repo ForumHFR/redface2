@@ -41,6 +41,7 @@ import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.model.write.PostExcerptRange
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import fr.forumhfr.redface2.core.ui.R
@@ -156,6 +157,29 @@ class PostSelectionActionsTest {
                 toolbar.item(application.getString(R.string.post_image_menu_share)).key,
                 toolbar.item(application.getString(R.string.post_selection_web_search)).key,
             )
+        }
+    }
+
+    @Test
+    fun `rich capture reaches the topic action only when quote is clicked`() {
+        val captures = mutableListOf<PostSelectionQuote>()
+        setMenuContent {
+            PostRenderer(
+                PostContent(listOf(paragraph(PARTIAL_SELECTION_LINE))),
+                selectable = true,
+                leadingSelectionActions = richQuoteSelectionActions(captures::add, onRenderedQuote = null),
+            )
+        }
+        longPressExcerpt(PARTIAL_SELECTION_LINE)
+
+        compose.runOnIdle {
+            assertTrue(captures.isEmpty())
+            toolbar.item(application.getString(R.string.post_header_quote)).onClick(toolbar)
+            val capture = captures.single()
+            val start = PARTIAL_SELECTION_LINE.indexOf("Excerpt")
+            assertEquals(listOf(PostExcerptRange("/0", start, start + "Excerpt".length)), capture.selection?.ranges)
+            assertEquals(QuoteBody.Excerpt("Excerpt"), capture.fallback)
+            assertTrue(capture.isStillVisible())
         }
     }
 

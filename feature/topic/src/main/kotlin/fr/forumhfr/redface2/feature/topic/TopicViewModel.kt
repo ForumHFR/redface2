@@ -16,6 +16,7 @@ import fr.forumhfr.redface2.core.domain.coroutines.ApplicationScope
 import fr.forumhfr.redface2.core.domain.coroutines.awaitDetached
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftSession
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
@@ -26,6 +27,8 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
 import fr.forumhfr.redface2.core.domain.topic.NoTopicSearchResultsException
+import fr.forumhfr.redface2.core.domain.topic.PostSourceRepository
+import fr.forumhfr.redface2.core.domain.topic.PostSourceResult
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
 import fr.forumhfr.redface2.core.domain.topic.TopicSearchRepository
@@ -51,6 +54,8 @@ import fr.forumhfr.redface2.core.model.write.PollVoteChoice
 import fr.forumhfr.redface2.core.model.write.PollVoteFailureReason
 import fr.forumhfr.redface2.core.model.write.PollVoteForm
 import fr.forumhfr.redface2.core.model.write.PollVoteResult
+import fr.forumhfr.redface2.core.model.write.PostExcerptResult
+import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
@@ -59,6 +64,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -126,6 +132,8 @@ class TopicViewModel @AssistedInject constructor(
     // topic's drapeau for the top-bar long-press.
     private val flagRepository: FlagRepository,
     private val draftStore: EditorDraftStore,
+    private val postSourceRepository: PostSourceRepository,
+    private val bbcodePreviewParser: BbcodePreviewParser,
     // #1144/#779 — process-lifetime scope for the four HFR MUTATIONS this ViewModel owns (delete a
     // post, vote, remove the topic's drapeau, add a favourite). Since #1083 every HfrClient call is
     // cancellable, so those writes would be aborted mid-socket by a back press; [awaitDetached]
@@ -138,52 +146,124 @@ class TopicViewModel @AssistedInject constructor(
     private val _state = MutableStateFlow(TopicUiState.initial(request))
     val state: StateFlow<TopicUiState> = _state.asStateFlow()
 
-    private var preparingEditorQuotes = false
+    private var quotePreparation: Job? = null
+    private var excerptPreparation: Job? = null
 
     /**
-     * #1553: a sheet or full-editor quote gesture chooses its rendering before opening. Inline coordinates
-     * must be committed through the domain store first; only card previews travel in memory.
-     * Restoration never calls this entry point. Duplicate taps while preparing share one opening.
+     * #1553: commit inline coordinates through the domain store before opening an editor.
+     * Card previews travel in memory. Restoration never calls this entry point.
      */
-    fun prepareEditorQuotes(quotes: List<QuoteSelection>, onPrepared: (List<QuoteSelection>) -> Unit) {
-        if (preparingEditorQuotes) return
-        preparingEditorQuotes = true
-        viewModelScope.launch {
-            try {
-                val cards = quotes.none { it.body is QuoteBody.Excerpt } &&
-                    userPreferencesRepository.observeQuoteCardsEnabled().first()
-                if (quotes.isEmpty() || cards) {
-                    onPrepared(quotes)
-                } else {
-                    val pending = PendingInlineQuoteRequest(request.cat, request.post, quotes.map {
-                        PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.body)
-                    })
-                    val drafts = EditorDraftSession(draftStore, EditorDraftKey.reply(request.cat, request.post))
-                    drafts.load()
-                    val owner = drafts.owner
-                    var result = drafts.enqueueInlineQuoteRequest(pending)
-                    // A closing sheet may have flushed between load and enqueue. Retry once on a fresh row.
-                    if (result is EditorDraftStore.StoreWriteResult.Conflict) {
-                        drafts.load()
-                        result = if (drafts.owner == owner) drafts.enqueueInlineQuoteRequest(pending) else {
-                            EditorDraftStore.StoreWriteResult.OwnerChanged
-                        }
-                    }
-                    if (result is EditorDraftStore.StoreWriteResult.Written && drafts.ownsCurrentAccount()) {
-                        onPrepared(emptyList())
-                    } else {
-                        _effects.send(TopicEffect.QuotePreparationFailed)
-                    }
+    fun prepareEditorQuotes(quotes: List<QuoteSelection>, onPrepared: (List<QuoteSelection>) -> Unit) =
+        prepareQuotes {
+            val cards = quotes.none { it.body is QuoteBody.Excerpt } &&
+                userPreferencesRepository.observeQuoteCardsEnabled().first()
+            if (quotes.isEmpty() || cards) {
+                onPrepared(quotes)
+            } else {
+                persistEditorQuotes(quotes, onPrepared = { onPrepared(emptyList()) })
+            }
+        }
+
+    internal fun prepareSelectionQuote(
+        excerpt: TopicExcerptRequest,
+        isVisible: () -> Boolean,
+        onRefused: () -> Unit,
+        onPrepared: (subcat: Int, page: Int) -> Unit,
+    ) {
+        val generation = ownerGeneration
+        val session = _state.value.sessionGeneration
+        val draftOwner = _state.value.connectedPseudo?.lowercase() ?: return
+        fun canContinue(): Boolean {
+            val sameOwner = generation == ownerGeneration && session == _state.value.sessionGeneration
+            return sameOwner && currentExcerptTopic(excerpt.target) != null && isVisible()
+        }
+
+        prepareQuotes(excerpt = true) {
+            if (!canContinue()) return@prepareQuotes
+            val enriched = resolveSelectionExcerpt(excerpt)
+            if (!canContinue()) return@prepareQuotes
+
+            val body = (enriched as? PostExcerptResult.Enriched)?.excerpt ?: excerpt.fallback
+            if (body == null) {
+                onRefused()
+            } else {
+                val target = excerpt.target
+                val quote = target.post.toQuoteSelection(target.page, body)
+                persistEditorQuotes(listOf(quote), canContinue = ::canContinue, expectedOwner = draftOwner) {
+                    currentExcerptTopic(target)?.let { onPrepared(it.subcat, it.page) }
                 }
+            }
+        }
+    }
+
+    private fun currentExcerptTopic(target: TopicExcerptTarget): Topic? {
+        val current = _state.value
+        val loaded = current.mode as? TopicUiState.Mode.Loaded ?: return null
+        val topic = loaded.topic
+        val post = topic.posts.firstOrNull { it.numreponse == target.post.numreponse }
+        val visible = target.post.numreponse !in loaded.hiddenNumreponses || target.wasRevealed
+        val postablePage = current.isAuthenticated && topic.canReply && loaded.cachedLayout == null
+        val samePost = post?.let {
+            it.content == target.post.content && it.editedAt == target.post.editedAt && it.author == target.post.author
+        } == true
+        val samePage = topic.page == target.page && visible
+        return topic.takeIf { postablePage && samePage && samePost }
+    }
+
+    private suspend fun resolveSelectionExcerpt(excerpt: TopicExcerptRequest): PostExcerptResult {
+        val selection = excerpt.selection
+            ?: return PostExcerptResult.Fallback(PostExcerptResult.Reason.AmbiguousAlignment)
+        val post = excerpt.target.post
+        val source = withTimeoutOrNull(POST_EXCERPT_SOURCE_TIMEOUT_MS) {
+            postSourceRepository.getPostSource(request.cat, post.numreponse).getOrNull() as? PostSourceResult.Found
+        }
+        return bbcodePreviewParser.resolveExcerpt(source?.bbcode, post.content, selection)
+    }
+
+    private fun prepareQuotes(excerpt: Boolean = false, prepare: suspend () -> Unit) {
+        if (quotePreparation?.isActive == true) return
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                prepare()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: IllegalArgumentException) {
                 _effects.send(TopicEffect.QuotePreparationFailed)
             } catch (_: IOException) {
                 _effects.send(TopicEffect.QuotePreparationFailed)
-            } finally {
-                preparingEditorQuotes = false
             }
+        }
+        quotePreparation = job
+        excerptPreparation = job.takeIf { excerpt }
+        job.start()
+    }
+
+    private suspend fun persistEditorQuotes(
+        quotes: List<QuoteSelection>,
+        canContinue: () -> Boolean = { true },
+        expectedOwner: String? = null,
+        onPrepared: () -> Unit,
+    ) {
+        val pending = PendingInlineQuoteRequest(request.cat, request.post, quotes.map {
+            PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page, it.locator.ref, it.body)
+        })
+        val drafts = EditorDraftSession(draftStore, EditorDraftKey.reply(request.cat, request.post))
+        drafts.load()
+        val owner = drafts.owner
+        val sameDraftOwner = expectedOwner == null || owner == expectedOwner
+        if (!sameDraftOwner || !canContinue()) return
+        var result = drafts.enqueueInlineQuoteRequest(pending)
+        // A closing sheet may have flushed between load and enqueue. Retry once on a fresh row.
+        if (result is EditorDraftStore.StoreWriteResult.Conflict) {
+            drafts.load()
+            if (!canContinue()) return
+            result = if (drafts.owner == owner) drafts.enqueueInlineQuoteRequest(pending) else {
+                EditorDraftStore.StoreWriteResult.OwnerChanged
+            }
+        }
+        val written = result is EditorDraftStore.StoreWriteResult.Written && drafts.ownsCurrentAccount()
+        if (canContinue()) {
+            if (written) onPrepared() else _effects.send(TopicEffect.QuotePreparationFailed)
         }
     }
 
@@ -536,6 +616,7 @@ class TopicViewModel @AssistedInject constructor(
                     }
                 }
                 if (!_state.value.connectedPseudo.equals(connectedPseudo, ignoreCase = true)) {
+                    excerptPreparation?.cancel()
                     dismissModerationAlert()
                     favoriteAuthGeneration++
                     _removeTopicFlagState.value = RemoveTopicFlagState.Idle
@@ -1222,7 +1303,10 @@ class TopicViewModel @AssistedInject constructor(
     private fun observeBlockedCanonicals() {
         blacklistRepository.observeBlockedCanonicals()
             .onEach { blocked ->
-                if (blocked != blockedCanonicals) invalidatePreviews()
+                if (blocked != blockedCanonicals) {
+                    excerptPreparation?.cancel()
+                    invalidatePreviews()
+                }
                 blockedCanonicals = blocked
                 _state.update { current ->
                     val loaded = current.mode as? TopicUiState.Mode.Loaded ?: return@update current
@@ -1826,6 +1910,7 @@ class TopicViewModel @AssistedInject constructor(
 
     /** #1296 — a retained nav-entry VM starts a fresh visit when its route is left. */
     fun onTopicRouteLeft() {
+        excerptPreparation?.cancel()
         // A temporary departure can interrupt delivery before the first landing is acknowledged.
         if (landingVisit?.applied == true) invalidateFlagLanding()
         submitAcknowledgements.clear()
@@ -3276,6 +3361,7 @@ class TopicViewModel @AssistedInject constructor(
      */
     private fun takeOverFromSearch() {
         ownerGeneration++
+        excerptPreparation?.cancel()
         searchJob?.cancel()
         // #877 — a form fetch tied to the outgoing page is moot (its inject guard would drop the
         // result anyway) : cancel it so it does not waste a network round-trip.
@@ -3806,3 +3892,13 @@ class TopicViewModel @AssistedInject constructor(
         private const val KEY_FORCE_REFRESH_DONE = "topic.forceRefreshDone"
     }
 }
+
+internal data class TopicExcerptTarget(val post: Post, val page: Int, val wasRevealed: Boolean)
+
+internal data class TopicExcerptRequest(
+    val target: TopicExcerptTarget,
+    val selection: PostExcerptSelection?,
+    val fallback: QuoteBody.Excerpt?,
+)
+
+private const val POST_EXCERPT_SOURCE_TIMEOUT_MS = 2_000L

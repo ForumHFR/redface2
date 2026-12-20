@@ -12,6 +12,7 @@ import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
@@ -40,6 +41,8 @@ import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
 import fr.forumhfr.redface2.core.domain.topic.NoTopicSearchResultsException
+import fr.forumhfr.redface2.core.domain.topic.PostSourceRepository
+import fr.forumhfr.redface2.core.domain.topic.PostSourceResult
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
 import fr.forumhfr.redface2.core.domain.topic.TopicSearchRepository
@@ -62,6 +65,7 @@ import fr.forumhfr.redface2.core.model.write.ModerationAlertOutcome
 import fr.forumhfr.redface2.core.domain.write.DeletePostRepository
 import fr.forumhfr.redface2.core.domain.write.DeletePostResult
 import fr.forumhfr.redface2.core.domain.write.PollVoteRepository
+import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.blacklist.BlacklistEntry
@@ -69,6 +73,10 @@ import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.write.EditPostContext
 import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.model.write.PostExcerptRange
+import fr.forumhfr.redface2.core.model.write.PostExcerptResult
+import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
+import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
@@ -87,12 +95,14 @@ import fr.forumhfr.redface2.core.model.write.PollVoteForm
 import fr.forumhfr.redface2.core.model.write.PollVoteResult
 import java.io.IOException
 import java.net.UnknownHostException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -104,6 +114,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -186,6 +197,175 @@ class TopicViewModelTest {
         assertEquals(listOf(selected.copy(body = QuoteBody.Full)), openings.last())
         destroyViewModel(model)
     }
+
+    @Test
+    fun `a revealed blocked post is resolved at the click and only the enrichment is persisted`() = runTest {
+        val post = fakePost(101, author = "Alice")
+        val source = CompletableDeferred<PostSourceResult>()
+        val repository = TestPostSourceRepository { source.await() }
+        val fallback = QuoteBody.Excerpt("part")
+        val enriched = QuoteBody.Excerpt("[b]part[/b]")
+        val excerpt = selectionRequest(post, fallback, revealed = true)
+        val drafts = VersionedEditorDraftStore()
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 1, posts = listOf(post))))),
+            authRepository = FakeAuthRepository(AuthState.Authenticated("tester")),
+            blacklistRepository = FakeBlacklistRepository(setOf("alice")),
+            draftStore = drafts,
+            postSourceRepository = repository,
+            bbcodePreviewParser = object : BbcodePreviewParser {
+                override fun parsePreview(bbcode: String): PostContent = error("No preview requested")
+
+                override suspend fun resolveExcerpt(
+                    source: String?,
+                    displayed: PostContent,
+                    selection: PostExcerptSelection,
+                ): PostExcerptResult {
+                    assertEquals("[b]part[/b]", source)
+                    assertEquals(post.content, displayed)
+                    assertEquals(excerpt.selection, selection)
+                    return PostExcerptResult.Enriched(enriched)
+                }
+            },
+        )
+        runCurrent()
+        assertTrue(repository.calls.isEmpty())
+        val hidden = excerpt.copy(target = excerpt.target.copy(wasRevealed = false))
+        model.prepareSelectionQuote(hidden, { true }, { error("Hidden post") }) { _, _ -> error("Hidden post") }
+        runCurrent()
+        assertTrue(repository.calls.isEmpty())
+        var opened = false
+        model.prepareSelectionQuote(excerpt, { true }, { error("Expected enrichment") }) { _, _ -> opened = true }
+        runCurrent()
+        assertEquals(listOf(SAMPLE_CAT to post.numreponse), repository.calls)
+        assertTrue(drafts.entries.isEmpty())
+        assertFalse(opened)
+
+        source.complete(PostSourceResult.Found("[b]part[/b]"))
+        advanceUntilIdle()
+        assertEquals(enriched, drafts.pendingSelectionBody())
+        assertTrue(opened)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `source timeout stores the fallback and the ordinary quote form supplies the shell`() = runTest {
+        val post = fakePost(101)
+        val repository = TestPostSourceRepository { awaitCancellation() }
+        val fallback = QuoteBody.Excerpt("part")
+        val formRepository = FakeQuickReplyRepository(
+            quotePrefills = mapOf(101 to "[quotemsg=101,43,9]body[/quotemsg]"),
+        )
+        val drafts = VersionedEditorDraftStore()
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 1, posts = listOf(post))))),
+            authRepository = FakeAuthRepository(AuthState.Authenticated("tester")),
+            draftStore = drafts,
+            postSourceRepository = repository,
+        )
+        runCurrent()
+        var opened = false
+        model.prepareSelectionQuote(selectionRequest(post, fallback), { true }, { error("Expected fallback") }) {
+                _, _ -> opened = true
+        }
+        runCurrent()
+        assertEquals(0, formRepository.fetchCalls)
+        assertFalse(opened)
+
+        advanceUntilIdle()
+        assertEquals(1, repository.cancelled)
+        assertTrue(opened)
+        val savedBody = checkNotNull(drafts.pendingSelectionBody())
+        assertEquals(fallback, savedBody)
+        val context = ReplyContext(SAMPLE_CAT, SAMPLE_SUBCAT, SAMPLE_POST, 1, quotedNumreponse = 101)
+        val prepared = TopicReplyQuoteMaterializer(formRepository).fetchFormWithQuotes(
+            context, listOf(post.toQuoteSelection(1, savedBody)),
+        )
+        assertEquals(listOf(101), formRepository.fetchedQuotedNumreponses)
+        assertEquals("[quotemsg=101,43,9]part[/quotemsg]", prepared.initialContent)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `leaving a retained route during the source GET abandons the quote`() = runTest {
+        assertExcerptCancelled { model, _ -> model.onTopicRouteLeft() }
+    }
+
+    @Test
+    fun `switching pages during the source GET abandons the quote`() = runTest {
+        assertExcerptCancelled { model, _ -> model.switchToPage(2) }
+    }
+
+    @Test
+    fun `switching accounts during the source GET leaves the draft alone`() = runTest {
+        assertExcerptCancelled { _, auth -> auth.emit(AuthState.Authenticated("other")) }
+    }
+
+    @Test
+    fun `draft owner changing ahead of the visible account prevents a write`() = runTest {
+        val post = fakePost(101)
+        val drafts = VersionedEditorDraftStore().apply { activeOwner = "other" }
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 1, posts = listOf(post))))),
+            authRepository = FakeAuthRepository(AuthState.Authenticated("tester")),
+            draftStore = drafts,
+            postSourceRepository = TestPostSourceRepository { PostSourceResult.NotFound },
+        )
+        runCurrent()
+        model.prepareSelectionQuote(selectionRequest(post, QuoteBody.Excerpt("part")), { true }, { error("Refused") }) {
+                _, _ -> error("A different account owns the draft")
+        }
+        advanceUntilIdle()
+        assertEquals(0, drafts.writes)
+        destroyViewModel(model)
+    }
+
+    private fun TestScope.assertExcerptCancelled(leave: (TopicViewModel, FakeAuthRepository) -> Unit) {
+        val post = fakePost(101)
+        val source = CompletableDeferred<PostSourceResult>()
+        val repository = TestPostSourceRepository { source.await() }
+        val drafts = VersionedEditorDraftStore()
+        val auth = FakeAuthRepository(AuthState.Authenticated("tester"))
+        val key = EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_POST)
+        drafts.preload(key, EditorDraftStore.Draft("existing text"))
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(
+                flowOf(fakeTopic(1, 2, posts = listOf(post))),
+                flowOf(fakeTopic(2, 2)),
+            )),
+            authRepository = auth,
+            draftStore = drafts,
+            postSourceRepository = repository,
+        )
+        runCurrent()
+        model.prepareSelectionQuote(selectionRequest(post, QuoteBody.Excerpt("part")), { true }, { error("Refused") }) {
+                _, _ -> error("Stale quote opened the editor")
+        }
+        runCurrent()
+        assertEquals(1, repository.calls.size)
+        leave(model, auth)
+        runCurrent()
+        source.complete(PostSourceResult.Found("part"))
+        advanceUntilIdle()
+        assertEquals(1, repository.cancelled)
+        assertEquals("existing text", drafts.entries[key]?.draft?.body)
+        assertNull(drafts.pendingSelectionBody())
+        destroyViewModel(model)
+    }
+
+    private fun VersionedEditorDraftStore.pendingSelectionBody(): QuoteBody? =
+        entries[EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_POST)]?.draft?.pendingInlineQuoteRequest?.quotes?.single()?.body
+
+    private fun selectionRequest(post: Post, fallback: QuoteBody.Excerpt, revealed: Boolean = false) =
+        TopicExcerptRequest(
+            TopicExcerptTarget(post, page = 1, wasRevealed = revealed),
+            PostExcerptSelection(listOf(PostExcerptRange("/0", 0, 4)), imagesVisible = true),
+            fallback,
+        )
 
     @Test
     fun `failed quote storage keeps the editor closed and reports a controlled failure`() = runTest {
@@ -8755,6 +8935,8 @@ class TopicViewModelTest {
         searchRepository: SearchRepository = FakeSearchRepository(),
         flagRepository: FlagRepository = FakeFlagRepository(),
         draftStore: EditorDraftStore = VersionedEditorDraftStore(),
+        postSourceRepository: PostSourceRepository = TestPostSourceRepository { error("Unexpected source request") },
+        bbcodePreviewParser: BbcodePreviewParser = BbcodePreviewParser { error("Unexpected preview request") },
         // #1144 — stands in for the @ApplicationScope singleton. Its own SupervisorJob is NEVER
         // cancelled by the tests, exactly like the process-lifetime scope it mirrors, so a test that
         // destroys the ViewModel really does leave the detached mutation running.
@@ -8780,6 +8962,8 @@ class TopicViewModelTest {
             if (it is FakeFlagRepository) it.auth = authRepository
         },
         draftStore = draftStore,
+        postSourceRepository = postSourceRepository,
+        bbcodePreviewParser = bbcodePreviewParser,
         externalScope = externalScope,
         networkActions = networkActions,
     )
@@ -10561,6 +10745,8 @@ internal fun submitFeedbackTestViewModel(
     searchRepository = FakeSearchRepository(),
     flagRepository = FakeFlagRepository(),
     draftStore = VersionedEditorDraftStore(),
+    postSourceRepository = TestPostSourceRepository { error("Unexpected source request") },
+    bbcodePreviewParser = BbcodePreviewParser { error("Unexpected preview request") },
     externalScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 )
 
@@ -11261,4 +11447,19 @@ internal class FakeUserPreferencesRepository(
         MutableStateFlow(CategoryFlagFilter.ALL)
 
     override suspend fun setForumCategoryFlagFilter(filter: CategoryFlagFilter) = Unit
+}
+
+private class TestPostSourceRepository(private val response: suspend () -> PostSourceResult) : PostSourceRepository {
+    val calls = mutableListOf<Pair<Int, Int>>()
+    var cancelled = 0
+
+    override suspend fun getPostSource(cat: Int, numreponse: Int): Result<PostSourceResult> {
+        calls += cat to numreponse
+        return try {
+            Result.success(response())
+        } catch (cancellation: CancellationException) {
+            cancelled++
+            throw cancellation
+        }
+    }
 }

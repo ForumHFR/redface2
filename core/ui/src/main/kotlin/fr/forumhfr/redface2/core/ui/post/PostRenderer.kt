@@ -552,15 +552,14 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
         segments.forEach { segment ->
             when (segment) {
                 is ParagraphSegment.InlineSegment -> {
-                    val prose = remember(
+                    val sourceStart = inlineOffsets[segment.sourceStart] + segment.trimmedPrefixLength
+                    val segmentAnnotated = remember(
                         segment.inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock,
+                        annotated, sourceStart,
                     ) {
                         buildInlineText(segment.inlines, linkStyles, imageAlt, ignoreColors, isDark)
-                            .withPostSelectionBlock(selectionBlock)
-                    }
-                    val sourceStart = inlineOffsets[segment.sourceStart] + segment.trimmedPrefixLength
-                    val segmentAnnotated = remember(prose, annotated, sourceStart) {
-                        prose.withSourceLinks(annotated, sourceStart)
+                            .withPostSelectionBlock(selectionBlock, annotated.postBodyOffset(sourceStart))
+                            .withSourceLinks(annotated, sourceStart)
                     }
                     if (segmentAnnotated.text.isNotBlank() || hasInlineMedia(segment.inlines)) {
                         ParagraphProse(

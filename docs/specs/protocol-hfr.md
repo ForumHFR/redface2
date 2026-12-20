@@ -609,6 +609,22 @@ avec réessai. En MP, l’envoi reprend le formulaire et le contexte de la premi
 En sujet, une citation insérée dans le texte laisse l’envoi partir d’un contexte de réponse simple.
 Lors d’un envoi avec des cartes, le formulaire et le contexte de la première carte sont utilisés.
 
+En sujet, le clic sur « Citer » peut d’abord déclencher le [GET anonyme de la source BBCode](#source-bbcode--viewbbcodephp-1751).
+La sélection doit avoir des bornes UTF‑16 univoques dans les segments affichés. L’application
+apparie le corps dans l’ordre et exclut la signature, les outils du message et les données de
+navigation de l’en-tête des citations. Elle conserve les balises d’origine de la plage prouvée, les
+smileys entiers et les images visibles entièrement couvertes. Une image en bloc exige deux bornes
+qui l’encadrent. Un lien titré en partie sélectionné perd son enveloppe et une URL nue raccourcie
+par HFR est reprise en entier si tout le libellé est sélectionné. Le texte de `[fixed]` et `[code]`
+est repris avec son indentation dans son cadre. L’extrait repasse dans le parseur sous une coquille
+de citation et sa taille est limitée à 16 384 octets UTF‑8.
+
+Le GET de préparation a un budget de 2 s. Source indisponible, divergence, construction non
+prouvée dans la plage ou contrôle en échec déclenchent le repli sur l’extrait issu du rendu s’il
+passe ses contrôles. Une construction hors de la plage peut être ignorée si le parcours reste
+apparié. Un changement de page, de compte ou de visibilité peut interrompre cette préparation
+avant l’écriture dans le brouillon. Seul l’extrait final est conservé dans la demande durable.
+
 #### Succès et erreurs reply
 
 Réponse succès observée après POST `bddpost.php?config=hfr.inc` :

@@ -6,6 +6,8 @@ import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.model.TopicSearchForm
 import fr.forumhfr.redface2.core.model.UserProfile
+import fr.forumhfr.redface2.core.model.write.PostExcerptResult
+import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
 import fr.forumhfr.redface2.core.parser.profile.ProfileParser
 import fr.forumhfr.redface2.core.parser.staff.StaffParser
 import org.jsoup.Jsoup
@@ -77,4 +79,10 @@ class HfrParser(
      */
     fun parsePostContentFromBbcode(bbcode: String): PostContent =
         bbcodeContentParser.parse(bbcode)
+
+    fun resolvePostExcerpt(
+        source: String?,
+        displayed: PostContent,
+        selection: PostExcerptSelection,
+    ): PostExcerptResult = PostExcerptResolver(bbcodeContentParser).resolve(source, displayed, selection)
 }

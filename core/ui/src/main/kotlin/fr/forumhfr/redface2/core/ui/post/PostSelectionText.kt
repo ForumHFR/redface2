@@ -24,6 +24,13 @@ internal fun AnnotatedString.Builder.appendPostSmiley(id: String?, token: String
 internal fun AnnotatedString.postSmileys(): List<AnnotatedString.Range<String>> =
     getStringAnnotations(SMILEY_ANNOTATION, 0, length)
 
+/** Counts Compose's inline image alternative as one position in the post body. */
+internal fun AnnotatedString.postBodyOffset(offset: Int): Int? {
+    val images = getStringAnnotations(INLINE_IMAGE_ANNOTATION, 0, length)
+    if (images.any { offset > it.start && offset < it.end }) return null
+    return offset - images.filter { it.end <= offset }.sumOf { it.end - it.start - 1 }
+}
+
 /** Restores clipped smileys and leaves a word boundary where an image separated visible text. */
 internal fun AnnotatedString.withPostMediaResolved(): AnnotatedString {
     val images = getStringAnnotations(INLINE_IMAGE_ANNOTATION, 0, length).map {

@@ -6,6 +6,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import fr.forumhfr.redface2.core.ui.editor.BbcodeAction
 
 private const val BLOCK_ANNOTATION = "fr.forumhfr.redface2.post.block"
+private const val SEGMENT_ANNOTATION = "fr.forumhfr.redface2.post.segment"
 private const val FRAME_ANNOTATION = "fr.forumhfr.redface2.post.frame"
 private const val SOURCE_LINK_ANNOTATION = "fr.forumhfr.redface2.post.sourceLink"
 
@@ -26,14 +27,28 @@ internal data class PostSelectionBlock(
 internal val LocalPostSelectionFrames = staticCompositionLocalOf<List<PostSelectionFrame>> { emptyList() }
 
 /** Selection metadata survives clipping and is independent of inline media geometry. */
-internal fun AnnotatedString.withPostSelectionBlock(block: PostSelectionBlock): AnnotatedString =
+internal fun AnnotatedString.withPostSelectionBlock(
+    block: PostSelectionBlock,
+    sourceOffset: Int? = 0,
+): AnnotatedString =
     buildAnnotatedString {
         append(this@withPostSelectionBlock)
         addStringAnnotation(BLOCK_ANNOTATION, block.path, 0, length)
+        if (sourceOffset != null) {
+            addStringAnnotation(SEGMENT_ANNOTATION, sourceOffset.toString(), 0, length)
+        }
         for (frame in block.frames) {
             addStringAnnotation(FRAME_ANNOTATION, "${frame.tag.name}:${frame.path}", 0, length)
         }
     }
+
+internal data class PostSelectionSegment(val path: String, val sourceOffset: Int)
+
+internal fun AnnotatedString.postSelectionSegment(): PostSelectionSegment? {
+    val path = postSelectionBlock()?.path ?: return null
+    val offset = getStringAnnotations(SEGMENT_ANNOTATION, 0, length).singleOrNull()?.item?.toInt()
+    return offset?.let { PostSelectionSegment(path, it) }
+}
 
 internal data class PostSelectionLink(
     val ordinal: Int,
