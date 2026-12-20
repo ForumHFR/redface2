@@ -31,10 +31,10 @@ internal class AnonymousFavoritePositionResolver @Inject constructor(
             check(last.page == last.totalPages) { "Topic still has another page after the anonymous retry" }
 
             val latest = last.posts.lastOrNull()
-            // A recap has ref 0 or no quote ref. If the last row has no positive rank, fail
+            // A recap has ref 0 or no quote ref. If the last row has no valid page rank, fail
             // instead of moving the favourite to an earlier row that happens to have one.
-            val rank = latest?.quoteRef?.takeIf { it > 0 }
-            check(latest != null && rank != null) { "Latest post has no positive rank" }
+            val rank = latest?.quoteRef?.takeIf { it in 1..ANONYMOUS_POSTS_PER_PAGE }
+            check(latest != null && rank != null) { "Latest post has no valid page rank" }
             check(last.posts.none { (it.quoteRef ?: 0) > rank }) { "Last post has an inconsistent rank" }
             val globalRank = (last.page - 1L) * ANONYMOUS_POSTS_PER_PAGE + rank
             val listedPostCount = topic.replyCount + 1L

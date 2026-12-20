@@ -59,6 +59,39 @@ class AnonymousFavoritePositionResolverTest {
     }
 
     @Test
+    fun `rewritten quote link on the last anonymous page supplies the global rank`() = runTest {
+        enqueueFixture("topic_apple_2511_last_page.html")
+        val topic = summary(cat = 25, subcat = null, id = 2_511, replies = 41_128, restPages = 1_029)
+
+        assertEquals(
+            FlagAddContext(25, null, 2_511, 1_029, 939_106, 9, postIndex = 41_129),
+            resolver.resolveLastPost(topic).getOrThrow(),
+        )
+        assertAnonymousTopicPages(1_029)
+    }
+
+    @Test
+    fun `last anonymous post rank above the page size is rejected`() = runTest {
+        enqueueApplePageWithLastRank(41)
+        val topic = summary(cat = 25, subcat = null, id = 2_511, replies = 41_128, restPages = 1_029)
+
+        assertTrue(resolver.resolveLastPost(topic).isFailure)
+        assertAnonymousTopicPages(1_029)
+    }
+
+    @Test
+    fun `last anonymous post rank at the page size is accepted`() = runTest {
+        enqueueApplePageWithLastRank(40)
+        val topic = summary(cat = 25, subcat = null, id = 2_511, replies = 41_128, restPages = 1_029)
+
+        assertEquals(
+            FlagAddContext(25, null, 2_511, 1_029, 939_106, 40, postIndex = 41_160),
+            resolver.resolveLastPost(topic).getOrThrow(),
+        )
+        assertAnonymousTopicPages(1_029)
+    }
+
+    @Test
     fun `single page uses one request and the rank of the last post`() = runTest {
         enqueueFixture("topic_page_single.html")
         val topic = summary(cat = 1, subcat = 253, id = 999_395, replies = 13, restPages = 1)
@@ -191,15 +224,27 @@ class AnonymousFavoritePositionResolverTest {
     }
 
     private fun enqueueFixture(name: String) {
+        server.enqueue(MockResponse().setBody(fixture(name)))
+    }
+
+    private fun enqueueApplePageWithLastRank(rank: Int) {
+        val html = fixture("topic_apple_2511_last_page.html")
+        val quoteStart = html.lastIndexOf("<span class=\"md_noclass_cryptlink")
+        val spanEnd = "</span>"
+        val quoteEnd = html.indexOf(spanEnd, quoteStart) + spanEnd.length
+        val quote = """<a href="/hfr/apple/citer-2511-939106-1029-$rank.htm"></a>"""
+        server.enqueue(MockResponse().setBody(html.replaceRange(quoteStart, quoteEnd, quote)))
+    }
+
+    private fun fixture(name: String): String {
         val candidates = listOf(
             File("../parser/src/test/resources/fixtures", name),
             File("core/parser/src/test/resources/fixtures", name),
         )
-        val fixture = candidates.first { it.isFile }
-        server.enqueue(MockResponse().setBody(fixture.readText()))
+        return candidates.first { it.isFile }.readText()
     }
 
-    private fun summary(cat: Int, subcat: Int, id: Int, replies: Int, restPages: Int) = TopicSummary(
+    private fun summary(cat: Int, subcat: Int?, id: Int, replies: Int, restPages: Int) = TopicSummary(
         cat = cat,
         subcat = subcat,
         topicId = id,

@@ -1,9 +1,12 @@
 package fr.forumhfr.redface2.core.parser
 
 import fr.forumhfr.redface2.core.model.Topic
+import fr.forumhfr.redface2.core.parser.common.HfrSelectors
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -372,6 +375,129 @@ class TopicPageParserTest {
         assertEquals(2, byNumreponse[16628106]?.quoteRef)
         // n°16628222 = Maverick (ref=5)
         assertEquals(5, byNumreponse[16628222]?.quoteRef)
+    }
+
+    @Test
+    fun `quoteRef reads ranks from materialized rewritten quote links`() {
+        val topic = parser.parse(fixture("topic_apple_2511_last_page.html"))
+
+        assertEquals(listOf(0, 8, 9), topic.posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `rewritten quote link for a different post does not supply a rank`() {
+        val html = fixture("topic_apple_2511_last_page.html")
+            .replace("name=\"t939106\"", "name=\"t939107\"")
+        val topic = parser.parse(html)
+
+        assertEquals(939_107, topic.posts.last().numreponse)
+        assertEquals(listOf(0, 8, null), topic.posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `rewritten quote link for the previous page does not supply a recap rank`() {
+        val document = rewrittenQuoteFixture()
+        val recapQuote = requireNotNull(document.selectFirst("a[href*=/citer-2511-939097-]"))
+        recapQuote.attr("href", "/hfr/apple/citer-2511-939097-1028-40.htm")
+
+        assertEquals(listOf(null, 8, 9), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `rewritten quote link for a different topic does not supply a rank`() {
+        val document = rewrittenQuoteFixture("/hfr/apple/citer-5145-939106-1029-10.htm")
+
+        assertEquals(listOf(0, 8, null), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `absolute rewritten quote link on another host does not supply a rank`() {
+        val document = rewrittenQuoteFixture("https://example.org/hfr/apple/citer-2511-939106-1029-9.htm")
+
+        assertEquals(listOf(0, 8, null), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `absolute rewritten quote link on HFR supplies a rank`() {
+        val document = rewrittenQuoteFixture("https://forum.hardware.fr/hfr/apple/citer-2511-939106-1029-9.htm")
+
+        assertEquals(listOf(0, 8, 9), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `rewritten quote links supply ranks when the pager has no page list`() {
+        val document = singlePageRewrittenQuoteFixture()
+
+        val topic = parser.parse(document.outerHtml())
+
+        assertEquals(1, topic.page)
+        assertEquals(1, topic.totalPages)
+        assertEquals(listOf(0, 8, 9), topic.posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `rewritten quote link to page two does not supply a rank on a single page topic`() {
+        val document = singlePageRewrittenQuoteFixture()
+        val lastQuote = document.select("a[href*=/citer-2511-939106-]").single()
+        lastQuote.attr("href", "/hfr/apple/citer-2511-939106-2-9.htm")
+
+        assertEquals(listOf(0, 8, null), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `rewritten quote links require the top pager row`() {
+        val document = singlePageRewrittenQuoteFixture()
+        document.select(HfrSelectors.TOP_PAGER).remove()
+
+        val topic = parser.parse(document.outerHtml())
+
+        assertEquals(1, topic.page)
+        assertEquals(listOf(null, null, null), topic.posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `agreeing rewritten quote links supply the rank on a single page topic`() {
+        val document = materializedFixture("write_locked_topic_page.html")
+
+        assertEquals(2, document.select("a[href*=/citer-14227-206863-1-1.htm]").size)
+        assertEquals(1, parser.parse(document.outerHtml()).posts.single().quoteRef)
+    }
+
+    @Test
+    fun `conflicting rewritten quote links do not supply a rank`() {
+        val document = materializedFixture("write_locked_topic_page.html")
+        val firstQuote = document.select("a[href*=/citer-14227-206863-1-1.htm]")[0]
+        firstQuote.attr("href", "/hfr/gsmgpspda/citer-14227-206863-1-2.htm#formulaire")
+
+        assertNull(parser.parse(document.outerHtml()).posts.single().quoteRef)
+    }
+
+    @Test
+    fun `invalid rewritten quote link does not mask a later valid link`() {
+        val document = rewrittenQuoteFixture()
+        val toolbar = requireNotNull(document.select(HfrSelectors.POST_TOOLBAR_LEFT).last())
+        toolbar.prependElement("a").attr("href", "/hfr/apple/citer-2511-939106-1028-10.htm")
+
+        assertEquals(listOf(0, 8, 9), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `agreeing legacy numrep links take priority over a rewritten quote link`() {
+        val document = rewrittenQuoteFixture()
+        val toolbar = requireNotNull(document.select(HfrSelectors.POST_TOOLBAR_LEFT).last())
+        repeat(2) { toolbar.appendElement("a").attr("href", "/message.php?numrep=939106&ref=7") }
+
+        assertEquals(listOf(0, 8, 7), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `conflicting legacy numrep links do not fall back to a rewritten quote link`() {
+        val document = rewrittenQuoteFixture()
+        val toolbar = requireNotNull(document.select(HfrSelectors.POST_TOOLBAR_LEFT).last())
+        toolbar.appendElement("a").attr("href", "/message.php?numrep=939106&ref=7")
+        toolbar.appendElement("a").attr("href", "/message.php?numrep=939106&ref=8")
+
+        assertEquals(listOf(0, 8, null), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
     }
 
     // ─── cat IA (cat=32, no sub-category) — #213 / quote (#146) ─────────────────
@@ -925,6 +1051,23 @@ class TopicPageParserTest {
         val form = requireNotNull(topic.searchForm)
         assertFalse("empty hash_check ⇒ search not available", form.canSearch)
     }
+
+    private fun rewrittenQuoteFixture(lastQuoteHref: String? = null): Document =
+        materializedFixture("topic_apple_2511_last_page.html").also { document ->
+            if (lastQuoteHref != null) {
+                document.select("a[href*=/citer-2511-939106-]").single().attr("href", lastQuoteHref)
+            }
+        }
+
+    private fun singlePageRewrittenQuoteFixture(): Document = rewrittenQuoteFixture().also { document ->
+        document.select(HfrSelectors.TOP_PAGER).single().select(HfrSelectors.TOP_PAGER_LEFT).remove()
+        document.select("a[href*=/citer-2511-]").forEach { anchor ->
+            anchor.attr("href", anchor.attr("href").replace("-1029-", "-1-"))
+        }
+    }
+
+    private fun materializedFixture(name: String): Document =
+        Jsoup.parse(fixture(name)).also(CryptlinkDecoder::materialize)
 
     private fun fixture(name: String): String {
         return requireNotNull(javaClass.getResource("/fixtures/$name")) {
