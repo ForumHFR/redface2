@@ -156,6 +156,7 @@ class CategoryViewModelTest {
             vm.confirmFavorite(confirmation)
             val feedback = withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { vm.favoriteFeedback.first() }
             assertEquals(CategoryFavoriteFeedback.Added, feedback)
+            withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { vm.favoriteAction.first { it == CategoryFavoriteAction.Idle } }
             coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = false) }
             coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), allowMove = true) }
             assertEquals(listOf(Triple(23, null, 1)), repo.refreshTopicListCalls)
@@ -190,6 +191,51 @@ class CategoryViewModelTest {
                 coVerify(exactly = 1) { favoritePositionResolver.resolveLastPost(topic) }
             }
             coVerify(exactly = 2) { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = false) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), allowMove = true) }
+            cancelAndIgnoreRemainingEvents()
+        }
+        clearVm(vm)
+    }
+
+    @Test
+    fun `a topic that becomes unread during the last post lookup requires confirmation before adding`() = runTest {
+        val repo = FakeForumRepository()
+        val topic = topicSummary(42, "Topic").copy(hasUnread = false)
+        val unread = topic.copy(hasUnread = true)
+        val session = AuthState.Authenticated("xat")
+        val vm = categoryVm(repo, auth = FakeAuthRepository(session))
+        val confirmation = CategoryFavoriteAction.Confirming(unread, session, move = false, marksUnreadRead = true)
+        val lookupStarted = CompletableDeferred<Unit>()
+        val position = CompletableDeferred<Result<FlagAddContext>>()
+        coEvery { favoritePositionResolver.resolveLastPost(topic) } coAnswers {
+            lookupStarted.complete(Unit)
+            position.await()
+        }
+        coEvery { favoritePositionResolver.resolveLastPost(unread) } returns Result.success(FAVORITE_CONTEXT)
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = false) } returns Result.success(Unit)
+
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
+            awaitContent { it.canCreateTopic && it.layoutPreferencesReady && it.filteredTopics == listOf(topic) }
+            vm.requestFavoriteOnLastPost(topic)
+            withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { lookupStarted.await() }
+            assertEquals(CategoryFavoriteAction.Adding, vm.favoriteAction.value)
+
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(unread)))
+            awaitContent { it.filteredTopics == listOf(unread) }
+            position.complete(Result.success(FAVORITE_CONTEXT))
+
+            val afterLookup = withTimeout(AWAIT_CONTENT_TIMEOUT_MS) {
+                vm.favoriteAction.first { it != CategoryFavoriteAction.Adding }
+            }
+            assertEquals(confirmation, afterLookup)
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), any()) }
+
+            vm.confirmFavorite(confirmation)
+            assertEquals(CategoryFavoriteFeedback.Added, withTimeout(AWAIT_CONTENT_TIMEOUT_MS) {
+                vm.favoriteFeedback.first()
+            })
+            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = false) }
             coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), allowMove = true) }
             cancelAndIgnoreRemainingEvents()
         }
@@ -253,6 +299,44 @@ class CategoryViewModelTest {
             assertTrue(repo.refreshTopicListCalls.isEmpty())
             coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = true) }
             coVerify(exactly = 2) { flagRepository.resolveFavorite(23, 42) }
+            cancelAndIgnoreRemainingEvents()
+        }
+        clearVm(vm)
+    }
+
+    @Test
+    fun `a topic that becomes unread before confirming a move requires an updated confirmation`() = runTest {
+        val repo = FakeForumRepository()
+        val topic = topicSummary(42, "Topic").copy(hasUnread = false)
+        val unread = topic.copy(hasUnread = true)
+        val session = AuthState.Authenticated("xat")
+        val vm = categoryVm(repo, auth = FakeAuthRepository(session))
+        val move = CategoryFavoriteAction.Confirming(topic, session, move = true, marksUnreadRead = false)
+        val combined = move.copy(topic = unread, marksUnreadRead = true)
+        coEvery { flagRepository.resolveFavorite(23, 42) } returns Result.success(true)
+        coEvery { favoritePositionResolver.resolveLastPost(unread) } returns Result.success(FAVORITE_CONTEXT)
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = true) } returns Result.success(Unit)
+
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
+            awaitContent { it.canCreateTopic && it.layoutPreferencesReady && it.filteredTopics == listOf(topic) }
+            vm.requestFavoriteOnLastPost(topic)
+            assertEquals(move, vm.favoriteAction.value)
+
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(unread)))
+            awaitContent { it.filteredTopics == listOf(unread) }
+            vm.confirmFavorite(move)
+
+            assertEquals(combined, vm.favoriteAction.value)
+            coVerify(exactly = 0) { favoritePositionResolver.resolveLastPost(any()) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), any()) }
+
+            vm.confirmFavorite(combined)
+            assertEquals(CategoryFavoriteFeedback.Added, withTimeout(AWAIT_CONTENT_TIMEOUT_MS) {
+                vm.favoriteFeedback.first()
+            })
+            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = true) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), allowMove = false) }
             cancelAndIgnoreRemainingEvents()
         }
         clearVm(vm)

@@ -27,6 +27,7 @@ import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -606,7 +607,7 @@ class CategoryViewModel @AssistedInject constructor(
                 existing.isFailure -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
                 move || marksUnreadRead ->
                     _favoriteAction.value = CategoryFavoriteAction.Confirming(current, session, move, marksUnreadRead)
-                else -> addFavoriteOnLastPost(current, session, allowMove = false)
+                else -> addFavoriteOnLastPost(current, session, allowMove = false, unreadConfirmed = false)
             }
         }
     }
@@ -620,10 +621,19 @@ class CategoryViewModel @AssistedInject constructor(
     internal fun confirmFavorite(confirmation: CategoryFavoriteAction.Confirming) {
         if (_favoriteAction.value != confirmation) return
         val topic = activeTopic(confirmation.topic)
-        if (authState.value == confirmation.session && topic != null) {
-            runFavoriteAction { addFavoriteOnLastPost(topic, confirmation.session, allowMove = confirmation.move) }
-        } else {
-            cancelFavoriteConfirmation()
+        when {
+            authState.value != confirmation.session || topic == null -> cancelFavoriteConfirmation()
+            topic.hasUnread == true && !confirmation.marksUnreadRead -> {
+                _favoriteAction.value = confirmation.copy(topic = topic, marksUnreadRead = true)
+            }
+            else -> runFavoriteAction {
+                addFavoriteOnLastPost(
+                    topic,
+                    confirmation.session,
+                    allowMove = confirmation.move,
+                    unreadConfirmed = confirmation.marksUnreadRead,
+                )
+            }
         }
     }
 
@@ -650,6 +660,7 @@ class CategoryViewModel @AssistedInject constructor(
         topic: TopicSummary,
         session: AuthState.Authenticated,
         allowMove: Boolean,
+        unreadConfirmed: Boolean,
     ) {
         val position = runCatching { favorites.positions.resolveLastPost(topic).getOrThrow() }
         (position.exceptionOrNull() as? CancellationException)?.let { throw it }
@@ -661,6 +672,26 @@ class CategoryViewModel @AssistedInject constructor(
         }
 
         currentCoroutineContext().ensureActive()
+        val current = activeTopic(topic)
+        // If the row is gone, there is no newer unread state to check.
+        if (current?.hasUnread == true && !unreadConfirmed) {
+            _favoriteAction.value = CategoryFavoriteAction.Confirming(
+                current,
+                session,
+                move = allowMove,
+                marksUnreadRead = true,
+            )
+        } else {
+            writeFavorite(topic, session, context, allowMove)
+        }
+    }
+
+    private suspend fun writeFavorite(
+        topic: TopicSummary,
+        session: AuthState.Authenticated,
+        context: FlagAddContext,
+        allowMove: Boolean,
+    ) {
         val flags = favorites.flags
         val expectedAccount = session.pseudo.lowercase()
         val result = runCatching {

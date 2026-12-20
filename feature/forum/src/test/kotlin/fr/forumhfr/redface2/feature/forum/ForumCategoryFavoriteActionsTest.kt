@@ -90,6 +90,40 @@ class ForumCategoryFavoriteActionsTest {
     }
 
     @Test
+    fun `the confirmation buttons dispatch the displayed confirmation and cancellation`() {
+        val confirmation = CategoryFavoriteAction.Confirming(
+            topic = TOPIC.copy(hasUnread = true),
+            session = AuthState.Authenticated("xat"),
+            move = true,
+            marksUnreadRead = true,
+        )
+        val confirmed = mutableListOf<CategoryFavoriteAction.Confirming>()
+        var cancellations = 0
+        compose.setContent {
+            CategoryContent(
+                callbacks = ForumCategoryCallbacks(),
+                favorite = CategoryFavoriteControls(
+                    action = confirmation,
+                    onConfirm = { confirmed += it },
+                    onCancel = { cancellations++ },
+                ),
+            )
+        }
+
+        compose.onNodeWithText(string(R.string.category_favorite_move_confirm)).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(confirmation), confirmed)
+            assertEquals(0, cancellations)
+        }
+
+        compose.onNodeWithText(string(R.string.category_favorite_cancel)).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(confirmation), confirmed)
+            assertEquals(1, cancellations)
+        }
+    }
+
+    @Test
     fun `long presses during the write open neither the actions nor the topic even after logout`() {
         val action = mutableStateOf<CategoryFavoriteAction>(CategoryFavoriteAction.Idle)
         val canCreateTopic = mutableStateOf(true)
