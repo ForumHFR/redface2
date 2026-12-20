@@ -1854,14 +1854,14 @@ private fun submitVisibleMultiQuotes(
     val live = callbacks.liveState?.invoke() ?: state
     val content = live.mode as? PrivateMessageThreadUiState.Mode.Content ?: return
     val page = content.thread.page
-    if (activeReveals == null || activeReveals.page != page || !content.thread.canReply ||
-        content.blockedAuthorsAddedAt == null ||
+    val pageReveals = activeReveals?.takeIf { it.page == page && content.thread.canReply }
+    if (pageReveals == null || content.blockedAuthorsAddedAt == null ||
         live.sessionGeneration != state.sessionGeneration
     ) return
 
     // Prune before navigation can dispose the effect, so delivery is checked against the filtered basket.
     val hiddenSelections = basket.pruneHiddenMultiQuotes(
-        visibility = PrivateMessagePageVisibility(content, activeReveals.numreponses),
+        visibility = PrivateMessagePageVisibility(content, pageReveals.numreponses),
         onPruneMultiQuotes = callbacks.onPruneMultiQuotes,
     )
     val visibleSelections = basket.multiQuoteSelections.filterNot { it.numreponse in hiddenSelections }
