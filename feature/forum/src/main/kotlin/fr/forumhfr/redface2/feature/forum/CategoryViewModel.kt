@@ -673,16 +673,18 @@ class CategoryViewModel @AssistedInject constructor(
 
         currentCoroutineContext().ensureActive()
         val current = activeTopic(topic)
-        // If the row is gone, there is no newer unread state to check.
-        if (current?.hasUnread == true && !unreadConfirmed) {
-            _favoriteAction.value = CategoryFavoriteAction.Confirming(
-                current,
-                session,
-                move = allowMove,
-                marksUnreadRead = true,
-            )
-        } else {
-            writeFavorite(topic, session, context, allowMove)
+        // If the row is gone, writing requires prior confirmation that unread posts may be marked as read.
+        when {
+            current == null && !unreadConfirmed -> _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+            current?.hasUnread == true && !unreadConfirmed -> {
+                _favoriteAction.value = CategoryFavoriteAction.Confirming(
+                    current,
+                    session,
+                    move = allowMove,
+                    marksUnreadRead = true,
+                )
+            }
+            else -> writeFavorite(topic, session, context, allowMove)
         }
     }
 

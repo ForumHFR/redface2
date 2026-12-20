@@ -243,6 +243,86 @@ class CategoryViewModelTest {
     }
 
     @Test
+    fun `hiding a topic that became unread during lookup fails the add without confirmation`() = runTest {
+        val repo = FakeForumRepository()
+        val topic = topicSummary(42, "Topic").copy(hasUnread = false)
+        val unread = topic.copy(hasUnread = true)
+        val vm = categoryVm(repo, auth = FakeAuthRepository(AuthState.Authenticated("xat")))
+        val lookupStarted = CompletableDeferred<Unit>()
+        val position = CompletableDeferred<Result<FlagAddContext>>()
+        coEvery { favoritePositionResolver.resolveLastPost(topic) } coAnswers {
+            lookupStarted.complete(Unit)
+            position.await()
+        }
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = false) } returns Result.success(Unit)
+
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
+            awaitContent { it.canCreateTopic && it.layoutPreferencesReady && it.filteredTopics == listOf(topic) }
+            vm.requestFavoriteOnLastPost(topic)
+            withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { lookupStarted.await() }
+
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(unread)))
+            awaitContent { it.filteredTopics == listOf(unread) }
+            vm.selectFlagFilter(CategoryFlagFilter.FAVORITES)
+            val filtered = awaitContent {
+                it.flagFilter == CategoryFlagFilter.FAVORITES && it.flagFilterTopics is TopicsUiState.Content
+            }
+            assertTrue(filtered.filteredTopics.isEmpty())
+            assertEquals(CategoryFavoriteAction.Adding, vm.favoriteAction.value)
+            position.complete(Result.success(FAVORITE_CONTEXT))
+
+            val feedback = withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { vm.favoriteFeedback.first() }
+            withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { vm.favoriteAction.first { it == CategoryFavoriteAction.Idle } }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), any()) }
+            assertEquals(CategoryFavoriteFeedback.AddFailed, feedback)
+            cancelAndIgnoreRemainingEvents()
+        }
+        clearVm(vm)
+    }
+
+    @Test
+    fun `hiding a topic during lookup still adds the favourite after unread confirmation`() = runTest {
+        val repo = FakeForumRepository()
+        val topic = topicSummary(42, "Topic").copy(hasUnread = true)
+        val session = AuthState.Authenticated("xat")
+        val vm = categoryVm(repo, auth = FakeAuthRepository(session))
+        val confirmation = CategoryFavoriteAction.Confirming(topic, session, move = false, marksUnreadRead = true)
+        val lookupStarted = CompletableDeferred<Unit>()
+        val position = CompletableDeferred<Result<FlagAddContext>>()
+        coEvery { favoritePositionResolver.resolveLastPost(topic) } coAnswers {
+            lookupStarted.complete(Unit)
+            position.await()
+        }
+        coEvery { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = false) } returns Result.success(Unit)
+
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
+            awaitContent { it.canCreateTopic && it.layoutPreferencesReady && it.filteredTopics == listOf(topic) }
+            vm.requestFavoriteOnLastPost(topic)
+            assertEquals(confirmation, vm.favoriteAction.value)
+            vm.confirmFavorite(confirmation)
+            withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { lookupStarted.await() }
+
+            vm.selectFlagFilter(CategoryFlagFilter.FAVORITES)
+            val filtered = awaitContent {
+                it.flagFilter == CategoryFlagFilter.FAVORITES && it.flagFilterTopics is TopicsUiState.Content
+            }
+            assertTrue(filtered.filteredTopics.isEmpty())
+            assertEquals(CategoryFavoriteAction.Adding, vm.favoriteAction.value)
+            position.complete(Result.success(FAVORITE_CONTEXT))
+
+            val feedback = withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { vm.favoriteFeedback.first() }
+            withTimeout(AWAIT_CONTENT_TIMEOUT_MS) { vm.favoriteAction.first { it == CategoryFavoriteAction.Idle } }
+            assertEquals(CategoryFavoriteFeedback.Added, feedback)
+            coVerify(exactly = 1) { flagRepository.addFlag(FAVORITE_CONTEXT, "xat", allowMove = false) }
+            coVerify(exactly = 0) { flagRepository.addFlag(any(), any(), allowMove = true) }
+            cancelAndIgnoreRemainingEvents()
+        }
+        clearVm(vm)
+    }
+
+    @Test
     fun `anonymous lookup failure reports the error and keeps the listing intact`() = runTest {
         val repo = FakeForumRepository()
         val topic = topicSummary(42, "Topic")
