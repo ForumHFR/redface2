@@ -18,6 +18,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -91,6 +92,7 @@ import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
 import fr.forumhfr.redface2.core.ui.post.POST_CARD_SHELL_DIVIDER_TAG
 import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
+import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import fr.forumhfr.redface2.feature.messages.NoopShadowMagnifier
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -641,6 +643,46 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
+    fun `projected direct edit consumes double taps without editing or refreshing`() {
+        val editable = message(101, "Alice", "Message modifiable").copy(isEditable = true)
+        val state = contentState(listOf(editable), canReply = true)
+            .copy(connectedPseudo = "Alice", editActionsAvailable = true)
+        val interactive = mutableStateOf(false)
+        val edits = mutableListOf<Int>()
+        var refreshCount = 0
+        compose.setContent {
+            RedfaceTheme(darkTheme = false) {
+                ThreadMessages(
+                    state = state,
+                    mode = state.mode as PrivateMessageThreadUiState.Mode.Content,
+                    listState = rememberLazyListState(),
+                    multiQuoteSelections = emptyList(),
+                    quoteCallbacks = MessageQuoteCallbacks(null, {}),
+                    onGoToCitedPost = null,
+                    onEdit = { edits += it.numreponse },
+                    // Mount the passive actions under the real thread list's refresh detector.
+                    zoomState = rememberPinchZoomState(state.page, rememberCoroutineScope()),
+                    onDoubleTapRefresh = { refreshCount++ },
+                    actionsInteractive = interactive.value,
+                )
+            }
+        }
+
+        val clickable = hasClickAction()
+        compose.onNodeWithText("Modifier", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(!(clickable or hasAnyAncestor(clickable)))
+            .performTouchInput { doubleClick() }
+        assertEquals(0, refreshCount)
+        assertTrue(edits.isEmpty())
+
+        compose.runOnIdle { interactive.value = true }
+        compose.onNodeWithText("Modifier").performClick()
+        assertEquals(listOf(editable.numreponse), edits)
+        assertEquals(0, refreshCount)
+    }
+
+    @Test
     fun `pseudo consumes double tap and never refreshes`() {
         var refreshCount = 0
         var profileCount = 0
@@ -971,6 +1013,50 @@ class PrivateMessageThreadContentTest {
             compose.onAllNodes(button and action and hasAnyAncestor(hasTestTag(MESSAGE_POST_ACTIONS_ROW_TAG)))
                 .assertCountEquals(if (placement.showsBottom) 1 else 0)
         }
+    }
+
+    @Test
+    fun `both action rows target their own private message`() {
+        val bodies = listOf("Premier message", "Deuxième message")
+        val messages = listOf(
+            message(101, "Alice", bodies[0]).copy(quoteRef = 7, isEditable = true),
+            message(205, "Alice", bodies[1]).copy(quoteRef = 19, isEditable = true),
+        )
+        val state = contentState(messages, canReply = true).copy(
+            connectedPseudo = "Alice",
+            editActionsAvailable = true,
+            postActions = PostActionPreferences(placement = PostActionPlacement.BOTH),
+        )
+        val quotes = mutableListOf<QuoteLocator>()
+        val toggles = mutableListOf<QuoteLocator>()
+        val edits = mutableListOf<Int>()
+        mountState(
+            state = state,
+            callbacks = NO_OP_CALLBACKS.copy(
+                onQuote = { quotes += it.locator },
+                onToggleMultiQuote = { toggles += it.locator },
+                onEdit = { edits += it.numreponse },
+            ),
+        )
+
+        for (body in bodies) {
+            val card = SemanticsMatcher.keyIsDefined(PostCardShellContainerColorKey) and
+                hasAnyDescendant(hasText(body))
+            for (row in listOf(MESSAGE_IDENTITY_BAND_TAG, MESSAGE_POST_ACTIONS_ROW_TAG)) {
+                val inRow = hasAnyAncestor(card) and hasAnyAncestor(hasTestTag(row))
+                compose.onNode(inRow and hasText("Citer")).assertIsDisplayed().performClick()
+                compose.onNode(inRow and hasContentDescription(QUOTE_TARGET_DESCRIPTION))
+                    .assertIsDisplayed().performClick()
+                compose.onNode(inRow and hasText("Modifier")).assertIsDisplayed().performClick()
+            }
+        }
+
+        val locators = messages.flatMap { message ->
+            List(2) { QuoteLocator(state.page, message.numreponse, message.quoteRef) }
+        }
+        assertEquals(locators, quotes)
+        assertEquals(locators, toggles)
+        assertEquals(messages.flatMap { message -> List(2) { message.numreponse } }, edits)
     }
 
     @Test

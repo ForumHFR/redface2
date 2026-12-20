@@ -61,12 +61,12 @@ class SettingsPostActionsRoborazziTest {
                 }
             }
         }
-        val actions = compose.onAllNodes(
-            hasText("Citer") and hasAnyAncestor(hasTestTag(SETTINGS_TAG)),
-            useUnmergedTree = true,
-        )
+        val previewQuote = hasText("Citer") and hasAnyAncestor(hasTestTag(SETTINGS_TAG))
+        val actions = compose.onAllNodes(previewQuote, useUnmergedTree = true)
         actions.assertCountEquals(2)
-        compose.onAllNodes(hasText("Citer") and hasClickAction(), useUnmergedTree = true).assertCountEquals(0)
+        val clickable = hasClickAction()
+        compose.onAllNodes(previewQuote and (clickable or hasAnyAncestor(clickable)), useUnmergedTree = true)
+            .assertCountEquals(0)
         compose.onNodeWithText("Icônes").performClick().assertIsSelected()
         actions.assertCountEquals(0)
         compose.onNodeWithText("Texte").performClick().assertIsSelected()

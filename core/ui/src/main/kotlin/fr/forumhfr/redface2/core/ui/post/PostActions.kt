@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.ui.post
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -140,7 +142,8 @@ private fun PostActionButton(
         Modifier.clearAndSetSemantics {}
     }
     val interaction = when {
-        !appearance.interactive -> Modifier
+        // Claim taps before the list's double-tap refresh detector. Drags still reach the list.
+        !appearance.interactive -> Modifier.pointerInput(Unit) { detectTapGestures {} }
         longPress == null -> Modifier.clickable(role = Role.Button, onClick = onClick)
         else -> Modifier.combinedClickable(
             role = Role.Button,

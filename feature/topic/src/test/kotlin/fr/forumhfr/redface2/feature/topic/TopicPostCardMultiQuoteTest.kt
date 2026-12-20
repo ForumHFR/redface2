@@ -26,6 +26,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -66,6 +67,7 @@ import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
+import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -239,6 +241,59 @@ class TopicPostCardMultiQuoteTest {
             composeTestRule.onAllNodes(button and action and hasAnyAncestor(hasTestTag(TOPIC_POST_ACTIONS_ROW_TAG)))
                 .assertCountEquals(if (placement.showsBottom) 1 else 0)
         }
+    }
+
+    @Test
+    fun `both action rows target their own topic post`() {
+        val posts = listOf(
+            samplePost().copy(numreponse = 101, author = "Alice", quoteRef = 7, isEditable = true),
+            samplePost().copy(numreponse = 205, author = "Bob", quoteRef = 19, isEditable = true),
+        )
+        val topic = fakeTopic(page = 2, totalPages = 2, posts = posts)
+        val state = TopicUiState(
+            request = TopicRequest(topic.cat, topic.post, topic.page, null),
+            mode = TopicUiState.Mode.Loaded(topic),
+            availablePages = listOf(1, 2),
+            isAuthenticated = true,
+            postActions = PostActionPreferences(placement = PostActionPlacement.BOTH),
+        )
+        val quotes = mutableListOf<QuoteLocator>()
+        val fullEditorQuotes = mutableListOf<QuoteLocator>()
+        val toggles = mutableListOf<QuoteLocator>()
+        val edits = mutableListOf<Triple<Int, Int, Int>>()
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false) {
+                TopicPostList(
+                    state = state,
+                    listState = rememberLazyListState(),
+                    pollManualExpanded = null,
+                    multiQuoteSelection = emptyList(),
+                    onQuoteRequested = { quotes += it.locator },
+                    onQuoteFullEditorRequested = { fullEditorQuotes += it.locator },
+                    onToggleMultiQuote = { toggles += it.locator },
+                    onEdit = { subcat, page, id -> edits += Triple(subcat, page, id) },
+                )
+            }
+        }
+
+        for (post in posts) {
+            val card = SemanticsMatcher.keyIsDefined(PostCardShellContainerColorKey) and
+                hasAnyDescendant(hasText(post.author))
+            for (row in listOf(TOPIC_POST_IDENTITY_BAND_TAG, TOPIC_POST_ACTIONS_ROW_TAG)) {
+                val inRow = hasAnyAncestor(card) and hasAnyAncestor(hasTestTag(row))
+                val quote = composeTestRule.onNode(inRow and hasText("Citer")).assertIsDisplayed()
+                quote.performClick()
+                quote.performTouchInput { longClick() }
+                composeTestRule.onNode(inRow and hasContentDescription(ADD_DESC)).assertIsDisplayed().performClick()
+                composeTestRule.onNode(inRow and hasText("Modifier")).assertIsDisplayed().performClick()
+            }
+        }
+
+        val locators = posts.flatMap { post -> List(2) { QuoteLocator(topic.page, post.numreponse, post.quoteRef) } }
+        assertEquals(locators, quotes)
+        assertEquals(locators, fullEditorQuotes)
+        assertEquals(locators, toggles)
+        assertEquals(posts.flatMap { post -> List(2) { Triple(topic.subcat, topic.page, post.numreponse) } }, edits)
     }
 
     @Test
