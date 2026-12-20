@@ -363,8 +363,8 @@ class CategoryViewModel @AssistedInject constructor(
             .launchIn(viewModelScope)
 
         authState.onEach { auth ->
-            val confirmation = _favoriteAction.value as? CategoryFavoriteAction.ConfirmingMove
-            if (confirmation != null && confirmation.session != auth) cancelMoveFavorite()
+            val confirmation = _favoriteAction.value as? CategoryFavoriteAction.Confirming
+            if (confirmation != null && confirmation.session != auth) cancelFavoriteConfirmation()
         }.launchIn(viewModelScope)
 
         // #1132 — hydrate the flag filter from the persisted preference, resolved against the FIRST
@@ -600,28 +600,30 @@ class CategoryViewModel @AssistedInject constructor(
             (existing.exceptionOrNull() as? CancellationException)?.let { throw it }
             val current = activeTopic(topic) ?: return@runFavoriteAction
             if (authState.value != session) return@runFavoriteAction
+            val move = existing.getOrNull() == true || current.flagType == FlagType.FAVORITE
+            val marksUnreadRead = current.hasUnread == true
             when {
                 existing.isFailure -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
-                existing.getOrThrow() || current.flagType == FlagType.FAVORITE ->
-                    _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(current, session)
+                move || marksUnreadRead ->
+                    _favoriteAction.value = CategoryFavoriteAction.Confirming(current, session, move, marksUnreadRead)
                 else -> addFavoriteOnLastPost(current, session, allowMove = false)
             }
         }
     }
 
-    fun cancelMoveFavorite() {
-        if (_favoriteAction.value is CategoryFavoriteAction.ConfirmingMove) {
+    fun cancelFavoriteConfirmation() {
+        if (_favoriteAction.value is CategoryFavoriteAction.Confirming) {
             _favoriteAction.value = CategoryFavoriteAction.Idle
         }
     }
 
-    fun confirmMoveFavorite() {
-        val confirmation = _favoriteAction.value as? CategoryFavoriteAction.ConfirmingMove ?: return
+    internal fun confirmFavorite(confirmation: CategoryFavoriteAction.Confirming) {
+        if (_favoriteAction.value != confirmation) return
         val topic = activeTopic(confirmation.topic)
         if (authState.value == confirmation.session && topic != null) {
-            runFavoriteAction { addFavoriteOnLastPost(topic, confirmation.session, allowMove = true) }
+            runFavoriteAction { addFavoriteOnLastPost(topic, confirmation.session, allowMove = confirmation.move) }
         } else {
-            cancelMoveFavorite()
+            cancelFavoriteConfirmation()
         }
     }
 
@@ -669,8 +671,13 @@ class CategoryViewModel @AssistedInject constructor(
         if (authState.value == session) {
             when {
                 result.exceptionOrNull() is FavoriteMoveConfirmationRequired -> {
-                    activeTopic(topic)?.let {
-                        _favoriteAction.value = CategoryFavoriteAction.ConfirmingMove(it, session)
+                    activeTopic(topic)?.let { current ->
+                        _favoriteAction.value = CategoryFavoriteAction.Confirming(
+                            current,
+                            session,
+                            move = true,
+                            marksUnreadRead = current.hasUnread == true,
+                        )
                     }
                 }
                 result.isSuccess -> {

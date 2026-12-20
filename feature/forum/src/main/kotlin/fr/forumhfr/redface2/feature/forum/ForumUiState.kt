@@ -113,7 +113,12 @@ data class CategoryUiState(
 
 internal sealed interface CategoryFavoriteAction {
     data object Idle : CategoryFavoriteAction
-    data class ConfirmingMove(val topic: TopicSummary, val session: AuthState.Authenticated) : CategoryFavoriteAction
+    data class Confirming(
+        val topic: TopicSummary,
+        val session: AuthState.Authenticated,
+        val move: Boolean,
+        val marksUnreadRead: Boolean,
+    ) : CategoryFavoriteAction
     data object Adding : CategoryFavoriteAction
 }
 

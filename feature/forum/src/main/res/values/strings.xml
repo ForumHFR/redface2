@@ -66,10 +66,15 @@
     </plurals>
     <string name="category_topic_actions">Actions du sujet</string>
     <string name="category_favorite_last_post">Favori sur le dernier message</string>
+    <string name="category_favorite_last_post_supporting">Le sujet sera marqué lu jusqu\'à ce message.</string>
     <string name="category_favorite_move_title">Déplacer le favori ?</string>
     <string name="category_favorite_move_message">Le favori existant sera déplacé sur le dernier message du sujet.</string>
     <string name="category_favorite_move_confirm">Déplacer</string>
-    <string name="category_favorite_move_cancel">Annuler</string>
+    <string name="category_favorite_add_title">Poser le favori ?</string>
+    <string name="category_favorite_add_confirm">Poser le favori</string>
+    <string name="category_favorite_mark_read_message">Les messages non lus de ce sujet seront marqués lus.</string>
+    <string name="category_favorite_move_and_mark_read_message">%1$s %2$s</string>
+    <string name="category_favorite_cancel">Annuler</string>
     <string name="category_favorite_added">Favori posé sur le dernier message.</string>
     <string name="category_favorite_state_unavailable">Impossible de vérifier si ce sujet a déjà un favori.</string>
     <string name="category_favorite_last_post_unavailable">Impossible de trouver le dernier message sans ouvrir le sujet.</string>
