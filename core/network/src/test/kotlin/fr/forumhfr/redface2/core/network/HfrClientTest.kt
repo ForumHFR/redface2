@@ -45,6 +45,7 @@ class HfrClientTest {
 
     private lateinit var server: MockWebServer
     private lateinit var client: HfrClient
+    private lateinit var anonymousClient: OkHttpClient
     private lateinit var cookies: PersistentCookieJar
     private lateinit var storedCookies: MutableStateFlow<List<Cookie>>
 
@@ -58,11 +59,15 @@ class HfrClientTest {
             override suspend fun clear() { storedCookies.value = emptyList() }
         }
         cookies = PersistentCookieJar(store, Dispatchers.Unconfined)
+        val listeners = testClientListeners()
+        // Give the base client a cookie jar so the provider must explicitly strip it.
+        val anonymousBase = taggedClient("anonymous").newBuilder().cookieJar(cookies).build()
+        anonymousClient = NetworkModule.provideAnonymousClient(anonymousBase, listeners)
         client = HfrClient(
             authenticated = NetworkModule.provideAuthenticatedClient(
-                taggedClient("authenticated"), cookies, testClientListeners(),
+                taggedClient("authenticated"), cookies, listeners,
             ),
-            anonymous = taggedClient("anonymous"),
+            anonymous = anonymousClient,
             mutation = taggedClient("mutation").newBuilder()
                 .retryOnConnectionFailure(false)
                 .build(),
@@ -791,8 +796,8 @@ class HfrClientTest {
 
         val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
 
-        assertEquals(302, (error as HfrServerException).code)
         assertEquals(1, server.requestCount)
+        assertEquals(302, (error as HfrServerException).code)
     }
 
     @Test
@@ -1242,7 +1247,7 @@ class HfrClientTest {
 
     private fun cancellableClient(listener: EventListener): HfrClient = HfrClient(
         authenticated = taggedClient("authenticated", listener),
-        anonymous = taggedClient("anonymous", listener),
+        anonymous = anonymousClient.newBuilder().eventListener(listener).build(),
         mutation = taggedClient("mutation", listener).newBuilder()
             .retryOnConnectionFailure(false)
             .build(),
@@ -1258,12 +1263,13 @@ class HfrClientTest {
 
         assertTrue(
             "coroutine cancellation did not invoke Call.cancel() before the test deadline",
-            listener.canceled.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+            listener.canceled.await(CALL_CANCELLATION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS),
         )
         assertTrue(
             "the canceled OkHttp call did not reach its terminal callFailed event",
             listener.terminalFailure.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
         )
+        assertTrue("OkHttp timed out instead of being canceled", listener.failure !is InterruptedIOException)
         assertTrue(
             "the coroutine did not complete promptly after the OkHttp call failed",
             coroutineCompleted.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
@@ -1308,6 +1314,8 @@ class HfrClientTest {
         val responseBodyStarted = CountDownLatch(1)
         val canceled = CountDownLatch(1)
         val terminalFailure = CountDownLatch(1)
+        var failure: IOException? = null
+            private set
 
         override fun callStart(call: Call) {
             activeCall = call
@@ -1330,6 +1338,7 @@ class HfrClientTest {
         }
 
         override fun callFailed(call: Call, ioe: IOException) {
+            failure = ioe
             terminalFailure.countDown()
         }
 
@@ -1339,6 +1348,7 @@ class HfrClientTest {
     }
 
     private companion object {
+        private const val CALL_CANCELLATION_TIMEOUT_MILLIS = 750L
         private const val CALL_EVENT_TIMEOUT_SECONDS = 5L
     }
 }

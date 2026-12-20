@@ -81,6 +81,13 @@ class ViewBbcodeParserTest {
         assertEquals(Result.UnexpectedPage, parser.parse("<html><body></body></html>"))
     }
 
+    @Test
+    fun `rejects a textarea in the wrong cell even with the source header`() {
+        val html = fixture("rich").replaceFirst("<textarea", "</td><td><textarea")
+
+        assertEquals(Result.UnexpectedPage, parser.parse(html))
+    }
+
     private fun fixture(name: String): String =
         requireNotNull(javaClass.getResourceAsStream("/fixtures/viewbbcode_$name.html"))
             .bufferedReader().use { it.readText() }
