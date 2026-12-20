@@ -277,7 +277,13 @@ class CategoryViewModel @AssistedInject constructor(
             canCreateTopic = authenticated,
             flagFilter = filter.flagFilter,
             flagFilterTopics = filter.flagFilterTopics,
-        ).also { state -> recordDisplayedList(state, core.listing.key) }
+        ).also { state ->
+            favoriteUnreadProtection?.let { protection ->
+                protection.observe(state.topics)
+                protection.observe(state.flagFilterTopics)
+            }
+            recordDisplayedList(state, core.listing.key)
+        }
     }.onCompletion {
         displayedList = null
         clearManualRefresh()
@@ -459,7 +465,6 @@ class CategoryViewModel @AssistedInject constructor(
         val currentListing = key == contentKey && key == listKey()
         if (state.layoutPreferencesReady && content != null && currentListing) {
             displayedList = key to content
-            favoriteUnreadProtection?.observe(content.topics)
             countDisplayedList(key, content)
         } else {
             displayedList = null
@@ -603,8 +608,12 @@ class CategoryViewModel @AssistedInject constructor(
             // #986 — the row may predate a favourite placed from another filter or the reader.
             val existing = runCatching { favorites.flags.resolveFavorite(topic.cat, topic.topicId).getOrThrow() }
             (existing.exceptionOrNull() as? CancellationException)?.let { throw it }
-            val current = activeTopic(topic) ?: return@runFavoriteAction
             if (authState.value != session) return@runFavoriteAction
+            val current = activeTopic(topic)
+            if (current == null) {
+                _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+                return@runFavoriteAction
+            }
             val move = existing.getOrNull() == true || current.flagType == FlagType.FAVORITE
             val marksUnreadRead = protection.wasFollowed && (current.hasUnread == true || protection.sawUnread)
             when {
@@ -626,7 +635,8 @@ class CategoryViewModel @AssistedInject constructor(
         if (_favoriteAction.value != confirmation) return
         val topic = activeTopic(confirmation.topic)
         when {
-            authState.value != confirmation.session || topic == null -> cancelFavoriteConfirmation()
+            authState.value != confirmation.session -> cancelFavoriteConfirmation()
+            topic == null -> runFavoriteAction { _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed) }
             !confirmation.marksUnreadRead && hasUnreadToProtect(topic) -> {
                 _favoriteAction.value = confirmation.copy(topic = topic, marksUnreadRead = true)
             }
@@ -649,6 +659,8 @@ class CategoryViewModel @AssistedInject constructor(
     /**
      * Protect unread posts on followed topics using the observed rows and the resolved write target.
      * HFR has no conditional write, so posts arriving after resolution cannot be observed here (#1763).
+     * An unread row published after this check during the repository's REST revalidation cannot prevent
+     * the `addflag` GET.
      */
     private fun hasUnreadToProtect(current: TopicSummary?, targetBeyondListing: Boolean = false): Boolean {
         val protection = favoriteUnreadProtection
@@ -826,14 +838,14 @@ class CategoryViewModel @AssistedInject constructor(
     private data class ListKey(val subcat: Int?, val page: Int, val filter: CategoryFlagFilter)
 
     private class FavoriteUnreadProtection(private val topic: TopicSummary) {
-        var wasFollowed = topic.flagType != null
+        var wasFollowed = topic.isFollowed()
             private set
         var sawUnread = topic.isFollowedAndUnread()
             private set
 
-        fun observe(topics: List<TopicSummary>) {
-            val current = topics.findTopic(topic) ?: return
-            wasFollowed = wasFollowed || current.flagType != null
+        fun observe(topics: TopicsUiState) {
+            val current = (topics as? TopicsUiState.Content)?.page?.topics?.findTopic(topic) ?: return
+            wasFollowed = wasFollowed || current.isFollowed()
             sawUnread = sawUnread || current.isFollowedAndUnread()
         }
     }
@@ -878,7 +890,9 @@ class CategoryViewModel @AssistedInject constructor(
 private fun List<TopicSummary>.findTopic(topic: TopicSummary): TopicSummary? =
     firstOrNull { it.cat == topic.cat && it.topicId == topic.topicId }
 
-private fun TopicSummary.isFollowedAndUnread(): Boolean = flagType != null && hasUnread == true
+private fun TopicSummary.isFollowed(): Boolean = flagType != null || (lastPostReadId ?: 0L) > 0L
+
+private fun TopicSummary.isFollowedAndUnread(): Boolean = isFollowed() && hasUnread == true
 
 /**
  * Route arguments for [CategoryViewModel]. Plain data class so route values pass through
