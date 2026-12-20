@@ -1,2 +1,2 @@
-Redface 2 v0.76.7 — dev.
-- Favori depuis la liste d'une catégorie : la feuille prévient que le sujet sera marqué lu ; confirmation si un sujet suivi a des messages non lus.
+Redface 2 v0.76.8 — dev.
+- Utilisateurs masqués : un message affiché avec « Afficher » se cite de nouveau, citation multiple comprise, dans les sujets et les MP.
