@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -594,19 +595,19 @@ internal fun PrivateMessageThreadContent(
     val content = mode as? PrivateMessageThreadUiState.Mode.Content
     val motion = rememberThreadSwipeTransition(alignment to content?.blockedQuoteAuthors)
     var isScrollbarDragging by remember(alignment) { mutableStateOf(false) }
-    // #1051/#1117 — private message whose feature-owned menu is open, plus whether a blocked body
-    // was explicitly revealed at the originating target. Kept local like the image menu: ephemeral
-    // UI state contains no route/private-data persistence across process death.
-    var messageMenuTarget by remember { mutableStateOf<MessageMenuTarget?>(null) }
+    // Keep an open menu on its originating page, even when the next page repeats the same message.
+    val messageMenuTarget = remember(content?.thread?.page) { mutableStateOf<Int?>(null) }
+    // Retain the last applied blacklist across pages and swipe handoffs within this reader session.
+    val prunedBlockedAuthors = remember(alignment) { mutableStateOf(emptySet<String>()) }
     // #831/#1051 — post image whose contextual menu is open (null = closed). Deliberately not
     // rememberSaveable: losing an ephemeral menu across process death is acceptable.
     var imageMenuTarget by remember { mutableStateOf<PostImageTarget?>(null) }
-    // One stable handler instance is threaded through MessageCard to LocalPostImageActions;
-    // remembered so providing it never invalidates the cards. Opening either menu closes the other.
-    val postImageActions = remember(callbacks.onOpenImageViewer) {
+    // Keep the handler passed to MessageCard stable on the same page. Opening either menu
+    // closes the other.
+    val postImageActions = remember(callbacks.onOpenImageViewer, messageMenuTarget) {
         PostImageActions(
             onLongPress = {
-                messageMenuTarget = null
+                messageMenuTarget.value = null
                 imageMenuTarget = it
             },
             onOpenViewer = { target ->
@@ -614,10 +615,10 @@ internal fun PrivateMessageThreadContent(
             },
         )
     }
-    val openMessageMenu = remember<(Post, Boolean) -> Unit> {
-        { message, contentRevealed ->
+    val openMessageMenu = remember<(Int) -> Unit>(messageMenuTarget) {
+        { numreponse ->
             imageMenuTarget = null
-            messageMenuTarget = MessageMenuTarget(message.numreponse, contentRevealed)
+            messageMenuTarget.value = numreponse
         }
     }
     val zoomAnimationScope = rememberCoroutineScope()
@@ -770,7 +771,10 @@ internal fun PrivateMessageThreadContent(
                         runtime = PrivateMessageReaderRuntime(zoomState, pageInteraction, motion),
                         presentation = PrivateMessageReaderPresentation(
                             multiQuoteSelections = multiQuoteSelections,
+                            prunedBlockedAuthors = prunedBlockedAuthors,
+                            messageMenuTarget = messageMenuTarget.value,
                             onOpenMessageMenu = openMessageMenu,
+                            onCloseMessageMenu = { messageMenuTarget.value = null },
                             onImageLongPress = postImageActions.onLongPress,
                             onOpenImageViewer = postImageActions.onOpenViewer,
                         ),
@@ -799,24 +803,6 @@ internal fun PrivateMessageThreadContent(
         onManageRecipients = callbacks.onManageRecipients,
     )
 
-    ThreadMessageMenuHost(
-        mode = mode,
-        connectedPseudo = state.connectedPseudo,
-        target = messageMenuTarget,
-        editActionsAvailable = state.editActionsAvailable,
-        onEdit = callbacks.onEdit?.let { edit ->
-            { message ->
-                pageInteraction.alignedDepartureAnchor()?.let(callbacks.onAnchorSettled)
-                edit(message)
-            }
-        },
-        onOpenProfile = callbacks.onOpenProfile,
-        multiQuoteSelections = multiQuoteSelections,
-        onToggleMultiQuote = callbacks.onToggleMultiQuote,
-        onSetAuthorBlocked = callbacks.onSetAuthorBlocked,
-        onClear = { messageMenuTarget = null },
-    )
-
     ThreadImageMenuHost(
         mode = mode,
         target = imageMenuTarget,
@@ -841,15 +827,12 @@ internal data class PrivateMessageReaderSession(
 /** Reader-only presentation inputs owned locally by [PrivateMessageThreadContent]. */
 private data class PrivateMessageReaderPresentation(
     val multiQuoteSelections: List<QuoteSelection>,
-    val onOpenMessageMenu: (message: Post, contentRevealed: Boolean) -> Unit,
+    val prunedBlockedAuthors: MutableState<Set<String>>,
+    val messageMenuTarget: Int?,
+    val onOpenMessageMenu: (numreponse: Int) -> Unit,
+    val onCloseMessageMenu: () -> Unit,
     val onImageLongPress: (PostImageTarget) -> Unit,
     val onOpenImageViewer: (PostImageTarget) -> Unit,
-)
-
-/** Ephemeral menu target; explicit reveal prevents a hidden body from escaping through copy. */
-private data class MessageMenuTarget(
-    val numreponse: Int,
-    val contentRevealed: Boolean,
 )
 
 /** Chrome selection plus departure-anchor capture also reused by the committed swipe path. */
@@ -1033,14 +1016,27 @@ private fun PrivateMessageThreadReader(
                 if (canPersist) latestCallbacks.onAnchorSettled(currentAnchor())
             }
     }
-    // Temporary reveals must never allow a hidden message to survive in the quote basket.
-    // Only the active reader owns this effect, even when both lists are composed.
+    // #1760 — the active reader shares its page-local reveals between the list, menu and basket.
+    val page = mode.thread.page
+    val hiddenNumreponses = mode.hiddenNumreponses
+    var revealedHiddenMessages by remember(page) { mutableStateOf(emptySet<Int>()) }
+    LaunchedEffect(page, hiddenNumreponses) {
+        // Forget reveals on unblock so a later block restores the placeholder.
+        revealedHiddenMessages = revealedHiddenMessages.intersect(hiddenNumreponses)
+    }
+    val collapsedNumreponses = remember(hiddenNumreponses, revealedHiddenMessages) {
+        hiddenNumreponses - revealedHiddenMessages
+    }
+    // Only the active reader owns this effect, even when a preview list is also composed.
     PruneHiddenMultiQuotesEffect(
-        hiddenNumreponses = mode.hiddenNumreponses,
+        page = page,
+        collapsedNumreponses = collapsedNumreponses,
         blockedQuoteAuthors = mode.blockedQuoteAuthors,
+        prunedBlockedAuthors = presentation.prunedBlockedAuthors,
         selections = presentation.multiQuoteSelections,
         onRemoveMultiQuotes = callbacks.onRemoveMultiQuotes,
     )
+    ThreadMessageMenuHost(state, mode, collapsedNumreponses, presentation, callbacks, pageInteraction)
     // #335/#351/#1040 — PullToRefreshBox cannot disable its gesture. The low-level modifier prevents
     // nested-scroll pull consumption and indicator arming while zoomed; gating only
     // callbacks.onRefresh would be too late.
@@ -1085,6 +1081,8 @@ private fun PrivateMessageThreadReader(
                 onOpenImageViewer = presentation.onOpenImageViewer,
                 zoomState = zoomState,
                 onDoubleTapRefresh = onDoubleTapRefresh,
+                collapsedNumreponses = collapsedNumreponses,
+                onRevealHiddenMessage = { revealedHiddenMessages = revealedHiddenMessages + it },
             )
         }
         PullToRefreshDefaults.Indicator(
@@ -1174,47 +1172,48 @@ private fun ThreadZoomResetChip(
  * asking the repository a second time.
  */
 @Composable
-@Suppress("LongParameterList") // Host seam: mode/session/target plus three independent callbacks.
 private fun ThreadMessageMenuHost(
-    mode: PrivateMessageThreadUiState.Mode,
-    connectedPseudo: String?,
-    target: MessageMenuTarget?,
-    editActionsAvailable: Boolean,
-    onEdit: ((Post) -> Unit)?,
-    onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit,
-    multiQuoteSelections: List<QuoteSelection>,
-    onToggleMultiQuote: (QuoteSelection) -> Unit,
-    onSetAuthorBlocked: (author: String, blocked: Boolean) -> Unit,
-    onClear: () -> Unit,
+    state: PrivateMessageThreadUiState,
+    mode: PrivateMessageThreadUiState.Mode.Content,
+    collapsedNumreponses: Set<Int>,
+    presentation: PrivateMessageReaderPresentation,
+    callbacks: PrivateMessageThreadCallbacks,
+    pageInteraction: PrivateMessagePageInteraction,
 ) {
+    val target = presentation.messageMenuTarget ?: return
+    val connectedPseudo = state.connectedPseudo
     // Resolve every action and metadata line against the displayed page, including a refresh
     // that changes edit permission while the sheet is open.
-    val message = (mode as? PrivateMessageThreadUiState.Mode.Content)?.thread?.messages
-        ?.firstOrNull { it.numreponse == target?.numreponse }
+    val message = mode.thread.messages.firstOrNull { it.numreponse == target }
 
     LaunchedEffect(mode, target) {
-        if (message == null) onClear()
+        if (message == null) presentation.onCloseMessageMenu()
     }
 
-    if (mode is PrivateMessageThreadUiState.Mode.Content && target != null && message != null) {
+    if (message != null) {
         val authorCanonical = remember(message.author) { canonicalizePseudo(message.author) }
         val connectedCanonical = remember(connectedPseudo) {
             connectedPseudo?.let(::canonicalizePseudo)
         }
         val authorBlocked = authorCanonical in mode.blockedQuoteAuthors
-        val contentVisible = message.numreponse !in mode.hiddenNumreponses || target.contentRevealed
+        val contentVisible = message.numreponse !in collapsedNumreponses
         val quoteSelection = message.toPrivateMessageQuoteSelectionOrNull(mode.thread.page)
         MessageMenuSheet(
             message = message,
             connectedPseudo = connectedPseudo,
             authorBlocked = authorBlocked,
             contentVisible = contentVisible,
-            onDismiss = onClear,
-            onEdit = onEdit?.takeIf {
-                canEditPrivateMessage(message, connectedPseudo, editActionsAvailable, mode.thread)
-            }?.let { edit -> { edit(message) } },
+            onDismiss = presentation.onCloseMessageMenu,
+            onEdit = callbacks.onEdit?.takeIf {
+                canEditPrivateMessage(message, connectedPseudo, state.editActionsAvailable, mode.thread)
+            }?.let { edit ->
+                {
+                    pageInteraction.alignedDepartureAnchor()?.let(callbacks.onAnchorSettled)
+                    edit(message)
+                }
+            },
             onOpenProfile = message.profileId?.let { profileId ->
-                { onOpenProfile(profileId, message.author, message.avatarUrl) }
+                { callbacks.onOpenProfile(profileId, message.author, message.avatarUrl) }
             },
             // Same self-block gate as the topic, based on the live session pseudo rather than
             // Post.isOwnPost (HFR can omit ownership tools for affichoutils=0 profiles).
@@ -1223,16 +1222,14 @@ private fun ThreadMessageMenuHost(
             ) {
                 null
             } else {
-                { onSetAuthorBlocked(message.author, !authorBlocked) }
+                { callbacks.onSetAuthorBlocked(message.author, !authorBlocked) }
             },
-            multiQuoteSelected = multiQuoteSelections.any { selection ->
+            multiQuoteSelected = presentation.multiQuoteSelections.any { selection ->
                 selection.numreponse == message.numreponse
             },
-            // A blocked-but-explicitly-revealed message remains outside the basket until its
-            // author is unblocked; otherwise changing page would silently re-hide a selected MP.
             onToggleMultiQuote = quoteSelection
-                ?.takeIf { mode.thread.canReply && !authorBlocked }
-                ?.let { selection -> { onToggleMultiQuote(selection) } },
+                ?.takeIf { mode.thread.canReply && contentVisible }
+                ?.let { selection -> { callbacks.onToggleMultiQuote(selection) } },
         )
     }
 }
@@ -1602,23 +1599,20 @@ internal fun ThreadMessages(
     quoteCallbacks: MessageQuoteCallbacks,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)?,
     onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
-    onOpenMessageMenu: (message: Post, contentRevealed: Boolean) -> Unit = { _, _ -> },
+    onOpenMessageMenu: (numreponse: Int) -> Unit = {},
     onImageLongPress: (PostImageTarget) -> Unit = {},
     onOpenImageViewer: (PostImageTarget) -> Unit = {},
     zoomState: PinchZoomState? = null,
     onDoubleTapRefresh: () -> Unit = {},
+    collapsedNumreponses: Set<Int> = mode.hiddenNumreponses,
+    onRevealHiddenMessage: (Int) -> Unit = {},
 ) {
     val page = mode.thread.page
     val messages = mode.thread.messages
-    val hiddenNumreponses = mode.hiddenNumreponses
     val fullWidthPosts = state.fullWidthPosts
     val egoQuoteEnabled = state.egoQuoteEnabled
     val egoPostEnabled = state.egoPostEnabled
     val connectedPseudo = state.connectedPseudo
-    // #509/#1050 — reveal is deliberately page-local and non-saveable. In-place pagination keeps
-    // this composition alive, so keying on the landed page is what re-collapses every placeholder.
-    var revealedHiddenMessages by remember(page) { mutableStateOf(emptySet<Int>()) }
-    // #1074 — :feature:messages observes the live blacklist while :app owns the scoped basket.
     // #1050 — the MP mirror of the topic list's #874 derivation: canonicalize the live session
     // pseudo ONCE for the rendered page, then match the page's message authors once while building
     // the set below. Lazy cards only consume the resulting pseudo/set. `Post.isOwnPost` is
@@ -1691,36 +1685,29 @@ internal fun ThreadMessages(
             items = messages,
             key = { _, message -> message.numreponse },
         ) { index, message ->
-            if (isHiddenMessage(message, hiddenNumreponses, revealedHiddenMessages)) {
+            if (message.numreponse in collapsedNumreponses) {
                 HiddenPostCard(
                     author = message.author,
-                    onReveal = {
-                        revealedHiddenMessages = revealedHiddenMessages + message.numreponse
-                    },
+                    onReveal = { onRevealHiddenMessage(message.numreponse) },
                     // Removing the card-wide long press must not strand a blocked author without
                     // access to the unblock menu newly exposed here. The placeholder still exposes
                     // no quote affordance or body access: reveal and menu are its only explicit
                     // targets, and the menu knows that the content remains hidden.
                     trailing = {
                         MessageMenuTrigger(
-                            onOpenMenu = { onOpenMessageMenu(message, false) },
+                            onOpenMenu = { onOpenMessageMenu(message.numreponse) },
                         )
                     },
                     modifier = Modifier.threadIslandPadding(fullWidthPosts),
                 )
             } else {
                 val nextMessage = messages.getOrNull(index + 1)
-                val hasFollowingVisibleMessage = nextMessage != null && !isHiddenMessage(
-                    nextMessage,
-                    hiddenNumreponses,
-                    revealedHiddenMessages,
-                )
+                val hasFollowingVisibleMessage = nextMessage != null && nextMessage.numreponse !in collapsedNumreponses
                 // #1074/#1102 — derive simple quote and direct basket toggle ONCE, under the same
-                // writable + unblocked + positive-ref + quote-callback gate. Keeping both callbacks
-                // in one nullable value makes a future #1110 relaxation a one-site change.
+                // writable + positive-ref + quote-callback gate for visible messages. One nullable
+                // value keeps the gate in one place for a future #1110 relaxation.
                 val quoteAffordances = messageQuoteAffordances(
                     canReply = mode.thread.canReply,
-                    authorBlocked = message.numreponse in hiddenNumreponses,
                     message = message,
                     page = page,
                     callbacks = quoteCallbacks,
@@ -1749,12 +1736,7 @@ internal fun ThreadMessages(
                     onOpenProfile = message.profileId?.let { profileId ->
                         { onOpenProfile(profileId, message.author, message.avatarUrl) }
                     },
-                    onOpenMenu = {
-                        onOpenMessageMenu(
-                            message,
-                            message.numreponse in revealedHiddenMessages,
-                        )
-                    },
+                    onOpenMenu = { onOpenMessageMenu(message.numreponse) },
                     onImageLongPress = onImageLongPress,
                     onOpenImageViewer = onOpenImageViewer,
                     onGoToCitedPost = onGoToCitedPost,
@@ -1768,7 +1750,6 @@ internal fun ThreadMessages(
 /** Fail-closed MP quote gate shared structurally by « Citer » and the direct basket toggle. */
 private fun messageQuoteAffordances(
     canReply: Boolean,
-    authorBlocked: Boolean,
     message: Post,
     page: Int,
     callbacks: MessageQuoteCallbacks,
@@ -1777,7 +1758,6 @@ private fun messageQuoteAffordances(
     val quote = callbacks.onQuote
     return when {
         !canReply -> null
-        authorBlocked -> null
         selection == null -> null
         quote == null -> null
         else -> MessageQuoteAffordances(
@@ -1798,40 +1778,43 @@ internal fun Post.toPrivateMessageQuoteSelectionOrNull(page: Int): QuoteSelectio
     )
 }
 
-/** Selected messages hidden by the current blacklist, including snapshots made on older pages. */
+/** Finds collapsed selections on this page and selections by newly blocked authors across pages. */
 internal fun hiddenMultiQuoteNumreponses(
     selections: List<QuoteSelection>,
-    hiddenNumreponses: Set<Int>,
-    blockedQuoteAuthors: Set<String>,
+    page: Int,
+    collapsedNumreponses: Set<Int>,
+    newlyBlockedAuthors: Set<String>,
 ): Set<Int> = selections
     .asSequence()
     .filter { selection ->
-        selection.numreponse in hiddenNumreponses ||
-            canonicalizePseudo(selection.author) in blockedQuoteAuthors
+        // A recap can repeat the previous page's numreponse without owning its quote locator.
+        (selection.locator.page == page && selection.numreponse in collapsedNumreponses) ||
+            canonicalizePseudo(selection.author) in newlyBlockedAuthors
     }
     .mapTo(mutableSetOf()) { selection -> selection.numreponse }
 
-/** Prunes selections after any live blacklist change, including changes made outside this screen. */
 @Composable
 private fun PruneHiddenMultiQuotesEffect(
-    hiddenNumreponses: Set<Int>,
+    page: Int,
+    collapsedNumreponses: Set<Int>,
     blockedQuoteAuthors: Set<String>,
+    prunedBlockedAuthors: MutableState<Set<String>>,
     selections: List<QuoteSelection>,
     onRemoveMultiQuotes: (Set<Int>) -> Unit,
 ) {
-    LaunchedEffect(hiddenNumreponses, blockedQuoteAuthors, selections) {
+    LaunchedEffect(page, collapsedNumreponses, blockedQuoteAuthors, selections) {
+        // Apply new blocks once across the basket, including on entry with an existing blacklist.
+        // A later reveal can then be selected without a page change reapplying the same block.
         val hiddenSelections = hiddenMultiQuoteNumreponses(
             selections = selections,
-            hiddenNumreponses = hiddenNumreponses,
-            blockedQuoteAuthors = blockedQuoteAuthors,
+            page = page,
+            collapsedNumreponses = collapsedNumreponses,
+            newlyBlockedAuthors = blockedQuoteAuthors - prunedBlockedAuthors.value,
         )
+        prunedBlockedAuthors.value = blockedQuoteAuthors
         if (hiddenSelections.isNotEmpty()) onRemoveMultiQuotes(hiddenSelections)
     }
 }
-
-/** The message stays in the keyed list; this helper selects only which card represents it. */
-internal fun isHiddenMessage(message: Post, hidden: Set<Int>, revealed: Set<Int>): Boolean =
-    message.numreponse in hidden && message.numreponse !in revealed
 
 /**
  * #1042 — the MP thread's thin feature adapter over the shared [ReadingPostCard], the same pattern
