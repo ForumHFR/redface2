@@ -130,8 +130,8 @@ fun ForumCategoryScreen(
         favorite = CategoryFavoriteControls(
             action = favoriteAction,
             onRequest = viewModel::requestFavoriteOnLastPost,
-            onConfirmMove = viewModel::confirmMoveFavorite,
-            onCancelMove = viewModel::cancelMoveFavorite,
+            onConfirm = viewModel::confirmFavorite,
+            onCancel = viewModel::cancelFavoriteConfirmation,
         ),
         callbacks = ForumCategoryCallbacks(
             onOpenTopic = onOpenTopic,
@@ -152,8 +152,8 @@ fun ForumCategoryScreen(
 internal data class CategoryFavoriteControls(
     val action: CategoryFavoriteAction = CategoryFavoriteAction.Idle,
     val onRequest: (TopicSummary) -> Unit = {},
-    val onConfirmMove: () -> Unit = {},
-    val onCancelMove: () -> Unit = {},
+    val onConfirm: (CategoryFavoriteAction.Confirming) -> Unit = {},
+    val onCancel: () -> Unit = {},
 )
 
 @Composable
@@ -183,21 +183,12 @@ private fun categoryTopicActions(
         )
     }
 
-    if (state.canCreateTopic && favorite.action is CategoryFavoriteAction.ConfirmingMove) {
-        AlertDialog(
-            onDismissRequest = favorite.onCancelMove,
-            title = { Text(stringResource(R.string.category_favorite_move_title)) },
-            text = { Text(stringResource(R.string.category_favorite_move_message)) },
-            confirmButton = {
-                TextButton(onClick = favorite.onConfirmMove) {
-                    Text(stringResource(R.string.category_favorite_move_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = favorite.onCancelMove) {
-                    Text(stringResource(R.string.category_favorite_move_cancel))
-                }
-            },
+    val confirmation = favorite.action
+    if (state.canCreateTopic && confirmation is CategoryFavoriteAction.Confirming) {
+        CategoryFavoriteConfirmationDialog(
+            confirmation = confirmation,
+            onConfirm = { favorite.onConfirm(confirmation) },
+            onCancel = favorite.onCancel,
         )
     }
 
@@ -207,6 +198,44 @@ private fun categoryTopicActions(
     } else {
         null
     }
+}
+
+@Composable
+private fun CategoryFavoriteConfirmationDialog(
+    confirmation: CategoryFavoriteAction.Confirming,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val title = if (confirmation.move) R.string.category_favorite_move_title else R.string.category_favorite_add_title
+    val confirm = if (confirmation.move) {
+        R.string.category_favorite_move_confirm
+    } else {
+        R.string.category_favorite_add_confirm
+    }
+    val message = when {
+        !confirmation.move -> stringResource(R.string.category_favorite_mark_read_message)
+        confirmation.marksUnreadRead -> stringResource(
+            R.string.category_favorite_move_and_mark_read_message,
+            stringResource(R.string.category_favorite_move_message),
+            stringResource(R.string.category_favorite_mark_read_message),
+        )
+        else -> stringResource(R.string.category_favorite_move_message)
+    }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(stringResource(title)) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.category_favorite_cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -227,6 +256,7 @@ private fun CategoryTopicActionsSheet(
         )
         ListItem(
             headlineContent = { Text(stringResource(R.string.category_favorite_last_post)) },
+            supportingContent = { Text(stringResource(R.string.category_favorite_last_post_supporting)) },
             modifier = Modifier.clickable(role = Role.Button, onClick = onFavorite),
         )
     }
