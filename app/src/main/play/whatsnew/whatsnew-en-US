@@ -1,2 +1,2 @@
-Redface 2 v0.76.6 — dev.
-- Fixes before the beta: quoting a selection (drafts, PMs, smileys shown as text), resuming from a flag, setting a favourite from a listing (checked just before, under the right account).
+Redface 2 v0.76.7 — dev.
+- Favourite from a category list: the sheet warns that the topic will be marked read; a followed topic with unread posts asks first.

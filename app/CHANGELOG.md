@@ -16,6 +16,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.7` — `internal` (dev) — 2026-12-20
+
+Favori depuis la liste d'une catégorie ([#1766](https://github.com/ForumHFR/redface2/issues/1766), suite de [#297](https://github.com/ForumHFR/redface2/issues/297)) :
+- La feuille d'actions dit désormais que poser le favori marque le sujet comme lu jusqu'à ce message.
+- Pour un sujet déjà suivi (drapeau, ou position de lecture connue) qui a des messages non lus, une confirmation « Poser le favori ? » prévient qu'ils seront marqués lus. Si un favori existe déjà, la même boîte pose aussi la question du déplacement. Un sujet jamais ouvert n'a pas de confirmation.
+- Pour un sujet suivi, juste avant l'écriture, l'app redemande si des non-lus sont apparus entre-temps (nouveau message, liste actualisée, changement de filtre). Si le sujet a quitté la liste affichée alors qu'une vérification ou une confirmation était en cours, le favori n'est pas posé et « Impossible de poser le favori. » s'affiche.
+
 ## `0.76.6` — `internal` (dev) — 2026-12-20
 
 Corrections à la suite de la revue de promotion bêta.
