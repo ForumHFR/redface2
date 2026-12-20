@@ -59,6 +59,18 @@ class AnonymousFavoritePositionResolverTest {
     }
 
     @Test
+    fun `rewritten quote link on the last anonymous page supplies the global rank`() = runTest {
+        enqueueFixture("topic_apple_2511_last_page.html")
+        val topic = summary(cat = 25, subcat = null, id = 2_511, replies = 41_128, restPages = 1_029)
+
+        assertEquals(
+            FlagAddContext(25, null, 2_511, 1_029, 939_106, 9, postIndex = 41_129),
+            resolver.resolveLastPost(topic).getOrThrow(),
+        )
+        assertAnonymousTopicPages(1_029)
+    }
+
+    @Test
     fun `single page uses one request and the rank of the last post`() = runTest {
         enqueueFixture("topic_page_single.html")
         val topic = summary(cat = 1, subcat = 253, id = 999_395, replies = 13, restPages = 1)
@@ -199,7 +211,7 @@ class AnonymousFavoritePositionResolverTest {
         server.enqueue(MockResponse().setBody(fixture.readText()))
     }
 
-    private fun summary(cat: Int, subcat: Int, id: Int, replies: Int, restPages: Int) = TopicSummary(
+    private fun summary(cat: Int, subcat: Int?, id: Int, replies: Int, restPages: Int) = TopicSummary(
         cat = cat,
         subcat = subcat,
         topicId = id,

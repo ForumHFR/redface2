@@ -374,6 +374,23 @@ class TopicPageParserTest {
         assertEquals(5, byNumreponse[16628222]?.quoteRef)
     }
 
+    @Test
+    fun `quoteRef reads ranks from materialized rewritten quote links`() {
+        val topic = parser.parse(fixture("topic_apple_2511_last_page.html"))
+
+        assertEquals(listOf(0, 8, 9), topic.posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `rewritten quote link for a different post does not supply a rank`() {
+        val html = fixture("topic_apple_2511_last_page.html")
+            .replace("name=\"t939106\"", "name=\"t939107\"")
+        val topic = parser.parse(html)
+
+        assertEquals(939_107, topic.posts.last().numreponse)
+        assertEquals(listOf(0, 8, null), topic.posts.map { it.quoteRef })
+    }
+
     // ─── cat IA (cat=32, no sub-category) — #213 / quote (#146) ─────────────────
 
     @Test

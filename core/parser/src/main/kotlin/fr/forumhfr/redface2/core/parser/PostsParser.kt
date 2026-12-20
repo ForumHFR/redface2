@@ -50,6 +50,11 @@ class PostsParser(
     private fun parsePost(
         postTable: Element,
     ): Post {
+        val numreponse = postTable.selectFirst(HfrSelectors.POST_ANCHOR)
+            ?.attr("name")
+            ?.removePrefix("t")
+            ?.toIntOrNull()
+            ?: error("Post anchor not found")
         val content = postContentParser.parse(postTable.selectFirst(HfrSelectors.POST_CONTENT))
         // Phase 2D (#147) : the toolbar exposes an `<a href="…message.php?…
         // &numreponse=…">` only when HFR considers the post editable by the
@@ -62,12 +67,7 @@ class PostsParser(
         // identical fields.
         val hasEditLink = parseHasEditLink(postTable)
         return Post(
-            numreponse = postTable
-                .selectFirst(HfrSelectors.POST_ANCHOR)
-                ?.attr("name")
-                ?.removePrefix("t")
-                ?.toIntOrNull()
-                ?: error("Post anchor not found"),
+            numreponse = numreponse,
             author = postTable.selectFirst(HfrSelectors.POST_AUTHOR)?.text()?.trim()
                 ?: error("Post author not found"),
             date = dateParser.parsePostedAt(
@@ -80,7 +80,7 @@ class PostsParser(
             quotedAuthors = content.quotedAuthors,
             // #1055 — reserved legacy field: HFR exposes no proven stable global index here.
             postIndex = null,
-            quoteRef = parseQuoteRef(postTable),
+            quoteRef = parseQuoteRef(postTable, numreponse),
             profileId = parseProfileId(postTable),
             editedAt = parseEditedAt(postTable),
             citedCount = parseCitedCount(postTable),
@@ -139,8 +139,7 @@ class PostsParser(
      * - legacy / `message.php` form: `…message.php?…&numreponse={N}…` (the quote link is at
      *   the same place but uses `numrep`, not `numreponse`).
      * - **pretty form (authenticated pages, observed live 2026-05-31):**
-     *   `/hfr/<cat>/editer-<a>-<numreponse>-<page>.htm` — the `citer-`/`editer-`/`repondre-`
-     *   slugs HFR serves once logged in, instead of `message.php`.
+     *   `/hfr/<cat>/editer-<a>-<numreponse>-<page>.htm`.
      *
      * Both forms are obfuscated as `md_*cryptlink` spans and turned back into anchors by
      * [CryptlinkDecoder.materialize] (called by the caller) before this runs. The lookup
@@ -171,20 +170,25 @@ class PostsParser(
             ?.attr("href")
             ?.let { PROFILE_ID_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
 
-    // Phase 2C (#146) — extracts the `ref` query parameter from the post's quote link
-    // when HFR exposes it in clear HTML. The quote action lives on the post's left
-    // toolbar — HFR renders it as an `<img src="…quote.gif">` wrapped in an
-    // `<a href="…message.php?…&numrep=…&ref=N…">`. The body of a post may legitimately
-    // contain links to other posts, so scoping the lookup to the toolbar is what makes
-    // « Citer » mean « cite this post » and not « cite whichever post this one mentions ».
-    // `ref` is the 1-based rank inside the current page (`0` for the page-2+ recap row). We forward
-    // whatever HFR provided and never recompute it from the parsed list. `null` when absent/obfuscated.
-    private fun parseQuoteRef(postTable: Element): Int? =
-        postTable.selectFirst(HfrSelectors.POST_TOOLBAR_LEFT)
-            ?.select("a[href*=numrep=]")
-            ?.firstOrNull { QUOTE_REF_REGEX.containsMatchIn(it.attr("href")) }
-            ?.attr("href")
-            ?.let { QUOTE_REF_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+    // #146 / #297 — the materialized quote link in the left toolbar carries the page rank
+    // as ref in the legacy URL or as the last component of the rewritten citer- path.
+    // HFR uses rank 0 for the recap row. Post bodies can contain links to other posts.
+    private fun parseQuoteRef(postTable: Element, numreponse: Int): Int? {
+        val toolbar = postTable.selectFirst(HfrSelectors.POST_TOOLBAR_LEFT) ?: return null
+        val legacy = toolbar.select("a[href*=numrep=]").firstNotNullOfOrNull { anchor ->
+            QUOTE_REF_REGEX.find(anchor.attr("href"))
+        }
+        return if (legacy != null) {
+            legacy.groupValues[1].toIntOrNull()
+        } else {
+            toolbar.select("a[href*=/citer-]")
+                .firstNotNullOfOrNull { anchor -> REWRITTEN_QUOTE_REGEX.matchEntire(anchor.attr("href")) }
+                ?.destructured
+                ?.let { (quotedNumreponse, rank) ->
+                    rank.toIntOrNull().takeIf { quotedNumreponse.toIntOrNull() == numreponse }
+                }
+        }
+    }
 
     fun parsePageInfo(document: Document): PageInfo {
         val pagerLeft = document
@@ -211,6 +215,7 @@ class PostsParser(
         // text() keeps HFR's non-breaking spaces, which are NOT matched by a plain space.
         val CITED_COUNT_REGEX: Regex = Regex("""Message[\s ]+cité[\s ]+(\d+)[\s ]+fois""")
         val QUOTE_REF_REGEX: Regex = Regex("""[?&]ref=(\d+)""")
+        val REWRITTEN_QUOTE_REGEX: Regex = Regex("""[^?#]*/citer-\d+-(\d+)-\d+-(\d+)\.htm(?:#formulaire)?""")
         val EDIT_NUMREPONSE_REGEX: Regex = Regex("""[?&]numreponse=(\d+)""")
         // #227 — authenticated pages serve the toolbar edit link as a pretty URL
         // `/hfr/<cat>/editer-<a>-<numreponse>-<page>.htm` instead of `message.php?numreponse=…`.
