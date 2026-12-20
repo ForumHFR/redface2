@@ -9,12 +9,20 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuilderScope
 import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -50,6 +58,43 @@ fun quoteSelectionActions(onQuote: ((QuoteBody.Excerpt) -> Unit)?): List<PostSel
 
 private fun Context.showQuoteSelectionMessage(@StringRes message: Int) {
     Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+internal fun WithPostSelectionToolbar(modifier: Modifier, content: @Composable (Modifier) -> Unit) {
+    if (LocalTextContextMenuToolbarProvider.current == null) {
+        // Foundation installs its native providers inside SelectionContainer. The inner container
+        // owns all the selectable text, leaving this host's registrar empty.
+        val providerHostState = remember { SelectionState() }
+        SelectionContainer(providerHostState, modifier.focusProperties { canFocus = false }) {
+            ProvideQuoteFirstToolbar { content(Modifier) }
+        }
+    } else {
+        ProvideQuoteFirstToolbar { content(modifier) }
+    }
+}
+
+@Composable
+private fun ProvideQuoteFirstToolbar(content: @Composable () -> Unit) {
+    val toolbar = LocalTextContextMenuToolbarProvider.current
+    val quoteFirstToolbar = remember(toolbar) { toolbar?.let(::QuoteFirstToolbar) }
+    CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides quoteFirstToolbar, content = content)
+}
+
+private class QuoteFirstToolbar(private val toolbar: TextContextMenuProvider) : TextContextMenuProvider {
+    override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+        toolbar.showTextContextMenu(object : TextContextMenuDataProvider by dataProvider {
+            override fun data(): TextContextMenuData {
+                val data = dataProvider.data()
+                val quoteIndex = data.components.indexOfFirst { it.key == QuoteSelectionKey }
+                if (quoteIndex <= 0) return data
+
+                val components = data.components.toMutableList()
+                components.add(0, components.removeAt(quoteIndex))
+                return TextContextMenuData(components)
+            }
+        })
+    }
 }
 
 internal fun Modifier.postSelectionActions(

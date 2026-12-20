@@ -325,8 +325,8 @@ fun PostRenderer(
 ) {
     if (selectable) {
         // #281 — allow selecting / copying a post's text. The SelectionContainer is wrapped at this
-        // ENTRY POINT only, never inside the recursive PostBlocksRenderer (Quote/Spoiler): a nested
-        // SelectionContainer silently breaks selection. Links (LinkAnnotation.Url) stay tappable.
+        // ENTRY POINT only, so recursive quotes and spoilers share the same selection owner.
+        // Links (LinkAnnotation.Url) stay tappable.
         // Inline media contribute their alternate text to the selection, including native Copy.
         ResettableSelectionContainer(
             selectionEpoch = selectionEpoch,
@@ -382,12 +382,14 @@ internal fun ResettableSelectionContainer(
     key(selectionEpoch) {
         // Keep the selected post excerpts out of saved instance state.
         val state = remember { SelectionState() }
-        SelectionContainer(
-            state = state,
-            modifier = modifier.postSelectionActions(state, context, currentLeadingActions),
-        ) {
-            CompositionLocalProvider(LocalPostSelectionState provides state) {
-                movableContent(content)
+        WithPostSelectionToolbar(modifier) { selectionModifier ->
+            SelectionContainer(
+                state = state,
+                modifier = selectionModifier.postSelectionActions(state, context, currentLeadingActions),
+            ) {
+                CompositionLocalProvider(LocalPostSelectionState provides state) {
+                    movableContent(content)
+                }
             }
         }
     }
