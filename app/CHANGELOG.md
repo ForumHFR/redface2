@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.8` — `internal` (dev) — 2026-12-20
+
+Utilisateurs masqués ([#1760](https://github.com/ForumHFR/redface2/issues/1760)) :
+- Sujets : après « Afficher » sur le message d'un utilisateur masqué, « Citer », « Ajouter à la citation multiple », « Citer le début » et « Citer » de la sélection reviennent. Ils avaient disparu en 0.76.5.
+- MP : « Citer », « Ajouter à la citation multiple » et « Citer » de la sélection sont désormais proposés aussi sur un message affiché ; ils en étaient absents jusqu'ici.
+- Un message affiché et ajouté à la citation multiple y reste ; dans les sujets, il en était retiré aussitôt, avant même la 0.76.5. Il en sort au retour sur sa page, où il est de nouveau replié, ou si l'utilisateur est démasqué puis remasqué.
+- MP : masquer un utilisateur, y compris depuis les Réglages, retire ses messages de la citation multiple sur toutes les pages, et « Citer N » ne transmet jamais un message replié.
+
 ## `0.76.7` — `internal` (dev) — 2026-12-20
 
 Favori depuis la liste d'une catégorie ([#1766](https://github.com/ForumHFR/redface2/issues/1766), suite de [#297](https://github.com/ForumHFR/redface2/issues/297)) :
