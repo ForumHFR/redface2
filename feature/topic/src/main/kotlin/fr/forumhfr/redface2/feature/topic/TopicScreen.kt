@@ -2264,6 +2264,10 @@ private fun TopicLoadedContent(
     }
     // #509 — a reveal lasts for the current page. The list and the basket use the same reveal state.
     var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
+    // #1760 — forget reveals on unblock so a later block collapses those posts again.
+    LaunchedEffect(topic.page, hiddenNumreponses) {
+        revealedHiddenPosts = revealedHiddenPosts.intersect(hiddenNumreponses)
+    }
     // #509/#1760 — discard selections that are still behind a placeholder, which has no deselect
     // affordance. A revealed post stays quotable. The basket is hoisted in :app; reuse its toggle.
     val collapsedNumreponses = remember(hiddenNumreponses, revealedHiddenPosts) {
