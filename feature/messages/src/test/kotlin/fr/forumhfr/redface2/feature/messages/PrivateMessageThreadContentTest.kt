@@ -498,7 +498,7 @@ class PrivateMessageThreadContentTest {
             state = contentState(
                 messages = listOf(message(101, "Alice", "Secret")),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
             ),
             callbacks = NO_OP_CALLBACKS.copy(onRefresh = { refreshCount += 1 }),
         )
@@ -518,7 +518,7 @@ class PrivateMessageThreadContentTest {
             state = contentState(
                 messages = listOf(message(101, "Alice", "Secret révélé")),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
             ),
             callbacks = NO_OP_CALLBACKS.copy(onRefresh = { refreshCount += 1 }),
             hapticFeedback = haptics,
@@ -558,7 +558,7 @@ class PrivateMessageThreadContentTest {
             state = contentState(
                 messages = listOf(message(101, "Alice", "Secret")),
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
             ),
             callbacks = NO_OP_CALLBACKS.copy(onRefresh = { refreshCount += 1 }),
             hapticFeedback = haptics,
@@ -772,10 +772,18 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `MP selection quotes through the direct reply with source page and ref`() {
+    fun `revealed message selection quotes through the direct reply with source page and ref`() {
         val text = "Selected"
         val post = message(101, "Alice", text).copy(quoteRef = 4)
-        val initial = contentState(messages = listOf(post), page = 2, totalPages = 2, canReply = true)
+        val initial = contentState(
+            messages = listOf(post),
+            hiddenNumreponses = setOf(101),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
+            page = 2,
+            totalPages = 2,
+            canReply = true,
+        )
+        val initialMode = initial.mode as PrivateMessageThreadUiState.Mode.Content
         val state = mutableStateOf(initial)
         val direct = mutableListOf<QuoteSelection>()
         var menu: TextContextMenuDataProvider? = null
@@ -804,6 +812,7 @@ class PrivateMessageThreadContentTest {
                 }
             }
         }
+        compose.onNodeWithText("Afficher").performClick()
         val body = compose.onNodeWithText(text)
         val layouts = mutableListOf<TextLayoutResult>()
         body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -815,11 +824,14 @@ class PrivateMessageThreadContentTest {
 
         compose.runOnIdle {
             assertTrue(direct.isEmpty())
-            state.value = contentState(messages = listOf(post.copy(quoteRef = null)), page = 2, canReply = true)
+            val threadWithoutRef = initialMode.thread.copy(messages = listOf(post.copy(quoteRef = null)))
+            state.value = initial.copy(
+                mode = initialMode.copy(thread = threadWithoutRef),
+            )
         }
         compose.runOnIdle {
             assertNull(quoteAction())
-            state.value = contentState(messages = listOf(post), page = 2, canReply = false)
+            state.value = initial.copy(mode = initialMode.copy(thread = initialMode.thread.copy(canReply = false)))
         }
         compose.runOnIdle {
             assertNull(quoteAction())
@@ -835,9 +847,16 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `quote actions move between footer and header and send identical message coordinates`() {
+    fun `revealed message quote actions move between footer and header with identical coordinates`() {
         val post = message(101, "Alice", "Message citable").copy(quoteRef = 4)
-        val state = mutableStateOf(contentState(messages = listOf(post), canReply = true))
+        val state = mutableStateOf(
+            contentState(
+                messages = listOf(post),
+                hiddenNumreponses = setOf(101),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
+                canReply = true,
+            ),
+        )
         val basket = mutableStateOf(emptyList<QuoteSelection>())
         val quotedMessages = mutableListOf<QuoteSelection>()
         val toggledSelections = mutableListOf<QuoteSelection>()
@@ -852,8 +871,14 @@ class PrivateMessageThreadContentTest {
                             toggledSelections += selection
                             basket.value = if (selection in basket.value) emptyList() else listOf(selection)
                         },
+                        onPruneMultiQuotes = { ids, _ ->
+                            basket.value = basket.value.filterNot { it.numreponse in ids }
+                        },
                     ),
-                    presentation = PrivateMessageThreadPresentation(multiQuoteSelections = basket.value),
+                    presentation = PrivateMessageThreadPresentation(
+                        multiQuoteSelections = basket.value,
+                        appliedBlockedAuthors = mapOf("alice" to 1L),
+                    ),
                 )
             }
         }
@@ -864,6 +889,10 @@ class PrivateMessageThreadContentTest {
         val add = compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION)
         val remove = compose.onNodeWithContentDescription("Retirer de la citation multiple")
         val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        footerQuote.assertDoesNotExist()
+        headerQuote.assertDoesNotExist()
+        add.assertDoesNotExist()
+        compose.onNodeWithText("Afficher").performClick()
         headerQuote.assertDoesNotExist()
         assertTrue(footerQuote.fetchSemanticsNode().boundsInRoot.top >= body.fetchSemanticsNode().boundsInRoot.bottom)
         compose.onNodeWithText("+ Citer").assertIsDisplayed()
@@ -1079,7 +1108,7 @@ class PrivateMessageThreadContentTest {
                 message(102, "Bob", "Masqué avec rang").copy(quoteRef = 2),
             ),
             hiddenNumreponses = setOf(102),
-            blockedQuoteAuthors = setOf("bob"),
+            blockedAuthorsAddedAt = mapOf("bob" to 1L),
             page = 2,
             totalPages = 2,
             canReply = true,
@@ -1126,7 +1155,7 @@ class PrivateMessageThreadContentTest {
         val state = contentState(
             messages = listOf(message(102, "Bob", "Masqué").copy(quoteRef = 2)),
             hiddenNumreponses = setOf(102),
-            blockedQuoteAuthors = setOf("bob"),
+            blockedAuthorsAddedAt = mapOf("bob" to 1L),
             canReply = true,
         )
         mountState(
@@ -1135,6 +1164,8 @@ class PrivateMessageThreadContentTest {
         )
 
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).assertDoesNotExist()
+        compose.onNodeWithText("Citer").assertDoesNotExist()
         compose.onNodeWithContentDescription("Options du message")
             .assertIsDisplayed()
             .performClick()
@@ -1147,48 +1178,76 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `a selected message becoming hidden is reported to the app basket`() {
-        var removed = emptySet<Int>()
+    fun `a newly blocked author is removed from the basket on every page`() {
         val selected = listOf(
             QuoteSelection(
                 locator = QuoteLocator(page = 1, numreponse = 102, ref = 2),
                 author = "Bob",
-                excerpt = "Masqué",
+                excerpt = "Current page",
             ),
             QuoteSelection(
                 locator = QuoteLocator(page = 8, numreponse = 999, ref = 4),
                 author = "BOB",
-                excerpt = "Sélectionné sur une autre page",
+                excerpt = "Another page",
             ),
         )
-        val state = contentState(
-            messages = listOf(message(102, "Bob", "Masqué").copy(quoteRef = 2)),
-            hiddenNumreponses = setOf(102),
-            blockedQuoteAuthors = setOf("bob"),
-            canReply = true,
+        val state = mutableStateOf(
+            contentState(
+                messages = listOf(message(102, "Bob", "Current page").copy(quoteRef = 2)),
+                canReply = true,
+            ),
         )
-        compose.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                PrivateMessageThreadContent(
-                    state = state,
-                    isMultiRecipientHint = false,
-                    callbacks = NO_OP_CALLBACKS.copy(onRemoveMultiQuotes = { removed = it }),
-                    presentation = PrivateMessageThreadPresentation(
-                        multiQuoteSelections = selected,
-                    ),
-                )
-            }
+        val basket = mutableStateOf(selected)
+        mountQuoteBasket(state, basket)
+        compose.onNodeWithText("Citer 2").assertIsDisplayed()
+
+        compose.runOnIdle {
+            val mode = state.value.mode as PrivateMessageThreadUiState.Mode.Content
+            state.value = state.value.copy(
+                mode = mode.copy(hiddenNumreponses = setOf(102), blockedAuthorsAddedAt = mapOf("bob" to 1L)),
+            )
         }
 
-        compose.waitUntil { removed == setOf(102, 999) }
+        compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(basket.value.isEmpty()) }
     }
 
     @Test
-    fun `an explicitly revealed blocked message enables copy but stays outside quote affordances`() {
+    fun `the initial blacklist removes existing selections from other pages`() {
+        val alice = message(101, "Alice", "First page message").copy(quoteRef = 4)
+        val bob = message(201, "Bob", "Current page message").copy(quoteRef = 2)
+        val state = mutableStateOf(
+            contentState(
+                messages = listOf(bob),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
+                page = 2,
+                totalPages = 2,
+                canReply = true,
+            ),
+        )
+        val bobSelection = checkNotNull(bob.toPrivateMessageQuoteSelectionOrNull(page = 2))
+        val basket = mutableStateOf(listOf(checkNotNull(alice.toPrivateMessageQuoteSelectionOrNull(1)), bobSelection))
+        mountQuoteBasket(state, basket)
+
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(bobSelection), basket.value) }
+    }
+
+    @Test
+    fun `the basket FAB excludes collapsed and reblocked selections before the host applies the purge`() {
+        val alice = message(101, "Alice", "First page message").copy(quoteRef = 4)
+        val otherAlice = message(201, "Alice", "Second page message").copy(quoteRef = 2)
+        val bob = message(301, "Bob", "Third page message").copy(quoteRef = 3)
+        val selections = listOf(alice, otherAlice, bob).mapIndexed { index, post ->
+            checkNotNull(post.toPrivateMessageQuoteSelectionOrNull(page = index + 1))
+        }
+        val delivered = mutableListOf<Pair<Int, List<QuoteSelection>>>()
         val state = contentState(
-            messages = listOf(message(102, "Bob", "Révélé mais bloqué").copy(quoteRef = 2)),
-            hiddenNumreponses = setOf(102),
-            blockedQuoteAuthors = setOf("bob"),
+            messages = listOf(otherAlice),
+            hiddenNumreponses = setOf(201),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L, "bob" to 2L),
+            page = 2,
+            totalPages = 3,
             canReply = true,
         )
         compose.setContent {
@@ -1196,22 +1255,52 @@ class PrivateMessageThreadContentTest {
                 PrivateMessageThreadContent(
                     state = state,
                     isMultiRecipientHint = false,
-                    callbacks = NO_OP_CALLBACKS.copy(
-                        onQuote = {},
-                        onToggleMultiQuote = {},
+                    // Keep the old basket visible while modelling a purge awaiting application.
+                    callbacks = NO_OP_CALLBACKS.copy(onMultiQuote = { page, quotes -> delivered += page to quotes }),
+                    presentation = PrivateMessageThreadPresentation(
+                        multiQuoteSelections = selections,
+                        appliedBlockedAuthors = mapOf("alice" to 1L, "bob" to 1L),
                     ),
                 )
             }
         }
 
+        compose.onNodeWithText("Post de Alice masqué").assertIsDisplayed()
+        compose.onNodeWithText("Citer 3").performClick()
+        compose.runOnIdle { assertEquals(listOf(2 to listOf(selections.first())), delivered) }
+
         compose.onNodeWithText("Afficher").performClick()
-        compose.onNodeWithText("Révélé mais bloqué").assertIsDisplayed()
-        compose.onNodeWithText("Citer").assertDoesNotExist()
-        compose.onNodeWithText("+ Citer").assertDoesNotExist()
+        compose.onNodeWithText("Citer 3").performClick()
+        compose.runOnIdle {
+            assertEquals(2, delivered.size)
+            assertEquals(2 to selections.take(2), delivered.last())
+        }
+    }
+
+    @Test
+    fun `a revealed message menu enables copy and adds to the basket`() {
+        val state = mutableStateOf(
+            contentState(
+                messages = listOf(message(102, "Bob", "Revealed message").copy(quoteRef = 2)),
+                hiddenNumreponses = setOf(102),
+                blockedAuthorsAddedAt = mapOf("bob" to 1L),
+                canReply = true,
+            ),
+        )
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        mountQuoteBasket(state, basket)
+
+        compose.onNodeWithText("Afficher").performClick()
+        compose.onNodeWithText("Revealed message").assertIsDisplayed()
         compose.onNodeWithContentDescription("Options du message").performClick()
         compose.onNodeWithText("Copier le texte").assertIsEnabled()
-        compose.onNodeWithText("Ajouter à la citation multiple").assertDoesNotExist()
         compose.onNodeWithText("Ne plus masquer cet utilisateur").assertIsDisplayed()
+        compose.onNodeWithText("Ajouter à la citation multiple").performClick()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(QuoteLocator(1, 102, 2), basket.value.single().locator) }
+        compose.onNodeWithContentDescription("Options du message").performClick()
+        compose.onNodeWithText("Retirer de la citation multiple").performClick()
+        compose.runOnIdle { assertTrue(basket.value.isEmpty()) }
     }
 
     @Test
@@ -1317,7 +1406,7 @@ class PrivateMessageThreadContentTest {
             contentState(
                 messages = messages,
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 isMultiRecipient = false,
             ),
         )
@@ -1342,7 +1431,7 @@ class PrivateMessageThreadContentTest {
             state.value = contentState(
                 messages = messages,
                 hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 isMultiRecipient = true,
             )
         }
@@ -1353,42 +1442,148 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `revealing a hidden message lasts only until another page lands`() {
-        val state = mutableStateOf(
-            contentState(
-                messages = listOf(message(101, "Alice", "Secret page 1")),
-                hiddenNumreponses = setOf(101),
-                blockedQuoteAuthors = setOf("alice"),
-                page = 1,
-                totalPages = 2,
-            ),
+    fun `a revealed selection survives paging away and reader reentry until its page is shown again`() {
+        val post = message(101, "Alice", "First page message").copy(quoteRef = 4)
+        val firstPage = contentState(
+            messages = listOf(post),
+            hiddenNumreponses = setOf(101),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
+            totalPages = 2,
+            canReply = true,
         )
-        compose.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                PrivateMessageThreadContent(
-                    state = state.value,
-                    isMultiRecipientHint = false,
-                    callbacks = NO_OP_CALLBACKS,
-                )
-            }
-        }
+        val state = mutableStateOf(firstPage)
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        val showReader = mutableStateOf(true)
+        mountQuoteBasket(state, basket, showReader)
 
-        compose.onNodeWithText("Secret page 1").assertDoesNotExist()
+        compose.onNodeWithText("First page message").assertDoesNotExist()
         compose.onNodeWithText("Afficher").performClick()
-        compose.onNodeWithText("Secret page 1").assertIsDisplayed()
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
 
         compose.runOnIdle {
+            // The recap repeats the selected message ID but has no citable locator on this page.
             state.value = contentState(
-                messages = listOf(message(201, "Alice", "Secret page 2")),
-                hiddenNumreponses = setOf(201),
-                blockedQuoteAuthors = setOf("alice"),
+                messages = listOf(post.copy(quoteRef = 0), message(201, "Bob", "Second page message")),
+                hiddenNumreponses = setOf(101),
+                blockedAuthorsAddedAt = mapOf("alice" to 1L),
                 page = 2,
                 totalPages = 2,
+                canReply = true,
             )
         }
+        compose.onNodeWithText("Second page message").assertIsDisplayed()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
 
+        compose.runOnIdle {
+            val mode = state.value.mode as PrivateMessageThreadUiState.Mode.Content
+            state.value = state.value.copy(
+                mode = mode.copy(
+                    hiddenNumreponses = setOf(101, 201),
+                    blockedAuthorsAddedAt = mapOf("alice" to 1L, "bob" to 1L),
+                ),
+            )
+        }
+        compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+
+        // A fullscreen viewer can dispose the reader without touching the navigation-owned basket.
+        compose.runOnIdle { showReader.value = false }
+        compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).assertDoesNotExist()
+        compose.onNodeWithText("Citer 1").assertDoesNotExist()
+        val secondPage = compose.runOnIdle { state.value }
+        val secondPageMode = secondPage.mode as PrivateMessageThreadUiState.Mode.Content
+        compose.runOnIdle {
+            state.value = secondPage.copy(
+                mode = secondPageMode.copy(hiddenNumreponses = emptySet(), blockedAuthorsAddedAt = null),
+            )
+        }
+        compose.runOnIdle { showReader.value = true }
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.runOnIdle { state.value = secondPage }
+        compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+
+        compose.runOnIdle { state.value = firstPage }
         compose.onNodeWithText("Post de Alice masqué").assertIsDisplayed()
-        compose.onNodeWithText("Secret page 2").assertDoesNotExist()
+        compose.onNodeWithText("First page message").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(basket.value.isEmpty()) }
+    }
+
+    @Test
+    fun `reblocking outside the reader drops only that author's selection on return`() {
+        val alice = message(101, "Alice", "First page message").copy(quoteRef = 4)
+        val bob = message(201, "Bob", "Second page message").copy(quoteRef = 2)
+        val firstPage = contentState(
+            messages = listOf(alice),
+            hiddenNumreponses = setOf(101),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
+            totalPages = 2,
+            canReply = true,
+        )
+        val secondPage = contentState(
+            messages = listOf(bob),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
+            page = 2,
+            totalPages = 2,
+            canReply = true,
+        )
+        val state = mutableStateOf(firstPage)
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        val showReader = mutableStateOf(true)
+        val delivered = mutableListOf<Pair<Int, List<QuoteSelection>>>()
+        mountQuoteBasket(state, basket, showReader, onMultiQuote = { page, quotes -> delivered += page to quotes })
+
+        compose.onNodeWithText("Afficher").performClick()
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.runOnIdle { state.value = secondPage }
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
+        compose.onNodeWithText("Citer 2").assertIsDisplayed()
+
+        compose.runOnIdle { showReader.value = false }
+        compose.onNodeWithText("Citer 2").assertDoesNotExist()
+        val secondPageMode = secondPage.mode as PrivateMessageThreadUiState.Mode.Content
+        // The repository emits both Settings writes while the reader is absent.
+        compose.runOnIdle {
+            state.value = secondPage.copy(mode = secondPageMode.copy(blockedAuthorsAddedAt = emptyMap()))
+        }
+        compose.runOnIdle {
+            state.value = secondPage.copy(mode = secondPageMode.copy(blockedAuthorsAddedAt = mapOf("alice" to 2L)))
+        }
+        compose.runOnIdle { showReader.value = true }
+
+        val bobSelection = checkNotNull(bob.toPrivateMessageQuoteSelectionOrNull(page = 2))
+        compose.onNodeWithText("Citer 1").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(bobSelection), basket.value)
+            assertEquals(listOf(2 to listOf(bobSelection)), delivered)
+        }
+    }
+
+    @Test
+    fun `unblocking forgets a reveal before reblocking on the same page`() {
+        val post = message(101, "Alice", "Revealed message").copy(quoteRef = 4)
+        val blocked = contentState(
+            messages = listOf(post),
+            hiddenNumreponses = setOf(101),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
+            canReply = true,
+        )
+        val state = mutableStateOf(blocked)
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        mountQuoteBasket(state, basket)
+
+        compose.onNodeWithText("Afficher").performClick()
+        compose.onNodeWithText("Revealed message").assertIsDisplayed()
+        compose.runOnIdle { state.value = contentState(messages = listOf(post), canReply = true) }
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+
+        compose.runOnIdle { state.value = blocked }
+        compose.onNodeWithText("Post de Alice masqué").assertIsDisplayed()
+        compose.onNodeWithText("Revealed message").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(basket.value.isEmpty()) }
     }
 
     @Test
@@ -1414,7 +1609,7 @@ class PrivateMessageThreadContentTest {
         val state = contentState(
             messages = listOf(quotingMessage),
             hiddenNumreponses = emptySet(),
-            blockedQuoteAuthors = setOf("alice"),
+            blockedAuthorsAddedAt = mapOf("alice" to 1L),
         )
 
         compose.setContent {
@@ -2756,6 +2951,46 @@ class PrivateMessageThreadContentTest {
         }
     }
 
+    private fun mountQuoteBasket(
+        state: MutableState<PrivateMessageThreadUiState>,
+        basket: MutableState<List<QuoteSelection>>,
+        showReader: MutableState<Boolean> = mutableStateOf(true),
+        onMultiQuote: (Int, List<QuoteSelection>) -> Unit = { _, _ -> },
+    ) {
+        val appliedBlockedAuthors = mutableStateOf(emptyMap<String, Long>())
+        compose.setContent {
+            if (!showReader.value) return@setContent
+            val threadState = state.value
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                PrivateMessageThreadContent(
+                    state = threadState,
+                    isMultiRecipientHint = false,
+                    callbacks = NO_OP_CALLBACKS.copy(
+                        onQuote = {},
+                        onToggleMultiQuote = { selection ->
+                            val current = basket.value
+                            if (current.isEmpty()) {
+                                val mode = threadState.mode as PrivateMessageThreadUiState.Mode.Content
+                                appliedBlockedAuthors.value = mode.blockedAuthorsAddedAt.orEmpty()
+                            }
+                            val remaining = current.filterNot { it.numreponse == selection.numreponse }
+                            basket.value = if (remaining == current) current + selection else remaining
+                        },
+                        onMultiQuote = onMultiQuote,
+                        onPruneMultiQuotes = { ids, blockedAuthors ->
+                            basket.value = basket.value.filterNot { it.numreponse in ids }
+                            appliedBlockedAuthors.value = blockedAuthors
+                        },
+                    ),
+                    presentation = PrivateMessageThreadPresentation(
+                        multiQuoteSelections = basket.value,
+                        appliedBlockedAuthors = appliedBlockedAuthors.value,
+                    ),
+                )
+            }
+        }
+    }
+
     private fun interactiveGestureMessage(): Post = message(101, "Alice", "Réponse").copy(
         quoteRef = 4,
         profileId = 7,
@@ -2830,7 +3065,7 @@ class PrivateMessageThreadContentTest {
     private fun contentState(
         messages: List<Post>,
         hiddenNumreponses: Set<Int> = emptySet(),
-        blockedQuoteAuthors: Set<String> = emptySet(),
+        blockedAuthorsAddedAt: Map<String, Long>? = emptyMap(),
         page: Int = 1,
         totalPages: Int = 1,
         isMultiRecipient: Boolean = false,
@@ -2852,7 +3087,7 @@ class PrivateMessageThreadContentTest {
                 ),
                 source = PrivateMessageThreadPage.Source.NETWORK,
                 hiddenNumreponses = hiddenNumreponses,
-                blockedQuoteAuthors = blockedQuoteAuthors,
+                blockedAuthorsAddedAt = blockedAuthorsAddedAt,
             ),
             page = page,
             totalPages = totalPages,

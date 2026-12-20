@@ -151,9 +151,9 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     private var authenticatedPseudo: String? = null
     // #509/#1050 — unlike the global render preferences, the blacklist snapshot is session-owned.
     // Its collector is restarted after login/account switch so the new session obtains a fresh
-    // repository snapshot instead of reusing the previous session's last in-memory set.
+    // repository snapshot instead of reusing the previous session's in-memory entries.
     private var blacklistJob: Job? = null
-    private var blockedCanonicals: Set<String> = emptySet()
+    private var blockedAuthorsAddedAt: Map<String, Long>? = null
     // #221 — global, public and render-only: it survives private-session resets and account changes.
     private var staffByPseudo: Map<String, AuthorRole> = emptyMap()
 
@@ -248,7 +248,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                             // derives both markers from this session-bound value (never from the
                             // cached Post.isOwnPost bit), so an A → B switch re-resolves them.
                             _state.update { it.copy(connectedPseudo = authState.pseudo) }
-                            observeBlockedCanonicals()
+                            observeBlacklist()
                             loadInitial()
                         }
                     }
@@ -607,7 +607,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         rosterJob?.cancel()
         blacklistJob?.cancel()
         blacklistJob = null
-        blockedCanonicals = emptySet()
+        blockedAuthorsAddedAt = null
         cachedRosterForm = null
         // The render-only preferences survive the reset (they are not session data); the session
         // pseudo does NOT — falling back to initial()'s null connectedPseudo purges it on every
@@ -728,15 +728,14 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     /**
      * #509/#1050 — session-bound, load-independent blacklist collector. It is never a child of
      * [loadJob], so block/unblock updates the page already on screen without a refetch. Every
-     * authenticated session gets a fresh subscription (the repository contract emits its current
-     * set immediately); [clearPrivateState] cancels it and drops the cached snapshot on logout or a
-     * direct account switch.
+     * authenticated session gets the current entries, including the timestamps the quote basket
+     * uses to detect reblocks. [clearPrivateState] drops the snapshot and cancels the subscription.
      */
-    private fun observeBlockedCanonicals() {
+    private fun observeBlacklist() {
         blacklistJob?.cancel()
-        blacklistJob = blacklistRepository.observeBlockedCanonicals()
-            .onEach { blocked ->
-                blockedCanonicals = blocked
+        blacklistJob = blacklistRepository.observeEntries()
+            .onEach { entries ->
+                blockedAuthorsAddedAt = entries.associate { it.canonical to it.addedAt }
                 _state.update { current ->
                     val content = current.mode as? PrivateMessageThreadUiState.Mode.Content
                         ?: return@update current
@@ -783,8 +782,8 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         PrivateMessageThreadUiState.Mode.Content(
             thread = thread,
             source = source,
-            hiddenNumreponses = hiddenMessageIds(thread.messages, blockedCanonicals),
-            blockedQuoteAuthors = blockedCanonicals,
+            hiddenNumreponses = hiddenMessageIds(thread.messages, blockedAuthorsAddedAt.orEmpty().keys),
+            blockedAuthorsAddedAt = blockedAuthorsAddedAt,
             staffByPseudo = staffByPseudo,
         )
 

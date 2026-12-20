@@ -48,9 +48,9 @@ import fr.forumhfr.redface2.core.ui.post.hideThenDismiss
  * This is deliberately not a specialization of the topic's `PostMenuSheet`: the MP surface owns
  * copy, profile, multi-quote selection and block/unblock plus the two data-driven information
  * lines. It exposes neither the simple quote entry nor a private permalink: simple citation (#1074)
- * lives in the message-card footer. Adding/removing a message from the basket keeps this contextual
- * entry in addition to the direct footer affordance (#1102), like on the topic card. No tested HFR
- * contract builds a precise MP permalink.
+ * lives on the message card. The menu exposes the basket toggle alongside the direct card action
+ * (#1102), including after an explicit reveal (#1760). No tested HFR contract builds a precise MP
+ * permalink.
  *
  * The profile action rides on the hero row, like the topic menu. A null callback keeps that row
  * inert. The block action is likewise hidden by capability (the caller omits it for one's own

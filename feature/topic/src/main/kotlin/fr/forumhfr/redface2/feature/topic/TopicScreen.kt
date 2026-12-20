@@ -2262,11 +2262,19 @@ private fun TopicLoadedContent(
             ).show()
         }
     }
-    // #509 — a post hidden (author blacklisted) while it sat in the multi-quote basket is dropped from
-    // the selection: the placeholder exposes no deselect affordance (decision #1), so leaving it
-    // selected would silently quote a masqué post. The basket is hoisted in :app; reuse its toggle.
-    LaunchedEffect(hiddenNumreponses, multiQuoteSelection) {
-        multiQuoteSelection.filter { it in hiddenNumreponses }.forEach { numreponse ->
+    // #509 — a reveal lasts for the current page. The list and the basket use the same reveal state.
+    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
+    // #1760 — forget reveals on unblock so a later block collapses those posts again.
+    LaunchedEffect(topic.page, hiddenNumreponses) {
+        revealedHiddenPosts = revealedHiddenPosts.intersect(hiddenNumreponses)
+    }
+    // #509/#1760 — discard selections that are still behind a placeholder, which has no deselect
+    // affordance. A revealed post stays quotable. The basket is hoisted in :app; reuse its toggle.
+    val collapsedNumreponses = remember(hiddenNumreponses, revealedHiddenPosts) {
+        hiddenNumreponses - revealedHiddenPosts
+    }
+    LaunchedEffect(collapsedNumreponses, multiQuoteSelection) {
+        multiQuoteSelection.filter { it in collapsedNumreponses }.forEach { numreponse ->
             // Removal is keyed on the numreponse alone (cf. toggled()) — resolve the hidden post
             // to rebuild a preview, or fall back to a tombstone if the page no longer carries it.
             val hidden = topic.posts.firstOrNull { it.numreponse == numreponse }
@@ -2305,6 +2313,8 @@ private fun TopicLoadedContent(
         userScrollEnabled = !zoomSuspendsScroll,
         selectionEpoch = selectionEpoch,
         multiQuoteSelection = multiQuoteSelection,
+        revealedHiddenPosts = revealedHiddenPosts,
+        onRevealHiddenPost = { revealedHiddenPosts = revealedHiddenPosts + it },
         pollManualExpanded = pollManualExpanded,
         onQuoteRequested = onQuoteRequested,
         onQuoteFullEditorRequested = onQuoteFullEditorRequested,
@@ -2385,7 +2395,7 @@ private fun TopicLoadedContent(
         } else {
             null
         }
-        val canQuote = shouldShowPostQuoteAction(topic, state.isAuthenticated, post, hiddenNumreponses)
+        val canQuote = shouldShowQuoteAction(topic, state.isAuthenticated)
         PostMenuSheet(
             post = post,
             permalink = buildPostPermalink(
@@ -2493,6 +2503,8 @@ internal fun TopicPostList(
     onPollExpansionChanged: (Boolean) -> Unit = {},
     onClosePoll: () -> Unit = {},
     onLastReadMarkerMeasured: (Int) -> Unit = {},
+    revealedHiddenPosts: Set<Int> = emptySet(),
+    onRevealHiddenPost: (Int) -> Unit = {},
 ) {
     val loaded = state.mode as TopicUiState.Mode.Loaded
     val topic = remember(loaded) { loaded.displayTopic }
@@ -2544,11 +2556,6 @@ internal fun TopicPostList(
                 .mapTo(mutableSetOf()) { post -> post.numreponse }
         }
     }
-    // #509 — posts the reader chose to reveal despite the author being blacklisted. Temporary and
-    // re-keyed on `topic.page`, not persisted: re-hiding on a page change is the intended "masqué by
-    // default" behaviour (decision #6). This composable instance is bound to one (cat, post), so the
-    // page is the only key dimension that matters here.
-    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
     // #884 (vague 3) — list geometry switched by the « posts en pleine largeur » preference. The
     // historical values (#283 bottom clearance, #398 local side gutter, #287 8 dp rhythm) moved to
     // TopicListLayout.kt and stay byte-identical in card mode; full-width drops the side gutters
@@ -2616,19 +2623,14 @@ internal fun TopicPostList(
             // hides Citer. `quoteRef` is retained in the typed selection locator when known and
             // may be null; the topic materialiser deliberately keeps its proven numrep-only
             // network contract.
-            // « Citer » and the « + » multi-quote affordance share ONE gate (multi-quote is a
-            // flavour of quoting : a topic the user cannot reply to has nothing to quote). Deriving
-            // both inside the same branch keeps them in lock-step — they can never drift apart — and
-            // avoids a second decision point in this already-dense list builder.
+            // #1760 — tap, long press, text selection and the « + » toggle share the reply gate
+            // for every full card, including a blocked author's post the reader has revealed.
             val quoteAction: (() -> Unit)?
             val quoteSelectionAction: ((QuoteBody.Excerpt) -> Unit)?
-            // #823 — the « Citer » long press (full-editor override) is derived INSIDE the same
-            // branch as the tap, so the gesture can never outlive or outreach « Citer » itself
-            // (a non-postable topic exposes neither).
             val quoteLongPressAction: (() -> Unit)?
             val multiQuoteToggle: (() -> Unit)?
             // Cached cards keep the authenticated layout until revalidation grants write actions.
-            if (shouldShowPostQuoteAction(topic, state.isAuthenticated, post, hiddenNumreponses)) {
+            if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
                 quoteAction = { if (!projected) onQuoteRequested(post.toQuoteSelection(topic.page)) }
                 quoteSelectionAction = if (projected) null else {
                     { body -> onQuoteRequested(post.toQuoteSelection(topic.page, body)) }
@@ -2690,7 +2692,7 @@ internal fun TopicPostList(
                 if (isHiddenPost(post, hiddenNumreponses, revealedHiddenPosts)) {
                     HiddenPostCard(
                         author = post.author,
-                        onReveal = { revealedHiddenPosts = revealedHiddenPosts + post.numreponse },
+                        onReveal = { onRevealHiddenPost(post.numreponse) },
                         // #884 — the placeholder is an island too: it stays an inset card
                         // (revealing swaps in the full-width post).
                         modifier = islandModifier,
@@ -4513,10 +4515,6 @@ internal fun effectiveMultiQuoteCount(topic: Topic, isAuthenticated: Boolean, se
 
 internal fun shouldShowQuoteAction(topic: Topic, isAuthenticated: Boolean): Boolean =
     topic.canReply && isAuthenticated
-
-private fun shouldShowPostQuoteAction(
-    topic: Topic, isAuthenticated: Boolean, post: Post, hiddenNumreponses: Set<Int>,
-): Boolean = shouldShowQuoteAction(topic, isAuthenticated) && post.numreponse !in hiddenNumreponses
 
 /**
  * #986 — maps the resolved topic-level favourite state to the post-menu row. Authentication and

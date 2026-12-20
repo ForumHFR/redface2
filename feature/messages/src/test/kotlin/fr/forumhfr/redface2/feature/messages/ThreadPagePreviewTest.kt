@@ -38,7 +38,7 @@ class ThreadPagePreviewTest {
     private val state = PrivateMessageThreadUiState.initial(PrivateMessageThreadRequest(42, 2)).copy(
         connectedPseudo = "reader",
         mode = PrivateMessageThreadUiState.Mode.Content(
-            thread.copy(page = 2), PrivateMessageThreadPage.Source.NETWORK, blockedQuoteAuthors = setOf("bob"),
+            thread.copy(page = 2), PrivateMessageThreadPage.Source.NETWORK, blockedAuthorsAddedAt = mapOf("bob" to 1L),
         ),
         totalPages = 4,
     )
@@ -53,6 +53,7 @@ class ThreadPagePreviewTest {
         assertEquals(body, preview.content.thread.messages.first().content)
         assertEquals(setOf(2), preview.content.hiddenNumreponses)
         assertEquals(setOf("bob"), preview.content.blockedQuoteAuthors)
+        assertEquals(mapOf("bob" to 1L), preview.content.blockedAuthorsAddedAt)
     }
 
     @Test

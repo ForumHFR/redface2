@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.feature.topic
 
+import android.content.Context
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
@@ -8,6 +9,7 @@ import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -28,12 +30,14 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsClock
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
@@ -64,6 +68,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
+import fr.forumhfr.redface2.core.ui.R as UiR
 
 /**
  * #436 — the per-post « + » multi-quote affordance in [TopicPostCard]'s footer (RF1 quote+/quote-
@@ -235,13 +240,14 @@ class TopicPostCardMultiQuoteTest {
 
     @Test
     @Config(shadows = [NoopTopicShadowMagnifier::class, TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
-    fun `selected quote uses the same full editor and quick reply routing as the tap`() {
+    fun `selecting text in a revealed blocked post follows the same routing as the quote tap`() {
         val text = "Selected"
         val post = samplePost().copy(content = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text(text))))))
         val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(post))
+        val loaded = TopicUiState.Mode.Loaded(topic, hiddenNumreponses = setOf(post.numreponse))
         val initial = TopicUiState(
             request = TopicRequest(cat = topic.cat, post = topic.post, page = topic.page, scrollTo = null),
-            mode = TopicUiState.Mode.Loaded(topic),
+            mode = loaded,
             isAuthenticated = true,
             availablePages = listOf(1, 2),
             writingSurfacePreset = WritingSurfacePreset.FULL_EDITOR,
@@ -281,6 +287,8 @@ class TopicPostCardMultiQuoteTest {
             }
         }
         val body = composeTestRule.onNodeWithText(text)
+        body.assertDoesNotExist()
+        composeTestRule.onNodeWithText("Afficher").performClick()
         val layouts = mutableListOf<TextLayoutResult>()
         body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val point = layouts.single().getBoundingBox(0).center
@@ -297,7 +305,7 @@ class TopicPostCardMultiQuoteTest {
         }
         composeTestRule.runOnIdle {
             assertEquals(null, quoteAction())
-            state.value = initial.copy(mode = TopicUiState.Mode.Loaded(topic.copy(canReply = false)))
+            state.value = initial.copy(mode = loaded.copy(topic = topic.copy(canReply = false)))
         }
         composeTestRule.runOnIdle {
             assertEquals(null, quoteAction())
@@ -379,30 +387,166 @@ class TopicPostCardMultiQuoteTest {
 
     @Test
     @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
-    fun `a revealed blocked post keeps its menu without quote actions`() {
+    fun `a revealed blocked post offers quote actions in the footer and menu`() {
+        assertRevealedPostQuoteActions(quoteActionsInHeader = false)
+    }
+
+    @Test
+    @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
+    fun `a revealed blocked post offers quote actions in the header and menu`() {
+        assertRevealedPostQuoteActions(quoteActionsInHeader = true)
+    }
+
+    @Test
+    @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
+    fun `blocking an author again on the same page collapses the post and clears its selection`() {
         val post = samplePost()
-        val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(post))
+        val initial = blockedTopicState(post)
+        val loaded = initial.mode as TopicUiState.Mode.Loaded
+        val state = mutableStateOf(initial)
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        mountQuoteTopic(state, basket) { intent ->
+            if (intent is TopicIntent.SetAuthorBlocked) {
+                assertEquals(post.author, intent.author)
+                val hidden = if (intent.blocked) loaded.hiddenNumreponses else emptySet()
+                state.value = initial.copy(mode = loaded.copy(hiddenNumreponses = hidden))
+            }
+        }
+
+        val reveal = composeTestRule.onNodeWithText(context.getString(UiR.string.post_hidden_reveal))
+        val menu = composeTestRule.onNodeWithContentDescription(context.getString(R.string.topic_post_menu_action))
+        val quoteFab = singleQuoteFab()
+        reveal.assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithContentDescription(ADD_DESC).performClick()
+        quoteFab.assertIsDisplayed()
+
+        menu.performClick()
+        composeTestRule.onNodeWithText(context.getString(R.string.topic_post_menu_unblock_author))
+            .performScrollTo().performClick()
+        reveal.assertDoesNotExist()
+        quoteFab.assertIsDisplayed()
+
+        menu.performClick()
+        composeTestRule.onNodeWithText(context.getString(R.string.topic_post_menu_block_author))
+            .performScrollTo().performClick()
+        reveal.assertIsDisplayed()
+        quoteFab.assertDoesNotExist()
+        composeTestRule.runOnIdle { assertTrue(basket.value.isEmpty()) }
+    }
+
+    @Test
+    @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
+    fun `returning to a page collapses its previously revealed post and clears its selection`() {
+        val post = samplePost()
+        val initial = blockedTopicState(post, totalPages = 3)
+        val loaded = initial.mode as TopicUiState.Mode.Loaded
+        val nextPost = post.copy(numreponse = post.numreponse + 1, author = "Bob")
+        val nextTopic = loaded.topic.copy(page = 3, posts = listOf(nextPost))
+        val next = initial.copy(
+            request = initial.request.copy(page = nextTopic.page),
+            mode = TopicUiState.Mode.Loaded(nextTopic),
+        )
+        val state = mutableStateOf(initial)
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        mountQuoteTopic(state, basket)
+
+        val reveal = composeTestRule.onNodeWithText(context.getString(UiR.string.post_hidden_reveal))
+        val quoteFab = singleQuoteFab()
+        reveal.assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithContentDescription(ADD_DESC).performClick()
+        quoteFab.assertIsDisplayed()
+
+        composeTestRule.runOnIdle { state.value = next }
+        composeTestRule.onNodeWithText(nextPost.author).assertIsDisplayed()
+        quoteFab.assertIsDisplayed()
+
+        composeTestRule.runOnIdle { state.value = initial }
+        reveal.assertIsDisplayed()
+        quoteFab.assertDoesNotExist()
+        composeTestRule.runOnIdle { assertTrue(basket.value.isEmpty()) }
+    }
+
+    private fun assertRevealedPostQuoteActions(quoteActionsInHeader: Boolean) {
+        val post = samplePost()
+        val initial = blockedTopicState(post).copy(quoteActionsInHeader = quoteActionsInHeader)
+        val basket = mutableStateOf(listOf(post.toQuoteSelection(initial.request.page)))
+        mountQuoteTopic(mutableStateOf(initial), basket)
+
+        val footerQuote = composeTestRule.onNodeWithText("Citer")
+        val headerQuote = composeTestRule.onNodeWithContentDescription("Citer")
+        val addLabel = composeTestRule.onNodeWithText(ADD_LABEL)
+        val add = composeTestRule.onNodeWithContentDescription(ADD_DESC)
+        val menu = composeTestRule.onNodeWithContentDescription("Options du post")
+        val quoteFab = singleQuoteFab()
+        footerQuote.assertDoesNotExist()
+        headerQuote.assertDoesNotExist()
+        addLabel.assertDoesNotExist()
+        add.assertDoesNotExist()
+        menu.assertDoesNotExist()
+        quoteFab.assertDoesNotExist()
+
+        composeTestRule.onNodeWithText("Afficher").performClick()
+        val actionBand = if (quoteActionsInHeader) TOPIC_POST_IDENTITY_BAND_TAG else TOPIC_POST_ACTIONS_ROW_TAG
+        val inActionBand = hasAnyAncestor(hasTestTag(actionBand))
+        val quote = if (quoteActionsInHeader) {
+            addLabel.assertDoesNotExist()
+            headerQuote
+        } else {
+            addLabel.assertIsDisplayed()
+            footerQuote
+        }
+        quote.assert(inActionBand).assertIsDisplayed().assertHasClickAction()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+        add.assert(inActionBand).assertIsDisplayed().performClick()
+        quoteFab.assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription(REMOVE_DESC).assert(inActionBand).performClick()
+
+        menu.performClick()
+        composeTestRule.onNodeWithText("Citer le début").assertHasClickAction()
+        composeTestRule.onNodeWithText("Ne plus masquer cet utilisateur").assertExists()
+        composeTestRule.onNodeWithText(ADD_DESC).assertHasClickAction().performClick()
+        quoteFab.assertIsDisplayed()
+    }
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun singleQuoteFab() = composeTestRule.onNodeWithContentDescription(
+        context.resources.getQuantityString(R.plurals.topic_fab_multi_quote, 1, 1),
+    )
+
+    private fun blockedTopicState(post: Post, totalPages: Int = 2): TopicUiState {
+        val topic = fakeTopic(page = 2, totalPages = totalPages, posts = listOf(post))
+        return TopicUiState(
+            request = TopicRequest(topic.cat, topic.post, topic.page, null),
+            mode = TopicUiState.Mode.Loaded(topic, hiddenNumreponses = setOf(post.numreponse)),
+            availablePages = (1..totalPages).toList(),
+            isAuthenticated = true,
+        )
+    }
+
+    private fun mountQuoteTopic(
+        state: MutableState<TopicUiState>,
+        basket: MutableState<List<QuoteSelection>>,
+        onIntent: (TopicIntent) -> Unit = {},
+    ) {
         composeTestRule.setContent {
             rememberImageActionsModel()
             RedfaceTheme(darkTheme = false) {
                 TopicContent(
-                    state = TopicUiState(
-                        request = TopicRequest(topic.cat, topic.post, topic.page, null),
-                        mode = TopicUiState.Mode.Loaded(topic, hiddenNumreponses = setOf(post.numreponse)),
-                        availablePages = listOf(1, 2), isAuthenticated = true,
-                    ),
-                    listState = rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
-                    onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> }, onOpenPage = {},
-                    onCitingPostClick = {},
+                    state = state.value,
+                    listState = rememberLazyListState(), onIntent = onIntent, onBack = {}, onReply = { _, _, _ -> },
+                    onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> }, onOpenPage = {}, onCitingPostClick = {},
+                    multiQuoteSelections = basket.value,
+                    onToggleMultiQuote = { selection ->
+                        basket.value = if (basket.value.any { it.numreponse == selection.numreponse }) {
+                            basket.value.filterNot { it.numreponse == selection.numreponse }
+                        } else {
+                            basket.value + selection
+                        }
+                    },
                 )
             }
         }
-        composeTestRule.onNodeWithText("Afficher").performClick()
-        composeTestRule.onNodeWithText("Citer").assertDoesNotExist()
-        composeTestRule.onNodeWithContentDescription("Options du post").performClick()
-        composeTestRule.onNodeWithText("Citer le début").assertDoesNotExist()
-        composeTestRule.onNodeWithText(ADD_DESC).assertDoesNotExist()
-        composeTestRule.onNodeWithText("Ne plus masquer cet utilisateur").assertExists()
     }
 
     @Composable

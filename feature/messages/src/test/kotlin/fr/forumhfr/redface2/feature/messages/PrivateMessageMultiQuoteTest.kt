@@ -44,8 +44,28 @@ class PrivateMessageMultiQuoteTest {
             setOf(101, 303),
             hiddenMultiQuoteNumreponses(
                 selections = selections,
-                hiddenNumreponses = emptySet(),
-                blockedQuoteAuthors = setOf("alice"),
+                page = 4,
+                collapsedNumreponses = emptySet(),
+                newlyBlockedAuthors = setOf("alice"),
+            ),
+        )
+    }
+
+    @Test
+    fun `only collapsed selections from the current page are removed when the blacklist is unchanged`() {
+        val selections = listOf(
+            selection(numreponse = 101, page = 1, author = "Alice"),
+            selection(numreponse = 202, page = 2, author = "Alice"),
+            selection(numreponse = 203, page = 2, author = "Alice"),
+        )
+
+        assertEquals(
+            setOf(202),
+            hiddenMultiQuoteNumreponses(
+                selections = selections,
+                page = 2,
+                collapsedNumreponses = setOf(101, 202),
+                newlyBlockedAuthors = emptySet(),
             ),
         )
     }
