@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
@@ -92,7 +93,7 @@ class ForumCategoryFavoriteActionsTest {
     @Test
     fun `the confirmation buttons dispatch the displayed confirmation and cancellation`() {
         val confirmation = CategoryFavoriteAction.Confirming(
-            topic = TOPIC.copy(hasUnread = true),
+            topic = TOPIC.copy(flagType = FlagType.FAVORITE, hasUnread = true),
             session = AuthState.Authenticated("xat"),
             move = true,
             marksUnreadRead = true,
@@ -181,7 +182,8 @@ class ForumCategoryFavoriteActionsTest {
     }
 
     private fun showConfirmation(move: Boolean, marksUnreadRead: Boolean) {
-        val topic = TOPIC.copy(hasUnread = marksUnreadRead)
+        val flag = if (move) FlagType.FAVORITE else FlagType.CYAN
+        val topic = TOPIC.copy(flagType = flag, hasUnread = marksUnreadRead)
         val action = CategoryFavoriteAction.Confirming(topic, AuthState.Authenticated("xat"), move, marksUnreadRead)
         compose.setContent {
             CategoryContent(callbacks = ForumCategoryCallbacks(), favorite = CategoryFavoriteControls(action = action))
