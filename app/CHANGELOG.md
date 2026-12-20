@@ -16,6 +16,11 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.10` — `internal` (dev) — 2026-12-20
+
+Citer la sélection ([#381](https://github.com/ForumHFR/redface2/issues/381)) :
+- « Citer » passe avant « Copier » et « Tout sélectionner » dans la barre de sélection de texte, pour rester au premier niveau. Il passait dans le menu ⋮ dès qu'Android ajoutait une entrée comme « Traduire ».
+
 ## `0.76.9` — `internal` (dev) — 2026-12-20
 
 Favori depuis la liste d'une catégorie ([#297](https://github.com/ForumHFR/redface2/issues/297)) :
