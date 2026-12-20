@@ -235,13 +235,14 @@ class TopicPostCardMultiQuoteTest {
 
     @Test
     @Config(shadows = [NoopTopicShadowMagnifier::class, TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
-    fun `selected quote uses the same full editor and quick reply routing as the tap`() {
+    fun `selecting text in a revealed blocked post follows the same routing as the quote tap`() {
         val text = "Selected"
         val post = samplePost().copy(content = PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text(text))))))
         val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(post))
+        val loaded = TopicUiState.Mode.Loaded(topic, hiddenNumreponses = setOf(post.numreponse))
         val initial = TopicUiState(
             request = TopicRequest(cat = topic.cat, post = topic.post, page = topic.page, scrollTo = null),
-            mode = TopicUiState.Mode.Loaded(topic),
+            mode = loaded,
             isAuthenticated = true,
             availablePages = listOf(1, 2),
             writingSurfacePreset = WritingSurfacePreset.FULL_EDITOR,
@@ -281,6 +282,8 @@ class TopicPostCardMultiQuoteTest {
             }
         }
         val body = composeTestRule.onNodeWithText(text)
+        body.assertDoesNotExist()
+        composeTestRule.onNodeWithText("Afficher").performClick()
         val layouts = mutableListOf<TextLayoutResult>()
         body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val point = layouts.single().getBoundingBox(0).center
@@ -297,7 +300,7 @@ class TopicPostCardMultiQuoteTest {
         }
         composeTestRule.runOnIdle {
             assertEquals(null, quoteAction())
-            state.value = initial.copy(mode = TopicUiState.Mode.Loaded(topic.copy(canReply = false)))
+            state.value = initial.copy(mode = loaded.copy(topic = topic.copy(canReply = false)))
         }
         composeTestRule.runOnIdle {
             assertEquals(null, quoteAction())
@@ -379,9 +382,20 @@ class TopicPostCardMultiQuoteTest {
 
     @Test
     @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
-    fun `a revealed blocked post keeps its menu without quote actions`() {
+    fun `a revealed blocked post offers quote actions in the footer and menu`() {
+        assertRevealedPostQuoteActions(quoteActionsInHeader = false)
+    }
+
+    @Test
+    @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
+    fun `a revealed blocked post offers quote actions in the header and menu`() {
+        assertRevealedPostQuoteActions(quoteActionsInHeader = true)
+    }
+
+    private fun assertRevealedPostQuoteActions(quoteActionsInHeader: Boolean) {
         val post = samplePost()
         val topic = fakeTopic(page = 2, totalPages = 2, posts = listOf(post))
+        val basket = mutableStateOf(listOf(post.toQuoteSelection(topic.page)))
         composeTestRule.setContent {
             rememberImageActionsModel()
             RedfaceTheme(darkTheme = false) {
@@ -390,19 +404,56 @@ class TopicPostCardMultiQuoteTest {
                         request = TopicRequest(topic.cat, topic.post, topic.page, null),
                         mode = TopicUiState.Mode.Loaded(topic, hiddenNumreponses = setOf(post.numreponse)),
                         availablePages = listOf(1, 2), isAuthenticated = true,
+                        quoteActionsInHeader = quoteActionsInHeader,
                     ),
                     listState = rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
                     onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> }, onOpenPage = {},
                     onCitingPostClick = {},
+                    multiQuoteSelections = basket.value,
+                    onToggleMultiQuote = { selection ->
+                        basket.value = if (selection in basket.value) {
+                            basket.value - selection
+                        } else {
+                            basket.value + selection
+                        }
+                    },
                 )
             }
         }
+        val footerQuote = composeTestRule.onNodeWithText("Citer")
+        val headerQuote = composeTestRule.onNodeWithContentDescription("Citer")
+        val addLabel = composeTestRule.onNodeWithText(ADD_LABEL)
+        val add = composeTestRule.onNodeWithContentDescription(ADD_DESC)
+        val menu = composeTestRule.onNodeWithContentDescription("Options du post")
+        val quoteFab = composeTestRule.onNodeWithContentDescription("Citer 1 message sélectionné")
+        footerQuote.assertDoesNotExist()
+        headerQuote.assertDoesNotExist()
+        addLabel.assertDoesNotExist()
+        add.assertDoesNotExist()
+        menu.assertDoesNotExist()
+        quoteFab.assertDoesNotExist()
+
         composeTestRule.onNodeWithText("Afficher").performClick()
-        composeTestRule.onNodeWithText("Citer").assertDoesNotExist()
-        composeTestRule.onNodeWithContentDescription("Options du post").performClick()
-        composeTestRule.onNodeWithText("Citer le début").assertDoesNotExist()
-        composeTestRule.onNodeWithText(ADD_DESC).assertDoesNotExist()
+        val actionBand = if (quoteActionsInHeader) TOPIC_POST_IDENTITY_BAND_TAG else TOPIC_POST_ACTIONS_ROW_TAG
+        val inActionBand = hasAnyAncestor(hasTestTag(actionBand))
+        val quote = if (quoteActionsInHeader) {
+            addLabel.assertDoesNotExist()
+            headerQuote
+        } else {
+            addLabel.assertIsDisplayed()
+            footerQuote
+        }
+        quote.assert(inActionBand).assertIsDisplayed().assertHasClickAction()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+        add.assert(inActionBand).assertIsDisplayed().performClick()
+        quoteFab.assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription(REMOVE_DESC).assert(inActionBand).performClick()
+
+        menu.performClick()
+        composeTestRule.onNodeWithText("Citer le début").assertHasClickAction()
         composeTestRule.onNodeWithText("Ne plus masquer cet utilisateur").assertExists()
+        composeTestRule.onNodeWithText(ADD_DESC).assertHasClickAction().performClick()
+        quoteFab.assertIsDisplayed()
     }
 
     @Composable
