@@ -871,9 +871,14 @@ class PrivateMessageThreadContentTest {
                             toggledSelections += selection
                             basket.value = if (selection in basket.value) emptyList() else listOf(selection)
                         },
-                        onRemoveMultiQuotes = { ids -> basket.value = basket.value.filterNot { it.numreponse in ids } },
+                        onPruneMultiQuotes = { ids, _ ->
+                            basket.value = basket.value.filterNot { it.numreponse in ids }
+                        },
                     ),
-                    presentation = PrivateMessageThreadPresentation(multiQuoteSelections = basket.value),
+                    presentation = PrivateMessageThreadPresentation(
+                        multiQuoteSelections = basket.value,
+                        appliedBlockedAuthors = setOf("alice"),
+                    ),
                 )
             }
         }
@@ -1208,6 +1213,71 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
+    fun `the initial blacklist removes existing selections from other pages`() {
+        val alice = message(101, "Alice", "First page message").copy(quoteRef = 4)
+        val bob = message(201, "Bob", "Current page message").copy(quoteRef = 2)
+        val state = mutableStateOf(
+            contentState(
+                messages = listOf(bob),
+                blockedQuoteAuthors = setOf("alice"),
+                page = 2,
+                totalPages = 2,
+                canReply = true,
+            ),
+        )
+        val bobSelection = checkNotNull(bob.toPrivateMessageQuoteSelectionOrNull(page = 2))
+        val basket = mutableStateOf(listOf(checkNotNull(alice.toPrivateMessageQuoteSelectionOrNull(1)), bobSelection))
+        mountQuoteBasket(state, basket)
+
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(bobSelection), basket.value) }
+    }
+
+    @Test
+    fun `the basket FAB excludes hidden selections before the host applies the purge`() {
+        val alice = message(101, "Alice", "First page message").copy(quoteRef = 4)
+        val otherAlice = message(201, "Alice", "Second page message").copy(quoteRef = 2)
+        val bob = message(301, "Bob", "Third page message").copy(quoteRef = 3)
+        val selections = listOf(alice, otherAlice, bob).mapIndexed { index, post ->
+            checkNotNull(post.toPrivateMessageQuoteSelectionOrNull(page = index + 1))
+        }
+        val delivered = mutableListOf<Pair<Int, List<QuoteSelection>>>()
+        val state = contentState(
+            messages = listOf(otherAlice),
+            hiddenNumreponses = setOf(201),
+            blockedQuoteAuthors = setOf("alice", "bob"),
+            page = 2,
+            totalPages = 3,
+            canReply = true,
+        )
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                PrivateMessageThreadContent(
+                    state = state,
+                    isMultiRecipientHint = false,
+                    // Keep the old basket visible while modelling a purge awaiting application.
+                    callbacks = NO_OP_CALLBACKS.copy(onMultiQuote = { page, quotes -> delivered += page to quotes }),
+                    presentation = PrivateMessageThreadPresentation(
+                        multiQuoteSelections = selections,
+                        appliedBlockedAuthors = setOf("alice"),
+                    ),
+                )
+            }
+        }
+
+        compose.onNodeWithText("Post de Alice masqué").assertIsDisplayed()
+        compose.onNodeWithText("Citer 3").performClick()
+        compose.runOnIdle { assertEquals(listOf(2 to listOf(selections.first())), delivered) }
+
+        compose.onNodeWithText("Afficher").performClick()
+        compose.onNodeWithText("Citer 3").performClick()
+        compose.runOnIdle {
+            assertEquals(2, delivered.size)
+            assertEquals(2 to selections.take(2), delivered.last())
+        }
+    }
+
+    @Test
     fun `a revealed message menu enables copy and adds to the basket`() {
         val state = mutableStateOf(
             contentState(
@@ -1372,7 +1442,7 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `a revealed selection survives paging away and is pruned on return`() {
+    fun `a revealed selection survives paging away and reader reentry until its page is shown again`() {
         val post = message(101, "Alice", "First page message").copy(quoteRef = 4)
         val firstPage = contentState(
             messages = listOf(post),
@@ -1383,7 +1453,8 @@ class PrivateMessageThreadContentTest {
         )
         val state = mutableStateOf(firstPage)
         val basket = mutableStateOf(emptyList<QuoteSelection>())
-        mountQuoteBasket(state, basket)
+        val showReader = mutableStateOf(true)
+        mountQuoteBasket(state, basket, showReader)
 
         compose.onNodeWithText("First page message").assertDoesNotExist()
         compose.onNodeWithText("Afficher").performClick()
@@ -1410,6 +1481,14 @@ class PrivateMessageThreadContentTest {
                 mode = mode.copy(hiddenNumreponses = setOf(101, 201), blockedQuoteAuthors = setOf("alice", "bob")),
             )
         }
+        compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
+        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+
+        // A fullscreen viewer can dispose the reader without touching the navigation-owned basket.
+        compose.runOnIdle { showReader.value = false }
+        compose.onNodeWithText("Visionneuse plein écran").assertIsDisplayed()
+        compose.onNodeWithText("Citer 1").assertDoesNotExist()
+        compose.runOnIdle { showReader.value = true }
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
         compose.onNodeWithText("Citer 1").assertIsDisplayed()
 
@@ -2812,22 +2891,39 @@ class PrivateMessageThreadContentTest {
     private fun mountQuoteBasket(
         state: MutableState<PrivateMessageThreadUiState>,
         basket: MutableState<List<QuoteSelection>>,
+        showReader: MutableState<Boolean> = mutableStateOf(true),
     ) {
+        val appliedBlockedAuthors = mutableStateOf(emptySet<String>())
         compose.setContent {
+            if (!showReader.value) {
+                Text("Visionneuse plein écran")
+                return@setContent
+            }
+            val threadState = state.value
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 PrivateMessageThreadContent(
-                    state = state.value,
+                    state = threadState,
                     isMultiRecipientHint = false,
                     callbacks = NO_OP_CALLBACKS.copy(
                         onQuote = {},
                         onToggleMultiQuote = { selection ->
                             val current = basket.value
+                            if (current.isEmpty()) {
+                                val mode = threadState.mode as PrivateMessageThreadUiState.Mode.Content
+                                appliedBlockedAuthors.value = mode.blockedQuoteAuthors
+                            }
                             val remaining = current.filterNot { it.numreponse == selection.numreponse }
                             basket.value = if (remaining == current) current + selection else remaining
                         },
-                        onRemoveMultiQuotes = { ids -> basket.value = basket.value.filterNot { it.numreponse in ids } },
+                        onPruneMultiQuotes = { ids, blockedAuthors ->
+                            basket.value = basket.value.filterNot { it.numreponse in ids }
+                            appliedBlockedAuthors.value = blockedAuthors
+                        },
                     ),
-                    presentation = PrivateMessageThreadPresentation(multiQuoteSelections = basket.value),
+                    presentation = PrivateMessageThreadPresentation(
+                        multiQuoteSelections = basket.value,
+                        appliedBlockedAuthors = appliedBlockedAuthors.value,
+                    ),
                 )
             }
         }

@@ -1628,8 +1628,13 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                 onToggle = { scope, selection ->
                                     multiQuoteBasket = multiQuoteBasket.toggled(scope, selection)
                                 },
-                                onRemove = { scope, numreponses ->
-                                    multiQuoteBasket = multiQuoteBasket.withoutSelections(scope, numreponses)
+                                onTogglePrivateMessage = { scope, selection, blockedAuthors ->
+                                    multiQuoteBasket = multiQuoteBasket.toggled(scope, selection, blockedAuthors)
+                                },
+                                onPrunePrivateMessage = { scope, numreponses, blockedAuthors ->
+                                    multiQuoteBasket = multiQuoteBasket.withoutSelections(
+                                        scope, numreponses, blockedAuthors,
+                                    )
                                 },
                                 onClear = { multiQuoteBasket = null },
                                 onConsume = { scope -> multiQuoteBasket = multiQuoteBasket.consumedBy(scope) },
@@ -2087,7 +2092,8 @@ private data class PrivateMessageSubmitNavState(
 private data class MultiQuoteNavState(
     val basket: MultiQuoteBasket?,
     val onToggle: (scope: QuoteScope, selection: QuoteSelection) -> Unit,
-    val onRemove: (scope: QuoteScope, numreponses: Set<Int>) -> Unit,
+    val onTogglePrivateMessage: (QuoteScope.PrivateMessage, QuoteSelection, Set<String>) -> Unit,
+    val onPrunePrivateMessage: (QuoteScope.PrivateMessage, Set<Int>, Set<String>) -> Unit,
     val onClear: () -> Unit,
     val onConsume: (scope: QuoteScope) -> Unit,
     val pendingEditorQuotes: EditorQuotesHandoff? = null,
@@ -2195,10 +2201,13 @@ private fun ResetNavBarScrollOffTopic(topRoute: NavKey?, onReset: () -> Unit) {
  * numreponses to card snapshots captured at selection time so the quote cards never re-parse a
  * post. #1074 types both the owning [scope] and every selection's locator; uniqueness is the
  * `(scope, numreponse)` pair because HFR only guarantees `numreponse` inside one category.
+ * [appliedBlockedAuthors] is the last blacklist applied to the MP basket. It follows the selections
+ * across reader compositions and is discarded with the basket.
  */
 internal data class MultiQuoteBasket(
     val scope: QuoteScope,
     val selections: List<QuoteSelection>,
+    val appliedBlockedAuthors: Set<String> = emptySet(),
 ) {
     fun matches(scope: QuoteScope): Boolean = this.scope == scope
 }
@@ -2208,11 +2217,16 @@ internal data class MultiQuoteBasket(
  * scope, so re-tapping a selected post removes it whatever snapshot/locator the caller rebuilt.
  * Selecting in a DIFFERENT scope replaces the basket (one quoting act at a time); removing the last
  * entry clears it to null so the « Citer N » affordance disappears instead of advertising an empty
- * selection.
+ * selection. Seed a new MP basket with the blacklist under which its first selection was visible.
+ * Further toggles preserve the applied snapshot so pending author purges can still run.
  */
-internal fun MultiQuoteBasket?.toggled(scope: QuoteScope, selection: QuoteSelection): MultiQuoteBasket? {
+internal fun MultiQuoteBasket?.toggled(
+    scope: QuoteScope,
+    selection: QuoteSelection,
+    blockedAuthorsOnSelection: Set<String> = emptySet(),
+): MultiQuoteBasket? {
     val current = this?.takeIf { it.matches(scope) }
-        ?: return MultiQuoteBasket(scope, listOf(selection))
+        ?: return MultiQuoteBasket(scope, listOf(selection), blockedAuthorsOnSelection)
     val next = if (current.selections.any { it.numreponse == selection.numreponse }) {
         current.selections.filterNot { it.numreponse == selection.numreponse }
     } else {
@@ -2238,16 +2252,19 @@ internal fun MultiQuoteBasket?.isConsumedBy(delivery: PendingInlineQuoteRequest,
 internal fun MultiQuoteBasket?.consumedBy(scope: QuoteScope): MultiQuoteBasket? =
     takeUnless { it.isConsumedBy(scope, consumesBasket = true) }
 
-/** Removes selected ids from one exact scope; a different active basket is left untouched. */
+/** Applies a scoped purge and, for an MP update, remembers its blacklist with the surviving selections. */
 internal fun MultiQuoteBasket?.withoutSelections(
     scope: QuoteScope,
     numreponses: Set<Int>,
+    appliedBlockedAuthors: Set<String>? = null,
 ): MultiQuoteBasket? {
     val current = this?.takeIf { it.matches(scope) } ?: return this
     val remaining = current.selections.filterNot { selection ->
         selection.numreponse in numreponses
     }
-    return remaining.takeIf { it.isNotEmpty() }?.let { current.copy(selections = it) }
+    return remaining.takeIf { it.isNotEmpty() }?.let {
+        current.copy(selections = it, appliedBlockedAuthors = appliedBlockedAuthors ?: current.appliedBlockedAuthors)
+    }
 }
 
 /**
@@ -2614,6 +2631,7 @@ private fun RedfaceNavHost(
             }
             entry<PrivateMessageThreadRoute> { route ->
                 val privateMessageQuoteScope = QuoteScope.PrivateMessage(route.threadId)
+                val basket = multiQuoteNavState.basket?.takeIf { it.matches(privateMessageQuoteScope) }
                 PrivateMessageThreadScreen(
                     request = PrivateMessageThreadRequest(
                         threadId = route.threadId,
@@ -2650,20 +2668,18 @@ private fun RedfaceNavHost(
                             ),
                         )
                     },
-                    multiQuoteSelections = multiQuoteNavState.basket
-                        ?.takeIf { it.matches(privateMessageQuoteScope) }
-                        ?.selections
-                        .orEmpty(),
-                    onToggleMultiQuote = { selection ->
-                        multiQuoteNavState.onToggle(privateMessageQuoteScope, selection)
+                    multiQuoteSelections = basket?.selections.orEmpty(),
+                    appliedBlockedAuthors = basket?.appliedBlockedAuthors.orEmpty(),
+                    onToggleMultiQuote = { selection, blockedAuthors ->
+                        multiQuoteNavState.onTogglePrivateMessage(privateMessageQuoteScope, selection, blockedAuthors)
                     },
                     onMultiQuote = { threadId, page ->
                         backStack.add(PrivateMessageReplyRoute(threadId = threadId, page = page,
                             consumesQuoteBasket = true))
                     },
                     onClearMultiQuote = multiQuoteNavState.onClear,
-                    onRemoveMultiQuotes = { numreponses ->
-                        multiQuoteNavState.onRemove(privateMessageQuoteScope, numreponses)
+                    onPruneMultiQuotes = { numreponses, blockedAuthors ->
+                        multiQuoteNavState.onPrunePrivateMessage(privateMessageQuoteScope, numreponses, blockedAuthors)
                     },
                     // #618 — owner-only « Gérer les destinataires » entry from the Participants sheet:
                     // open the reply composer with its recipient-manager sheet auto-opened.

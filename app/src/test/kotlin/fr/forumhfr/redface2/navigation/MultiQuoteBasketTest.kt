@@ -153,6 +153,27 @@ class MultiQuoteBasketTest {
     }
 
     @Test
+    fun `the applied MP blacklist follows the basket until its scope is replaced`() {
+        val scope = QuoteScope.PrivateMessage(threadId = 4_242_424)
+        val alice = selection(101, "alice")
+        val bob = selection(202, "bob", page = 2)
+        val basket = (null as MultiQuoteBasket?)
+            .toggled(scope, alice, setOf("alice"))
+            .toggled(scope, bob, setOf("alice", "carol"))
+        assertEquals(setOf("alice"), basket?.appliedBlockedAuthors)
+
+        val updatedBlacklist = setOf("alice", "carol")
+        assertEquals(basket, basket.withoutSelections(topicScope, emptySet(), updatedBlacklist))
+        val updated = basket.withoutSelections(scope, emptySet(), updatedBlacklist)
+        assertEquals(listOf(alice, bob), updated?.selections)
+        assertEquals(updatedBlacklist, updated?.appliedBlockedAuthors)
+        assertNull(updated.withoutSelections(scope, setOf(101, 202), updatedBlacklist))
+
+        val otherScope = QuoteScope.PrivateMessage(threadId = 4_242_425)
+        assertEquals(emptySet<String>(), updated.toggled(otherScope, bob)?.appliedBlockedAuthors)
+    }
+
+    @Test
     fun `removing every hidden selection clears the basket`() {
         val basket = MultiQuoteBasket(topicScope, listOf(selection(101, "alice")))
 
