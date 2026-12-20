@@ -8,7 +8,6 @@ package fr.forumhfr.redface2.core.model.write
  */
 data class PostExcerptSelection(
     val ranges: List<PostExcerptRange>,
-    val imagesVisible: Boolean,
     /** Gaps bounded by two selected prose segments surrounding a rendered gallery. */
     val mediaGaps: List<PostExcerptRange> = emptyList(),
 )
@@ -22,6 +21,7 @@ sealed interface PostExcerptResult {
     enum class Reason {
         SourceUnavailable,
         AmbiguousAlignment,
+        EmptySelection,
         UnprovedConstruction,
         RoundTripMismatch,
         TooLarge,

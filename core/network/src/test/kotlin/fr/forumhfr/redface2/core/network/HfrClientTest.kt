@@ -15,6 +15,9 @@ import fr.forumhfr.redface2.core.network.stats.testClientListeners
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -798,6 +801,54 @@ class HfrClientTest {
 
         assertEquals(1, server.requestCount)
         assertEquals(302, (error as HfrServerException).code)
+    }
+
+    @Test
+    fun `getPostSource returns 408 after one GET`() = runTest {
+        assertPostSourceDoesNotRetry(MockResponse().setResponseCode(408), 408)
+    }
+
+    @Test
+    fun `getPostSource returns 503 after one GET even with Retry-After zero`() = runTest {
+        assertPostSourceDoesNotRetry(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"), 503)
+    }
+
+    @Test
+    fun `getPostSource tries only one connection when the first DNS route fails`() = runTest {
+        server.enqueue(MockResponse().setBody("reachable by the second route"))
+        val reachable = InetAddress.getByName(server.hostName)
+        val unreachable = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
+        val attempts = mutableListOf<InetSocketAddress>()
+        val routed = anonymousClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .dns { listOf(unreachable, reachable) }
+            .fastFallback(false)
+            .eventListener(object : EventListener() {
+                override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                    attempts += inetSocketAddress
+                }
+            })
+            .build()
+        val routedClient = HfrClient(
+            routed, routed, routed, server.url("/").newBuilder().host("hfr.test").build(), Dispatchers.Unconfined,
+        )
+
+        val error = runCatching { routedClient.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertEquals(listOf(InetSocketAddress(unreachable, server.port)), attempts)
+        assertEquals(0, server.requestCount)
+        assertTrue("expected a connection failure, got $error", error is IOException)
+    }
+
+    private suspend fun assertPostSourceDoesNotRetry(response: MockResponse, code: Int) {
+        server.enqueue(response)
+        server.enqueue(MockResponse().setBody("late success"))
+
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertEquals(1, server.requestCount)
+        assertEquals("GET", server.takeRequest().method)
+        assertEquals(code, (error as HfrServerException).code)
     }
 
     @Test

@@ -1,7 +1,9 @@
 package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import fr.forumhfr.redface2.core.model.write.PostExcerptRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -26,6 +28,19 @@ class PostExcerptCaptureTest {
         val fragment = whole.subSequence(5, 9)
 
         assertNull(capturePostExcerpt(listOf(fragment), listOf(whole)))
+    }
+
+    @Test
+    fun `a long repeated selection conservatively falls back before comparing every annotation slice`() {
+        val half = "a".repeat(8_000)
+        val whole = buildAnnotatedString {
+            append(half)
+            append(half)
+            addStyle(SpanStyle(fontWeight = FontWeight.Bold), half.length, length)
+        }.withPostSelectionBlock(PostSelectionBlock("/0"))
+        val fragment = whole.subSequence(half.length, whole.length)
+
+        assertNull(capturePostExcerpt(listOf(fragment), listOf(whole))?.selection)
     }
 
     @Test

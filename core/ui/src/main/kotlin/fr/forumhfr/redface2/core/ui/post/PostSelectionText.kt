@@ -24,6 +24,8 @@ internal fun AnnotatedString.Builder.appendPostSmiley(id: String?, token: String
 internal fun AnnotatedString.postSmileys(): List<AnnotatedString.Range<String>> =
     getStringAnnotations(SMILEY_ANNOTATION, 0, length)
 
+internal fun AnnotatedString.hasPostInlineImage(): Boolean = hasStringAnnotations(INLINE_IMAGE_ANNOTATION, 0, length)
+
 /** Counts Compose's inline image alternative as one position in the post body. */
 internal fun AnnotatedString.postBodyOffset(offset: Int): Int? {
     val images = getStringAnnotations(INLINE_IMAGE_ANNOTATION, 0, length)

@@ -9,7 +9,7 @@ internal data class PostExcerptCapture(
     val segments: List<AnnotatedString>,
 )
 
-/** Match Compose's clipped annotations against the complete selectable at click time. */
+/** Match Compose's clipped annotations against the complete selectable captured at click time. */
 internal fun capturePostExcerpt(
     selected: List<AnnotatedString>,
     selectable: List<AnnotatedString>,
@@ -25,28 +25,41 @@ internal fun capturePostExcerpt(
 
     val gaps = fragments.zipWithNext().mapNotNull { (left, right) -> left.galleryGapBefore(right) }
     return PostExcerptCapture(
-        PostExcerptSelection(fragments.map { it.range }, imagesVisible = true, mediaGaps = gaps),
+        PostExcerptSelection(fragments.map { it.range }, mediaGaps = gaps),
         fragments.map { it.whole },
     )
 }
 
+// Exhausting the comparison budget leaves the occurrence unproved, even if a candidate matched.
+@Suppress("ReturnCount")
 private fun locateFragment(
     fragment: AnnotatedString,
     whole: AnnotatedString,
     id: PostSelectionSegment,
 ): CapturedFragment? {
-    var match = whole.text.indexOf(fragment.text)
+    val lastStart = whole.length - fragment.length
+    val first = fragment.text.first()
+    var match = whole.text.indexOf(first)
     var matchStart: Int? = null
-    while (match >= 0) {
-        val end = match + fragment.length
-        if (whole.subSequence(match, end) == fragment) {
-            if (matchStart != null) return null
-            matchStart = match
+    var remaining = MAX_OCCURRENCE_COMPARISON_UNITS
+    var annotationComparisons = 0
+    while (match in 0..lastStart) {
+        remaining -= fragment.length
+        if (remaining < 0) return null
+        if (whole.text.regionMatches(match, fragment.text, 0, fragment.length)) {
+            if (++annotationComparisons > MAX_ANNOTATION_COMPARISONS) return null
+            if (whole.subSequence(match, match + fragment.length) == fragment) {
+                if (matchStart != null) return null
+                matchStart = match
+            }
         }
-        match = whole.text.indexOf(fragment.text, match + 1)
+        match = whole.text.indexOf(first, match + 1)
     }
     return matchStart?.let { toCapturedFragment(whole, id, it, it + fragment.length) }
 }
+
+private const val MAX_OCCURRENCE_COMPARISON_UNITS = 64 * 1024
+private const val MAX_ANNOTATION_COMPARISONS = 64
 
 private fun toCapturedFragment(
     whole: AnnotatedString,

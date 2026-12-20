@@ -30,6 +30,8 @@ import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.ui.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** An action with a unique [key] that receives the selected text in reading order. */
 class PostSelectionAction private constructor(
@@ -75,9 +77,14 @@ class PostSelectionQuote internal constructor(
     val showRefusal: () -> Unit,
 )
 
+/** Defers quote preparation while retaining the text and annotations from the click. */
+fun interface PostSelectionQuoteCapture {
+    suspend fun prepare(): PostSelectionQuote
+}
+
 @Composable
 fun richQuoteSelectionActions(
-    onQuote: ((PostSelectionQuote) -> Unit)?,
+    onQuote: ((PostSelectionQuoteCapture) -> Unit)?,
     onRenderedQuote: ((QuoteBody.Excerpt) -> Unit)?,
 ): List<PostSelectionAction> {
     if (onQuote == null) return quoteSelectionActions(onRenderedQuote)
@@ -96,23 +103,27 @@ private fun dispatchRichQuote(
     texts: List<AnnotatedString>,
     previewParser: BbcodePreviewParser,
     context: Context,
-    onQuote: (PostSelectionQuote) -> Unit,
+    onQuote: (PostSelectionQuoteCapture) -> Unit,
 ) {
-    val result = selectedPostBbcode(texts, previewParser)
-    val fallback = (result as? SelectedPostBbcode.Success)?.let { QuoteBody.Excerpt(it.bbcode) }
-    val capture = capturePostExcerpt(texts, state.getSelectableTexts())
-    if (capture == null && fallback == null) {
-        context.showQuoteSelectionMessage(result)
-    } else {
-        onQuote(
-            PostSelectionQuote(
-                selection = capture?.selection,
-                fallback = fallback,
-                isStillVisible = { capture == null || state.getSelectableTexts().containsAll(capture.segments) },
-                showRefusal = { context.showQuoteSelectionMessage(result) },
-            ),
+    val selected = texts.toList()
+    val selectable = state.getSelectableTexts().toList()
+    onQuote(PostSelectionQuoteCapture {
+        val (result, capture) = withContext(Dispatchers.Default) {
+            val fallback = selectedPostBbcode(selected, previewParser)
+            val hasContent = selected.any { it.isNotBlank() || it.hasPostInlineImage() }
+            val coordinates = if (hasContent) capturePostExcerpt(selected, selectable) else null
+            fallback to coordinates
+        }
+        PostSelectionQuote(
+            selection = capture?.selection,
+            fallback = (result as? SelectedPostBbcode.Success)?.let { QuoteBody.Excerpt(it.bbcode) },
+            isStillVisible = {
+                val current = state.getSelectableTexts()
+                if (capture == null) current == selectable else current.containsAll(capture.segments)
+            },
+            showRefusal = { context.showQuoteSelectionMessage(result) },
         )
-    }
+    })
 }
 
 private fun Context.showQuoteSelectionMessage(result: SelectedPostBbcode) {

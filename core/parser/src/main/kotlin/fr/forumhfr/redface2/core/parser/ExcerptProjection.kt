@@ -110,11 +110,15 @@ private const val LINE_END = "\\r\\n|\\r|\\n"
 private const val SPACE_RUN = "[ \\u00a0]+"
 private const val BULLET = "(?<bullet>• )"
 private const val URL = """(?<url>(?<![\p{L}\p{N}_])https?://[^\s\[\]<>]+)"""
-private val shortSmileys = listOf(":D", ":o").joinToString("|") { Regex.escape(it) }
+private val shortSmileys = BUILTIN_HFR_SMILEYS.filterNot { it.token.endsWith(':') }
+    .map { it.token }.sortedByDescending { it.length }.joinToString("|") { token ->
+        val escaped = Regex.escape(token)
+        if (token.startsWith(';')) "(?<!;)$escaped" else escaped
+    }
 private val previewSmileys = BUILTIN_HFR_SMILEYS.filter { it.token.endsWith(':') }
     .joinToString("|") { Regex.escape(it.token) }
 private val smileyPattern =
-    """(?<smiley>\[:[^\[\]]+]|$previewSmileys|(?<![\p{L}\p{N}_/:])(?:$shortSmileys)(?![\p{L}\p{N}_/]))"""
+    """(?<smiley>\[:[^\[\]]+]|$previewSmileys|(?<![\p{L}\p{M}\p{N}_/:])(?:$shortSmileys)(?![\p{L}\p{M}\p{N}_/]))"""
 private val SOURCE_TEXT = Regex("$URL|$smileyPattern|$BULLET|$LINE_END|$SPACE_RUN|$UNIT")
 private val DISPLAY_TEXT = Regex("$BULLET|$LINE_END|$SPACE_RUN|$UNIT")
 private val RAW_TEXT = Regex("$LINE_END|$UNIT")

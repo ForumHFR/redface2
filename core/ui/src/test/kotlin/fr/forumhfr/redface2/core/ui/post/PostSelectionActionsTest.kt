@@ -49,6 +49,7 @@ import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.editor.NoopBbcodeTextFieldShadowMagnifier
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -161,9 +162,14 @@ class PostSelectionActionsTest {
     }
 
     @Test
-    fun `rich capture reaches the topic action only when quote is clicked`() {
-        val captures = mutableListOf<PostSelectionQuote>()
-        setMenuContent {
+    fun `rich quote freezes the selection at the click and parses the fallback off the UI thread`() {
+        val captures = mutableListOf<PostSelectionQuoteCapture>()
+        var parsingThread: Thread? = null
+        val parser = BbcodePreviewParser {
+            parsingThread = Thread.currentThread()
+            previewParser.parsePreview(it)
+        }
+        setMenuContent(previewParser = parser) {
             PostRenderer(
                 PostContent(listOf(paragraph(PARTIAL_SELECTION_LINE))),
                 selectable = true,
@@ -172,15 +178,49 @@ class PostSelectionActionsTest {
         }
         longPressExcerpt(PARTIAL_SELECTION_LINE)
 
-        compose.runOnIdle {
+        val uiThread = compose.runOnIdle {
             assertTrue(captures.isEmpty())
             toolbar.item(application.getString(R.string.post_header_quote)).onClick(toolbar)
-            val capture = captures.single()
-            val start = PARTIAL_SELECTION_LINE.indexOf("Excerpt")
-            assertEquals(listOf(PostExcerptRange("/0", start, start + "Excerpt".length)), capture.selection?.ranges)
-            assertEquals(QuoteBody.Excerpt("Excerpt"), capture.fallback)
-            assertTrue(capture.isStillVisible())
+            assertNull(parsingThread)
+            assertTrue(toolbar.isClosed)
+            Thread.currentThread()
         }
+        val capture = runBlocking { captures.single().prepare() }
+        val start = PARTIAL_SELECTION_LINE.indexOf("Excerpt")
+        assertEquals(listOf(PostExcerptRange("/0", start, start + "Excerpt".length)), capture.selection?.ranges)
+        assertEquals(QuoteBody.Excerpt("Excerpt"), capture.fallback)
+        assertTrue(checkNotNull(parsingThread) !== uiThread)
+        compose.runOnIdle { assertTrue(capture.isStillVisible()) }
+    }
+
+    @Test
+    fun `rich quote refuses the four selected spaces in a fixed block as empty`() {
+        val text = "Texte \u00a0 à chasse \u00a0 \u00a0fixe\n\u00a0 indenté"
+        val captures = mutableListOf<PostSelectionQuoteCapture>()
+        lateinit var selection: SelectionState
+        setMenuContent {
+            ResettableSelectionContainer(
+                selectionEpoch = 0,
+                leadingSelectionActions = richQuoteSelectionActions(captures::add, onRenderedQuote = null),
+            ) {
+                val state = requireNotNull(LocalPostSelectionState.current)
+                SideEffect { selection = state }
+                val fixed = PostSelectionBlock("/4", listOf(PostSelectionFrame("/4", PostSelectionTag.Fixed)))
+                Text(AnnotatedString(text).withPostSelectionBlock(fixed))
+            }
+        }
+        longPressExcerpt(text)
+
+        compose.runOnIdle {
+            selection.select(TextRange(16, 20))
+            assertEquals(" \u00a0 \u00a0", selection.selectedTexts.single().text)
+            toolbar.item(application.getString(R.string.post_header_quote)).onClick(toolbar)
+        }
+        val capture = runBlocking { captures.single().prepare() }
+        assertNull(capture.selection)
+        assertNull(capture.fallback)
+        compose.runOnIdle { capture.showRefusal() }
+        assertEquals(application.getString(R.string.post_selection_quote_empty), ShadowToast.getTextOfLatestToast())
     }
 
     @Test

@@ -20,6 +20,7 @@ class PostExcerptResolver(private val parser: BbcodeContentParser = BbcodeConten
         val selected = visible.selectedSpan(selection)
         return when {
             selected == null -> PostExcerptResult.Fallback(Reason.AmbiguousAlignment)
+            selected.all { visible[it].atom.isBlankText() } -> PostExcerptResult.Fallback(Reason.EmptySelection)
             !authored.alignsWith(visible) -> PostExcerptResult.Fallback(Reason.AmbiguousAlignment)
             !visible.covers(selected, selection) -> PostExcerptResult.Fallback(Reason.UnprovedConstruction)
             authored.subList(selected.first, selected.last + 1).any { it.atom.isUnproved() } ->
@@ -47,6 +48,8 @@ class PostExcerptResolver(private val parser: BbcodeContentParser = BbcodeConten
     }
 }
 
+private fun ExcerptAtom.isBlankText(): Boolean = key.kind == ExcerptKind.Text && key.value.isBlank()
+
 private data class SpacedAtom(val atom: ExcerptAtom, val before: List<ExcerptAtom>)
 
 private fun List<ExcerptAtom>.withSeparators(): List<SpacedAtom> = buildList {
@@ -70,8 +73,11 @@ private fun List<SpacedAtom>.alignsWith(other: List<SpacedAtom>): Boolean {
     return size == other.size && indices.all { index ->
         val left = this[index]
         val right = other[index]
+        val previous = getOrNull(index - 1)?.atom
         left.atom.key == right.atom.key && frames.matches(left.atom.frames, right.atom.frames) &&
-            separatorsMatch(getOrNull(index - 1)?.atom, left, right)
+            left.hasAnchoredSeparators(previous) &&
+            right.hasAnchoredSeparators(other.getOrNull(index - 1)?.atom) &&
+            separatorsMatch(previous, left, right, frames)
     }
 }
 
@@ -89,15 +95,26 @@ private class AlignedFrames {
         }
 }
 
-private fun separatorsMatch(previous: ExcerptAtom?, left: SpacedAtom, right: SpacedAtom): Boolean {
+// Every frame emitted with a separator needs an aligned non-break atom beside it.
+private fun SpacedAtom.hasAnchoredSeparators(previous: ExcerptAtom?): Boolean = before.all { separator ->
+    separator.frames.all { it in atom.frames || previous?.frames?.contains(it) == true }
+}
+
+private fun separatorsMatch(
+    previous: ExcerptAtom?,
+    left: SpacedAtom,
+    right: SpacedAtom,
+    frames: AlignedFrames,
+): Boolean {
     if (previous == null || crossesBlockFrame(previous, left.atom)) return true
     val hasBlockGap = right.before.any { it.key.kind == ExcerptKind.BlockGap }
     val raw = left.atom.frames.any { it.style.isRaw }
     return when {
         raw -> left.before.size == right.before.size
         hasBlockGap -> blockGapMatches(previous, left)
-        else -> left.before.map { it.frames.map(ExcerptFrame::style) } ==
-            right.before.map { it.frames.map(ExcerptFrame::style) }
+        else -> left.before.size == right.before.size && left.before.indices.all { index ->
+            frames.matches(left.before[index].frames, right.before[index].frames)
+        }
     }
 }
 
@@ -125,21 +142,21 @@ private fun List<SpacedAtom>.selectedSpan(selection: PostExcerptSelection): IntR
 
 private fun List<SpacedAtom>.covers(span: IntRange, selection: PostExcerptSelection): Boolean {
     val selected = subList(span.first, span.last + 1)
-    val revealedFrames = selected.mapNotNull { item ->
-        item.atom.takeIf { atom -> atom.key.kind != ExcerptKind.Image && selection.covers(atom) }
-    }.flatMap { it.frames }.toSet()
-    val galleries = selection.mediaGaps.filter { gap ->
-        selected.any { it.atom.key.kind == ExcerptKind.Image && gap.covers(it.atom) }
+    val ranges = RangeCoverage(selection.ranges)
+    val revealedFrames = buildSet {
+        for ((atom) in selected) {
+            if (atom.key.kind != ExcerptKind.Image && ranges.covers(atom)) addAll(atom.frames)
+        }
     }
+    val galleries = RangeCoverage(selected.galleryRanges(selection.mediaGaps))
     return selected.all { item ->
         val atom = item.atom
-        val inGallery = galleries.any { it.covers(atom) }
-        val covered = selection.covers(atom)
+        val inGallery = galleries.covers(atom)
+        val covered = ranges.covers(atom)
         when (atom.key.kind) {
             ExcerptKind.Image -> {
                 val frameVisible = atom.frames.filter { it.style.isBlock }.all { it in revealedFrames }
-                val bounded = atom.location.path == null || covered || inGallery
-                selection.imagesVisible && frameVisible && bounded
+                frameVisible && (atom.location.path == null || covered || inGallery)
             }
             ExcerptKind.Text -> covered || (inGallery && atom.key.value == " ")
             else -> covered
@@ -147,11 +164,36 @@ private fun List<SpacedAtom>.covers(span: IntRange, selection: PostExcerptSelect
     }
 }
 
-private fun PostExcerptSelection.covers(atom: ExcerptAtom): Boolean =
-    ranges.any { it.covers(atom) }
+private fun List<SpacedAtom>.galleryRanges(gaps: List<PostExcerptRange>): List<PostExcerptRange> {
+    if (gaps.isEmpty()) return emptyList()
+    // Inline images occupy one unit, and each path's offsets are already in reading order.
+    val images = asSequence().map { it.atom }
+        .filter { it.key.kind == ExcerptKind.Image && it.location.path != null }
+        .groupBy({ it.location.path }, { it.location.range.first })
+    return gaps.filter { gap ->
+        val offsets = images[gap.path].orEmpty()
+        val index = offsets.binarySearch { if (it < gap.start) -1 else 1 }.inv()
+        offsets.getOrNull(index)?.let { it < gap.endExclusive } == true
+    }
+}
 
-private fun PostExcerptRange.covers(atom: ExcerptAtom): Boolean =
-    path == atom.location.path && start <= atom.location.range.first && endExclusive > atom.location.range.last
+private class RangeCoverage(ranges: List<PostExcerptRange>) {
+    private val byPath = ranges.groupBy { it.path }.mapValues { (_, entries) ->
+        var farthestEnd = 0
+        entries.sortedBy { it.start }.map { range ->
+            farthestEnd = maxOf(farthestEnd, range.endExclusive)
+            range.copy(endExclusive = farthestEnd)
+        }
+    }
+
+    fun covers(atom: ExcerptAtom): Boolean {
+        val ranges = byPath[atom.location.path] ?: return false
+        val bounds = atom.location.range
+        // Use the last start at or before the atom to test coverage by one original range.
+        val end = ranges.binarySearch { if (it.start <= bounds.first) -1 else 1 }.inv()
+        return end > 0 && ranges[end - 1].endExclusive > bounds.last
+    }
+}
 
 private fun ExcerptAtom.isUnproved(): Boolean = unproved ||
     frames.any { frame -> frame.style.parameter?.startsWith("mailto:") == true }

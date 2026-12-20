@@ -62,7 +62,6 @@ class PostExcerptResolverTest {
         val right = pair.range("/0", "right")
         val gallery = PostExcerptSelection(
             listOf(left, right),
-            imagesVisible = true,
             mediaGaps = listOf(PostExcerptRange("/0", left.endExclusive, right.start)),
         )
         assertEquals(source, resolver.resolve(source, content, gallery).enriched())
@@ -112,11 +111,47 @@ class PostExcerptResolverTest {
     }
 
     @Test
+    fun `other builtin short smileys are atomic and a clipped token cannot be quoted`() {
+        val source = "before ;) :p after"
+        val displayed = PostContent(listOf(PostBlock.Paragraph(listOf(
+            PostInline.Text("before "),
+            PostInline.Smiley(SmileyKind.Builtin(";)"), ""),
+            PostInline.Text(" "),
+            PostInline.Smiley(SmileyKind.Builtin(":p"), ""),
+            PostInline.Text(" after"),
+        ))))
+        val pair = Pairing(source, displayed)
+        pair.assertEnriched("/0", ";) :p", ";) :p")
+        assertEquals(fallback(Reason.AmbiguousAlignment), pair.resolve(pair.range("/0", ")")))
+    }
+
+    @Test
+    fun `literal short smiley suffixes in paths and doubled punctuation can still be cut`() {
+        val source = "path/:p (also ;;))"
+        val pair = Pairing(source, BbcodeContentParser().parse(source))
+        pair.assertEnriched("/0", "p (also ;", "p (also ;")
+        pair.assertEnriched("/0", ";;)", ";;)")
+    }
+
+    @Test
     fun `raw frames retain their source spelling and indentation`() {
         rich.assertEnriched(
             "/4", "chasse \u00a0 \u00a0fixe\n\u00a0 indenté", "[fixed]chasse    fixe\n  indenté[/fixed]",
         )
         rich.assertEnriched("/5", "1 < 2 && 3 > 2", "[code]1 < 2 && 3 > 2[/code]")
+    }
+
+    @Test
+    fun `the four raw spaces between chasse and fixe cannot produce a tagged excerpt`() {
+        val range = rich.range("/4", " \u00a0 \u00a0")
+        assertEquals(PostExcerptRange("/4", 16, 20), range)
+        assertEquals(fallback(Reason.EmptySelection), rich.resolve(range))
+    }
+
+    @Test
+    fun `a fully selected inline image can be quoted on its own`() {
+        val image = "https://rehost.diberie.com/Picture/Get/r/591697"
+        rich.assertEnriched("/0", "\uFFFC", "[img]$image[/img]")
     }
 
     @Test
@@ -135,12 +170,7 @@ class PostExcerptResolverTest {
     }
 
     @Test
-    fun `hidden image and missing text inside a spoiler cannot leak into an excerpt`() {
-        val range = rich.range("/0", "seule : \uFFFC puis")
-        assertEquals(
-            fallback(Reason.UnprovedConstruction),
-            resolver.resolve(rich.source, rich.displayed, PostExcerptSelection(listOf(range), imagesVisible = false)),
-        )
+    fun `missing text inside a spoiler cannot leak into an excerpt`() {
         val before = rich.range("/q2/0", "du gras.")
         val after = rich.range("/4", "Texte")
         assertEquals(fallback(Reason.UnprovedConstruction), rich.resolve(before, after))
@@ -168,9 +198,17 @@ class PostExcerptResolverTest {
     }
 
     @Test
+    fun `favori DEV list separators cannot carry a foreign quote after an edit`() =
+        assertForeignSeparatorRefused(2808604, "message.")
+
+    @Test
+    fun `quote toolbar DEV list separators cannot carry a foreign quote after an edit`() =
+        assertForeignSeparatorRefused(2808605, "Traduire ».")
+
+    @Test
     fun `unavailable source and an oversized UTF-8 excerpt are distinguishable`() {
         assertEquals(fallback(Reason.SourceUnavailable), resolver.resolve(
-            null, rich.displayed, PostExcerptSelection(listOf(rich.range("/0", "Gras")), true),
+            null, rich.displayed, PostExcerptSelection(listOf(rich.range("/0", "Gras"))),
         ))
         val source = "é".repeat(8193)
         val pair = Pairing(source, BbcodeContentParser().parse(source))
@@ -183,6 +221,19 @@ class PostExcerptResolverTest {
         val pair = Pairing(source, BbcodeContentParser().parse(source))
 
         assertEquals(fallback(Reason.RoundTripMismatch), pair.resolve(pair.range("/0", source)))
+    }
+
+    private fun assertForeignSeparatorRefused(post: Int, endOfList: String) {
+        val original = pair(post, "dev")
+        val before = original.range("/1", endOfList)
+        val after = original.range("/2", "À tester")
+        assertEquals("$endOfList\n\n[b]À tester[/b]", original.resolve(before, after).enriched())
+        val gap = "$endOfList\n\n[b]À tester"
+        check(gap in original.source)
+        val edited = original.copy(source = original.source.replaceFirst(
+            gap, "$endOfList[quotemsg=2808591,4735,1214571]\n\n[/quotemsg][b]À tester",
+        ))
+        assertEquals(fallback(Reason.AmbiguousAlignment), edited.resolve(before, after))
     }
 
     private fun pair(post: Int, label: String): Pairing {
@@ -212,7 +263,7 @@ class PostExcerptResolverTest {
         }
 
         fun resolve(vararg ranges: PostExcerptRange): PostExcerptResult = PostExcerptResolver().resolve(
-            source, displayed, PostExcerptSelection(ranges.toList(), imagesVisible = true),
+            source, displayed, PostExcerptSelection(ranges.toList()),
         )
     }
 

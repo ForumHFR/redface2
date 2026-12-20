@@ -205,7 +205,9 @@ class TopicViewModelTest {
         val repository = TestPostSourceRepository { source.await() }
         val fallback = QuoteBody.Excerpt("part")
         val enriched = QuoteBody.Excerpt("[b]part[/b]")
-        val excerpt = selectionRequest(post, fallback, revealed = true)
+        val target = TopicExcerptTarget(post, page = 1, wasRevealed = true)
+        val excerpt = selectionRequest(fallback) { error("Expected enrichment") }
+        val capture = CompletableDeferred<TopicExcerptRequest>()
         val drafts = VersionedEditorDraftStore()
         val model = topicViewModel(
             request = topicRequest(page = 1),
@@ -231,12 +233,15 @@ class TopicViewModelTest {
         )
         runCurrent()
         assertTrue(repository.calls.isEmpty())
-        val hidden = excerpt.copy(target = excerpt.target.copy(wasRevealed = false))
+        val hidden = target.copy(wasRevealed = false)
         model.prepareSelectionQuote(hidden, { true }, { error("Hidden post") }) { _, _ -> error("Hidden post") }
         runCurrent()
         assertTrue(repository.calls.isEmpty())
         var opened = false
-        model.prepareSelectionQuote(excerpt, { true }, { error("Expected enrichment") }) { _, _ -> opened = true }
+        model.prepareSelectionQuote(target, { true }, { capture.await() }) { _, _ -> opened = true }
+        runCurrent()
+        assertTrue(repository.calls.isEmpty())
+        capture.complete(excerpt)
         runCurrent()
         assertEquals(listOf(SAMPLE_CAT to post.numreponse), repository.calls)
         assertTrue(drafts.entries.isEmpty())
@@ -267,8 +272,10 @@ class TopicViewModelTest {
         )
         runCurrent()
         var opened = false
-        model.prepareSelectionQuote(selectionRequest(post, fallback), { true }, { error("Expected fallback") }) {
-                _, _ -> opened = true
+        model.prepareSelectionQuote(TopicExcerptTarget(post, 1, false), { true }, {
+            selectionRequest(fallback) { error("Expected fallback") }
+        }) { _, _ ->
+            opened = true
         }
         runCurrent()
         assertEquals(0, formRepository.fetchCalls)
@@ -315,8 +322,10 @@ class TopicViewModelTest {
             postSourceRepository = TestPostSourceRepository { PostSourceResult.NotFound },
         )
         runCurrent()
-        model.prepareSelectionQuote(selectionRequest(post, QuoteBody.Excerpt("part")), { true }, { error("Refused") }) {
-                _, _ -> error("A different account owns the draft")
+        model.prepareSelectionQuote(TopicExcerptTarget(post, 1, false), { true }, {
+            selectionRequest(QuoteBody.Excerpt("part")) { error("Refused") }
+        }) { _, _ ->
+            error("A different account owns the draft")
         }
         advanceUntilIdle()
         assertEquals(0, drafts.writes)
@@ -342,8 +351,10 @@ class TopicViewModelTest {
             postSourceRepository = repository,
         )
         runCurrent()
-        model.prepareSelectionQuote(selectionRequest(post, QuoteBody.Excerpt("part")), { true }, { error("Refused") }) {
-                _, _ -> error("Stale quote opened the editor")
+        model.prepareSelectionQuote(TopicExcerptTarget(post, 1, false), { true }, {
+            selectionRequest(QuoteBody.Excerpt("part")) { error("Refused") }
+        }) { _, _ ->
+            error("Stale quote opened the editor")
         }
         runCurrent()
         assertEquals(1, repository.calls.size)
@@ -360,11 +371,12 @@ class TopicViewModelTest {
     private fun VersionedEditorDraftStore.pendingSelectionBody(): QuoteBody? =
         entries[EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_POST)]?.draft?.pendingInlineQuoteRequest?.quotes?.single()?.body
 
-    private fun selectionRequest(post: Post, fallback: QuoteBody.Excerpt, revealed: Boolean = false) =
+    private fun selectionRequest(fallback: QuoteBody.Excerpt, onRefused: () -> Unit) =
         TopicExcerptRequest(
-            TopicExcerptTarget(post, page = 1, wasRevealed = revealed),
-            PostExcerptSelection(listOf(PostExcerptRange("/0", 0, 4)), imagesVisible = true),
+            PostExcerptSelection(listOf(PostExcerptRange("/0", 0, 4))),
             fallback,
+            isStillVisible = { true },
+            onRefused = onRefused,
         )
 
     @Test

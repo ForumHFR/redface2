@@ -165,9 +165,9 @@ class TopicViewModel @AssistedInject constructor(
         }
 
     internal fun prepareSelectionQuote(
-        excerpt: TopicExcerptRequest,
+        target: TopicExcerptTarget,
         isVisible: () -> Boolean,
-        onRefused: () -> Unit,
+        prepare: suspend () -> TopicExcerptRequest,
         onPrepared: (subcat: Int, page: Int) -> Unit,
     ) {
         val generation = ownerGeneration
@@ -175,21 +175,23 @@ class TopicViewModel @AssistedInject constructor(
         val draftOwner = _state.value.connectedPseudo?.lowercase() ?: return
         fun canContinue(): Boolean {
             val sameOwner = generation == ownerGeneration && session == _state.value.sessionGeneration
-            return sameOwner && currentExcerptTopic(excerpt.target) != null && isVisible()
+            return sameOwner && currentExcerptTopic(target) != null && isVisible()
         }
 
         prepareQuotes(excerpt = true) {
             if (!canContinue()) return@prepareQuotes
-            val enriched = resolveSelectionExcerpt(excerpt)
-            if (!canContinue()) return@prepareQuotes
+            val excerpt = prepare()
+            fun canUseExcerpt(): Boolean = canContinue() && excerpt.isStillVisible()
+            if (!canUseExcerpt()) return@prepareQuotes
+            val enriched = resolveSelectionExcerpt(target.post, excerpt.selection)
+            if (!canUseExcerpt()) return@prepareQuotes
 
             val body = (enriched as? PostExcerptResult.Enriched)?.excerpt ?: excerpt.fallback
             if (body == null) {
-                onRefused()
+                excerpt.onRefused()
             } else {
-                val target = excerpt.target
                 val quote = target.post.toQuoteSelection(target.page, body)
-                persistEditorQuotes(listOf(quote), canContinue = ::canContinue, expectedOwner = draftOwner) {
+                persistEditorQuotes(listOf(quote), canContinue = ::canUseExcerpt, expectedOwner = draftOwner) {
                     currentExcerptTopic(target)?.let { onPrepared(it.subcat, it.page) }
                 }
             }
@@ -210,10 +212,8 @@ class TopicViewModel @AssistedInject constructor(
         return topic.takeIf { postablePage && samePage && samePost }
     }
 
-    private suspend fun resolveSelectionExcerpt(excerpt: TopicExcerptRequest): PostExcerptResult {
-        val selection = excerpt.selection
-            ?: return PostExcerptResult.Fallback(PostExcerptResult.Reason.AmbiguousAlignment)
-        val post = excerpt.target.post
+    private suspend fun resolveSelectionExcerpt(post: Post, selection: PostExcerptSelection?): PostExcerptResult {
+        if (selection == null) return PostExcerptResult.Fallback(PostExcerptResult.Reason.AmbiguousAlignment)
         val source = withTimeoutOrNull(POST_EXCERPT_SOURCE_TIMEOUT_MS) {
             postSourceRepository.getPostSource(request.cat, post.numreponse).getOrNull() as? PostSourceResult.Found
         }
@@ -3896,9 +3896,10 @@ class TopicViewModel @AssistedInject constructor(
 internal data class TopicExcerptTarget(val post: Post, val page: Int, val wasRevealed: Boolean)
 
 internal data class TopicExcerptRequest(
-    val target: TopicExcerptTarget,
     val selection: PostExcerptSelection?,
     val fallback: QuoteBody.Excerpt?,
+    val isStillVisible: () -> Boolean,
+    val onRefused: () -> Unit,
 )
 
 private const val POST_EXCERPT_SOURCE_TIMEOUT_MS = 2_000L
