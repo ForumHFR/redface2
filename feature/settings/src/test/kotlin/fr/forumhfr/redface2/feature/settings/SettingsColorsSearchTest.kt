@@ -32,9 +32,17 @@ class SettingsColorsSearchTest {
     }
 
     @Test
-    fun `post action labels and choices find Affichage`() {
+    fun `post action labels choices and synonyms find Affichage`() {
         val searchable = buildCatalogue().map { it.toSearchable() }
-        val queries = listOf("emplacement des actions", "affichage des actions", "les deux", "icones", "citer")
+        val queries = listOf(
+            "emplacement des boutons",
+            "style des boutons",
+            "boutons",
+            "actions",
+            "les deux",
+            "icones",
+            "citer",
+        )
 
         queries.forEach { query ->
             val results = filterSettingsSections(searchable, query).flatMap { it.items }

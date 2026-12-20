@@ -483,6 +483,8 @@ internal fun buildSettingsCatalogue(
                     "100",
                     stringResource(R.string.settings_theme_title),
                     stringResource(R.string.settings_nav_colors),
+                    stringResource(R.string.settings_post_actions_search_buttons),
+                    stringResource(R.string.settings_post_actions_search_actions),
                     stringResource(R.string.settings_post_actions_placement),
                     stringResource(R.string.settings_post_actions_format),
                     stringResource(R.string.settings_post_actions_description),
