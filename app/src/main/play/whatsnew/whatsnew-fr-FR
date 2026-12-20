@@ -1,2 +1,2 @@
-Redface 2 v0.76.8 — dev.
-- Utilisateurs masqués : un message affiché avec « Afficher » se cite de nouveau, citation multiple comprise, dans les sujets et les MP.
+Redface 2 v0.76.9 — dev.
+- Favori depuis la liste d'une catégorie : « Favori sur le dernier message » fonctionne aussi sur les sujets où il échouait.

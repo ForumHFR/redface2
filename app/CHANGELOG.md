@@ -16,6 +16,12 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.9` — `internal` (dev) — 2026-12-20
+
+Favori depuis la liste d'une catégorie ([#297](https://github.com/ForumHFR/redface2/issues/297)) :
+- « Favori sur le dernier message » fonctionne sur les sujets où HFR sert le lien « Citer » sous sa forme `citer-….htm` ; il répondait « Impossible de trouver le dernier message sans ouvrir le sujet. » (signalé sur un sujet de la catégorie Apple).
+- Quand une page est servie avec cette forme de lien, « Mettre un favori HFR ici » apparaît aussi dans le menu « ⋯ » d'un message, connecté.
+
 ## `0.76.8` — `internal` (dev) — 2026-12-20
 
 Utilisateurs masqués ([#1760](https://github.com/ForumHFR/redface2/issues/1760)) :
