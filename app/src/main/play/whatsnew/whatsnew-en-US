@@ -1,2 +1,2 @@
-Redface 2 v0.76.8 — dev.
-- Hidden users: a post shown with « Afficher » can be quoted again, multi-quote included, in topics and private messages.
+Redface 2 v0.76.9 — dev.
+- Favourite from a category list: « Favori sur le dernier message » now works on the topics where it failed.
