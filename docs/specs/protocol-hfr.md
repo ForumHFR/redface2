@@ -35,6 +35,7 @@ La documentation HTML est issue de la rétro-ingénierie du code de [Redface v1]
 | Liste topics (rewrite SEO) | GET | `/hfr/{cat_slug}/{subcat_slug}/liste_sujet-{page}.htm` | non |
 | Lecture d'un topic | GET | `/forum2.php?config=hfr.inc&cat={cat}&post={post}&page={page}` | non |
 | Posts citants d'un post (#783) | GET | `/forum2.php?config=hfr.inc&cat={cat}&post={post}&numreponse={numreponse}&quote_only=1` | non |
+| Source BBCode d'un post public (#1751) | GET | `/viewbbcode.php?config=hfr.inc&cat={cat}&numreponse={numreponse}` | non |
 | Drapeaux (accueil Redface 2) — REST | GET | `/webservices/rest_api.php?uri=forums/hardwarefr/topics/{participated,read,favorites}/&page={page}&results_per_page={n}` | **oui** |
 | Drapeaux par catégorie — REST | GET | `/webservices/rest_api.php?uri=forums/hardwarefr/categories/{cat}/topics/{participated,read,favorites}/&page={page}&results_per_page={n}` | **oui** |
 | Login | POST | `/login_validation.php?config=hfr.inc&redirect=&url=` | — |
@@ -70,6 +71,25 @@ La documentation HTML est issue de la rétro-ingénierie du code de [Redface v1]
 > **Note sur l'URL "Liste des MPs"** : l'endpoint canonique est `forum1.php?config=hfr.inc&cat=prive&...`, **pas** `message.php?config=hfr.inc` (qui ouvre le composer d'un MP isolé). Vérifié dans le legacy v1 (`HFREndpoints.PRIVATE_MESSAGES_URL`, prouvé en prod ~10 ans) et reproduit dans `:core:network HfrClient.getPrivateMessageListPage()` de Phase 1B.1. Toute la chaîne de query params (`subcat=`, `sondage=0`, `owntopic=0`, etc.) est conservée à l'identique du legacy par défensif — HFR pourrait accepter une URL plus courte mais ce n'est pas testé.
 
 > **Note sur `quote_only=1` — liste des posts citants (#783, capturé live 2026-08-30)** : l'endpoint `forum2.php?config=hfr.inc&cat={cat}&post={post}&numreponse={numreponse}&quote_only=1` renvoie une **page topic filtrée** ne contenant que les posts qui **citent** le `numreponse` cible, dans le **DOM `messagetable` standard** (mêmes sélecteurs que la lecture normale — parsé par `HfrParser.parseCitingPosts`). Accessible **anonymement** (aucun cookie requis ; c'est le canal de lecture du badge « cité N fois », un sujet = une source canonique). **Caveat — pas de bijection avec `citedCount`** : la liste renvoyée n'égale pas forcément le compteur serveur affiché (« Message cité N fois »). Le compteur agrège des **occurrences** (un même post peut citer la cible plusieurs fois ; une citation par un post depuis supprimé compte encore), là où la liste expose des **posts distincts** ; HFR **déduplique** côté serveur (observé mais **non contractuel** — d'où la garde `distinctBy { numreponse }` du repo, gate Fable R2). Il n'y a **pas de pagination** de ce filtre : `page=2` **répète** la première page au lieu d'avancer. Le titre de la feuille reste donc le `citedCount` serveur (autorité de comptage) et le corps liste exactement les rows distinctes renvoyées, sans jamais présenter leur nombre comme un second compteur.
+
+### Source BBCode — `viewbbcode.php` (#1751)
+
+Le GET de `viewbbcode.php` utilise `cat` et `numreponse`, unique par catégorie. Redface 2 interroge
+cet endpoint anonymement, sans suivre les redirections, avec un délai de 3 s et un plafond de 256 Kio
+pour le corps décompressé. Le contrat a été observé le **20/12/2026** sur l’origine HFR et confirmé
+via Cloudflare pour les messages publics et le cas absent. Cloudflare ajoute un script avant `</body>`.
+
+| Réponse observée | Signal HTML | Résultat dans Redface 2 |
+|---|---|---|
+| 200, message public | Un seul `<textarea>` dans la page « BBCode du message » | Source BBCode |
+| 200, message absent | Corps vide hors bannière et script éventuels | Introuvable |
+| 200, `cat=prive` en anonyme | « Vous n'avez pas les droits nécessaires » | Accès refusé |
+| 404, catégorie invalide ou paramètres absents | « Désolé, cette catégorie n'existe pas ! » | Introuvable |
+
+Le parseur déséchappe les entités HTML une seule fois (`&amp;`, `&lt;`, `&gt;`, `&#034;`), convertit
+les CRLF en LF et préserve les blancs. La page source ne fournit ni identifiant de post, ni catégorie,
+ni auteur. Une structure HTML étrangère ou ambiguë est rejetée. Les autres statuts non-2xx restent des
+erreurs HTTP typées.
 
 ### Alerte modération — `modo.php` (#293)
 

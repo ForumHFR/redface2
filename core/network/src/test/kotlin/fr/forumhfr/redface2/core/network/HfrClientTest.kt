@@ -14,6 +14,7 @@ import fr.forumhfr.redface2.core.network.di.NetworkModule
 import fr.forumhfr.redface2.core.network.stats.testClientListeners
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -755,6 +756,83 @@ class HfrClientTest {
         val typed = error as? HfrServerException
             ?: throw AssertionError("expected HfrServerException, got $error")
         assertEquals(503, typed.code)
+    }
+
+    @Test
+    fun `getPostSource uses the exact anonymous URL without sending installed session cookies`() = runTest {
+        installSessionCookies()
+        assertEquals(3, cookies.loadForRequest(server.url("/")).size)
+        val html = sharedParserFixture("viewbbcode_rich.html")
+        server.enqueue(MockResponse().addHeader("Content-Type", "text/html; charset=utf-8").setBody(html))
+
+        assertEquals(html, client.getPostSource(cat = 23, numreponse = 2_808_603))
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/viewbbcode.php?config=hfr.inc&cat=23&numreponse=2808603", request.path)
+        assertEquals("anonymous", request.getHeader("X-RF2-Client"))
+        assertNull(request.getHeader("Cookie"))
+    }
+
+    @Test
+    fun `getPostSource preserves HTTP 404`() = runTest {
+        val html = sharedParserFixture("viewbbcode_invalid_category.html")
+        server.enqueue(MockResponse().setResponseCode(404).setBody(html))
+
+        val error = runCatching { client.getPostSource(cat = 99_999, numreponse = 2_808_600) }.exceptionOrNull()
+
+        assertEquals(404, (error as HfrServerException).code)
+    }
+
+    @Test
+    fun `getPostSource rejects redirects without requesting their target`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login.php"))
+        server.enqueue(MockResponse().setBody("login"))
+
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertEquals(302, (error as HfrServerException).code)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `getPostSource bounds even a chunked body without Content-Length`() = runTest {
+        val maxBody = "a".repeat(256 * 1024)
+        server.enqueue(MockResponse().setChunkedBody(maxBody, 8_192))
+        server.enqueue(MockResponse().setChunkedBody(maxBody + "b", 8_192))
+
+        assertEquals(maxBody, client.getPostSource(cat = 23, numreponse = 2_808_603))
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+        assertEquals(IOException::class.java, error?.javaClass)
+        assertEquals("HFR post source page is too large", error?.message)
+    }
+
+    @Test
+    fun `getPostSource times out while the caller remains active`() = runTest {
+        server.enqueue(MockResponse().setBody("late page").setHeadersDelay(6, TimeUnit.SECONDS))
+
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertTrue("expected a call timeout, got $error", error is InterruptedIOException)
+    }
+
+    @Test
+    fun `cancelling getPostSource during the body read cancels the OkHttp call`() = runTest {
+        val listener = CallLifecycleListener()
+        val cancellableClient = cancellableClient(listener)
+        server.enqueue(MockResponse().setBody("ab").throttleBody(1, 30, TimeUnit.SECONDS))
+
+        val inFlight = async(Dispatchers.IO) {
+            cancellableClient.getPostSource(cat = 23, numreponse = 2_808_603)
+        }
+        try {
+            assertTrue(listener.responseBodyStarted.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+            inFlight.assertCancelledAtCallLevel(listener)
+        } finally {
+            listener.cancelCall()
+            inFlight.cancel()
+        }
     }
 
     @Test

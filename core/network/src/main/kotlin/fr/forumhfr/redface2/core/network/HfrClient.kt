@@ -102,6 +102,25 @@ class HfrClient @Inject constructor(
         }
     }
 
+    /** Fetches the source page for a public post, identified by [cat] and [numreponse]. */
+    suspend fun getPostSource(cat: Int, numreponse: Int): String {
+        val url = baseUrl.newBuilder()
+            .addPathSegment("viewbbcode.php")
+            .addQueryParameter("config", HfrConstants.CONFIG)
+            .addQueryParameter("cat", cat.toString())
+            .addQueryParameter("numreponse", numreponse.toString())
+            .build()
+        val request = Request.Builder().url(url).get().build()
+        return anonymousNoRedirect.newDiagnosticCall(request).executeCancellable(ioDispatcher) { response ->
+            if (!response.isSuccessful) throw HfrServerException(response.code, url.toString())
+            // Check the decoded stream too, since its length can be unknown (gzip or chunked transfer).
+            if (response.body.source().request(MAX_POST_SOURCE_PAGE_BYTES + 1)) {
+                throw IOException("HFR post source page is too large")
+            }
+            response.body.string()
+        }
+    }
+
     /**
      * Fetches the authenticated MP list page. The endpoint is the legacy v1 URL
      * (`forum1.php?config=hfr.inc&cat=prive&...`), which is structurally a topic listing
@@ -1007,9 +1026,9 @@ class HfrClient @Inject constructor(
     }
 
     /**
-     * Anonymous client variant that does NOT follow redirects, for callers that consume
-     * the `Location` header itself (cf. [resolveTopicPageUrl]). Derived once — sharing
-     * the connection pool / dispatcher of [anonymous] — instead of being rebuilt per call.
+     * Anonymous client variant for reads confined to their initial URL. [resolveTopicPageUrl]
+     * consumes the `Location` header and [getPostSource] expects a direct HTML response.
+     * Derived once, sharing the connection pool and dispatcher of [anonymous].
      *
      * The tight [HfrConstants.ProbeCallTimeout] (3 s vs the 30 s default) remains the probe's
      * intrinsic budget when its caller stays active. Coroutine cancellation can interrupt the call
@@ -1078,6 +1097,7 @@ class HfrClient @Inject constructor(
 
     private companion object {
         private const val ADD_FLAG_IGNORED_OWNTOPIC = "0"
+        private const val MAX_POST_SOURCE_PAGE_BYTES = 256L * 1024
 
         // 3xx — any redirect status whose Location header points at the resolved pretty URL
         // (HFR serves 301 in practice, cf. resolveTopicPageUrl ; the range is defensive).
