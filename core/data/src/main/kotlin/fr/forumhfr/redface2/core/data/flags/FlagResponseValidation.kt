@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.data.flags
 
+import fr.forumhfr.redface2.core.data.forum.RestList
 import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
 import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
@@ -14,13 +15,30 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
 /** DTO defaults are convenient elsewhere, but a missing list is not a valid empty flags response. */
-internal fun decodeFlagPage(json: Json, body: String): RestListEnvelope<RestTopic> {
+internal fun decodeFlagPage(
+    json: Json,
+    body: String,
+    requirePagination: Boolean = false,
+): RestListEnvelope<RestTopic> {
     val root = json.parseToJsonElement(body) as? JsonObject
     val resource = root?.get("resource") as? JsonObject
     if (resource == null || "resources" !in resource || "results_count" !in resource) {
         throw SerializationException("Missing flags list schema")
     }
+    if (requirePagination && ("page" !in resource || "results_per_page" !in resource)) {
+        throw SerializationException("Missing favourite position lookup pagination")
+    }
     return json.decodeFromString<RestListEnvelope<RestTopic>>(body)
+}
+
+internal fun RestList<RestTopic>.requireFavoritePage(expectedPage: Int, paginatedRows: Int, precedingRows: Int = 0) {
+    val offset = (expectedPage - 1L) * resultsPerPage
+    val expectedRows = minOf(resultsPerPage.toLong(), resultsCount - offset)
+    val validPageSize = resultsPerPage > 0 || resultsCount == 0
+    val validPage = page == expectedPage && offset == precedingRows.toLong()
+    if (!validPageSize || !validPage || expectedRows != paginatedRows.toLong()) {
+        throw SerializationException("Inconsistent pagination in favourite position lookup")
+    }
 }
 
 internal class FlagPageCapException : IllegalStateException("Flags page limit reached")

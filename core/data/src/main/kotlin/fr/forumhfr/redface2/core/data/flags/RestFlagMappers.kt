@@ -82,6 +82,9 @@ internal object RestFlagMappers {
         toFlag(dto, type, fallbackCat)
     }
 
+    fun containsFavorite(envelope: RestListEnvelope<RestTopic>, topicId: Int): Boolean =
+        envelope.resource.resources.any { it.id == topicId && it.flagOwntopic == FLAG_OWNTOPIC_FAVORITE }
+
     /**
      * #251 — supplement for flagged STICKY topics that the per-cat REST flag buckets DROP (observed
      * in categories with no subcategory, e.g. cat 32 « IA » : the sticky « Règles » topic carries a

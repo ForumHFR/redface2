@@ -8858,6 +8858,29 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `a failed favorite probe resumes reading on the placement page`() = runTest {
+        val cached = fakeTopic(page = 4, totalPages = 5, posts = listOf(fakePost(50), fakePost(55)))
+        val networkReady = CompletableDeferred<Unit>()
+        val repository = flagRevalidation(cached, cached, networkReady)
+        val search = FakeSearchRepository(pageToResolve = null)
+        val viewModel = topicViewModel(
+            request = flagResumeRequest(page = 4, scrollTo = 55).copy(resolveScrollToPage = true),
+            topicRepository = repository,
+            authRepository = FakeAuthRepository(AuthState.Authenticated("alice")),
+            searchRepository = search,
+        )
+
+        viewModel.effects.test {
+            assertEquals(TopicEffect.ScrollToPost(55, lastRead = true), awaitItem())
+            assertEquals(listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 55)), search.resolveCalls)
+            assertEquals(4, repository.calls.single().third)
+            assertTrue(assertMode<TopicUiState.Mode.Loaded>(viewModel.state.value).provisional)
+            assertTrue((viewModel.state.value.landing as TopicUiState.Landing.Pending).flagRead)
+            networkReady.complete(Unit)
+        }
+    }
+
+    @Test
     fun `resolveScrollToPage without scrollTo is a plain load, no probe (#750)`() = runTest {
         val repository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(fakeTopic(1, 1)) }))
         val search = FakeSearchRepository(pageToResolve = 5)

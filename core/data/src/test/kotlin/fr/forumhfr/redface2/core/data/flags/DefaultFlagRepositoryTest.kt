@@ -2878,6 +2878,43 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
+    fun `a newly added favourite invalidates an empty inventory until the next requested refresh`() = runTest {
+        val context = sampleFlagAddContext()
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+        }
+        val dao = stubFlagDao()
+        val now = Instant.parse("2026-05-03T12:00:00Z")
+        val emptyInventory = FlagCacheSnapshot(emptyList(), successfulCoverage(FlagType.FAVORITE, now))
+        dao.replaceSnapshot("xat", FlagType.FAVORITE, emptyInventory)
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, flagDao = dao, hfrClient = hfr)
+
+        repo.observeCached(FlagType.FAVORITE).test {
+            assertTrue((awaitItem() as FlagsResult.Success).flags.isEmpty())
+
+            assertTrue(repo.addFlag(context, "xat").isSuccess)
+
+            assertEquals(FlagsResult.NotLoaded, awaitItem())
+        }
+        assertTrue(dao.getCoverage("xat", FlagType.FAVORITE).isEmpty())
+        repo.clearSessionCache()
+        assertEquals(FlagsResult.NotLoaded, repo.observeCached(FlagType.FAVORITE).first())
+        coVerify(exactly = 1) { api.getCategoryFlagTopics(any(), any(), any(), any(), any(), useAuth = true) }
+        coVerify(exactly = 1) { api.getTopicList(any(), any(), any(), any(), useAuth = true) }
+        coVerify(exactly = 0) { forum.getCategories(any()) }
+        coVerify(exactly = 1) { hfr.addFlag(context) }
+
+        coEvery {
+            api.getCategoryFlagTopics(context.cat, HfrRestFlagBucket.FAVORITES, page = 1, resultsPerPage = 50)
+        } returns capturedParticipatedFixture.replace("\"flag_owntopic\": 1", "\"flag_owntopic\": 3")
+        val refreshed = repo.refresh(FlagType.FAVORITE) as FlagsResult.Success
+        assertEquals(context.topicId, refreshed.flags.single().topicId)
+    }
+
+    @Test
     fun `a favourite found by the write-time lookup requires confirmation`() = runTest {
         val (api, forum) = wireDeps {
             stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
@@ -2897,6 +2934,48 @@ class DefaultFlagRepositoryTest {
         coVerify(exactly = 0) { hfr.addFlag(any()) }
         assertTrue(repo.addFlag(context, "xat", allowMove = true).isSuccess)
         coVerify(exactly = 1) { hfr.addFlag(context) }
+    }
+
+    @Test
+    fun `an ordinary favourite found in topics last after a bucket miss requires confirmation`() = runTest {
+        val context = sampleFlagAddContext()
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+        assertFalse(repo.resolveFavorite(context.cat, context.topicId).getOrThrow())
+        val favourite = capturedParticipatedFixture.replace("\"flag_owntopic\": 1", "\"flag_owntopic\": 3")
+        coEvery {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns favourite
+
+        val result = repo.addFlag(context, "xat")
+
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
+        assertTrue(result.exceptionOrNull() is FavoriteMoveConfirmationRequired)
+    }
+
+    @Test
+    fun `addFlag refuses a topics last page that claims results but contains no rows`() = runTest {
+        val context = sampleFlagAddContext().copy(cat = 13, topicId = 100_217, subcat = null)
+        val emptyBucket = fixture("rest_cat13_favorites_empty_despite_sticky.json")
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, emptyBucket) }
+        val missingRows = EMPTY_PAGE.replace("\"results_count\": 0", "\"results_count\": 42")
+        coEvery {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns missingRows
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+
+        val unconfirmed = repo.addFlag(context, "xat")
+        val confirmed = repo.addFlag(context, "xat", allowMove = true)
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
+        for (result in listOf(unconfirmed, confirmed)) {
+            val failure = result.exceptionOrNull()
+            assertTrue(failure is SerializationException)
+            assertEquals("Inconsistent pagination in favourite position lookup", failure?.message)
+        }
     }
 
     @Test
