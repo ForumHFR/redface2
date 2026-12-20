@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.ui.post
 import android.app.Application
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -73,7 +74,8 @@ class PostSelectionActionsTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val toolbar = RecordingSelectionToolbar()
+    private val toolbar = RecordingSelectionMenu()
+    private val dropdown = RecordingSelectionMenu()
     private val previewParser = BbcodePreviewParser(BbcodeContentParser()::parse)
     private val application: Application get() = ApplicationProvider.getApplicationContext()
 
@@ -84,13 +86,13 @@ class PostSelectionActionsTest {
         compose.runOnIdle {
             val share = toolbar.item(application.getString(R.string.post_image_menu_share))
             val search = toolbar.item(application.getString(R.string.post_selection_web_search))
-            val expectedOrder = listOf(
+            assertMenuOrder(
+                toolbar,
                 TextContextMenuKeys.CopyKey,
                 TextContextMenuKeys.SelectAllKey,
                 share.key,
                 search.key,
             )
-            assertEquals(expectedOrder, toolbar.items.map { it.key }.filter { it in expectedOrder })
 
             share.onClick(toolbar)
             assertTrue(toolbar.isClosed)
@@ -108,24 +110,29 @@ class PostSelectionActionsTest {
     }
 
     @Test
-    fun `quote action captures the selected word before closing and precedes share and search`() {
+    fun `touch toolbar puts quote first and captures the selected word before closing`() {
         val quotes = mutableListOf<QuoteBody.Excerpt>()
         setMenuContent {
-            PostRenderer(PostContent(listOf(paragraph("Excerpt then more"))), selectable = true,
+            PostRenderer(PostContent(listOf(paragraph(PARTIAL_SELECTION_LINE))), selectable = true,
                 leadingSelectionActions = quoteSelectionActions {
                     assertFalse(toolbar.isClosed)
                     quotes += it
                 })
         }
-        longPressExcerpt("Excerpt then more")
+        longPressExcerpt(PARTIAL_SELECTION_LINE)
 
         compose.runOnIdle {
-            val labels = toolbar.items.map { it.label }
-            val quote = application.getString(R.string.post_header_quote)
-            val share = application.getString(R.string.post_image_menu_share)
-            val search = application.getString(R.string.post_selection_web_search)
-            assertEquals(listOf(quote, share, search), labels.filter { it in listOf(quote, share, search) })
-            toolbar.item(quote).onClick(toolbar)
+            val quote = toolbar.item(application.getString(R.string.post_header_quote))
+            assertEquals(quote.key, toolbar.firstComponentKey)
+            assertMenuOrder(
+                toolbar,
+                quote.key,
+                TextContextMenuKeys.CopyKey,
+                TextContextMenuKeys.SelectAllKey,
+                toolbar.item(application.getString(R.string.post_image_menu_share)).key,
+                toolbar.item(application.getString(R.string.post_selection_web_search)).key,
+            )
+            quote.onClick(toolbar)
             assertTrue(toolbar.isClosed)
         }
         assertEquals(listOf(QuoteBody.Excerpt("Excerpt")), quotes)
@@ -134,16 +141,74 @@ class PostSelectionActionsTest {
     @Test
     fun `quote action is omitted when the preview parser is unavailable`() {
         setMenuContent(previewParser = null) {
-            PostRenderer(PostContent(listOf(paragraph(EXCERPT))), selectable = true,
+            PostRenderer(PostContent(listOf(paragraph(PARTIAL_SELECTION_LINE))), selectable = true,
                 leadingSelectionActions = quoteSelectionActions { error("Unverified selection opened the editor") })
         }
-        longPressExcerpt()
+        longPressExcerpt(PARTIAL_SELECTION_LINE)
 
         compose.runOnIdle {
             val labels = toolbar.items.map { it.label }
             assertFalse(application.getString(R.string.post_header_quote) in labels)
-            assertTrue(application.getString(R.string.post_image_menu_share) in labels)
-            assertTrue(application.getString(R.string.post_selection_web_search) in labels)
+            assertMenuOrder(
+                toolbar,
+                TextContextMenuKeys.CopyKey,
+                TextContextMenuKeys.SelectAllKey,
+                toolbar.item(application.getString(R.string.post_image_menu_share)).key,
+                toolbar.item(application.getString(R.string.post_selection_web_search)).key,
+            )
+        }
+    }
+
+    @Test
+    fun `secondary click keeps quote between the native and other post actions`() {
+        setMenuContent {
+            PostRenderer(
+                PostContent(listOf(paragraph(PARTIAL_SELECTION_LINE))),
+                selectable = true,
+                leadingSelectionActions = quoteSelectionActions {},
+            )
+        }
+        longPressExcerpt(PARTIAL_SELECTION_LINE)
+        compose.onNodeWithText(PARTIAL_SELECTION_LINE).performMouseInput { rightClick() }
+        awaitMenu(dropdown)
+
+        compose.runOnIdle {
+            assertMenuOrder(
+                dropdown,
+                TextContextMenuKeys.CopyKey,
+                TextContextMenuKeys.SelectAllKey,
+                dropdown.item(application.getString(R.string.post_header_quote)).key,
+                dropdown.item(application.getString(R.string.post_image_menu_share)).key,
+                dropdown.item(application.getString(R.string.post_selection_web_search)).key,
+            )
+        }
+    }
+
+    @Test
+    fun `native copy keeps the inline image alternative with quote available`() {
+        val url = "https://example.test/diagram.png"
+        val alternative = "A diagram"
+        val inlines = listOf(PostInline.Text("$EXCERPT "), PostInline.InlineImage(url, alternative))
+        val post = PostContent(listOf(PostBlock.Paragraph(inlines)))
+        val ledger = MediaAttemptLedger().apply {
+            val now = System.currentTimeMillis()
+            settleFailure(url, generation = 0, kind = MediaAttemptKind.PROBE, nowMillis = now)
+            settleFailure(url, generation = 0, kind = MediaAttemptKind.PAINTER, nowMillis = now)
+        }
+        setMenuContent {
+            CompositionLocalProvider(LocalMediaAttemptLedger provides ledger) {
+                PostRenderer(post, selectable = true, leadingSelectionActions = quoteSelectionActions {})
+            }
+        }
+        val expected = "$EXCERPT $alternative"
+        longPressExcerpt(expected)
+
+        compose.runOnIdle {
+            toolbar.items.single { it.key == TextContextMenuKeys.SelectAllKey }.onClick(toolbar)
+            toolbar.items.single { it.key == TextContextMenuKeys.CopyKey }.onClick(toolbar)
+            val clipboard = application.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            assertEquals(expected, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+            assertTrue(toolbar.isClosed)
         }
     }
 
@@ -283,7 +348,7 @@ class PostSelectionActionsTest {
     @Test
     fun `secondary click without selection omits post actions`() {
         val leading = PostSelectionAction("first", "First action") {}
-        setMenuContent {
+        setMenuContent(toolbarProvider = null) {
             PostRenderer(
                 PostContent(listOf(paragraph(EXCERPT))),
                 selectable = true,
@@ -292,11 +357,13 @@ class PostSelectionActionsTest {
         }
 
         compose.onNodeWithText(EXCERPT).performMouseInput { rightClick() }
-        awaitMenu()
+        awaitMenu(dropdown)
 
         compose.runOnIdle {
-            assertFalse(toolbar.items.any { it.key == leading.key })
-            assertNoPlainTextActions()
+            assertEquals(1, dropdown.openCount)
+            assertTrue(dropdown.items.any { it.key == TextContextMenuKeys.SelectAllKey })
+            assertFalse(dropdown.items.any { it.key == leading.key })
+            assertNoPlainTextActions(dropdown)
         }
     }
 
@@ -436,10 +503,14 @@ class PostSelectionActionsTest {
         assertNull(shadowOf(application).nextStartedActivity)
     }
 
-    private fun assertNoPlainTextActions() {
-        val labels = toolbar.items.map { it.label }
+    private fun assertNoPlainTextActions(menu: RecordingSelectionMenu = toolbar) {
+        val labels = menu.items.map { it.label }
         assertFalse(application.getString(R.string.post_image_menu_share) in labels)
         assertFalse(application.getString(R.string.post_selection_web_search) in labels)
+    }
+
+    private fun assertMenuOrder(menu: RecordingSelectionMenu, vararg expectedKeys: Any) {
+        assertEquals(expectedKeys.asList(), menu.items.map { it.key }.filter { it in expectedKeys })
     }
 
     private fun selectExcerpt(leadingActions: List<PostSelectionAction> = emptyList()) {
@@ -452,14 +523,15 @@ class PostSelectionActionsTest {
 
     private fun setMenuContent(
         previewParser: BbcodePreviewParser? = this.previewParser,
+        toolbarProvider: TextContextMenuProvider? = toolbar,
         content: @Composable () -> Unit,
     ) {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(
                     LocalQuoteSelectionPreviewParser provides previewParser,
-                    LocalTextContextMenuToolbarProvider provides toolbar,
-                    LocalTextContextMenuDropdownProvider provides toolbar,
+                    LocalTextContextMenuToolbarProvider provides toolbarProvider,
+                    LocalTextContextMenuDropdownProvider provides dropdown,
                     content = content,
                 )
             }
@@ -475,8 +547,8 @@ class PostSelectionActionsTest {
         awaitMenu()
     }
 
-    private fun awaitMenu() {
-        compose.waitUntil(timeoutMillis = 5_000) { toolbar.hasOpened }
+    private fun awaitMenu(menu: RecordingSelectionMenu = toolbar) {
+        compose.waitUntil(timeoutMillis = 5_000) { menu.hasOpened }
     }
 
     private fun quotedPost() = PostContent(
@@ -493,17 +565,21 @@ class PostSelectionActionsTest {
 
     private fun paragraph(text: String) = PostBlock.Paragraph(listOf(PostInline.Text(text)))
 
-    private class RecordingSelectionToolbar : TextContextMenuProvider, TextContextMenuSession {
+    private class RecordingSelectionMenu : TextContextMenuProvider, TextContextMenuSession {
         private val closed = CompletableDeferred<Unit>()
         val isClosed: Boolean get() = closed.isCompleted
 
         @Volatile
         private var provider: TextContextMenuDataProvider? = null
         val hasOpened: Boolean get() = provider != null
+        var openCount = 0
+            private set
+        val firstComponentKey: Any get() = requireNotNull(provider).data().components.first().key
         val items: List<TextContextMenuItem>
             get() = requireNotNull(provider).data().components.filterIsInstance<TextContextMenuItem>()
 
         override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+            openCount += 1
             provider = dataProvider
             closed.await()
         }
@@ -517,6 +593,7 @@ class PostSelectionActionsTest {
 
     private companion object {
         const val EXCERPT = "Excerpt"
+        const val PARTIAL_SELECTION_LINE = "$EXCERPT then more"
         const val QUOTE_BODY = "Selected quote"
     }
 }
