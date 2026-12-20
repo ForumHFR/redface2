@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
@@ -17,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -29,7 +27,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -86,6 +83,7 @@ import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
@@ -105,7 +103,8 @@ import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
 import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
-import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActions
+import fr.forumhfr.redface2.core.ui.post.PostActionRow
+import fr.forumhfr.redface2.core.ui.post.PostActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
@@ -117,7 +116,6 @@ import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
-import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
@@ -1095,6 +1093,7 @@ private fun PrivateMessageThreadReader(
                 },
                 onOpenProfile = callbacks.onOpenProfile,
                 onOpenMessageMenu = presentation.onOpenMessageMenu,
+                onEdit = callbacks.editWithDepartureAnchor(pageInteraction),
                 onImageLongPress = presentation.onImageLongPress,
                 onOpenImageViewer = presentation.onOpenImageViewer,
                 zoomState = zoomState,
@@ -1222,14 +1221,9 @@ private fun ThreadMessageMenuHost(
             authorBlocked = authorBlocked,
             contentVisible = contentVisible,
             onDismiss = presentation.onCloseMessageMenu,
-            onEdit = callbacks.onEdit?.takeIf {
-                canEditPrivateMessage(message, connectedPseudo, state.editActionsAvailable, mode.thread)
-            }?.let { edit ->
-                {
-                    pageInteraction.alignedDepartureAnchor()?.let(callbacks.onAnchorSettled)
-                    edit(message)
-                }
-            },
+            onEdit = callbacks.editWithDepartureAnchor(pageInteraction)
+                ?.takeIf { contentVisible && state.canEditMessage(mode, message) }
+                ?.let { edit -> { edit(message) } },
             onOpenProfile = message.profileId?.let { profileId ->
                 { callbacks.onOpenProfile(profileId, message.author, message.avatarUrl) }
             },
@@ -1624,6 +1618,8 @@ internal fun ThreadMessages(
     onDoubleTapRefresh: () -> Unit = {},
     collapsedNumreponses: Set<Int> = mode.hiddenNumreponses,
     onRevealHiddenMessage: (Int) -> Unit = {},
+    onEdit: ((Post) -> Unit)? = null,
+    actionsInteractive: Boolean = true,
 ) {
     val page = mode.thread.page
     val messages = mode.thread.messages
@@ -1748,7 +1744,11 @@ internal fun ThreadMessages(
                         egoPostHighlighted = message.numreponse in egoPostNumreponses,
                     ),
                     postHeaderEmphasis = state.postHeaderEmphasis,
-                    quoteActionsInHeader = quoteAffordances != null && state.quoteActionsInHeader,
+                    postActions = state.postActions,
+                    actionsInteractive = actionsInteractive,
+                    onEdit = onEdit?.takeIf { state.canEditMessage(mode, message) }?.let { edit ->
+                        { edit(message) }
+                    },
                     // #1042 — same gate as the topic card (#208): a message whose page row carried no
                     // profile link ([Post.profileId] null) keeps its identity line inert.
                     onOpenProfile = message.profileId?.let { profileId ->
@@ -1764,6 +1764,20 @@ internal fun ThreadMessages(
         }
     }
 }
+
+private fun PrivateMessageThreadCallbacks.editWithDepartureAnchor(
+    pageInteraction: PrivateMessagePageInteraction,
+): ((Post) -> Unit)? = onEdit?.let { edit ->
+    { message ->
+        pageInteraction.alignedDepartureAnchor()?.let(onAnchorSettled)
+        edit(message)
+    }
+}
+
+private fun PrivateMessageThreadUiState.canEditMessage(
+    mode: PrivateMessageThreadUiState.Mode.Content,
+    message: Post,
+): Boolean = canEditPrivateMessage(message, connectedPseudo, editActionsAvailable, mode.thread)
 
 /** Fail-closed MP quote gate shared structurally by « Citer » and the direct basket toggle. */
 private fun messageQuoteAffordances(
@@ -1914,7 +1928,8 @@ internal fun MessageCard(
     staffByPseudo: Map<String, AuthorRole> = emptyMap(),
     presentation: ReadingPostCardPresentation = ReadingPostCardPresentation(),
     postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
-    quoteActionsInHeader: Boolean = false,
+    postActions: PostActionPreferences = PostActionPreferences(),
+    actionsInteractive: Boolean = true,
     multiQuoteSelected: Boolean = false,
     /** #1391 — MP list-owned reset signal; direct hosts keep the stable default. */
     selectionEpoch: Int = 0,
@@ -1924,6 +1939,7 @@ internal fun MessageCard(
     onOpenImageViewer: ((PostImageTarget) -> Unit)? = null,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
     quoteAffordances: MessageQuoteAffordances? = null,
+    onEdit: (() -> Unit)? = null,
 ) {
     // #287/#1042 — structural spacing from the active density preset, like the shared card's body.
     val m = LocalDisplayMetrics.current
@@ -1950,6 +1966,13 @@ internal fun MessageCard(
             staffByPseudo = staffByPseudo,
         )
     }
+    val actions = PostActions(
+        onQuote = quoteAffordances?.onQuote,
+        onToggleMultiQuote = quoteAffordances?.onToggleMultiQuote,
+        onEdit = onEdit,
+        multiQuoteSelected = multiQuoteSelected,
+        interactive = actionsInteractive,
+    )
     ReadingPostCard(
         post = message,
         leadingSelectionActions = quoteSelectionActions(quoteAffordances?.onQuoteSelection),
@@ -1977,7 +2000,7 @@ internal fun MessageCard(
                 else -> null
             }
             PostIdentityBand(
-                modifier = Modifier.semantics {
+                modifier = Modifier.testTag(MESSAGE_IDENTITY_BAND_TAG).semantics {
                     when {
                         presentation.egoPostHighlighted -> {
                             stateDescription = egoPostStateDescription
@@ -2006,15 +2029,7 @@ internal fun MessageCard(
                     onAuthorClick = onOpenProfile,
                     onAuthorClickLabel = openProfileLabel,
                     supportingContentColorOverride = supportingContentColorOverride,
-                    quoteActions = quoteAffordances.takeIf { quoteActionsInHeader }?.let { actions ->
-                        {
-                            PostHeaderQuoteActions(
-                                onQuote = actions.onQuote,
-                                onToggleMultiQuote = actions.onToggleMultiQuote,
-                                multiQuoteSelected = multiQuoteSelected,
-                            )
-                        }
-                    },
+                    actions = actions.forHeader(postActions),
                     pseudo = if (isCreator || authorRole != null) {
                         {
                             Row(
@@ -2096,72 +2111,22 @@ internal fun MessageCard(
         } else {
             null
         },
-        footer = quoteAffordances.takeUnless { quoteActionsInHeader }?.let { actions ->
+        footer = actions.takeIf { postActions.placement.showsBottom && !it.isEmpty }?.let {
             {
-                MessageQuoteActions(
-                    actions = actions,
-                    multiQuoteSelected = multiQuoteSelected,
-                    horizontalPadding = m.cardBodyHorizontal,
+                PostActionRow(
+                    actions = it,
+                    format = postActions.format,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = m.cardBodyHorizontal)
+                        .testTag(MESSAGE_POST_ACTIONS_ROW_TAG),
                 )
             }
         },
     )
 }
 
-/** #1074/#1102 — direct MP quote actions, aligned with the topic card's per-post actions row. */
-@Composable
-private fun MessageQuoteActions(
-    actions: MessageQuoteAffordances,
-    multiQuoteSelected: Boolean,
-    horizontalPadding: Dp,
-) {
-    val readingColors = readingContentColors()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(horizontal = horizontalPadding),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        val toggleDescription = stringResource(
-            if (multiQuoteSelected) {
-                R.string.messages_multi_quote_remove
-            } else {
-                R.string.messages_multi_quote_add
-            },
-        )
-        TextButton(
-            onClick = actions.onToggleMultiQuote,
-            colors = if (multiQuoteSelected) {
-                ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor)
-            } else {
-                ButtonDefaults.textButtonColors(
-                    contentColor = readingColors.onBodyVariant,
-                )
-            },
-            modifier = Modifier.semantics {
-                contentDescription = toggleDescription
-                selected = multiQuoteSelected
-            },
-        ) {
-            Text(
-                text = stringResource(
-                    if (multiQuoteSelected) {
-                        R.string.messages_multi_quote_remove_short
-                    } else {
-                        R.string.messages_multi_quote_add_short
-                    },
-                ),
-            )
-        }
-        TextButton(
-            onClick = actions.onQuote,
-            colors = ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor),
-        ) {
-            Text(text = stringResource(R.string.messages_quote))
-        }
-    }
-}
+internal const val MESSAGE_IDENTITY_BAND_TAG = "message_identity_band"
+internal const val MESSAGE_POST_ACTIONS_ROW_TAG = "message_post_actions_row"
 
 /** Topic-parity menu glyph reused by visible and hidden MP cards. */
 @Composable

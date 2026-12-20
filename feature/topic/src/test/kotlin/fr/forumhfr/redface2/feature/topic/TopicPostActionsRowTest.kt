@@ -108,7 +108,7 @@ class TopicPostActionsRowTest {
         composeTestRule.waitForIdle()
 
         // Sanity: the selection DID land (button flipped) — we compare a selected card, not a no-op.
-        composeTestRule.onNodeWithText(REMOVE_LABEL).assertIsDisplayed()
+        composeTestRule.onNodeWithText(REMOVE_LABEL, useUnmergedTree = true).assertIsDisplayed()
         // The shift was THE bug (#882): the pill used to push everything below it by its own
         // height on every tap. DpRect equality = an exact 0 px delta on every edge.
         assertEquals(
@@ -135,7 +135,7 @@ class TopicPostActionsRowTest {
 
         // …and is still there after: only the DYNAMIC basket pill was dropped by #882 P1.
         composeTestRule.onNodeWithText(CITED_PILL_3).assertIsDisplayed()
-        composeTestRule.onNodeWithText(REMOVE_LABEL).assertIsDisplayed()
+        composeTestRule.onNodeWithText(REMOVE_LABEL, useUnmergedTree = true).assertIsDisplayed()
         assertEquals(
             "post body must not move even when the stable cited pill is present",
             bodyBefore,

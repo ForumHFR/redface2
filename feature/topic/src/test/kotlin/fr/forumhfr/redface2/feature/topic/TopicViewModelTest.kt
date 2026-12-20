@@ -21,6 +21,9 @@ import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -1978,12 +1981,16 @@ class TopicViewModelTest {
             authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
             userPreferencesRepository = preferences,
         )
-        assertFalse(viewModel.state.value.quoteActionsInHeader)
+        assertEquals(PostActionPreferences(), viewModel.state.value.postActions)
 
-        preferences.setQuoteActionsInHeader(true)
+        preferences.setPostActionPlacement(PostActionPlacement.BOTH)
+        preferences.setPostActionFormat(PostActionFormat.ICONS)
         runCurrent()
 
-        assertTrue(viewModel.state.value.quoteActionsInHeader)
+        assertEquals(
+            PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS),
+            viewModel.state.value.postActions,
+        )
     }
 
     @Test
@@ -11134,12 +11141,16 @@ internal class FakeUserPreferencesRepository(
 
     override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
 
-    private val quoteActionsInHeader = MutableStateFlow(false)
+    private val postActions = MutableStateFlow(PostActionPreferences())
 
-    override fun observeQuoteActionsInHeader(): Flow<Boolean> = quoteActionsInHeader
+    override fun observePostActions(): Flow<PostActionPreferences> = postActions
 
-    override suspend fun setQuoteActionsInHeader(enabled: Boolean) {
-        quoteActionsInHeader.value = enabled
+    override suspend fun setPostActionPlacement(placement: PostActionPlacement) {
+        postActions.value = postActions.value.copy(placement = placement)
+    }
+
+    override suspend fun setPostActionFormat(format: PostActionFormat) {
+        postActions.value = postActions.value.copy(format = format)
     }
 
     override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(topicEgoQuoteEnabled)

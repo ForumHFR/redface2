@@ -267,8 +267,8 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                 _state.update { it.copy(postHeaderEmphasis = preferences.postHeaderEmphasis) }
             }
             .launchIn(viewModelScope)
-        userPreferencesRepository.observeQuoteActionsInHeader()
-            .onEach { enabled -> _state.update { it.copy(quoteActionsInHeader = enabled) } }
+        userPreferencesRepository.observePostActions()
+            .onEach { preferences -> _state.update { it.copy(postActions = preferences) } }
             .launchIn(viewModelScope)
         // #1050 — the two #874 Ego preferences are deliberately independent flows (a message can
         // keep its EgoPost background while an auto-quote inside keeps its own EgoQuote marker).
@@ -589,7 +589,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         val fullWidthPosts = _state.value.fullWidthPosts
         val showSignatures = _state.value.showSignatures
         val postHeaderEmphasis = _state.value.postHeaderEmphasis
-        val quoteActionsInHeader = _state.value.quoteActionsInHeader
+        val postActions = _state.value.postActions
         val egoQuoteEnabled = _state.value.egoQuoteEnabled
         val egoPostEnabled = _state.value.egoPostEnabled
         val showPageFabs = _state.value.showPageFabs
@@ -620,7 +620,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                 fullWidthPosts = fullWidthPosts,
                 showSignatures = showSignatures,
                 postHeaderEmphasis = postHeaderEmphasis,
-                quoteActionsInHeader = quoteActionsInHeader,
+                postActions = postActions,
                 egoQuoteEnabled = egoQuoteEnabled,
                 egoPostEnabled = egoPostEnabled,
                 showPageFabs = showPageFabs,

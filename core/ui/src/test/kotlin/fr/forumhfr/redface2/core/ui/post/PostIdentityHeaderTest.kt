@@ -1,12 +1,14 @@
 package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.heading
@@ -19,10 +21,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,40 +76,37 @@ class PostIdentityHeaderTest {
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @Config(qualifiers = "w480dp-h780dp-xxhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `edited metadata uses two lines with header quotes on a narrow card`() {
+    fun `header icons move below the menu when the date would lose its width`() {
+        val width = mutableStateOf(420.dp)
         composeTestRule.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                PostIdentityHeader(
-                    author = "PlumeVerte",
-                    avatarUrl = null,
-                    dateText = "01/08/2026 12:15:00",
-                    // Private-message inset plus the standard header gutter.
-                    modifier = Modifier.padding(horizontal = 28.dp),
-                    onAvatarClick = {},
-                    quoteActions = { Box(Modifier.size(width = 96.dp, height = 48.dp)) },
-                    trailing = { Box(Modifier.size(48.dp)) },
-                    dateTrailing = { Text("· édité", style = MaterialTheme.typography.labelMedium) },
-                )
+                Box(Modifier.width(width.value)) {
+                    PostIdentityHeader(
+                        author = "PlumeVerte",
+                        avatarUrl = null,
+                        dateText = "01/08/2026 12:15:00",
+                        onAvatarClick = {},
+                        actions = PostHeaderActions(
+                            PostActions(onQuote = {}, onEdit = {}, onToggleMultiQuote = {}),
+                            PostActionFormat.ICONS,
+                        ),
+                        trailing = { Box(Modifier.size(48.dp).testTag("menu")) },
+                        dateTrailing = { Text("· édité", style = MaterialTheme.typography.labelMedium) },
+                    )
+                }
             }
         }
 
-        val dateLines = textLineTops("01/08/2026")
-        val timeLines = textLineTops("12:15:00")
-        val editLine = textLineTops("· édité").single()
-        assertEquals(timeLines.last(), editLine, 0f)
-        assertTrue(dateLines.first() < editLine)
-        assertEquals(2, (dateLines + timeLines + editLine).distinct().size)
-    }
-
-    private fun textLineTops(text: String): List<Float> {
-        val node = composeTestRule.onNodeWithText(text, substring = true).fetchSemanticsNode()
-        val layouts = mutableListOf<TextLayoutResult>()
-        val readLayout = requireNotNull(node.config[SemanticsActions.GetTextLayoutResult].action)
-        assertTrue(readLayout(layouts))
-        val layout = layouts.single()
-        return List(layout.lineCount) { node.boundsInRoot.top + layout.getLineTop(it) }
+        val quote = composeTestRule.onNodeWithContentDescription("Citer")
+        val menu = composeTestRule.onNodeWithTag("menu")
+        assertEquals(menu.fetchSemanticsNode().boundsInRoot.top, quote.fetchSemanticsNode().boundsInRoot.top, 0f)
+        composeTestRule.runOnIdle { width.value = 240.dp }
+        assertTrue(quote.fetchSemanticsNode().boundsInRoot.top >= menu.fetchSemanticsNode().boundsInRoot.bottom)
+        composeTestRule.onNodeWithText("01/08/2026").assertIsDisplayed()
+        composeTestRule.onNodeWithText("12:15:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("· édité").assertIsDisplayed()
     }
 
     @Test

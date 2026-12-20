@@ -2,6 +2,9 @@ package fr.forumhfr.redface2.feature.messages
 
 import androidx.lifecycle.SavedStateHandle
 
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
@@ -132,7 +135,7 @@ class PrivateMessageThreadViewModelTest {
             egoQuoteEnabled: Flow<Boolean> = MutableStateFlow(true),
             egoPostEnabled: Flow<Boolean> = MutableStateFlow(true),
             showPageFabs: Flow<Boolean> = MutableStateFlow(true),
-            quoteActionsInHeader: Flow<Boolean> = MutableStateFlow(false),
+            postActions: Flow<PostActionPreferences> = MutableStateFlow(PostActionPreferences()),
         ): UserPreferencesRepository = mockk {
             every { observeTopicFullWidthPosts() } returns fullWidthPosts
             every { observeTopicSignatures() } returns showSignatures
@@ -140,7 +143,7 @@ class PrivateMessageThreadViewModelTest {
             every { observeTopicEgoQuoteEnabled() } returns egoQuoteEnabled
             every { observeTopicEgoPostEnabled() } returns egoPostEnabled
             every { observeTopicPageFabs() } returns showPageFabs
-            every { observeQuoteActionsInHeader() } returns quoteActionsInHeader
+            every { observePostActions() } returns postActions
         }
     }
 
@@ -355,32 +358,35 @@ class PrivateMessageThreadViewModelTest {
         val fullWidthPosts = MutableStateFlow(false)
         val showSignatures = MutableStateFlow(false)
         val themeColorPreferences = MutableStateFlow(ThemeColorPreferences())
-        val quoteActionsInHeader = MutableStateFlow(false)
+        val postActions = MutableStateFlow(PostActionPreferences())
         val viewModel = threadViewModel(
             repository = repository,
             userPreferencesRepository = userPreferences(
                 fullWidthPosts = fullWidthPosts,
                 showSignatures = showSignatures,
                 themeColorPreferences = themeColorPreferences,
-                quoteActionsInHeader = quoteActionsInHeader,
+                postActions = postActions,
             ),
         )
 
         assertFalse(viewModel.state.value.fullWidthPosts)
         assertFalse(viewModel.state.value.showSignatures)
         assertEquals(PostHeaderEmphasis.SUBTLE, viewModel.state.value.postHeaderEmphasis)
-        assertFalse(viewModel.state.value.quoteActionsInHeader)
+        assertEquals(PostActionPreferences(), viewModel.state.value.postActions)
 
         fullWidthPosts.value = true
         showSignatures.value = true
         themeColorPreferences.value = ThemeColorPreferences(postHeaderEmphasis = PostHeaderEmphasis.VIVID)
-        quoteActionsInHeader.value = true
+        postActions.value = PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS)
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value.fullWidthPosts)
         assertTrue(viewModel.state.value.showSignatures)
         assertEquals(PostHeaderEmphasis.VIVID, viewModel.state.value.postHeaderEmphasis)
-        assertTrue(viewModel.state.value.quoteActionsInHeader)
+        assertEquals(
+            PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS),
+            viewModel.state.value.postActions,
+        )
         coVerify(exactly = 1) {
             repository.getPrivateMessageThread(threadId = 42, page = 1, fallbackCorrespondent = null)
         }

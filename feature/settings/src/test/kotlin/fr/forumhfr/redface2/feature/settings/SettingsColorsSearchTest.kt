@@ -31,6 +31,17 @@ class SettingsColorsSearchTest {
         }
     }
 
+    @Test
+    fun `post action labels and choices find Affichage`() {
+        val searchable = buildCatalogue().map { it.toSearchable() }
+        val queries = listOf("emplacement des actions", "affichage des actions", "les deux", "icones", "citer")
+
+        queries.forEach { query ->
+            val results = filterSettingsSections(searchable, query).flatMap { it.items }
+            assertTrue("query=$query", results.any { it.id == "display_nav" })
+        }
+    }
+
     private fun buildCatalogue(): List<SettingsCatalogueSection> {
         lateinit var sections: List<SettingsCatalogueSection>
         composeTestRule.setContent { sections = testCatalogue() }

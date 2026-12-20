@@ -43,10 +43,13 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -69,6 +72,9 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.test.FakeImageLoaderEngine
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.model.PostBlock
@@ -895,25 +901,76 @@ class PrivateMessageThreadContentTest {
         compose.onNodeWithText("Afficher").performClick()
         headerQuote.assertDoesNotExist()
         assertTrue(footerQuote.fetchSemanticsNode().boundsInRoot.top >= body.fetchSemanticsNode().boundsInRoot.bottom)
-        compose.onNodeWithText("+ Citer").assertIsDisplayed()
+        compose.onNodeWithText("+ Citer", useUnmergedTree = true).assertIsDisplayed()
         add.assertIsNotSelected().performClick()
         remove.assertIsSelected()
         footerQuote.performClick()
 
-        compose.runOnIdle { state.value = state.value.copy(quoteActionsInHeader = true) }
+        compose.runOnIdle { state.value = state.value.copy(postActions = HEADER_ICONS) }
 
         footerQuote.assertDoesNotExist()
-        compose.onNodeWithText("✓ Cité").assertDoesNotExist()
-        compose.onNodeWithText("+ Citer").assertDoesNotExist()
+        compose.onNodeWithText("✓ Cité", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("+ Citer", useUnmergedTree = true).assertDoesNotExist()
         assertTrue(headerQuote.fetchSemanticsNode().boundsInRoot.bottom <= body.fetchSemanticsNode().boundsInRoot.top)
         headerQuote.assert(button).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
         remove.assert(button).assertIsSelected().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
             .performClick()
         add.assert(button).assertIsNotSelected().performClick()
 
+        compose.runOnIdle {
+            state.value = state.value.copy(postActions = HEADER_ICONS.copy(placement = PostActionPlacement.BOTH))
+        }
+        val footer = hasAnyAncestor(hasTestTag(MESSAGE_POST_ACTIONS_ROW_TAG))
+        compose.onAllNodesWithContentDescription("Retirer de la citation multiple").assertCountEquals(2)
+        compose.onNode(footer and hasContentDescription("Retirer de la citation multiple"))
+            .assertIsSelected()
+            .performClick()
+        compose.onAllNodesWithContentDescription(QUOTE_TARGET_DESCRIPTION).assertCountEquals(2)
+
         val locator = QuoteLocator(page = 1, numreponse = 101, ref = 4)
         assertEquals(listOf(locator, locator), quotedMessages.map { it.locator })
-        assertEquals(listOf(locator, locator, locator), toggledSelections.map { it.locator })
+        assertEquals(List(4) { locator }, toggledSelections.map { it.locator })
+    }
+
+    @Test
+    fun `all placement and format combinations show the same three eligible private message actions`() {
+        val message = message(101, "Alice", "Message citable").copy(quoteRef = 4, isEditable = true)
+        val state = mutableStateOf(
+            contentState(listOf(message), canReply = true).copy(connectedPseudo = "Alice", editActionsAvailable = true),
+        )
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                PrivateMessageThreadContent(
+                    state = state.value,
+                    isMultiRecipientHint = false,
+                    callbacks = NO_OP_CALLBACKS.copy(onQuote = {}, onEdit = {}),
+                )
+            }
+        }
+
+        for (placement in PostActionPlacement.entries) {
+            for (format in PostActionFormat.entries) {
+                compose.runOnIdle {
+                    state.value = state.value.copy(postActions = PostActionPreferences(placement, format))
+                }
+                assertMessageActions(placement, format)
+            }
+        }
+    }
+
+    private fun assertMessageActions(placement: PostActionPlacement, format: PostActionFormat) {
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val actions = listOf(
+            if (format == PostActionFormat.TEXT) hasText("Citer") else hasContentDescription("Citer"),
+            if (format == PostActionFormat.TEXT) hasText("Modifier") else hasContentDescription("Modifier"),
+            hasContentDescription(QUOTE_TARGET_DESCRIPTION),
+        )
+        for (action in actions) {
+            compose.onAllNodes(button and action and hasAnyAncestor(hasTestTag(MESSAGE_IDENTITY_BAND_TAG)))
+                .assertCountEquals(if (placement.showsTop) 1 else 0)
+            compose.onAllNodes(button and action and hasAnyAncestor(hasTestTag(MESSAGE_POST_ACTIONS_ROW_TAG)))
+                .assertCountEquals(if (placement.showsBottom) 1 else 0)
+        }
     }
 
     @Test
@@ -1112,7 +1169,7 @@ class PrivateMessageThreadContentTest {
             page = 2,
             totalPages = 2,
             canReply = true,
-        ).copy(quoteActionsInHeader = true)
+        ).copy(postActions = HEADER_ICONS)
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 PrivateMessageThreadContent(
@@ -1138,7 +1195,7 @@ class PrivateMessageThreadContentTest {
         val state = contentState(
             messages = listOf(message(101, "Alice", "Lecture seule").copy(quoteRef = 4)),
             canReply = false,
-        ).copy(quoteActionsInHeader = true)
+        ).copy(postActions = HEADER_ICONS)
         mountState(
             state = state,
             callbacks = NO_OP_CALLBACKS.copy(onQuote = {}, onToggleMultiQuote = {}),
@@ -2726,13 +2783,41 @@ class PrivateMessageThreadContentTest {
     @Test
     fun `own message without toolbar opens the shared editor in a group thread`() = editMenuRoutes(true, false)
 
+    @Test
+    fun `the direct edit button saves the departure anchor in a one to one thread`() = directEditRoutes(false)
+
+    @Test
+    fun `the direct edit button saves the departure anchor in a group thread`() = directEditRoutes(true)
+
+    private fun directEditRoutes(group: Boolean) {
+        val post = message(101, "Alice", "Owned body")
+        val state = contentState(listOf(post), isMultiRecipient = group, canReply = true)
+            .copy(connectedPseudo = "Alice", editActionsAvailable = true)
+        val events = mutableListOf<String>()
+        mountState(
+            state,
+            NO_OP_CALLBACKS.copy(
+                onAnchorSettled = { events += "anchor" },
+                onEdit = { events += "edit ${it.numreponse}" },
+            ),
+        )
+        val footer = hasAnyAncestor(hasTestTag(MESSAGE_POST_ACTIONS_ROW_TAG))
+        compose.runOnIdle { events.clear() }
+        compose.onNode(hasText("Modifier") and footer).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("anchor", "edit 101"), events) }
+    }
+
+    private fun editMenuItem() = compose.onNode(
+        hasText("Modifier") and !hasAnyAncestor(hasTestTag(MESSAGE_POST_ACTIONS_ROW_TAG)),
+    )
+
     private fun editMenuRoutes(group: Boolean, isEditable: Boolean = true) {
         var edited: Int? = null
         val state = contentState(listOf(message(101, "Alice", "Owned body").copy(isEditable = isEditable)),
             isMultiRecipient = group, canReply = true).copy(connectedPseudo = "  aLiCe  ", editActionsAvailable = true)
         mountState(state, NO_OP_CALLBACKS.copy(onEdit = { edited = it.numreponse }))
         compose.onNodeWithContentDescription("Options du message").performClick()
-        compose.onNodeWithText("Modifier").assertIsDisplayed().performClick()
+        editMenuItem().assertIsDisplayed().performClick()
         compose.waitUntil(timeoutMillis = 2_000) { edited == 101 }
     }
 
@@ -2747,8 +2832,9 @@ class PrivateMessageThreadContentTest {
         val state = contentState(listOf(message(101, "Alice", "Owned body")),
             isMultiRecipient = group, canReply = false).copy(connectedPseudo = "Alice", editActionsAvailable = true)
         mountState(state, NO_OP_CALLBACKS.copy(onEdit = {}))
-        compose.onNodeWithContentDescription("Options du message").performClick()
         compose.onNodeWithText("Modifier").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Options du message").performClick()
+        editMenuItem().assertDoesNotExist()
     }
 
     @Test
@@ -2776,8 +2862,9 @@ class PrivateMessageThreadContentTest {
             canReply = true,
         ).copy(connectedPseudo = "Alice", editActionsAvailable = true)
         mountState(state, NO_OP_CALLBACKS.copy(onEdit = {}))
+        compose.onAllNodes(hasText("Modifier")).assertCountEquals(1)
         compose.onAllNodesWithContentDescription("Options du message")[0].performClick()
-        compose.onNodeWithText("Modifier").assertDoesNotExist()
+        editMenuItem().assertDoesNotExist()
     }
 
     @Test
@@ -2800,7 +2887,7 @@ class PrivateMessageThreadContentTest {
             }
         }
         compose.onNodeWithContentDescription("Options du message").performClick()
-        compose.onNodeWithText("Modifier").assertDoesNotExist()
+        editMenuItem().assertDoesNotExist()
 
         compose.runOnIdle {
             val content = state.value.mode as PrivateMessageThreadUiState.Mode.Content
@@ -2810,7 +2897,7 @@ class PrivateMessageThreadContentTest {
         }
 
         compose.onNodeWithText("Cité 2 fois").assertIsDisplayed()
-        compose.onNodeWithText("Modifier").assertIsDisplayed().performClick()
+        editMenuItem().assertIsDisplayed().performClick()
         compose.waitUntil(timeoutMillis = 2_000) { edited != null }
         assertEquals(refreshed, edited)
     }
@@ -2825,8 +2912,9 @@ class PrivateMessageThreadContentTest {
         val state = contentState(listOf(message(101, "Bob", "Other body")),
             isMultiRecipient = group, canReply = true).copy(connectedPseudo = "Alice", editActionsAvailable = true)
         mountState(state, NO_OP_CALLBACKS.copy(onEdit = {}))
-        compose.onNodeWithContentDescription("Options du message").performClick()
         compose.onNodeWithText("Modifier").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Options du message").performClick()
+        editMenuItem().assertDoesNotExist()
     }
 
     @Test
@@ -2837,8 +2925,9 @@ class PrivateMessageThreadContentTest {
             mode = mode.copy(thread = mode.thread.copy(
                 subject = fr.forumhfr.redface2.core.domain.mpstorage.MpStorageRepository.STORAGE_SUBJECT_HASH))),
             NO_OP_CALLBACKS.copy(onEdit = {}))
-        compose.onNodeWithContentDescription("Options du message").performClick()
         compose.onNodeWithText("Modifier").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Options du message").performClick()
+        editMenuItem().assertDoesNotExist()
     }
 
     @Test
@@ -3133,6 +3222,7 @@ class PrivateMessageThreadContentTest {
     }
 
     private companion object {
+        val HEADER_ICONS = PostActionPreferences(PostActionPlacement.TOP, PostActionFormat.ICONS)
         const val THREAD_ID = 42
         const val TARGET_INDEX = 10
         const val TARGET_AUTHOR = "Auteur 11"

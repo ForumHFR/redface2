@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="post_action_edit">Modifier</string>
+    <string name="post_action_multi_quote_add">+ Citer</string>
+    <string name="post_action_multi_quote_selected">✓ Cité</string>
     <string name="post_header_quote">Citer</string>
     <string name="post_header_multi_quote_add">Ajouter à la citation multiple</string>
     <string name="post_header_multi_quote_remove">Retirer de la citation multiple</string>

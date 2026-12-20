@@ -14,12 +14,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.sizeIn
@@ -66,9 +63,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,7 +78,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -110,6 +106,7 @@ import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -137,8 +134,10 @@ import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
 import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
+import fr.forumhfr.redface2.core.ui.post.PostActionRow
+import fr.forumhfr.redface2.core.ui.post.PostActions
 import fr.forumhfr.redface2.core.ui.post.PostCardShellFlatBottomEdge
-import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActions
+import fr.forumhfr.redface2.core.ui.post.PostHeaderActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
@@ -146,12 +145,12 @@ import fr.forumhfr.redface2.core.ui.post.PostImageMenuSheet
 import fr.forumhfr.redface2.core.ui.post.PostImageTarget
 import fr.forumhfr.redface2.core.ui.post.PostListScaffold
 import fr.forumhfr.redface2.core.ui.post.PostMoodIcon
+import fr.forumhfr.redface2.core.ui.post.PostQuoteLongPress
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
-import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
@@ -2505,11 +2504,13 @@ internal fun TopicPostList(
     onLastReadMarkerMeasured: (Int) -> Unit = {},
     revealedHiddenPosts: Set<Int> = emptySet(),
     onRevealHiddenPost: (Int) -> Unit = {},
+    postActionsInteractive: Boolean = true,
 ) {
     val loaded = state.mode as TopicUiState.Mode.Loaded
     val topic = remember(loaded) { loaded.displayTopic }
     // Guest cards borrow the layout only. The menu gates its own actions against the actual topic.
     val projected = loaded.cachedLayout != null
+    val actionsInteractive = postActionsInteractive && !projected
     val hiddenNumreponses = loaded.hiddenNumreponses
     val staffByPseudo = loaded.staffByPseudo
     // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
@@ -2632,7 +2633,7 @@ internal fun TopicPostList(
             // Cached cards keep the authenticated layout until revalidation grants write actions.
             if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
                 quoteAction = { if (!projected) onQuoteRequested(post.toQuoteSelection(topic.page)) }
-                quoteSelectionAction = if (projected) null else {
+                quoteSelectionAction = if (!actionsInteractive) null else {
                     { body -> onQuoteRequested(post.toQuoteSelection(topic.page, body)) }
                 }
                 quoteLongPressAction = { if (!projected) onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
@@ -2643,9 +2644,8 @@ internal fun TopicPostList(
                 quoteLongPressAction = null
                 multiQuoteToggle = null
             }
-            // Phase 2D (#147) — « Modifier » is exposed by HFR only on the
-            // user's own posts of an unlocked topic. Same canReply gate as
-            // Citer (#213) to refuse a read-only topic (no reply form).
+            // #147 — preserve server edit rights (including moderators) and the ownership fallback
+            // on a writable topic.
             val editAction: (() -> Unit)? = if (
                 shouldShowEditAction(topic, post, state.isAuthenticated, state.connectedPseudo)
             ) {
@@ -2732,7 +2732,8 @@ internal fun TopicPostList(
                         // #884 — « posts en pleine largeur »: boundary-less card, full bleed.
                         flat = state.fullWidthPosts,
                         postHeaderEmphasis = state.postHeaderEmphasis,
-                        quoteActionsInHeader = quoteAction != null && state.quoteActionsInHeader,
+                        postActions = state.postActions,
+                        actionsInteractive = actionsInteractive,
                         // #983 — who closes this post's bottom edge (derived above).
                         flatBottomEdge = flatBottomEdge,
                         // #874 — Q4 and P1 are independent: an own post carrying an auto-citation
@@ -3436,7 +3437,8 @@ internal fun TopicPostCard(
     flat: Boolean = false,
     /** #595 nuit F — optional vivid accent identity band; default keeps historical subtle tint. */
     postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
-    quoteActionsInHeader: Boolean = false,
+    postActions: PostActionPreferences = PostActionPreferences(),
+    actionsInteractive: Boolean = true,
     /**
      * #983 — forwarded to [ReadingPostCard]: whether this flat post draws its own closing hairline, or
      * draws none — because what follows brings its own boundary (separator rule, island border), or
@@ -3519,10 +3521,15 @@ internal fun TopicPostCard(
             staffByPseudo = staffByPseudo,
         )
     }
-    val footerQuote = onQuote.takeUnless { quoteActionsInHeader }
-    val footerMultiQuote = onToggleMultiQuote.takeUnless { quoteActionsInHeader }
-    // The edit action stays in the footer. When the footer is absent, the body supplies bottom padding.
-    val hasFooter = onEdit != null || footerQuote != null || footerMultiQuote != null
+    val quoteLongPressLabel = stringResource(R.string.topic_post_quote_full_editor)
+    val actions = PostActions(
+        onQuote = onQuote,
+        onToggleMultiQuote = onToggleMultiQuote,
+        onEdit = onEdit,
+        multiQuoteSelected = multiQuoteSelected,
+        quoteLongPress = onQuoteLongPress?.let { PostQuoteLongPress(quoteLongPressLabel, it) },
+        interactive = actionsInteractive,
+    )
     // #882 P1 — only the STABLE citation-count pill gates the badges strip now: the dynamic
     // « Ajouté à la citation » pill is gone, so multi-quote selection never grows the card.
     val hasBadges = citedCount > 0
@@ -3589,13 +3596,7 @@ internal fun TopicPostCard(
                     onOpenProfile = onOpenProfile,
                     onOpenMenu = onOpenMenu,
                     supportingContentColorOverride = supportingContentColorOverride,
-                    quoteActions = topicHeaderQuoteActions(
-                        enabled = quoteActionsInHeader,
-                        onQuote = onQuote,
-                        onToggleMultiQuote = onToggleMultiQuote,
-                        multiQuoteSelected = multiQuoteSelected,
-                        onQuoteLongPress = onQuoteLongPress,
-                    ),
+                    actions = actions.forHeader(postActions),
                     // #1070 — share the body gutter while keeping the band's own vertical spacing.
                     modifier = Modifier.padding(
                         horizontal = m.cardBodyHorizontal,
@@ -3619,49 +3620,21 @@ internal fun TopicPostCard(
         } else {
             null
         },
-        footer = if (hasFooter) {
+        footer = actions.takeIf { postActions.placement.showsBottom && !it.isEmpty }?.let {
             {
-                TopicPostActions(
-                    onQuote = footerQuote,
-                    onQuoteLongPress = onQuoteLongPress,
-                    onEdit = onEdit,
-                    onToggleMultiQuote = footerMultiQuote,
-                    multiQuoteSelected = multiQuoteSelected,
-                    // Reinjected paddings (#351/#882 P1): the actions row keeps the body gutters
-                    // but NO vertical margins any more — the 48 dp M3 touch target of its buttons
-                    // IS the row's layout (the ~14 dp of built-in minimumInteractiveComponentSize
-                    // whitespace around the 20 dp label already provides the breathing room that
-                    // the old m.postSpacing/m.cardBodyBottom paddings duplicated, inflating the
-                    // footer to ~64 dp for 20 dp of useful text).
-                    modifier = Modifier.padding(horizontal = m.cardBodyHorizontal),
+                PostActionRow(
+                    actions = it,
+                    format = postActions.format,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = m.cardBodyHorizontal)
+                        .testTag(TOPIC_POST_ACTIONS_ROW_TAG),
                 )
             }
-        } else {
-            null
         },
     )
 }
 
 internal const val TOPIC_POST_IDENTITY_BAND_TAG = "TopicPostIdentityBand"
-
-private fun topicHeaderQuoteActions(
-    enabled: Boolean,
-    onQuote: (() -> Unit)?,
-    onToggleMultiQuote: (() -> Unit)?,
-    multiQuoteSelected: Boolean,
-    onQuoteLongPress: (() -> Unit)?,
-): (@Composable () -> Unit)? {
-    if (!enabled || (onQuote == null && onToggleMultiQuote == null)) return null
-    return {
-        PostHeaderQuoteActions(
-            onQuote = onQuote,
-            onToggleMultiQuote = onToggleMultiQuote,
-            multiQuoteSelected = multiQuoteSelected,
-            onQuoteLongPress = onQuoteLongPress,
-            quoteLongPressLabel = stringResource(R.string.topic_post_quote_full_editor),
-        )
-    }
-}
 
 /**
  * #351/#201/#208/#221/#362/#476/#483 — the topic post card's identity line, on the shared
@@ -3684,7 +3657,7 @@ private fun TopicPostIdentityHeader(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     supportingContentColorOverride: Color? = null,
-    quoteActions: (@Composable () -> Unit)? = null,
+    actions: PostHeaderActions? = null,
 ) {
     // Phase 2 finish (#208) — tapping the avatar OR the author pseudo opens the profile bottom sheet
     // when `onOpenProfile` is non-null (the date stays inert: review feedback I6). The min-size on the
@@ -3703,7 +3676,7 @@ private fun TopicPostIdentityHeader(
         onAvatarClick = onOpenProfile,
         onAvatarClickLabel = openProfileLabel,
         supportingContentColorOverride = supportingContentColorOverride,
-        quoteActions = quoteActions,
+        actions = actions,
         // #208 — the avatar carries the 48dp-compliant tap target; the pseudo is a convenience tap at
         // its natural text height (the primitive omits the min-size box on the supplied pseudo slot).
         pseudo = {
@@ -3843,137 +3816,6 @@ private fun TopicPostBadges(
 
 /** #882 P1 — test hook for the footer actions row (height / layout-stability assertions). */
 const val TOPIC_POST_ACTIONS_ROW_TAG = "topic_post_actions_row"
-
-/**
- * #146/#147/#436 — the topic post card's footer actions (Modifier / multi-quote « + » / Citer),
- * rendered (via [ReadingPostCard]'s footer slot) right-aligned and as sober TextButtons so they stay
- * subordinate to the post content. Horizontal gutters ride on [modifier] (reinjected by the call
- * site). « Supprimer » (#292) moved to the contextual menu (#418).
- *
- * #882 P1 — the row IS the 48 dp M3 touch target: no vertical margins are stacked around it any
- * more (the buttons' own `minimumInteractiveComponentSize` whitespace is the breathing room). The
- * `heightIn(min = …)` guard is a MINIMUM, never a fixed height: under a large fontScale the grown
- * buttons make the row taller — labels must never clip.
- */
-// LongParameterList: state-hoisted Composable, each param has a distinct call-site.
-@Suppress("LongParameterList")
-@Composable
-private fun TopicPostActions(
-    onQuote: (() -> Unit)?,
-    // #823 — LONG press on « Citer » : straight to the full-screen editor (one-shot override of
-    // the #806 writing-surface preset). Null keeps a plain tap-only « Citer ».
-    onQuoteLongPress: (() -> Unit)?,
-    onEdit: (() -> Unit)?,
-    onToggleMultiQuote: (() -> Unit)?,
-    multiQuoteSelected: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val readingColors = readingContentColors()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag(TOPIC_POST_ACTIONS_ROW_TAG),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        if (onEdit != null) {
-            TextButton(
-                onClick = onEdit,
-                colors = ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor),
-            ) {
-                Text(text = stringResource(R.string.topic_post_edit))
-            }
-        }
-        if (onToggleMultiQuote != null) {
-            // #436 — per-post add/remove to the multi-quote basket (RF1 quote+/quote- parity), next to
-            // « Citer » (same gate). The glyph + word switch on multiQuoteSelected, echoing the card
-            // border. The colour (muted onSurfaceVariant when absent, primary when present) is a
-            // SECONDARY cue : the « + »/« ✓ » glyph and the word change carry the state without relying
-            // on colour. TalkBack reads the long add/remove label via contentDescription, not the glyph.
-            val mqContentDesc = stringResource(
-                if (multiQuoteSelected) {
-                    R.string.topic_post_menu_multi_quote_remove
-                } else {
-                    R.string.topic_post_menu_multi_quote_add
-                },
-            )
-            TextButton(
-                onClick = onToggleMultiQuote,
-                colors = if (multiQuoteSelected) {
-                    ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor)
-                } else {
-                    ButtonDefaults.textButtonColors(
-                        contentColor = readingColors.onBodyVariant,
-                    )
-                },
-                // #436 — the contentDescription carries the ACTION (« Ajouter/Retirer de la citation
-                // multiple »); `selected` carries the STATE so TalkBack announces « sélectionné »
-                // independently of the action verb (a real toggle, not a one-shot button). Sighted
-                // state stays non-colour-only via the glyph + word + border.
-                modifier = Modifier.semantics {
-                    contentDescription = mqContentDesc
-                    selected = multiQuoteSelected
-                },
-            ) {
-                Text(
-                    text = stringResource(
-                        if (multiQuoteSelected) {
-                            R.string.topic_post_multiquote_remove_short
-                        } else {
-                            R.string.topic_post_multiquote_add_short
-                        },
-                    ),
-                )
-            }
-        }
-        if (onQuote != null) {
-            QuoteTextButton(onQuote = onQuote, onQuoteLongPress = onQuoteLongPress)
-        }
-    }
-}
-
-/**
- * #823 — the « Citer » footer action, hand-rolled so a LONG press can open the full-screen editor
- * directly (a one-shot override of the #806 writing-surface preset ; under the FULL_EDITOR preset
- * the gesture is identical to the tap). A real M3 [TextButton] is a Surface(onClick) whose inner
- * clickable swallows the pointer input of any combinedClickable stacked on its modifier — the same
- * trap as the FABs (#436/#822, pinned by [MultiQuoteFabClearTest]) — so this button carries the
- * combinedClickable itself. Shape / labelLarge / primary content colour / content padding / min
- * size / 48 dp touch target replicate the M3 TextButton defaults of the sibling footer actions,
- * and combinedClickable brings the built-in long-press haptics plus the TalkBack announcement via
- * onLongClickLabel. A null [onQuoteLongPress] falls back to a plain clickable so no long-press
- * semantics are advertised (ForumListRow idiom, #457).
- */
-@Composable
-private fun QuoteTextButton(onQuote: () -> Unit, onQuoteLongPress: (() -> Unit)?) {
-    val readingColors = readingContentColors()
-    val longPressLabel = stringResource(R.string.topic_post_quote_full_editor)
-    val interaction = if (onQuoteLongPress != null) {
-        Modifier.combinedClickable(
-            onClick = onQuote,
-            onLongClick = onQuoteLongPress,
-            onLongClickLabel = longPressLabel,
-            role = Role.Button,
-        )
-    } else {
-        Modifier.clickable(role = Role.Button, onClick = onQuote)
-    }
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(ButtonDefaults.textShape)
-            .then(interaction)
-            .defaultMinSize(minWidth = ButtonDefaults.MinWidth, minHeight = ButtonDefaults.MinHeight)
-            .padding(ButtonDefaults.TextButtonContentPadding),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.topic_post_quote),
-            color = readingColors.linkColor,
-            style = MaterialTheme.typography.labelLarge,
-        )
-    }
-}
 
 private val topicDateFormatter = DateTimeFormatter
     .ofPattern("dd/MM/yyyy HH:mm:ss", Locale.FRANCE)
