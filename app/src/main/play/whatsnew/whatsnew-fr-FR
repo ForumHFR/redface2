@@ -1,2 +1,2 @@
-Redface 2 v0.76.6 — dev.
-- Corrections avant la bêta : citer une sélection (brouillons, MP, smileys en texte), reprise de lecture depuis un drapeau, favori posé depuis un listing (vérifié juste avant, sous le bon compte).
+Redface 2 v0.76.7 — dev.
+- Favori depuis la liste d'une catégorie : la feuille prévient que le sujet sera marqué lu ; confirmation si un sujet suivi a des messages non lus.
