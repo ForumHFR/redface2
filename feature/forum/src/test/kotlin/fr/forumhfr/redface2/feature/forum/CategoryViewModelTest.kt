@@ -205,7 +205,9 @@ class CategoryViewModelTest {
         val vm = categoryVm(repo, auth = FakeAuthRepository(session))
         val confirmation = CategoryFavoriteAction.Confirming(topic, session, move = false, marksUnreadRead = true)
         coEvery { favoritePositionResolver.resolveLastPost(topic) } returns Result.success(NEWER_FAVORITE_CONTEXT)
-        coEvery { flagRepository.addFlag(NEWER_FAVORITE_CONTEXT, "xat", allowMove = false) } returns Result.success(Unit)
+        coEvery {
+            flagRepository.addFlag(NEWER_FAVORITE_CONTEXT, "xat", allowMove = false)
+        } returns Result.success(Unit)
 
         vm.uiState.test {
             repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topic)))
