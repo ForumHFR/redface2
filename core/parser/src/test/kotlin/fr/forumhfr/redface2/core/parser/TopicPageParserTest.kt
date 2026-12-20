@@ -456,19 +456,48 @@ class TopicPageParserTest {
     }
 
     @Test
-    fun `quoteRef reads the rewritten rank on a captured single page topic`() {
-        val topic = parser.parse(fixture("write_locked_topic_page.html"))
+    fun `agreeing rewritten quote links supply the rank on a single page topic`() {
+        val document = materializedFixture("write_locked_topic_page.html")
 
-        assertEquals(1, topic.posts.single().quoteRef)
+        assertEquals(2, document.select("a[href*=/citer-14227-206863-1-1.htm]").size)
+        assertEquals(1, parser.parse(document.outerHtml()).posts.single().quoteRef)
     }
 
     @Test
-    fun `legacy numrep rank takes priority over a matching rewritten quote link`() {
+    fun `conflicting rewritten quote links do not supply a rank`() {
+        val document = materializedFixture("write_locked_topic_page.html")
+        val firstQuote = document.select("a[href*=/citer-14227-206863-1-1.htm]")[0]
+        firstQuote.attr("href", "/hfr/gsmgpspda/citer-14227-206863-1-2.htm#formulaire")
+
+        assertNull(parser.parse(document.outerHtml()).posts.single().quoteRef)
+    }
+
+    @Test
+    fun `invalid rewritten quote link does not mask a later valid link`() {
+        val document = rewrittenQuoteFixture()
+        val toolbar = requireNotNull(document.select(HfrSelectors.POST_TOOLBAR_LEFT).last())
+        toolbar.prependElement("a").attr("href", "/hfr/apple/citer-2511-939106-1028-10.htm")
+
+        assertEquals(listOf(0, 8, 9), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `agreeing legacy numrep links take priority over a rewritten quote link`() {
+        val document = rewrittenQuoteFixture()
+        val toolbar = requireNotNull(document.select(HfrSelectors.POST_TOOLBAR_LEFT).last())
+        repeat(2) { toolbar.appendElement("a").attr("href", "/message.php?numrep=939106&ref=7") }
+
+        assertEquals(listOf(0, 8, 7), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+    }
+
+    @Test
+    fun `conflicting legacy numrep links do not fall back to a rewritten quote link`() {
         val document = rewrittenQuoteFixture()
         val toolbar = requireNotNull(document.select(HfrSelectors.POST_TOOLBAR_LEFT).last())
         toolbar.appendElement("a").attr("href", "/message.php?numrep=939106&ref=7")
+        toolbar.appendElement("a").attr("href", "/message.php?numrep=939106&ref=8")
 
-        assertEquals(listOf(0, 8, 7), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
+        assertEquals(listOf(0, 8, null), parser.parse(document.outerHtml()).posts.map { it.quoteRef })
     }
 
     // ─── cat IA (cat=32, no sub-category) — #213 / quote (#146) ─────────────────
@@ -1024,8 +1053,7 @@ class TopicPageParserTest {
     }
 
     private fun rewrittenQuoteFixture(lastQuoteHref: String? = null): Document =
-        Jsoup.parse(fixture("topic_apple_2511_last_page.html")).also { document ->
-            CryptlinkDecoder.materialize(document)
+        materializedFixture("topic_apple_2511_last_page.html").also { document ->
             if (lastQuoteHref != null) {
                 document.select("a[href*=/citer-2511-939106-]").single().attr("href", lastQuoteHref)
             }
@@ -1037,6 +1065,9 @@ class TopicPageParserTest {
             anchor.attr("href", anchor.attr("href").replace("-1029-", "-1-"))
         }
     }
+
+    private fun materializedFixture(name: String): Document =
+        Jsoup.parse(fixture(name)).also(CryptlinkDecoder::materialize)
 
     private fun fixture(name: String): String {
         return requireNotNull(javaClass.getResource("/fixtures/$name")) {

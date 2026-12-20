@@ -176,26 +176,30 @@ class PostsParser(
     // #146 / #297 — the materialized quote link in the left toolbar carries the page rank
     // as ref in the legacy URL or as the last component of the rewritten citer- path.
     // HFR uses rank 0 for the recap row. Post bodies can contain links to other posts.
+    // All valid links of the preferred form must agree on the rank.
     private fun parseQuoteRef(postTable: Element, numreponse: Int, quotePage: QuotePage?): Int? {
         val toolbar = postTable.selectFirst(HfrSelectors.POST_TOOLBAR_LEFT) ?: return null
-        val legacy = toolbar.select("a[href*=numrep=]").firstNotNullOfOrNull { anchor ->
-            QUOTE_REF_REGEX.find(anchor.attr("href"))
+        val legacyRanks = toolbar.select("a[href*=numrep=]").mapNotNull { anchor ->
+            QUOTE_REF_REGEX.find(anchor.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
         }
-        return if (legacy != null) {
-            legacy.groupValues[1].toIntOrNull()
+        return if (legacyRanks.isNotEmpty()) {
+            legacyRanks.distinct().singleOrNull()
         } else if (quotePage != null) {
             toolbar.select("a[href*=/citer-]")
-                .firstNotNullOfOrNull { anchor -> REWRITTEN_QUOTE_REGEX.matchEntire(anchor.attr("href")) }
-                ?.destructured
-                ?.let { (quotedTopic, quotedNumreponse, quotedPage, rank) ->
-                    rank.toIntOrNull()?.takeIf {
-                        quotedTopic.toIntOrNull() == quotePage.topicId &&
-                            quotedNumreponse.toIntOrNull() == numreponse &&
-                            quotedPage.toIntOrNull() == quotePage.page
-                    }
-                }
+                .mapNotNull { anchor -> parseRewrittenQuoteRef(anchor.attr("href"), numreponse, quotePage) }
+                .distinct()
+                .singleOrNull()
         } else {
             null
+        }
+    }
+
+    private fun parseRewrittenQuoteRef(href: String, numreponse: Int, quotePage: QuotePage): Int? {
+        val groups = REWRITTEN_QUOTE_REGEX.matchEntire(href)?.groups ?: return null
+        return groups["rank"]?.value?.toIntOrNull()?.takeIf {
+            groups["topic"]?.value?.toIntOrNull() == quotePage.topicId &&
+                groups["post"]?.value?.toIntOrNull() == numreponse &&
+                groups["page"]?.value?.toIntOrNull() == quotePage.page
         }
     }
 
@@ -239,7 +243,8 @@ class PostsParser(
         val QUOTE_REF_REGEX: Regex = Regex("""[?&]ref=(\d+)""")
         val REWRITTEN_QUOTE_REGEX: Regex = Regex(
             """(?i:https://forum\.hardware\.fr(?::443)?|http://forum\.hardware\.fr(?::80)?)?""" +
-                """/hfr/[a-zA-Z0-9_-]+/citer-(\d+)-(\d+)-(\d+)-(\d+)\.htm(?:#formulaire)?""",
+                """/hfr/[a-zA-Z0-9_-]+/citer-""" +
+                """(?<topic>\d+)-(?<post>\d+)-(?<page>\d+)-(?<rank>\d+)\.htm(?:#formulaire)?""",
         )
         val EDIT_NUMREPONSE_REGEX: Regex = Regex("""[?&]numreponse=(\d+)""")
         // #227 — authenticated pages serve the toolbar edit link as a pretty URL
