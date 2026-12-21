@@ -1381,8 +1381,7 @@ erreur ; aucun envoi live n'a été tenté.
 ([#1107](https://github.com/ForumHFR/redface2/issues/1107)) a lu, dans une seule session
 authentifiée, trois pages adjacentes de la même conversation `cat=prive` : sur N comme sur N+1, la
 première ancre est bien le récapitulatif du dernier message de la page précédente — jeux d'ancres
-réelles disjoints entre les trois pages — et son lien « citer » porte `ref=0`. La fixture
-`private_message_dt_owner_thread.html` montre aussi `numrep=1990000111&ref=0&page=3`.
+réelles disjoints entre les trois pages — et son lien « citer » porte `ref=0`.
 Pour [#1110](https://github.com/ForumHFR/redface2/issues/1110), le lecteur MP accepte les références
 explicites `ref >= 0` servies par HFR. La citation simple, le panier et la citation d'une sélection
 envoient le `numrep` et le `ref=0` du récapitulatif avec la page affichée. Les actions de citation
