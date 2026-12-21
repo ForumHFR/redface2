@@ -27,15 +27,29 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
+import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.ui.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** An action with a unique [key] whose [onClick] receives the selected text in reading order. */
-class PostSelectionAction(
+/** An action with a unique [key] that receives the selected text in reading order. */
+class PostSelectionAction private constructor(
     val key: Any,
     val label: String,
-    val onClick: (List<AnnotatedString>) -> Unit,
-)
+    internal val onClick: (SelectionState, List<AnnotatedString>) -> Unit,
+) {
+    constructor(key: Any, label: String, onClick: (List<AnnotatedString>) -> Unit) :
+        this(key, label, { _, texts -> onClick(texts) })
+
+    internal companion object {
+        fun withSelectionState(
+            key: Any,
+            label: String,
+            onClick: (SelectionState, List<AnnotatedString>) -> Unit,
+        ): PostSelectionAction = PostSelectionAction(key, label, onClick)
+    }
+}
 
 /** Supplies the editor preview parser to reading surfaces hosted in the app. */
 val LocalQuoteSelectionPreviewParser = staticCompositionLocalOf<BbcodePreviewParser?> { null }
@@ -48,15 +62,77 @@ fun quoteSelectionActions(onQuote: ((QuoteBody.Excerpt) -> Unit)?): List<PostSel
     val context = LocalContext.current
     return listOf(PostSelectionAction(QuoteSelectionKey, stringResource(R.string.post_header_quote)) { texts ->
         when (val result = selectedPostBbcode(texts, previewParser)) {
-            SelectedPostBbcode.Empty -> context.showQuoteSelectionMessage(R.string.post_selection_quote_empty)
-            SelectedPostBbcode.TooLong -> context.showQuoteSelectionMessage(R.string.post_selection_quote_too_long)
-            is SelectedPostBbcode.Refused -> context.showQuoteSelectionMessage(R.string.post_selection_quote_refused)
+            SelectedPostBbcode.Empty, SelectedPostBbcode.TooLong, is SelectedPostBbcode.Refused ->
+                context.showQuoteSelectionMessage(result)
             is SelectedPostBbcode.Success -> onQuote(QuoteBody.Excerpt(result.bbcode))
         }
     })
 }
 
-private fun Context.showQuoteSelectionMessage(@StringRes message: Int) {
+/** In-memory capture for a public post. The caller only persists a resolved excerpt. */
+class PostSelectionQuote internal constructor(
+    val selection: PostExcerptSelection?,
+    val fallback: QuoteBody.Excerpt?,
+    val isStillVisible: () -> Boolean,
+    val showRefusal: () -> Unit,
+)
+
+/** Defers quote preparation while retaining the text and annotations from the click. */
+fun interface PostSelectionQuoteCapture {
+    suspend fun prepare(): PostSelectionQuote
+}
+
+@Composable
+fun richQuoteSelectionActions(
+    onQuote: ((PostSelectionQuoteCapture) -> Unit)?,
+    onRenderedQuote: ((QuoteBody.Excerpt) -> Unit)?,
+): List<PostSelectionAction> {
+    if (onQuote == null) return quoteSelectionActions(onRenderedQuote)
+    val context = LocalContext.current
+    val label = stringResource(R.string.post_header_quote)
+    val previewParser = LocalQuoteSelectionPreviewParser.current
+    return if (previewParser == null) emptyList() else listOf(
+        PostSelectionAction.withSelectionState(QuoteSelectionKey, label) { state, texts ->
+            dispatchRichQuote(state, texts, previewParser, context, onQuote)
+        },
+    )
+}
+
+private fun dispatchRichQuote(
+    state: SelectionState,
+    texts: List<AnnotatedString>,
+    previewParser: BbcodePreviewParser,
+    context: Context,
+    onQuote: (PostSelectionQuoteCapture) -> Unit,
+) {
+    val selected = texts.toList()
+    val selectable = state.getSelectableTexts().toList()
+    onQuote(PostSelectionQuoteCapture {
+        val (result, capture) = withContext(Dispatchers.Default) {
+            val fallback = selectedPostBbcode(selected, previewParser)
+            val hasContent = selected.any { it.isNotBlank() || it.hasPostInlineImage() }
+            val coordinates = if (hasContent) capturePostExcerpt(selected, selectable) else null
+            fallback to coordinates
+        }
+        PostSelectionQuote(
+            selection = capture?.selection,
+            fallback = (result as? SelectedPostBbcode.Success)?.let { QuoteBody.Excerpt(it.bbcode) },
+            isStillVisible = {
+                val current = state.getSelectableTexts()
+                capture?.isStillVisible(current) ?: (current == selectable)
+            },
+            showRefusal = { context.showQuoteSelectionMessage(result) },
+        )
+    })
+}
+
+private fun Context.showQuoteSelectionMessage(result: SelectedPostBbcode) {
+    val message = when (result) {
+        SelectedPostBbcode.Empty -> R.string.post_selection_quote_empty
+        SelectedPostBbcode.TooLong -> R.string.post_selection_quote_too_long
+        is SelectedPostBbcode.Refused -> R.string.post_selection_quote_refused
+        is SelectedPostBbcode.Success -> return
+    }
     Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 }
 
@@ -110,7 +186,7 @@ internal fun Modifier.postSelectionActions(
     leadingActions.value.forEach { action ->
         selectionItem(state, action.key, action.label) { texts ->
             val currentAction = leadingActions.value.firstOrNull { it.key == action.key }
-            currentAction?.onClick?.invoke(texts)
+            currentAction?.onClick?.invoke(state, texts)
             currentAction != null
         }
     }

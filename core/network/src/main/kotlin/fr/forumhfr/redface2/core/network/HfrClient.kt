@@ -15,15 +15,21 @@ import fr.forumhfr.redface2.core.network.qualifiers.AuthenticatedClient
 import fr.forumhfr.redface2.core.network.qualifiers.HfrBaseUrl
 import fr.forumhfr.redface2.core.network.qualifiers.MutationClient
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.CookieJar
+import okhttp3.EventListener
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 
@@ -110,8 +116,8 @@ class HfrClient @Inject constructor(
             .addQueryParameter("cat", cat.toString())
             .addQueryParameter("numreponse", numreponse.toString())
             .build()
-        val request = Request.Builder().url(url).get().build()
-        return anonymousNoRedirect.newDiagnosticCall(request).executeCancellable(ioDispatcher) { response ->
+        val request = Request.Builder().url(url).get().tag(PostSourceExchange::class.java, PostSourceExchange()).build()
+        return postSourceClient.newDiagnosticCall(request).executeCancellable(ioDispatcher) { response ->
             if (!response.isSuccessful) throw HfrServerException(response.code, url.toString())
             // Check the decoded stream too, since its length can be unknown (gzip or chunked transfer).
             if (response.body.source().request(MAX_POST_SOURCE_PAGE_BYTES + 1)) {
@@ -1027,7 +1033,7 @@ class HfrClient @Inject constructor(
 
     /**
      * Anonymous client variant for reads confined to their initial URL. [resolveTopicPageUrl]
-     * consumes the `Location` header and [getPostSource] expects a direct HTML response.
+     * consumes the `Location` header.
      * Derived once, sharing the connection pool and dispatcher of [anonymous].
      *
      * The tight [HfrConstants.ProbeCallTimeout] (3 s vs the 30 s default) remains the probe's
@@ -1040,6 +1046,41 @@ class HfrClient @Inject constructor(
             .followRedirects(false)
             .callTimeout(HfrConstants.ProbeCallTimeout)
             .build()
+    }
+
+    private val postSourceClient: OkHttpClient by lazy {
+        anonymousNoRedirect.newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .fastFallback(false)
+            .eventListenerFactory { call -> anonymous.eventListenerFactory.create(call) + StopAfterConnectFailure }
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val exchange = checkNotNull(request.tag(PostSourceExchange::class.java))
+                if (!exchange.compareAndSet(false, true)) {
+                    throw IOException("HFR post source exchange already attempted")
+                }
+                val response = chain.proceed(request)
+                // OkHttp can follow a 503 with Retry-After: 0 even with connection retries disabled.
+                if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
+            }
+            .build()
+    }
+
+    private class PostSourceExchange : AtomicBoolean()
+
+    private object StopAfterConnectFailure : EventListener() {
+        override fun connectFailed(
+            call: Call,
+            inetSocketAddress: InetSocketAddress,
+            proxy: Proxy,
+            protocol: Protocol?,
+            ioe: IOException,
+        ) {
+            // Even the sequential route finder can advance to another address after a failed connect.
+            call.cancel()
+        }
     }
 
     /**

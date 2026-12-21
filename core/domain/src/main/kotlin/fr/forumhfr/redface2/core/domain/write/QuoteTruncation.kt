@@ -3,12 +3,11 @@ package fr.forumhfr.redface2.core.domain.write
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 
 /**
- * Truncates one HFR `[quotemsg=...]...[/quotemsg]` prefill while preserving the outer citation
- * shell. Malformed or composite input is returned unchanged: the caller only gets a shortened quote
- * when the single outer quote structure is unambiguous.
+ * Truncates an HFR quote prefill, treating consecutive blocks with the same opening tag as
+ * paragraphs of one quote. Malformed or already short prefills are returned unchanged.
  */
 fun truncateQuote(bbcode: String, limit: Int = DEFAULT_TRUNCATED_QUOTE_LIMIT): String {
-    val quote = singleOuterQuote(bbcode)
+    val quote = outerQuote(bbcode)
     val truncated = quote
         ?.takeUnless { it.isAlreadyTruncated(limit.coerceAtLeast(0)) }
         ?.let { truncatedQuoteContent(it.content, limit.coerceAtLeast(0)) }
@@ -20,16 +19,10 @@ fun truncateQuote(bbcode: String, limit: Int = DEFAULT_TRUNCATED_QUOTE_LIMIT): S
     }
 }
 
-/** Replace only the body of a complete, nonempty server quote for this post. */
+/** Replace the bodies of a complete, nonempty server quote with a single excerpt for this post. */
 fun replaceQuoteBody(bbcode: String, numreponse: Int, replacement: String): String {
-    // The preview tokenizer rejects line breaks inside a tag.
-    val quote = singleOuterQuote(bbcode)?.takeUnless { '\n' in it.openTag || '\r' in it.openTag }
-    check(quote != null && quote.numreponse == numreponse && quote.content.isNotBlank() &&
-        QUOTEMSG_TAG_START.findAll(bbcode).none { tag ->
-            !QuotedNumreponses.QUOTEMSG_OPEN_TAG.matchesAt(bbcode, tag.range.first) &&
-                !QUOTEMSG_CLOSE_TAG.matchesAt(bbcode, tag.range.first)
-        }
-    ) {
+    val quote = outerQuote(bbcode)
+    check(quote != null && quote.numreponse == numreponse && quote.content.isNotBlank()) {
         "Invalid quote prefill"
     }
     require(replacement.isNotBlank()) { "An excerpt must contain BBCode" }
@@ -45,61 +38,62 @@ internal fun materializeQuoteBody(prefill: String, numreponse: Int, body: QuoteB
     }
 }
 
-private fun singleOuterQuote(bbcode: String): QuoteShell? {
-    val open = QuotedNumreponses.QUOTEMSG_OPEN_TAG.find(bbcode)
-    val numreponse = open?.groupValues?.get(1)?.toIntOrNull()
-    val openRange = open?.range
-    val close = openRange?.let { matchingQuoteClose(bbcode, it.last + 1) }
+@Suppress("ReturnCount") // Reject an invalid opening, boundary, or closing tag before building the quote.
+private fun outerQuote(bbcode: String): QuoteShell? {
+    val first = bbcode.skipWhitespace(0)
+    val open = quoteOpeningAt(bbcode, first) ?: return null
+    val numreponse = open.groupValues[1].toIntOrNull() ?: return null
+    val openTag = open.value
+    val bodies = mutableListOf<String>()
+    var start = first
+    var close: MatchResult
+    do {
+        if (!bbcode.startsWith(openTag, start)) return null
+        val bodyStart = start + openTag.length
+        close = matchingQuoteClose(bbcode, bodyStart) ?: return null
+        bodies += bbcode.substring(bodyStart, close.range.first)
+        start = bbcode.skipWhitespace(close.range.last + 1)
+    } while (start < bbcode.length)
 
-    return when {
-        numreponse == null || openRange == null || close == null -> null
-        bbcode.substring(0, openRange.first).isNotBlank() -> null
-        bbcode.substring(close.last + 1).isNotBlank() -> null
-        else -> QuoteShell(
-            numreponse = numreponse,
-            leading = bbcode.substring(0, openRange.first),
-            openTag = bbcode.substring(openRange.first, openRange.last + 1),
-            content = bbcode.substring(openRange.last + 1, close.first),
-            closeTag = bbcode.substring(close.first, close.last + 1),
-            trailing = bbcode.substring(close.last + 1),
-        )
-    }
+    return QuoteShell(
+        numreponse = numreponse,
+        leading = bbcode.substring(0, first),
+        openTag = openTag,
+        content = bodies.filter { it.isNotBlank() }.joinToString(separator = "\n\n"),
+        closeTag = close.value,
+        trailing = bbcode.substring(close.range.last + 1),
+    )
 }
 
-private fun matchingQuoteClose(bbcode: String, startIndex: Int): IntRange? {
-    var depth = 1
+private fun String.skipWhitespace(startIndex: Int): Int {
     var index = startIndex
-    var result: IntRange? = null
-    while (index < bbcode.length && result == null) {
-        val nextOpen = QuotedNumreponses.QUOTEMSG_OPEN_TAG.find(bbcode, index)
-        val nextClose = QUOTEMSG_CLOSE_TAG.find(bbcode, index)
-        val step = nextQuoteDepthStep(nextOpen, nextClose, depth, bbcode.length)
-        depth = step.depth
-        index = step.index
-        result = step.match ?: result
+    while (index < length && this[index].isWhitespace()) {
+        index++
     }
-    return result
+    return index
 }
 
-private fun nextQuoteDepthStep(
-    nextOpen: MatchResult?,
-    nextClose: MatchResult?,
-    depth: Int,
-    contentLength: Int,
-): QuoteDepthStep {
-    val openRange = nextOpen?.range
-    val closeRange = nextClose?.range
-    return when {
-        closeRange == null -> QuoteDepthStep(depth = depth, index = contentLength, match = null)
-        openRange != null && openRange.first < closeRange.first -> QuoteDepthStep(
-            depth = depth + 1,
-            index = openRange.last + 1,
-            match = null,
-        )
+// The preview tokenizer rejects line breaks inside a tag.
+private fun quoteOpeningAt(bbcode: String, index: Int): MatchResult? =
+    QuotedNumreponses.QUOTEMSG_OPEN_TAG.matchAt(bbcode, index)
+        ?.takeUnless { '\n' in it.value || '\r' in it.value }
 
-        depth == 1 -> QuoteDepthStep(depth = 0, index = closeRange.last + 1, match = closeRange)
-        else -> QuoteDepthStep(depth = depth - 1, index = closeRange.last + 1, match = null)
+private fun matchingQuoteClose(bbcode: String, startIndex: Int): MatchResult? {
+    var depth = 1
+    for (tag in QUOTEMSG_TAG_START.findAll(bbcode, startIndex)) {
+        val index = tag.range.first
+        val close = QUOTEMSG_CLOSE_TAG.matchAt(bbcode, index)
+        when {
+            close != null -> {
+                depth--
+                if (depth == 0) return close
+            }
+
+            quoteOpeningAt(bbcode, index) != null -> depth++
+            else -> break
+        }
     }
+    return null
 }
 
 private fun truncatedQuoteContent(content: String, limit: Int): String? =
@@ -248,12 +242,6 @@ private fun QuoteShell.isAlreadyTruncated(limit: Int): Boolean =
 private fun QuoteShell.renderContent(content: String): String =
     leading + openTag + content + closeTag + trailing
 
-private data class QuoteDepthStep(
-    val depth: Int,
-    val index: Int,
-    val match: IntRange?,
-)
-
 private data class ScanState(
     val index: Int = 0,
     val visible: Int = 0,
@@ -283,7 +271,15 @@ const val DEFAULT_TRUNCATED_QUOTE_LIMIT = 300
 
 private const val TRUNCATION_MARKER = " [...]"
 
-private val QUOTEMSG_TAG_START = Regex("""\[/?quotemsg\b""", RegexOption.IGNORE_CASE)
+private const val QUOTEMSG_TAG_SPACE = """[\p{javaWhitespace}\p{Z}]"""
+
+// Include spaced tags so matchingQuoteClose rejects ambiguous quote boundaries.
+// Stop at the first bracket or line break, including when it interrupts an argument.
+private val QUOTEMSG_TAG_START = Regex(
+    """\[(?:/?quotemsg\b|$QUOTEMSG_TAG_SPACE*(?:/$QUOTEMSG_TAG_SPACE*)?""" +
+        """quotemsg$QUOTEMSG_TAG_SPACE*(?:=[^\[\]\r\n]*[\[\]\r\n]|]))""",
+    RegexOption.IGNORE_CASE,
+)
 private val QUOTEMSG_CLOSE_TAG = Regex("""\[/quotemsg]""", RegexOption.IGNORE_CASE)
 
 private val BBCODE_TAG = Regex("""\[(/?)([#a-z][#a-z0-9]*)(?:=[^\]]*)?]""", RegexOption.IGNORE_CASE)

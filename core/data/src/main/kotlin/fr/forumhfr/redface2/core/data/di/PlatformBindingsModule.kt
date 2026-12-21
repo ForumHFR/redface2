@@ -9,6 +9,9 @@ import fr.forumhfr.redface2.core.domain.coroutines.DefaultDispatcher
 import fr.forumhfr.redface2.core.domain.coroutines.IoDispatcher
 import fr.forumhfr.redface2.core.domain.coroutines.MainDispatcher
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
+import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.write.PostExcerptResult
+import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
 import fr.forumhfr.redface2.core.parser.HfrParser
 import fr.forumhfr.redface2.core.parser.messages.PrivateMessageListParser
 import fr.forumhfr.redface2.core.parser.messages.PrivateMessageThreadParser
@@ -18,6 +21,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -67,6 +71,18 @@ object PlatformBindingsModule {
 
     @Provides
     @Singleton
-    fun provideBbcodePreviewParser(parser: HfrParser): BbcodePreviewParser =
-        BbcodePreviewParser { bbcode -> parser.parsePostContentFromBbcode(bbcode) }
+    fun provideBbcodePreviewParser(
+        parser: HfrParser,
+        @DefaultDispatcher dispatcher: CoroutineDispatcher,
+    ): BbcodePreviewParser = object : BbcodePreviewParser {
+        override fun parsePreview(bbcode: String): PostContent = parser.parsePostContentFromBbcode(bbcode)
+
+        override suspend fun resolveExcerpt(
+            source: String?,
+            displayed: PostContent,
+            selection: PostExcerptSelection,
+        ): PostExcerptResult = withContext(dispatcher) {
+            parser.resolvePostExcerpt(source, displayed, selection)
+        }
+    }
 }
