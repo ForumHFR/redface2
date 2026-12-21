@@ -1,6 +1,6 @@
 Redface 2 v0.77.0 — beta.
 - Post buttons at the top, bottom or both, as text or icons (Réglages › Affichage).
-- "Citer" on a text selection; in topics, the formatting is kept.
+- "Citer" on a text selection; in topics, the formatting is kept when possible.
 - "Partager" and "Recherche Web" on a selection.
 - Favourite on the last post from a category list (long press).
 - Search: date filter.
