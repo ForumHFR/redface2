@@ -278,7 +278,7 @@ Mesure du **18/12/2026** (#297), sur un compte réglé à 40 messages par page, 
 
 Depuis le listing, l’app vérifie via le REST si un favori existe déjà et demande une confirmation avant de le déplacer. Elle lit au plus deux pages anonymes du sujet, avec deux redirections de même origine au maximum par page. Le rang global du dernier message trouvé doit atteindre le nombre de messages indiqué dans le listing.
 
-Juste avant la pose, l’app compare la cible au dernier message lu et à son rang dans l’état REST frais. Une réponse valide qui ne permet pas d’exclure des non-lus jusqu’au `numreponse` ciblé impose une confirmation. Un sujet identifié par le REST comme jamais suivi peut recevoir le favori directement.
+Juste avant la pose, l’app compare la cible au dernier message lu et à son rang dans l’état REST frais. Si le sujet manque dans les favoris et la première page de la catégorie, elle vérifie aussi la page du listing d’origine, dans sa sous-catégorie le cas échéant. Une réponse valide qui ne permet pas d’exclure des non-lus jusqu’au `numreponse` ciblé impose une confirmation, y compris si le sujet reste absent. Un sujet identifié par le REST comme jamais suivi peut recevoir le favori directement.
 
 ### API REST : lecture seule pour les drapeaux (vérifié live 2026-05-28)
 

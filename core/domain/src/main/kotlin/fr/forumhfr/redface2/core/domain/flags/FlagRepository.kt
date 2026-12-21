@@ -99,6 +99,8 @@ interface FlagRepository {
      * Listing callers pass [allowMarkUnread] as false until the user confirms that
      * unread posts may be marked read. In that case the result carries
      * [FavoriteUnreadConfirmationRequired] unless the fresh lookup rules out that effect.
+     * The topic reader uses the default `allowMarkUnread = true` for favourites placed on
+     * posts in the open topic.
      *
      * On **success**, reconcile the topic's cached rows and leave the next inventory
      * to the normal refresh cadence.
@@ -186,7 +188,8 @@ data class FlagRefreshCategory(val id: Int, val name: String?)
 class FavoriteMoveConfirmationRequired : Exception("Moving a favourite requires confirmation")
 
 /** A last-post favourite may mark unread posts read. [move] also warns of an existing favourite. */
-class FavoriteUnreadConfirmationRequired(val move: Boolean) : Exception("Marking unread posts read requires confirmation")
+class FavoriteUnreadConfirmationRequired(val move: Boolean) :
+    Exception("Marking unread posts read requires confirmation")
 
 /** Absence is certified separately from an incomplete or failed lookup. */
 sealed interface FlagLookup {

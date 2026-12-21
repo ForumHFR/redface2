@@ -1,6 +1,8 @@
 package fr.forumhfr.redface2.core.data.flags
 
 import android.util.Log
+import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
+import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
@@ -658,7 +660,12 @@ class DefaultFlagRepository @Inject constructor(
         allowMarkUnread: Boolean,
     ) {
         check(isCurrentSession(session)) { "HFR account changed before checking the favourite" }
-        val state = resolveFavoriteFromNetwork(context.cat, context.topicId, expectedAccount).getOrThrow()
+        val state = resolveFavoriteFromNetwork(
+            cat = context.cat,
+            topicId = context.topicId,
+            userId = expectedAccount,
+            listingOrigin = context.listingOrigin,
+        ).getOrThrow()
         check(isCurrentSession(session)) { "HFR account changed before adding a favourite" }
         if (!allowMarkUnread && state.mayMarkUnread(context)) {
             throw FavoriteUnreadConfirmationRequired(move = state.isFavorite)
@@ -786,6 +793,7 @@ class DefaultFlagRepository @Inject constructor(
         cat: Int,
         topicId: Int,
         userId: String,
+        listingOrigin: FlagAddContext.ListingOrigin? = null,
     ): Result<FavoriteTopicState> = try {
         val state = withContext(ioDispatcher) {
             val bucketMatch = fetchAllPages(
@@ -803,22 +811,9 @@ class DefaultFlagRepository @Inject constructor(
                     lastPosition = bucketMatch.lastPosition,
                 )
             } else {
-                val body = apiClient.getTopicList(
-                    cat = cat,
-                    subcat = null,
-                    page = 1,
-                    resultsPerPage = DEFAULT_RESULTS_PER_PAGE,
-                    useAuth = true,
-                )
-                val envelope = decodeFlagPage(json, body, requirePagination = true)
-                val listing = envelope.resource
-                listing.requireFavoriteSource(cat, bucket = "last")
-                // HFR prepends stickies outside the page size and total of ordinary topics.
-                listing.requireFavoritePage(expectedPage = 1, paginatedRows = listing.resources.count { !it.isSticky })
-                check(listing.resources.distinctBy { it.id }.size == listing.resources.size) {
-                    "Duplicate topics in favourite position lookup"
-                }
-                listing.resources.firstOrNull { it.id == topicId }?.let(RestFlagMappers::favoriteTopicState)
+                // Page one of the category covers stickies missing from the favourites bucket.
+                findFavoriteInListing(cat, topicId)
+                    ?: listingOrigin?.let { findFavoriteInListing(cat, topicId, it) }
                     ?: FavoriteTopicState()
             }
         }
@@ -828,6 +823,29 @@ class DefaultFlagRepository @Inject constructor(
         throw cancellation
     } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
         Result.failure(error)
+    }
+
+    private suspend fun findFavoriteInListing(
+        cat: Int,
+        topicId: Int,
+        origin: FlagAddContext.ListingOrigin? = null,
+    ): FavoriteTopicState? {
+        val page = origin?.page ?: 1
+        val body = apiClient.getTopicList(
+            cat = cat,
+            subcat = origin?.subcat,
+            page = page,
+            resultsPerPage = DEFAULT_RESULTS_PER_PAGE,
+            useAuth = true,
+        )
+        val listing = decodeFlagPage(json, body, requirePagination = true).resource
+        listing.requireFavoriteSource(cat, bucket = "last", subcat = origin?.subcat)
+        // HFR prepends stickies outside the page size and total of ordinary topics.
+        listing.requireFavoritePage(expectedPage = page, paginatedRows = listing.resources.count { !it.isSticky })
+        check(listing.resources.distinctBy { it.id }.size == listing.resources.size) {
+            "Duplicate topics in favourite position lookup"
+        }
+        return listing.resources.firstOrNull { it.id == topicId }?.let(RestFlagMappers::favoriteTopicState)
     }
 
     /**
@@ -1632,11 +1650,7 @@ class DefaultFlagRepository @Inject constructor(
                         "Favourite count changed during position lookup"
                     }
                 }
-                val flags = RestFlagMappers.toFlags(envelope, type, fallbackCat = cat)
-                if (flags.isEmpty() && resource.resources.isNotEmpty()) {
-                    throw SerializationException("Flag bucket page contains only topics outside the requested category")
-                }
-                flags to resource.resultsCount
+                mapBucketPage(envelope, type, cat) to resource.resultsCount
             } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
                 trace?.failed(FlagRefreshPhase.BUCKETS, error, fatal = true)
                 throw error
@@ -1667,6 +1681,14 @@ class DefaultFlagRepository @Inject constructor(
             }
         }
         return BucketRows(accumulated, readOrder)
+    }
+
+    private fun mapBucketPage(envelope: RestListEnvelope<RestTopic>, type: FlagType, cat: Int): List<Flag> {
+        val flags = RestFlagMappers.toFlags(envelope, type, fallbackCat = cat)
+        if (flags.isEmpty() && envelope.resource.resources.isNotEmpty()) {
+            throw SerializationException("Flag bucket page contains only topics outside the requested category")
+        }
+        return flags
     }
 
     /**

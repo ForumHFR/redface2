@@ -88,6 +88,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -3067,6 +3072,41 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
+    fun `a read flag with matching rank but no last read post id still requires confirmation`() = runTest {
+        val context = sampleFlagAddContext().copy(numreponse = 2783256, postIndex = 479)
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES) }
+        coEvery {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns capturedParticipatedFixture.replaceFirst("/topics/participated/", "/topics/last/")
+            .replace("\"is_read\": false", "\"is_read\": true")
+            .replace(Regex(""",\s*"last_post_read_id": 2783256"""), "")
+        val hfr = mockk<HfrClient>()
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+
+        val failure = repo.addFlag(context, "xat", allowMarkUnread = false).exceptionOrNull()
+
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
+        assertTrue(failure is FavoriteUnreadConfirmationRequired)
+        assertFalse((failure as FavoriteUnreadConfirmationRequired).move)
+    }
+
+    @Test
+    fun `confirmed movement still refuses to mark freshly unread posts read`() = runTest {
+        val context = sampleFlagAddContext().copy(numreponse = 2783256, postIndex = 479)
+        val (api, forum) = wireDeps {
+            stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, favoriteBucketResponse)
+        }
+        val hfr = mockk<HfrClient>()
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+
+        val failure = repo.addFlag(context, "xat", allowMove = true, allowMarkUnread = false).exceptionOrNull()
+
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
+        assertTrue(failure is FavoriteUnreadConfirmationRequired)
+        assertTrue((failure as FavoriteUnreadConfirmationRequired).move)
+    }
+
+    @Test
     fun `a fresh never-followed topic can receive a favourite without unread confirmation`() = runTest {
         // The authenticated listing reports zero for both read positions and no flag on this row.
         val context = FlagAddContext(13, null, 121_557, 83, 28_173_029, 34, postIndex = 3314)
@@ -3081,6 +3121,68 @@ class DefaultFlagRepositoryTest {
         repo.addFlag(context, "xat", allowMarkUnread = false).getOrThrow()
 
         coVerify(exactly = 1) { hfr.addFlag(context) }
+    }
+
+    @Test
+    fun `a never-followed topic outside the first category page can use its original listing`() = runTest {
+        val (api, forum) = wireDeps { stubFlagsCall(13, HfrRestFlagBucket.FAVORITES) }
+        coEvery {
+            api.getTopicList(13, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns capturedDiscussionsListingPage(page = 1)
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+        val origins = listOf(
+            FlagAddContext.ListingOrigin(subcat = null, page = 2),
+            FlagAddContext.ListingOrigin(subcat = 434, page = 1),
+        )
+
+        for (origin in origins) {
+            // Topic 115425 is the 51st ordinary row in the captured category page.
+            val context = sampleFlagAddContext().copy(
+                cat = 13, subcat = 434, topicId = 115_425, listingOrigin = origin,
+            )
+            coEvery {
+                api.getTopicList(13, origin.subcat, page = origin.page, resultsPerPage = 50, useAuth = true)
+            } returns capturedDiscussionsListingPage(origin.page, origin.subcat)
+
+            repo.addFlag(context, "xat", allowMarkUnread = false).getOrThrow()
+
+            coVerify(exactly = 1) {
+                api.getTopicList(13, origin.subcat, page = origin.page, resultsPerPage = 50, useAuth = true)
+            }
+            coVerify(exactly = 1) { hfr.addFlag(context) }
+        }
+    }
+
+    @Test
+    fun `a foreign or incomplete origin listing cannot authorize a favourite write`() = runTest {
+        val origin = FlagAddContext.ListingOrigin(subcat = 434, page = 1)
+        val context = sampleFlagAddContext().copy(cat = 13, subcat = 434, topicId = 115_425, listingOrigin = origin)
+        val (api, forum) = wireDeps { stubFlagsCall(13, HfrRestFlagBucket.FAVORITES) }
+        coEvery {
+            api.getTopicList(13, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns capturedDiscussionsListingPage(page = 1)
+        val hfr = mockk<HfrClient>()
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+        val scoped = capturedDiscussionsListingPage(page = 1, subcat = 434)
+        val badResponses = listOf(
+            capturedDiscussionsListingPage(page = 2),
+            scoped.replace("\"page\":1", "\"page\":2"),
+            capturedDiscussionsListingPage(page = 1, subcat = 432)
+                .replace("/subcategories/432/topics/last/", "/subcategories/434/topics/last/"),
+            scoped.replace("\"results_per_page\":50", "\"results_per_page\":1"),
+        )
+
+        for (body in badResponses) {
+            coEvery {
+                api.getTopicList(13, 434, page = 1, resultsPerPage = 50, useAuth = true)
+            } returns body
+
+            val failure = repo.addFlag(context, "xat", allowMove = true, allowMarkUnread = true).exceptionOrNull()
+            assertTrue(failure is SerializationException)
+        }
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
     }
 
     @Test
@@ -3145,15 +3247,20 @@ class DefaultFlagRepositoryTest {
 
     @Test
     fun `the listing write requires unread confirmation when neither REST source contains the target`() = runTest {
-        // Topic 121657 is in rest_cat13_participated_favorites.json, outside this topics/last page.
-        val context = sampleFlagAddContext().copy(cat = 13, subcat = 432, topicId = 121_657)
+        // Topic 121657 is in rest_cat13_participated_favorites.json, outside both listing pages.
+        val context = sampleFlagAddContext().copy(
+            cat = 13, subcat = 432, topicId = 121_657, listingOrigin = FlagAddContext.ListingOrigin(null, 2),
+        )
         val emptyBucket = fixture("rest_cat13_favorites_empty_despite_sticky.json")
         val (api, forum) = wireDeps {
             stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, emptyBucket)
         }
         coEvery {
             api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
-        } returns fixture("rest_cat13_topics_last_sticky_favorite.json")
+        } returns capturedDiscussionsListingPage(page = 1)
+        coEvery {
+            api.getTopicList(context.cat, null, page = 2, resultsPerPage = 50, useAuth = true)
+        } returns capturedDiscussionsListingPage(page = 2)
         val hfr = mockk<HfrClient>()
         coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(api, forum, hfrClient = hfr)
@@ -4797,6 +4904,31 @@ class DefaultFlagRepositoryTest {
     )
 
     private fun globalTopics(body: String) = HfrGlobalFlagTopicsResponse(body, sessionOwner = "xat")
+
+    private fun capturedDiscussionsListingPage(page: Int, subcat: Int? = null): String {
+        val capture = fixture("rest_cat13_topics_last_sticky_favorite.json")
+        val resource = json.parseToJsonElement(capture).jsonObject.getValue("resource").jsonObject
+        val topics = resource.getValue("resources").jsonArray
+        val (stickies, ordinary) = topics.partition { it.jsonObject["is_sticky"] == JsonPrimitive(true) }
+        val scope = "https://forum.hardware.fr/api/forums/hardwarefr/categories/13/" +
+            if (subcat == null) "" else "subcategories/$subcat/"
+        val scoped = if (subcat == null) ordinary else ordinary.filter { topic ->
+            val subcategory = topic.jsonObject.getValue("links").jsonObject["subcategory"]?.jsonObject
+            subcategory?.get("href") == JsonPrimitive(scope)
+        }
+        val count = if (subcat == null) resource.getValue("results_count") else JsonPrimitive(scoped.size)
+        val size = 50
+        val paged = JsonObject(
+            resource + mapOf(
+                "page" to JsonPrimitive(page),
+                "results_count" to count,
+                "results_per_page" to JsonPrimitive(size),
+                "resources" to JsonArray(stickies + scoped.drop((page - 1) * size).take(size)),
+                "href" to JsonPrimitive("${scope}topics/last/?page=$page&results_per_page=$size"),
+            ),
+        )
+        return JsonObject(mapOf("resource" to paged)).toString()
+    }
 
     private fun fixture(name: String): String {
         val resource = requireNotNull(javaClass.classLoader?.getResourceAsStream("fixtures/$name")) {

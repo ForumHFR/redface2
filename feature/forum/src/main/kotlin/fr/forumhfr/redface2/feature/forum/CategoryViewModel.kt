@@ -603,8 +603,10 @@ class CategoryViewModel @AssistedInject constructor(
         val session = authState.value as? AuthState.Authenticated
         if (session == null || _favoriteAction.value != CategoryFavoriteAction.Idle) return
         val displayed = activeTopic(topic) ?: return
-        val protection = FavoriteUnreadProtection(displayed)
-        favoriteUnreadProtection = protection
+        val origin = listKey()
+            .takeIf { it.filter == CategoryFlagFilter.ALL && (it.subcat != null || it.page != 1) }
+            ?.let { FlagAddContext.ListingOrigin(subcat = it.subcat, page = it.page) }
+        favoriteUnreadProtection = FavoriteUnreadProtection(displayed, origin)
         runFavoriteAction {
             // #986 — the row may predate a favourite placed from another filter or the reader.
             val existing = runCatching { favorites.flags.resolveFavorite(topic.cat, topic.topicId).getOrThrow() }
@@ -616,11 +618,10 @@ class CategoryViewModel @AssistedInject constructor(
                 return@runFavoriteAction
             }
             val move = existing.getOrNull() == true || current.flagType == FlagType.FAVORITE
-            val marksUnreadRead = protection.wasFollowed && (current.hasUnread == true || protection.sawUnread)
             when {
                 existing.isFailure -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
-                move || marksUnreadRead ->
-                    _favoriteAction.value = CategoryFavoriteAction.Confirming(current, session, move, marksUnreadRead)
+                move -> _favoriteAction.value =
+                    CategoryFavoriteAction.Confirming(current, session, move = true, marksUnreadRead = false)
                 else -> addFavoriteOnLastPost(current, session, allowMove = false, unreadConfirmed = false)
             }
         }
@@ -638,9 +639,6 @@ class CategoryViewModel @AssistedInject constructor(
         when {
             authState.value != confirmation.session -> cancelFavoriteConfirmation()
             topic == null -> runFavoriteAction { _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed) }
-            !confirmation.marksUnreadRead && hasUnreadToProtect(topic) -> {
-                _favoriteAction.value = confirmation.copy(topic = topic, marksUnreadRead = true)
-            }
             else -> runFavoriteAction {
                 addFavoriteOnLastPost(
                     topic,
@@ -655,16 +653,6 @@ class CategoryViewModel @AssistedInject constructor(
     private fun activeTopic(topic: TopicSummary): TopicSummary? {
         val (_, content) = displayedList?.takeIf { it.first == listKey() } ?: return null
         return content.topics.findTopic(topic)
-    }
-
-    /**
-     * Keep unread evidence from the observed rows while resolving the target. The repository checks
-     * the fresh REST state again before the write, since the observed rows may have gone stale.
-     */
-    private fun hasUnreadToProtect(current: TopicSummary?, targetBeyondListing: Boolean = false): Boolean {
-        val protection = favoriteUnreadProtection
-        val followedTargetBeyondListing = targetBeyondListing && protection?.wasFollowed == true
-        return followedTargetBeyondListing || protection?.sawUnread == true || current?.isFollowedAndUnread() == true
     }
 
     private fun FlagAddContext.isBeyondListing(topic: TopicSummary): Boolean {
@@ -707,12 +695,18 @@ class CategoryViewModel @AssistedInject constructor(
         }
 
         currentCoroutineContext().ensureActive()
-        val current = activeTopic(topic)
-        if (!unreadConfirmed && hasUnreadToProtect(current, context.isBeyondListing(topic))) {
-            confirmFavoriteOrFail(current, session, move = allowMove, marksUnreadRead = true)
-        } else {
-            writeFavorite(topic, session, context, allowMove, unreadConfirmed)
+        val protection = favoriteUnreadProtection
+        // While the row is visible, the write-time check can resolve stale unread evidence.
+        // If it disappeared, keep the existing guard because there is nowhere to ask for consent.
+        val hidden = activeTopic(topic) == null
+        val needsConsent = protection?.needsConsentForHiddenRow(context.isBeyondListing(topic)) == true
+        if (!unreadConfirmed && hidden && needsConsent) {
+            _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+            return
         }
+        writeFavorite(
+            topic, session, context.copy(listingOrigin = protection?.listingOrigin), allowMove, unreadConfirmed,
+        )
     }
 
     private suspend fun confirmFavoriteOrFail(
@@ -752,15 +746,12 @@ class CategoryViewModel @AssistedInject constructor(
                     move = failure.move,
                     marksUnreadRead = true,
                 )
-                is FavoriteMoveConfirmationRequired -> {
-                    val current = activeTopic(topic)
-                    confirmFavoriteOrFail(
-                        current,
-                        session,
-                        move = true,
-                        marksUnreadRead = unreadConfirmed || hasUnreadToProtect(current, context.isBeyondListing(topic)),
-                    )
-                }
+                is FavoriteMoveConfirmationRequired -> confirmFavoriteOrFail(
+                    activeTopic(topic),
+                    session,
+                    move = true,
+                    marksUnreadRead = unreadConfirmed,
+                )
                 null -> {
                     _favoriteFeedback.send(CategoryFavoriteFeedback.Added)
                     refreshActiveTopicList()
@@ -845,11 +836,15 @@ class CategoryViewModel @AssistedInject constructor(
 
     private data class ListKey(val subcat: Int?, val page: Int, val filter: CategoryFlagFilter)
 
-    private class FavoriteUnreadProtection(private val topic: TopicSummary) {
-        var wasFollowed = topic.isFollowed()
-            private set
-        var sawUnread = topic.isFollowedAndUnread()
-            private set
+    private class FavoriteUnreadProtection(
+        private val topic: TopicSummary,
+        val listingOrigin: FlagAddContext.ListingOrigin?,
+    ) {
+        private var wasFollowed = topic.isFollowed()
+        private var sawUnread = topic.isFollowedAndUnread()
+
+        fun needsConsentForHiddenRow(targetBeyondListing: Boolean): Boolean =
+            sawUnread || (wasFollowed && targetBeyondListing)
 
         fun observe(topics: TopicsUiState) {
             val current = (topics as? TopicsUiState.Content)?.page?.topics?.findTopic(topic) ?: return

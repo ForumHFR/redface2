@@ -35,12 +35,17 @@ internal fun decodeFlagPage(
  * HFR may omit session fields on individual topics. A nonempty page needs at least one row with
  * session fields, while a genuine empty bucket has no rows to carry them.
  */
-internal fun RestList<RestTopic>.requireFavoriteSource(cat: Int, bucket: String) {
+internal fun RestList<RestTopic>.requireFavoriteSource(cat: Int, bucket: String, subcat: Int? = null) {
+    val categoryPath = "$CATEGORY_HREF_PREFIX$cat/"
+    val scopePath = if (subcat == null) categoryPath else "${categoryPath}subcategories/$subcat/"
     val reason = when {
-        href?.substringBefore('?') != "$CATEGORY_HREF_PREFIX$cat/topics/$bucket/" ->
+        href?.substringBefore('?') != "${scopePath}topics/$bucket/" ->
             "Unexpected category or bucket in favourite position lookup"
         resources.any { !it.hasFlagTopicIdentity(cat) } ->
             "Invalid topic identity in favourite position lookup"
+        // HFR includes category-wide stickies even on a subcategory listing.
+        subcat != null && resources.any { !it.isSticky && it.links.subcategory?.href != scopePath } ->
+            "Invalid topic subcategory in favourite position lookup"
         resources.isNotEmpty() && resources.none(RestTopic::hasAuthenticatedFlagFields) ->
             "Missing authenticated fields in favourite position lookup"
         else -> return
@@ -76,12 +81,17 @@ private val FLAG_POSTS = Regex("${FLAG_CATEGORY.pattern}(?:subcategories/([1-9][
 
 internal fun flagCategoryId(href: String): Int? = FLAG_CATEGORY.matchEntire(href)?.groupValues?.get(1)?.toIntOrNull()
 
-internal fun RestList<RestTopic>.requireFavoritePage(expectedPage: Int, paginatedRows: Int, precedingRows: Int = 0) {
+/** [precedingRows] is supplied when walking a bucket from its first page. */
+internal fun RestList<RestTopic>.requireFavoritePage(
+    expectedPage: Int,
+    paginatedRows: Int,
+    precedingRows: Int? = null,
+) {
     val offset = (expectedPage - 1L) * resultsPerPage
-    val expectedRows = minOf(resultsPerPage.toLong(), resultsCount - offset)
-    val validPageSize = resultsPerPage > 0 || resultsCount == 0
-    val validPage = page == expectedPage && offset == precedingRows.toLong()
-    if (!validPageSize || !validPage || expectedRows != paginatedRows.toLong()) {
+    val expectedRows = minOf(resultsPerPage.toLong(), (resultsCount - offset).coerceAtLeast(0))
+    val validPageSize = resultsPerPage > 0 || (resultsPerPage == 0 && resultsCount == 0)
+    val validPage = page == expectedPage && (precedingRows == null || offset == precedingRows.toLong())
+    if (resultsCount < 0 || !validPageSize || !validPage || expectedRows != paginatedRows.toLong()) {
         throw SerializationException("Inconsistent pagination in favourite position lookup")
     }
 }
