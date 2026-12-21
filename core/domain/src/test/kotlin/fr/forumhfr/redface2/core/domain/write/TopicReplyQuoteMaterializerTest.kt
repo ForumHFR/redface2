@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.core.domain.write
 
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.domain.editor.isDeliveredIn
 import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
@@ -10,6 +12,7 @@ import fr.forumhfr.redface2.core.model.write.ReplySubmitResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -49,6 +52,23 @@ class TopicReplyQuoteMaterializerTest {
         assertEquals(listOf(101 to 7, 303 to null, 202 to null), repository.fetchedNumreponses)
         // The merged form still rides the FIRST form's hash.
         assertEquals("hash-101", form.hashCheck)
+    }
+
+    @Test
+    fun `a malformed full quote in the middle stays separate from its neighbors`() = runBlocking {
+        val malformed = "[quotemsg=202,1,5]abc [quotemsg=7,1,2] def[/quotemsg]"
+        val repository = RecordingReplyRepository(prefills = mapOf(202 to malformed))
+        val materializer = TopicReplyQuoteMaterializer(repository)
+        val selections = listOf(selection(101), selection(202), selection(303))
+        val request = PendingInlineQuoteRequest(23, 35421, selections.map {
+            PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page)
+        })
+
+        val form = materializer.fetchFormWithQuotes(quoteContext(quotedNumreponse = 101), selections)
+
+        val expected = "[quotemsg=101]un[/quotemsg]\n\n$malformed[/quotemsg]\n\n[quotemsg=303]un[/quotemsg]\n\n"
+        assertEquals(expected, form.initialContent)
+        assertTrue(request.isDeliveredIn(form.initialContent, form.initialContent))
     }
 
     @Test
@@ -130,6 +150,7 @@ class TopicReplyQuoteMaterializerTest {
 private class RecordingReplyRepository(
     private val blankFor: Set<Int> = emptySet(),
     private val serverBody: String = "un",
+    private val prefills: Map<Int, String> = emptyMap(),
 ) : ReplyRepository {
     val fetchedNumreponses = mutableListOf<Pair<Int?, Int?>>()
 
@@ -139,7 +160,7 @@ private class RecordingReplyRepository(
         val prefill = when {
             numreponse == null -> ""
             numreponse in blankFor -> "   "
-            else -> "[quotemsg=$numreponse]$serverBody[/quotemsg]"
+            else -> prefills[numreponse] ?: "[quotemsg=$numreponse]$serverBody[/quotemsg]"
         }
         return ReplyForm(
             hashCheck = "hash-${numreponse ?: 0}",

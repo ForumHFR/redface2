@@ -1,11 +1,71 @@
 package fr.forumhfr.redface2.core.domain.write
 
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.domain.editor.editorQuoteBlocks
+import fr.forumhfr.redface2.core.domain.editor.isDeliveredIn
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuoteTruncationTest {
+    @Test
+    fun `full materialization preserves balanced quotes and exterior whitespace`() {
+        val prefill = " \n[QuoteMsg=10,1,5]abc [quotemsg=7]def[/quotemsg][/QuoteMsg]\r\n "
+
+        assertEquals(prefill, materializeQuoteBody(prefill, 10, QuoteBody.Full))
+    }
+
+    @Test
+    fun `full materialization closes an orphaned outer quote without changing its number`() {
+        val prefill = "[quotemsg=10,1,5]abc [quotemsg=7,1,2] def[/QuoteMsg]\n "
+        val wrongPost = PendingInlineQuoteRequest(23, 42, listOf(PendingInlineQuoteRequest.Quote(7, 1)))
+
+        val materialized = materializeQuoteBody(prefill, 7, QuoteBody.Full)
+
+        assertEquals("$prefill[/quotemsg]", materialized)
+        assertEquals(10, editorQuoteBlocks(materialized, outerOnly = true).single().identity.first)
+        assertFalse(wrongPost.isDeliveredIn(materialized, materialized))
+    }
+
+    @Test
+    fun `full materialization closes two orphaned quote openings`() {
+        val prefill = "[QuoteMsg=10,1,5]abc [quotemsg=7]def"
+
+        assertEquals("$prefill[/quotemsg][/quotemsg]", materializeQuoteBody(prefill, 10, QuoteBody.Full))
+    }
+
+    @Test
+    fun `full materialization preserves an extra closing tag`() {
+        val prefill = "[quotemsg=10]abc[/quotemsg][/QuoteMsg] "
+
+        assertEquals(prefill, materializeQuoteBody(prefill, 10, QuoteBody.Full))
+    }
+
+    @Test
+    fun `beginning materialization closes an orphaned outer quote before truncating`() {
+        val prefill = "[quotemsg=10]abc [quotemsg=7]def[/quotemsg]"
+        val long = "[quotemsg=10]${"mot ".repeat(200)}[quotemsg=7]def[/quotemsg]"
+
+        assertEquals("$prefill\n [/quotemsg]", materializeQuoteBody("$prefill\n ", 10, QuoteBody.Beginning))
+        val beginning = materializeQuoteBody(long, 10, QuoteBody.Beginning)
+        val truncated = editorQuoteBlocks(beginning, outerOnly = true).single()
+        assertEquals(10, truncated.identity.first)
+        assertTrue(truncated.identity.second.endsWith(" [...]"))
+    }
+
+    @Test
+    fun `excerpt materialization keeps the outer quote of a malformed prefill`() {
+        val prefill = "[quotemsg=10]abc [quotemsg=7]def[/quotemsg]"
+
+        assertEquals("[quotemsg=10]part[/quotemsg]", materializeQuoteBody(prefill, 10, QuoteBody.Excerpt("part")))
+        assertThrows(IllegalStateException::class.java) {
+            materializeQuoteBody(prefill, 7, QuoteBody.Excerpt("part"))
+        }
+    }
+
     @Test
     fun `replacement preserves the exact outer shell and exterior whitespace`() {
         val shell = " \n[QuoteMsg=101,opaque,7]full [quotemsg=202]nested[/quotemsg][/QuoteMsg]\r\n "

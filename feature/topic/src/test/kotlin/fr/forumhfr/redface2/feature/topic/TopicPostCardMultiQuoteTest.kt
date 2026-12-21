@@ -445,6 +445,7 @@ class TopicPostCardMultiQuoteTest {
         assertEquals(post.toQuoteSelection(topic.page), full.single())
         composeTestRule.runOnIdle { full.clear() }
         body.performTouchInput { longClick(point) }
+        composeTestRule.waitUntil(timeoutMillis = 5_000) { menu != null }
         composeTestRule.runOnIdle {
             assertTrue(full.isEmpty())
             state.value = initial.copy(isAuthenticated = false)

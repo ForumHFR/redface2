@@ -335,6 +335,26 @@ class PrivateMessageReplyViewModelTest {
     }
 
     @Test
+    fun `a malformed full quote is inserted once and its request is consumed`() = runTest {
+        val prefill = "[quotemsg=101,1,5]abc [quotemsg=7,1,2] def[/quotemsg]"
+        val repository = mockk<PrivateMessageWriteRepository>()
+        coEvery { repository.fetchReplyForm(any(), any()) } returns form(initialContent = prefill)
+        val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,
+            listOf(PendingInlineQuoteRequest.Quote(101, 2, 7)))
+        draftStore.preload(pending.key, EditorDraftStore.Draft("", isPrivate = true,
+            pendingInlineQuoteRequest = pending))
+
+        val vm = viewModel(repository)
+        runCurrent()
+
+        val expected = "$prefill[/quotemsg]\n"
+        val stored = checkNotNull(draftStore.saved[pending.key])
+        assertEquals(expected, vm.bodyFieldState.text.toString())
+        assertEquals(expected, stored.body)
+        assertNull(stored.pendingInlineQuoteRequest)
+    }
+
+    @Test
     fun `durable MP request delivers after restored D and preserves typing during GET`() = runTest {
         val key = EditorDraftKey.mpReply(request.threadId)
         val pending = PendingInlineQuoteRequest.privateMessage(request.threadId,

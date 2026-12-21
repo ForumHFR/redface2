@@ -858,6 +858,28 @@ class PostEditorViewModelTest {
     }
 
     @Test
+    fun `a malformed full quote is inserted once and its request is consumed`() = runTest {
+        val prefill = "[quotemsg=101,1,5]abc [quotemsg=7,1,2] def[/quotemsg]"
+        val key = EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_TOPIC_ID)
+        val get = CompletableDeferred<Unit>()
+        replyRepository.formGate = get
+        replyRepository.formResult = Result.success(authenticatedForm(prefill))
+        val vm = newReplyViewModel(initialQuotes = listOf(card(101)),
+            userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false))
+        syncBody()
+        assertNotNull(draftStore.saved[key]?.pendingInlineQuoteRequest)
+
+        get.complete(Unit)
+        settleBody()
+
+        val expected = "$prefill[/quotemsg]\n"
+        val stored = checkNotNull(draftStore.saved[key])
+        assertEquals(expected, vm.bodyFieldState.text.toString())
+        assertEquals(expected, stored.body)
+        assertNull(stored.pendingInlineQuoteRequest)
+    }
+
+    @Test
     fun `ED88 a refused C-Q transaction keeps the basket armed until its retry seals`() = runTest {
         val key = EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_TOPIC_ID)
         val get = CompletableDeferred<Unit>()

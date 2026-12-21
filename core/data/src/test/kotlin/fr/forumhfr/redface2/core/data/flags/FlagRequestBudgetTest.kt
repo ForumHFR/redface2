@@ -17,6 +17,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshDiagnostics
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
@@ -637,6 +638,7 @@ class FlagRequestBudgetTest {
                 refreshDiagnostics = FlagRefreshDiagnostics(diagnostics),
                 flagReadClock = monotonicClock,
                 preferences = preferences,
+                refreshCadence = FlagRefreshCadence(FlagRefreshClock { 0L }),
                 readLimiter = limiter,
                 restAvailability = restPause,
             )
