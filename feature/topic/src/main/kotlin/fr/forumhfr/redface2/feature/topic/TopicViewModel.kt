@@ -224,22 +224,32 @@ class TopicViewModel @AssistedInject constructor(
 
         prepareQuotes(excerpt = true) {
             if (!canContinue()) return@prepareQuotes
-            val context = currentCoroutineContext()
-            val excerpt = prepare()
-            fun canUseExcerpt(): Boolean = context.isActive && canContinue() && excerpt.isStillVisible()
-            if (!canUseExcerpt()) return@prepareQuotes
-            val enriched = resolveSelectionExcerpt(target.post, excerpt.selection)
-            if (!canUseExcerpt()) return@prepareQuotes
+            prepareSelectionExcerpt(target, ::canContinue, prepare, draftOwner, onPrepared)
+        }
+    }
 
-            val body = (enriched as? PostExcerptResult.Enriched)?.excerpt ?: excerpt.fallback
-            if (body == null) {
-                excerpt.onRefused()
-            } else {
-                val quote = target.post.toQuoteSelection(target.page, body)
-                persistEditorQuotes(listOf(quote), canContinue = ::canUseExcerpt, expectedOwner = draftOwner) {
-                    if (editorOpeningAfterExcerpt == null) {
-                        currentExcerptTopic(target)?.let { onPrepared(it.subcat, it.page) }
-                    }
+    private suspend fun prepareSelectionExcerpt(
+        target: TopicExcerptTarget,
+        canContinue: () -> Boolean,
+        prepare: suspend () -> TopicExcerptRequest,
+        draftOwner: String,
+        onPrepared: (subcat: Int, page: Int) -> Unit,
+    ) {
+        val context = currentCoroutineContext()
+        val excerpt = prepare()
+        fun canUseExcerpt(): Boolean = context.isActive && canContinue() && excerpt.isStillVisible()
+        if (!canUseExcerpt()) return
+        val enriched = resolveSelectionExcerpt(target.post, excerpt.selection)
+        if (!canUseExcerpt()) return
+
+        val body = (enriched as? PostExcerptResult.Enriched)?.excerpt ?: excerpt.fallback
+        if (body == null) {
+            excerpt.onRefused()
+        } else {
+            val quote = target.post.toQuoteSelection(target.page, body)
+            persistEditorQuotes(listOf(quote), canContinue = ::canUseExcerpt, expectedOwner = draftOwner) {
+                if (editorOpeningAfterExcerpt == null) {
+                    currentExcerptTopic(target)?.let { onPrepared(it.subcat, it.page) }
                 }
             }
         }
