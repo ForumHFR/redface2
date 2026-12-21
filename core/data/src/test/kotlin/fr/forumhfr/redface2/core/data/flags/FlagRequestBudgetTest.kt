@@ -124,6 +124,7 @@ class FlagRequestBudgetTest {
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
+        encodeDefaults = true
     }
 
     private val catalogue = json.decodeFromString<RestListEnvelope<RestCategory>>(fixture("rest_categories.json"))

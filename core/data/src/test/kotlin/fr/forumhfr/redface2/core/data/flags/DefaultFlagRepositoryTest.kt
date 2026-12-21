@@ -8,6 +8,8 @@ import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshPolicy
 import app.cash.turbine.test
+import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
+import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.database.dao.FlagDao
 import fr.forumhfr.redface2.core.database.entities.FlagCategoryCoverageEntity
@@ -128,6 +130,7 @@ class DefaultFlagRepositoryTest {
     )
 
     private val capturedParticipatedFixture: String = fixture("rest_cat23_participated.json")
+    private val capturedDiscussionsParticipatedFixture = fixture("rest_cat13_participated_favorites.json")
     private val favoriteBucketResponse = capturedParticipatedFixture
         .replaceFirst("/topics/participated/", "/topics/favorites/")
         .replace("\"flag_owntopic\": 1", "\"flag_owntopic\": 3")
@@ -608,7 +611,10 @@ class DefaultFlagRepositoryTest {
             every { clock.instant() } answers { now }
             val api = mockk<HfrApiClient>()
             coEvery {
-                api.getCategoryFlagTopics(any(), any(), page = any(), resultsPerPage = any(), useAuth = true)
+                api.getCategoryFlagTopics(13, any(), page = any(), resultsPerPage = any(), useAuth = true)
+            } returns EMPTY_PAGE
+            coEvery {
+                api.getCategoryFlagTopics(23, any(), page = any(), resultsPerPage = any(), useAuth = true)
             } returns capturedParticipatedFixture
             coEvery { api.getTopicList(any(), null, 1, any(), true) } coAnswers {
                 if (incomplete) throw IOException("sticky offline") else EMPTY_PAGE
@@ -729,15 +735,18 @@ class DefaultFlagRepositoryTest {
     fun `delflag during a partial refresh cannot restore a retained failed category row - 984`() = runTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        val topicId = 121_657
         val (api, forum) = wireDeps {
-            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
+            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, capturedDiscussionsParticipatedFixture)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
         }
         val dao = stubFlagDao()
         val hfr = mockk<HfrClient>()
-        coEvery { hfr.removeFlag(13, any(), 35395, FlagType.CYAN, any()) } returns DELETE_SUCCESS_HTML
+        coEvery { hfr.removeFlag(13, any(), topicId, FlagType.CYAN, any()) } returns DELETE_SUCCESS_HTML
         val repo = buildRepository(api, forum, flagDao = dao, hfrClient = hfr)
-        val flag = (repo.refresh(FlagType.CYAN) as FlagsResult.Success).flags.single { it.cat == 13 }
+        val initial = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        val flag = initial.flags.single { it.cat == 13 && it.topicId == topicId }
+        val remaining = initial.flags.toSet() - flag
         coEvery {
             api.getCategoryFlagTopics(13, HfrRestFlagBucket.PARTICIPATED,
                 page = any(), resultsPerPage = any(), useAuth = true)
@@ -752,21 +761,22 @@ class DefaultFlagRepositoryTest {
             capturedParticipatedFixture
         }
         repo.observe(FlagType.CYAN).test {
-            assertEquals(2, (awaitItem() as FlagsResult.Success).flags.size)
+            assertEquals(4, (awaitItem() as FlagsResult.Success).flags.size)
             val pull = async { repo.refresh(FlagType.CYAN) }
             try {
                 entered.await()
                 assertEquals(FlagsResult.Loading, awaitItem())
                 assertTrue(repo.removeFlag(flag, "xat").isSuccess)
-                assertFalse((awaitItem() as FlagsResult.Success).flags.any { it.cat == 13 })
+                assertEquals(remaining, (awaitItem() as FlagsResult.Success).flags.toSet())
                 release.complete(Unit)
                 val partial = pull.await() as FlagsResult.Success
                 assertEquals(FlagRefreshStatus.PARTIAL, partial.refreshStatus)
-                assertEquals(listOf(23), partial.flags.map { it.cat })
+                assertEquals(remaining, partial.flags.toSet())
                 assertEquals(partial, awaitItem())
                 assertTrue(partial.coverage.categories.any { it.cat == 13 && it.failure == FlagFailureKind.NETWORK })
-                assertEquals(listOf(23), dao.getSnapshot("xat", FlagType.CYAN).rows.map { it.cat })
-                assertNull(repo.findCachedFlag(13, 35395))
+                val rows = dao.getSnapshot("xat", FlagType.CYAN).rows
+                assertEquals(remaining.map { it.cat to it.topicId }.toSet(), rows.map { it.cat to it.topicId }.toSet())
+                assertNull(repo.findCachedFlag(13, topicId))
                 expectNoEvents()
             } finally {
                 release.complete(Unit)
@@ -798,7 +808,7 @@ class DefaultFlagRepositoryTest {
         val clock = mockk<Clock>()
         every { clock.instant() } answers { now }
         val (api, forum) = wireDeps {
-            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
+            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, capturedDiscussionsParticipatedFixture)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
         }
         val dao = stubFlagDao()
@@ -816,9 +826,12 @@ class DefaultFlagRepositoryTest {
 
         val partial = repo.refresh(FlagType.CYAN) as FlagsResult.Success
         assertEquals(FlagRefreshStatus.PARTIAL, partial.refreshStatus)
-        assertEquals(setOf(13 to 35395, 23 to 35396), partial.flags.map { it.cat to it.topicId }.toSet())
+        assertEquals(
+            setOf(13 to 121_657, 13 to 26_595, 13 to 55_667, 23 to 35_396),
+            partial.flags.map { it.cat to it.topicId }.toSet(),
+        )
         val rows = dao.getSnapshot("xat", FlagType.CYAN).rows
-        assertEquals(oldTime, rows.single { it.cat == 13 }.fetchedAt)
+        assertEquals(listOf(oldTime, oldTime, oldTime), rows.filter { it.cat == 13 }.map { it.fetchedAt })
         assertEquals(now, rows.single { it.cat == 23 }.fetchedAt)
         val reloaded = requireNotNull(FlagCacheStore(dao, clock, UnconfinedTestDispatcher())
             .load(FlagType.CYAN, "xat"))
@@ -908,6 +921,37 @@ class DefaultFlagRepositoryTest {
         assertTrue(expired.coverage.categories.any { it.failure == FlagFailureKind.SESSION })
         // Only the first two refreshes may have started a supplement.
         coVerify(exactly = 2) { api.getTopicList(13, null, 1, any(), true) }
+    }
+
+    @Test
+    fun `foreign bucket page reports a schema failure and preserves cached rows`() = runTest {
+        val (api, forum) = wireDeps {
+            stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED)
+            stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
+        }
+        val dao = stubFlagDao()
+        val repo = buildRepository(api, forum, flagDao = dao)
+        val initial = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        assertEquals(35_395, initial.flags.single().topicId)
+        val savedRows = dao.getSnapshot("xat", FlagType.CYAN).rows
+        assertEquals(35_395, savedRows.single().topicId)
+
+        coEvery {
+            api.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED,
+                page = any(), resultsPerPage = any(), useAuth = true)
+        } returnsMany listOf(capturedDiscussionsParticipatedFixture, emptyTopicPage(23, "participated"))
+
+        val partial = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        assertEquals(FlagRefreshStatus.PARTIAL, partial.refreshStatus)
+        val coverage = partial.coverage.categories.single { it.cat == 23 && it.source == FlagSource.BUCKET }
+        assertEquals(FlagFailureKind.SCHEMA, coverage.failure)
+        assertEquals(initial.flags, partial.flags)
+        assertEquals(savedRows, dao.getSnapshot("xat", FlagType.CYAN).rows)
+
+        val empty = repo.refresh(FlagType.CYAN) as FlagsResult.Success
+        assertEquals(FlagRefreshStatus.COMPLETE, empty.refreshStatus)
+        assertTrue(empty.flags.isEmpty())
+        assertTrue(dao.getSnapshot("xat", FlagType.CYAN).rows.isEmpty())
     }
 
     @Test
@@ -1981,6 +2025,15 @@ class DefaultFlagRepositoryTest {
         coEvery { forumRepository.getCategories(forceRefreshIfStale = true) } returns
             ForumResult.Success(freshCatalogue)
         // Only the newly-added cat 32 carries a flagged topic; the rest are empty.
+        // Build the bucket response from a participated, non-sticky row in the cat 32 listing.
+        val listing = json.decodeFromString<RestListEnvelope<RestTopic>>(fixture("rest_cat32_topics_last_sticky.json"))
+        val topic = listing.resource.resources.single { it.id == 3 }
+        val bucket = listing.resource.copy(
+            href = listing.resource.href?.replace("/topics/last/", "/topics/participated/"),
+            resources = listOf(topic),
+            resultsCount = 1,
+        )
+        val participatedPage = Json(json) { encodeDefaults = true }.encodeToString(RestListEnvelope(bucket))
         coEvery {
             apiClient.getCategoryFlagTopics(
                 cat = 13, bucket = HfrRestFlagBucket.PARTICIPATED,
@@ -1998,13 +2051,14 @@ class DefaultFlagRepositoryTest {
                 cat = 32, bucket = HfrRestFlagBucket.PARTICIPATED,
                 page = any(), resultsPerPage = any(), useAuth = true,
             )
-        } returns capturedParticipatedFixture
+        } returns participatedPage
         val repo = buildRepository(apiClient, forumRepository)
 
         repo.observe(FlagType.CYAN).test {
             assertEquals(FlagsResult.Loading, awaitItem())
             val success = awaitItem() as FlagsResult.Success
             assertEquals("the flag from the newly-added category must be present", 1, success.flags.size)
+            assertEquals(32 to topic.id, success.flags.single().let { it.cat to it.topicId })
             cancelAndIgnoreRemainingEvents()
         }
 

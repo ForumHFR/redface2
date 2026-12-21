@@ -1604,31 +1604,30 @@ class DefaultFlagRepository @Inject constructor(
         var lastResultsCount = 0
         while (page <= MAX_PAGES) {
             trace?.page(sticky = false)
-            val envelope = try {
+            val (mapped, resultsCount) = try {
                 checkFlagSession(sessionExpired)
                 val response = fetchBucketPage(cat, bucket, page)
                 if (page == 1) readOrder = response.readOrder
-                decodeFlagPage(json, response.body, requirePagination = forFavoriteLookup).also { decoded ->
-                    if (forFavoriteLookup) {
-                        val resource = decoded.resource
-                        resource.requireFavoriteSource(cat, bucket.uriSegment)
-                        resource.requireFavoritePage(page, resource.resources.size, precedingRows = accumulated.size)
-                        check(page == 1 || lastResultsCount == resource.resultsCount) {
-                            "Favourite count changed during position lookup"
-                        }
+                val envelope = decodeFlagPage(json, response.body, requirePagination = forFavoriteLookup)
+                val resource = envelope.resource
+                if (forFavoriteLookup) {
+                    resource.requireFavoriteSource(cat, bucket.uriSegment)
+                    resource.requireFavoritePage(page, resource.resources.size, precedingRows = accumulated.size)
+                    check(page == 1 || lastResultsCount == resource.resultsCount) {
+                        "Favourite count changed during position lookup"
                     }
                 }
+                val flags = RestFlagMappers.toFlags(envelope, type, fallbackCat = cat)
+                if (flags.isEmpty() && resource.resources.isNotEmpty()) {
+                    throw SerializationException("Flag bucket page contains only topics outside the requested category")
+                }
+                flags to resource.resultsCount
             } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
                 trace?.failed(FlagRefreshPhase.BUCKETS, error, fatal = true)
                 throw error
             }
-            val mapped = RestFlagMappers.toFlags(
-                envelope = envelope,
-                type = type,
-                fallbackCat = cat,
-            )
             accumulated += mapped
-            lastResultsCount = envelope.resource.resultsCount
+            lastResultsCount = resultsCount
             if (mapped.isEmpty() || accumulated.size >= lastResultsCount) {
                 if (accumulated.size < lastResultsCount) trace?.gap(FlagRefreshGap.EMPTY_BUCKET_PAGE)
                 // The destructive favourite-position gate remains stricter than list replacement.
