@@ -5,6 +5,7 @@ import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.data.forum.decodeHtmlEntities
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -81,8 +82,18 @@ internal object RestFlagMappers {
         toFlag(dto, type, fallbackCat)
     }
 
-    fun containsFavorite(envelope: RestListEnvelope<RestTopic>, topicId: Int): Boolean =
-        envelope.resource.resources.any { it.id == topicId && it.flagOwntopic == FLAG_OWNTOPIC_FAVORITE }
+    fun favoriteTopicState(topic: RestTopic): FavoriteTopicState {
+        val hasNoFlag = topic.flagOwntopic == null || topic.flagOwntopic == 0
+        val hasReadNothing = topic.lastPostReadId == 0L && topic.lastPosition == 0
+        return FavoriteTopicState(
+            isFavorite = topic.flagOwntopic == FLAG_OWNTOPIC_FAVORITE,
+            hasUnread = topic.isRead?.let { !it },
+            lastPostReadId = topic.lastPostReadId,
+            lastPosition = topic.lastPosition,
+            // HFR omits flag_owntopic for never-read topics and returns zero for both positions.
+            isNeverFollowed = hasNoFlag && topic.isRead == false && hasReadNothing,
+        )
+    }
 
     /**
      * #251 — supplement for flagged STICKY topics that the per-cat REST flag buckets DROP (observed
@@ -179,5 +190,21 @@ internal object RestFlagMappers {
             val key = pair.substring(0, eq)
             if (key == name) pair.substring(eq + 1) else null
         }
+    }
+}
+
+/** Follow state of the target in the fresh REST lookup. A missing row leaves its state unknown. */
+internal data class FavoriteTopicState(
+    val isFavorite: Boolean = false,
+    val hasUnread: Boolean? = null,
+    val lastPostReadId: Long? = null,
+    val lastPosition: Int? = null,
+    val isNeverFollowed: Boolean = false,
+) {
+    fun mayMarkUnread(context: FlagAddContext): Boolean {
+        if (isNeverFollowed) return false
+        val targetRank = context.postIndex
+        val withinReadRank = targetRank != null && targetRank <= (lastPosition ?: 0)
+        return hasUnread != false || context.numreponse > (lastPostReadId ?: 0L) || !withinReadRank
     }
 }

@@ -10837,7 +10837,12 @@ private class FakeFlagRepository(
         return favoriteResult
     }
 
-    override suspend fun addFlag(context: FlagAddContext, expectedAccount: String, allowMove: Boolean): Result<Unit> {
+    override suspend fun addFlag(
+        context: FlagAddContext,
+        expectedAccount: String,
+        allowMove: Boolean,
+        allowMarkUnread: Boolean,
+    ): Result<Unit> {
         lastAddAccount = expectedAccount
         if (!ownsMutation(expectedAccount)) return Result.failure(IllegalStateException("Account changed"))
         return if (favoriteAtWrite && !allowMove) {

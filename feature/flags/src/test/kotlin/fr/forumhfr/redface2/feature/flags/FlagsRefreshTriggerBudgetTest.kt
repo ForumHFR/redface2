@@ -1534,6 +1534,7 @@ class FlagsRefreshTriggerBudgetTest {
             context: FlagAddContext,
             expectedAccount: String,
             allowMove: Boolean,
+            allowMarkUnread: Boolean,
         ): Result<Unit> {
             val owner = currentAccount()
             if (owner?.lowercase() != expectedAccount) return Result.failure(IllegalStateException("Account changed"))

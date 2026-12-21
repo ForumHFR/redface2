@@ -12,6 +12,7 @@ import fr.forumhfr.redface2.core.domain.coroutines.awaitDetached
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FavoritePositionResolver
+import fr.forumhfr.redface2.core.domain.flags.FavoriteUnreadConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
@@ -657,10 +658,8 @@ class CategoryViewModel @AssistedInject constructor(
     }
 
     /**
-     * Protect unread posts on followed topics using the observed rows and the resolved write target.
-     * HFR has no conditional write, so posts arriving after resolution cannot be observed here (#1763).
-     * An unread row published after this check during the repository's REST revalidation cannot prevent
-     * the `addflag` GET.
+     * Keep unread evidence from the observed rows while resolving the target. The repository checks
+     * the fresh REST state again before the write, since the observed rows may have gone stale.
      */
     private fun hasUnreadToProtect(current: TopicSummary?, targetBeyondListing: Boolean = false): Boolean {
         val protection = favoriteUnreadProtection
@@ -712,7 +711,7 @@ class CategoryViewModel @AssistedInject constructor(
         if (!unreadConfirmed && hasUnreadToProtect(current, context.isBeyondListing(topic))) {
             confirmFavoriteOrFail(current, session, move = allowMove, marksUnreadRead = true)
         } else {
-            writeFavorite(topic, session, context, allowMove)
+            writeFavorite(topic, session, context, allowMove, unreadConfirmed)
         }
     }
 
@@ -734,26 +733,35 @@ class CategoryViewModel @AssistedInject constructor(
         session: AuthState.Authenticated,
         context: FlagAddContext,
         allowMove: Boolean,
+        unreadConfirmed: Boolean,
     ) {
         val flags = favorites.flags
         val expectedAccount = session.pseudo.lowercase()
         val result = runCatching {
             // #1144 — keep the mutation and its cache reconciliation alive after navigation.
-            favorites.externalScope.awaitDetached { flags.addFlag(context, expectedAccount, allowMove) }.getOrThrow()
+            favorites.externalScope.awaitDetached {
+                flags.addFlag(context, expectedAccount, allowMove, allowMarkUnread = unreadConfirmed)
+            }.getOrThrow()
         }
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
         if (authState.value == session) {
-            when {
-                result.exceptionOrNull() is FavoriteMoveConfirmationRequired -> {
+            when (val failure = result.exceptionOrNull()) {
+                is FavoriteUnreadConfirmationRequired -> confirmFavoriteOrFail(
+                    activeTopic(topic),
+                    session,
+                    move = failure.move,
+                    marksUnreadRead = true,
+                )
+                is FavoriteMoveConfirmationRequired -> {
                     val current = activeTopic(topic)
                     confirmFavoriteOrFail(
                         current,
                         session,
                         move = true,
-                        marksUnreadRead = hasUnreadToProtect(current, context.isBeyondListing(topic)),
+                        marksUnreadRead = unreadConfirmed || hasUnreadToProtect(current, context.isBeyondListing(topic)),
                     )
                 }
-                result.isSuccess -> {
+                null -> {
                     _favoriteFeedback.send(CategoryFavoriteFeedback.Added)
                     refreshActiveTopicList()
                 }

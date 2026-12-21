@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.database.RedfaceDatabase
 import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
+import fr.forumhfr.redface2.core.domain.flags.FavoriteUnreadConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshPolicy
 import app.cash.turbine.test
@@ -2986,6 +2987,8 @@ class DefaultFlagRepositoryTest {
             api.getCategoryFlagTopics(23, HfrRestFlagBucket.FAVORITES, page = 1, resultsPerPage = 50)
         } returns favoriteBucketResponse
 
+        val unread = repo.addFlag(context, "xat", allowMarkUnread = false).exceptionOrNull()
+        assertTrue((unread as? FavoriteUnreadConfirmationRequired)?.move == true)
         val result = repo.addFlag(context, "xat")
         assertTrue(result.exceptionOrNull() is FavoriteMoveConfirmationRequired)
         coVerify(exactly = 0) { hfr.addFlag(any()) }
@@ -3010,6 +3013,74 @@ class DefaultFlagRepositoryTest {
 
         coVerify(exactly = 0) { hfr.addFlag(any()) }
         assertTrue(result.exceptionOrNull() is FavoriteMoveConfirmationRequired)
+    }
+
+    @Test
+    fun `a fresh cyan or red flag after reading only page one prevents an unconfirmed listing write`() = runTest {
+        val context = sampleFlagAddContext().copy(page = 14, ref = 21, postIndex = 541)
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES) }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+        val listing = capturedParticipatedFixture.replaceFirst("/topics/participated/", "/topics/last/")
+            .replace("\"last_position\": 479", "\"last_position\": 40")
+            .replace("?page=12&results_per_page=40", "?page=1&results_per_page=40")
+
+        for (flag in listOf(1, 2)) {
+            coEvery {
+                api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+            } returns listing.replace("\"flag_owntopic\": 1", "\"flag_owntopic\": $flag")
+
+            val failure = repo.addFlag(context, "xat", allowMarkUnread = false).exceptionOrNull()
+
+            assertTrue(failure is FavoriteUnreadConfirmationRequired)
+            assertFalse((failure as FavoriteUnreadConfirmationRequired).move)
+        }
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
+
+        repo.addFlag(context, "xat", allowMarkUnread = true).getOrThrow()
+        coVerify(exactly = 1) { hfr.addFlag(context) }
+    }
+
+    @Test
+    fun `a replacement post at the same rank requires confirmation when its id is newer`() = runTest {
+        val context = sampleFlagAddContext().copy(page = 14, ref = 21, postIndex = 541)
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES) }
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+        coEvery {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns capturedParticipatedFixture.replaceFirst("/topics/participated/", "/topics/last/")
+            .replace("\"is_read\": false", "\"is_read\": true")
+            .replace("\"last_position\": 479", "\"last_position\": 541")
+            .replace("?page=12&results_per_page=40", "?page=14&results_per_page=40")
+
+        val failure = repo.addFlag(context, "xat", allowMarkUnread = false).exceptionOrNull()
+
+        assertTrue(failure is FavoriteUnreadConfirmationRequired)
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
+
+        val readTarget = context.copy(numreponse = 2783256)
+        repo.addFlag(readTarget, "xat", allowMarkUnread = false).getOrThrow()
+        coVerify(exactly = 1) { hfr.addFlag(readTarget) }
+    }
+
+    @Test
+    fun `a fresh never-followed topic can receive a favourite without unread confirmation`() = runTest {
+        // The authenticated listing reports zero for both read positions and no flag on this row.
+        val context = FlagAddContext(13, null, 121_557, 83, 28_173_029, 34, postIndex = 3314)
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES) }
+        coEvery {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns fixture("rest_cat13_topics_last_sticky_favorite.json")
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+
+        repo.addFlag(context, "xat", allowMarkUnread = false).getOrThrow()
+
+        coVerify(exactly = 1) { hfr.addFlag(context) }
     }
 
     @Test
@@ -3073,7 +3144,7 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
-    fun `addFlag writes when an authenticated listing and its bucket omit the target topic`() = runTest {
+    fun `the listing write requires unread confirmation when neither REST source contains the target`() = runTest {
         // Topic 121657 is in rest_cat13_participated_favorites.json, outside this topics/last page.
         val context = sampleFlagAddContext().copy(cat = 13, subcat = 432, topicId = 121_657)
         val emptyBucket = fixture("rest_cat13_favorites_empty_despite_sticky.json")
@@ -3087,8 +3158,11 @@ class DefaultFlagRepositoryTest {
         coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(api, forum, hfrClient = hfr)
 
-        repo.addFlag(context, "xat").getOrThrow()
+        val failure = repo.addFlag(context, "xat", allowMarkUnread = false).exceptionOrNull()
+        assertTrue(failure is FavoriteUnreadConfirmationRequired)
+        coVerify(exactly = 0) { hfr.addFlag(any()) }
 
+        repo.addFlag(context, "xat", allowMarkUnread = true).getOrThrow()
         coVerify(exactly = 1) { hfr.addFlag(context) }
     }
 

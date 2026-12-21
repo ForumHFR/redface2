@@ -278,6 +278,8 @@ Mesure du **18/12/2026** (#297), sur un compte réglé à 40 messages par page, 
 
 Depuis le listing, l’app vérifie via le REST si un favori existe déjà et demande une confirmation avant de le déplacer. Elle lit au plus deux pages anonymes du sujet, avec deux redirections de même origine au maximum par page. Le rang global du dernier message trouvé doit atteindre le nombre de messages indiqué dans le listing.
 
+Juste avant la pose, l’app compare la cible au dernier message lu et à son rang dans l’état REST frais. Une réponse valide qui ne permet pas d’exclure des non-lus jusqu’au `numreponse` ciblé impose une confirmation. Un sujet identifié par le REST comme jamais suivi peut recevoir le favori directement.
+
 ### API REST : lecture seule pour les drapeaux (vérifié live 2026-05-28)
 
 Les mutations de drapeaux **ne sont pas possibles via `/webservices/rest_api.php`**. `POST` / `PUT` / `DELETE` sur `…/topics/{id}/flags/favorites/` ou `…/topics/{id}/` renvoient **HTTP 200 mais `{"error":true,"error_code":501,"error_description":"unknow resource identifier"}`** et ne mutent rien (le bucket reste inchangé). C'est la confirmation empirique d'ADR-003 : le REST couvre le **browsing/lecture** des drapeaux, les mutations passent obligatoirement par `addflag.php` / `delflag.php` (HTML).

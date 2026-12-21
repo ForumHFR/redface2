@@ -16,6 +16,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.HfrRequestQueued
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
+import fr.forumhfr.redface2.core.domain.flags.FavoriteUnreadConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
@@ -597,14 +598,16 @@ class DefaultFlagRepository @Inject constructor(
         context: FlagAddContext,
         expectedAccount: String,
         allowMove: Boolean,
+        allowMarkUnread: Boolean,
     ): Result<Unit> = withTopicMutation(context.cat, context.topicId) {
-        addOwnedFlag(context, expectedAccount, allowMove)
+        addOwnedFlag(context, expectedAccount, allowMove, allowMarkUnread)
     }
 
     private suspend fun addOwnedFlag(
         context: FlagAddContext,
         expectedAccount: String,
         allowMove: Boolean,
+        allowMarkUnread: Boolean,
     ): Result<Unit> {
         val session = currentCacheSession()
         if (session.userId != expectedAccount) {
@@ -613,7 +616,7 @@ class DefaultFlagRepository @Inject constructor(
 
         return runCatching {
             val result = withContext(ioDispatcher + FlagMutationAccount(expectedAccount)) {
-                checkFavoriteWrite(session, context, expectedAccount, allowMove)
+                checkFavoriteWrite(session, context, expectedAccount, allowMove, allowMarkUnread)
                 val response = hfrClient.addFlag(context)
                 flagAddResponseParser.parse(response)
             }
@@ -624,7 +627,9 @@ class DefaultFlagRepository @Inject constructor(
         }.onFailure { raised ->
             // #1144 — same rule as [removeFlag]: cancellation propagates, it is not a failed add.
             if (raised is CancellationException) throw raised
-            if (raised is FavoriteMoveConfirmationRequired) return@onFailure
+            if (raised is FavoriteMoveConfirmationRequired || raised is FavoriteUnreadConfirmationRequired) {
+                return@onFailure
+            }
             diagnostics.record(
                 DiagnosticsLog.Level.WARN,
                 LOG_TAG,
@@ -650,11 +655,15 @@ class DefaultFlagRepository @Inject constructor(
         context: FlagAddContext,
         expectedAccount: String,
         allowMove: Boolean,
+        allowMarkUnread: Boolean,
     ) {
         check(isCurrentSession(session)) { "HFR account changed before checking the favourite" }
-        val found = resolveFavoriteFromNetwork(context.cat, context.topicId, expectedAccount).getOrThrow()
+        val state = resolveFavoriteFromNetwork(context.cat, context.topicId, expectedAccount).getOrThrow()
         check(isCurrentSession(session)) { "HFR account changed before adding a favourite" }
-        if (found && !allowMove) throw FavoriteMoveConfirmationRequired()
+        if (!allowMarkUnread && state.mayMarkUnread(context)) {
+            throw FavoriteUnreadConfirmationRequired(move = state.isFavorite)
+        }
+        if (state.isFavorite && !allowMove) throw FavoriteMoveConfirmationRequired()
     }
 
     /**
@@ -729,7 +738,7 @@ class DefaultFlagRepository @Inject constructor(
                         cat = resolutionKey.cat,
                         topicId = resolutionKey.topicId,
                         userId = checkNotNull(resolutionKey.session.userId),
-                    )
+                    ).map { it.isFavorite }
                     storeFavoriteResolutionIfCurrent(
                         resolutionKey = resolutionKey,
                         cacheGeneration = cacheGeneration,
@@ -777,17 +786,22 @@ class DefaultFlagRepository @Inject constructor(
         cat: Int,
         topicId: Int,
         userId: String,
-    ): Result<Boolean> = try {
-        val isFavorite = withContext(ioDispatcher) {
+    ): Result<FavoriteTopicState> = try {
+        val state = withContext(ioDispatcher) {
             val bucketMatch = fetchAllPages(
                 cat = cat,
                 bucket = HfrRestFlagBucket.FAVORITES,
                 type = FlagType.FAVORITE,
                 failOnTruncation = true,
                 forFavoriteLookup = true,
-            ).flags.any { it.topicId == topicId }
-            if (bucketMatch) {
-                true
+            ).flags.firstOrNull { it.topicId == topicId }
+            if (bucketMatch != null) {
+                FavoriteTopicState(
+                    isFavorite = true,
+                    hasUnread = bucketMatch.hasUnread,
+                    lastPostReadId = bucketMatch.lastPostReadId,
+                    lastPosition = bucketMatch.lastPosition,
+                )
             } else {
                 val body = apiClient.getTopicList(
                     cat = cat,
@@ -804,11 +818,12 @@ class DefaultFlagRepository @Inject constructor(
                 check(listing.resources.distinctBy { it.id }.size == listing.resources.size) {
                     "Duplicate topics in favourite position lookup"
                 }
-                RestFlagMappers.containsFavorite(envelope, topicId)
+                listing.resources.firstOrNull { it.id == topicId }?.let(RestFlagMappers::favoriteTopicState)
+                    ?: FavoriteTopicState()
             }
         }
         check(currentUserId() == userId) { "HFR account changed while resolving the favourite" }
-        Result.success(isFavorite)
+        Result.success(state)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
