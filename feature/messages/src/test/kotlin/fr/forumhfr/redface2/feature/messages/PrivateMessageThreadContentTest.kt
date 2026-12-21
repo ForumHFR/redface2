@@ -866,6 +866,7 @@ class PrivateMessageThreadContentTest {
         body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val point = layouts.single().getBoundingBox(0).center
         body.performTouchInput { longClick(point) }
+        compose.waitUntil(timeoutMillis = 5_000) { menu != null }
 
         fun quoteAction(): TextContextMenuItem? = checkNotNull(menu).data().components
             .filterIsInstance<TextContextMenuItem>().singleOrNull { it.label == "Citer" }

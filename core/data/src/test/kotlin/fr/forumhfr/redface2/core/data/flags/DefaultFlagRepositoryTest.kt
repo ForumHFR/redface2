@@ -2904,7 +2904,9 @@ class DefaultFlagRepositoryTest {
             )
             dao.replaceSnapshot("xat", type, FlagCacheSnapshot(rows, successfulCoverage(type, now)))
         }
-        val repo = buildRepository(api, forum, flagDao = dao, hfrClient = hfr)
+        val cadence = FlagRefreshCadence(FlagRefreshClock { 0L })
+        cadence.recordAutomaticAttempt("XaT", FlagType.FAVORITE)
+        val repo = buildRepository(api, forum, flagDao = dao, hfrClient = hfr, refreshCadence = cadence)
         repo.observeCached(FlagType.CYAN).test {
             val before = awaitItem() as FlagsResult.Success
             assertEquals(2, before.flags.size)
@@ -2921,6 +2923,8 @@ class DefaultFlagRepositoryTest {
             assertEquals(3, target.lastReadPage)
             expectNoEvents()
         }
+
+        assertTrue(cadence.isAutomaticThrottled("xat", FlagType.FAVORITE, cadence.nowNanos()))
 
         // Cold memory (as after recreation), with no network available for the tabs.
         repo.clearSessionCache()
@@ -2953,7 +2957,10 @@ class DefaultFlagRepositoryTest {
         dao.replaceSnapshot("xat", FlagType.FAVORITE, emptyInventory)
         val hfr = mockk<HfrClient>()
         coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
-        val repo = buildRepository(api, forum, flagDao = dao, hfrClient = hfr)
+        val cadence = FlagRefreshCadence(FlagRefreshClock { 0L })
+        FlagType.entries.forEach { cadence.recordAutomaticAttempt("XaT", it) }
+        cadence.recordAutomaticAttempt("other", FlagType.FAVORITE)
+        val repo = buildRepository(api, forum, flagDao = dao, hfrClient = hfr, refreshCadence = cadence)
 
         repo.observeCached(FlagType.FAVORITE).test {
             assertTrue((awaitItem() as FlagsResult.Success).flags.isEmpty())
@@ -2961,6 +2968,10 @@ class DefaultFlagRepositoryTest {
             assertTrue(repo.addFlag(context, "xat").isSuccess)
 
             assertEquals(FlagsResult.NotLoaded, awaitItem())
+            assertFalse(cadence.isAutomaticThrottled("XaT", FlagType.FAVORITE, cadence.nowNanos()))
+            assertTrue(cadence.isAutomaticThrottled("XaT", FlagType.CYAN, cadence.nowNanos()))
+            assertTrue(cadence.isAutomaticThrottled("XaT", FlagType.RED, cadence.nowNanos()))
+            assertTrue(cadence.isAutomaticThrottled("other", FlagType.FAVORITE, cadence.nowNanos()))
         }
         assertTrue(dao.getCoverage("xat", FlagType.FAVORITE).isEmpty())
         repo.clearSessionCache()
@@ -4798,6 +4809,7 @@ class DefaultFlagRepositoryTest {
         policy: kotlinx.coroutines.flow.Flow<FlagsRefreshPolicy> =
             kotlinx.coroutines.flow.MutableStateFlow(FlagsRefreshPolicy()),
         restAvailability: HfrRestAvailability = HfrRestAvailability.Available,
+        refreshCadence: FlagRefreshCadence = FlagRefreshCadence(FlagRefreshClock { 0L }),
     ): DefaultFlagRepository = DefaultFlagRepository(
         apiClient = apiClient,
         hfrClient = hfrClient,
@@ -4821,6 +4833,7 @@ class DefaultFlagRepositoryTest {
         },
         readLimiter = fr.forumhfr.redface2.core.network.FlagReadLimiter(),
         restAvailability = restAvailability,
+        refreshCadence = refreshCadence,
     )
 
     private fun stubAuthRepository(pseudo: String = "XaT"): AuthRepository {

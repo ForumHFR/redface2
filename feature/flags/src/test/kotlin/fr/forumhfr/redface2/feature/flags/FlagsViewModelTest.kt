@@ -2404,6 +2404,36 @@ class FlagsViewModelTest {
         assertEquals(2, flags.refreshCalls.size)
     }
 
+    @Test
+    fun `the next Favorites landing reloads an invalidated inventory within two minutes`() = runTest {
+        for (autoRefresh in listOf(true, false)) {
+            val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
+            val initial = clock.instant()
+            val cadence = FlagRefreshCadence(FlagRefreshClock { Duration.between(initial, clock.instant()).toNanos() })
+            val prefs = FakeUserPreferencesRepository()
+            val flags = FakeFlagRepository().apply {
+                refreshResults = mapOf(FlagType.FAVORITE to FlagsResult.Success(emptyList()))
+            }
+            val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
+            val vm = viewModelWithClock(auth, flags, clock, cadence = cadence, prefs = prefs)
+            vm.selectTab(FlagTab.Favorite)
+            vm.onRouteLanding()
+            assertEquals(listOf(FlagType.FAVORITE), flags.refreshCalls)
+
+            prefs.flagsAutoRefresh.value = autoRefresh
+            vm.onRouteClosed()
+            clock.now = clock.now.plusSeconds(10)
+            cadence.invalidateFavoriteWindow("xat")
+            flags.emit(FlagType.FAVORITE, FlagsResult.NotLoaded)
+            assertEquals(listOf(FlagType.FAVORITE), flags.refreshCalls)
+
+            vm.onRouteOpened()
+            vm.onRouteLanding()
+            vm.onRouteResume()
+            assertEquals(listOf(FlagType.FAVORITE, FlagType.FAVORITE), flags.refreshCalls)
+        }
+    }
+
     // #743 (styx42) — the throttle window is PER TAB (per FlagType), no longer shared across tabs,
     // and a landing that meets another tab's in-flight refresh is replayed instead of dropped.
 
@@ -3549,9 +3579,9 @@ class FlagsViewModelTest {
         clock: Clock,
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
         cadence: FlagRefreshCadence? = null,
+        prefs: FakeUserPreferencesRepository = FakeUserPreferencesRepository(),
     ): FlagsViewModel {
         val forum = FakeForumRepository()
-        val prefs = FakeUserPreferencesRepository()
         val initial = clock.instant()
         return FlagsViewModel(
             authRepository = auth,

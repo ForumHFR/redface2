@@ -8,6 +8,8 @@ import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.diagnostics.FlagRefreshDiagnostics
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshPolicy
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.model.AuthState
@@ -99,6 +101,7 @@ class FlagRefreshSubscriptionTest {
             flagCacheStore = store, json = Json, ioDispatcher = UnconfinedTestDispatcher(),
             clock = Clock.systemUTC(), diagnostics = log,
             refreshDiagnostics = FlagRefreshDiagnostics(log, AndroidNetworkDiagnosticsContextProvider(context)),
+            refreshCadence = FlagRefreshCadence(FlagRefreshClock { 0L }),
             readLimiter = FlagReadLimiter(),
             preferences = mockk<UserPreferencesRepository> {
                 every { observeFlagsRefreshPolicy() } returns flowOf(FlagsRefreshPolicy())

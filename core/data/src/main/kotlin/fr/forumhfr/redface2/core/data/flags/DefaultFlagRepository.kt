@@ -22,6 +22,7 @@ import fr.forumhfr.redface2.core.domain.flags.FavoriteUnreadConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
+import fr.forumhfr.redface2.core.domain.flags.FlagRefreshCadence
 import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
 import fr.forumhfr.redface2.core.domain.flags.FlagsResult
@@ -133,6 +134,7 @@ class DefaultFlagRepository @Inject constructor(
     private val flagReadClock: FlagReadClock = FlagReadClock(),
     private val preferences: UserPreferencesRepository,
     private val readLimiter: FlagReadLimiter,
+    private val refreshCadence: FlagRefreshCadence,
     private val restAvailability: HfrRestAvailability = HfrRestAvailability.Available,
 ) : FlagRepository {
 
@@ -999,11 +1001,11 @@ class DefaultFlagRepository @Inject constructor(
                 FlagType.entries.forEach { type ->
                     val disk = updateRoomFavorite(session, type, context)
                     val updated = snapshots[type] ?: disk
+                    if (updated == null && type == FlagType.FAVORITE) invalidateFavoriteInventory(session)
                     publishCacheUpdate(type)
                     if (updated != null) {
                         publishRefresh(type, session, updated)
                     } else if (type == FlagType.FAVORITE) {
-                        invalidateFavoriteInventory(session)
                         publishRefresh(type, session, FlagsResult.NotLoaded)
                     }
                 }
@@ -1038,13 +1040,15 @@ class DefaultFlagRepository @Inject constructor(
 
     /** A cached miss predates this successful write. Let the next normal inventory reload it. */
     private suspend fun invalidateFavoriteInventory(session: CacheSession) {
+        val pseudo = checkNotNull(session.userId)
         readCache(session) { refreshFailures.remove(FlagType.FAVORITE) }
         runCatching {
-            flagCacheStore.invalidateFavorites(checkNotNull(session.userId))
+            flagCacheStore.invalidateFavorites(pseudo)
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
             Log.w(LOG_TAG, "Could not invalidate the favourite Room cache", throwable)
         }
+        readCache(session) { refreshCadence.invalidateFavoriteWindow(pseudo) }
     }
 
     private suspend fun updateRoomFavorite(

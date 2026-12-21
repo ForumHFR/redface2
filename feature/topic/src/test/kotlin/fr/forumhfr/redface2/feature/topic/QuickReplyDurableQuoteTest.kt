@@ -107,6 +107,22 @@ class QuickReplyDurableQuoteTest {
     }
 
     @Test
+    fun `a malformed full quote is inserted once and its request is consumed`() = runTest {
+        val prefill = "[quotemsg=101,1,5]abc [quotemsg=7,1,2] def[/quotemsg]"
+        val scenario = Scenario().apply { quotePrefill = prefill }
+        scenario.enqueue()
+        assertEquals(scenario.request, scenario.pending)
+
+        val sheet = scenario.open()
+        runCurrent()
+
+        val expected = "$prefill[/quotemsg]\n"
+        assertEquals(expected, sheet.state.value.text.text)
+        assertEquals(expected, scenario.body)
+        assertNull(scenario.pending)
+    }
+
+    @Test
     fun `delivery commits body and request removal before autosave then ignores an old delivered marker`() = runTest {
         val scenario = Scenario()
         scenario.enqueue()
