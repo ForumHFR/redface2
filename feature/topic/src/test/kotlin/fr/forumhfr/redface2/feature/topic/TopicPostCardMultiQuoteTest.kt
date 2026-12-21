@@ -11,12 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,7 +26,10 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -34,6 +39,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -47,6 +53,9 @@ import fr.forumhfr.redface2.core.domain.editor.EditorSessionResources
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.media.PostImageSaver
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
@@ -58,6 +67,7 @@ import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.LocalQuoteSelectionPreviewParser
+import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -105,7 +115,7 @@ class TopicPostCardMultiQuoteTest {
         }
 
         // Visible label = the « add » short form ; TalkBack reads the long menu label.
-        composeTestRule.onNodeWithText(ADD_LABEL).assertIsDisplayed()
+        composeTestRule.onNodeWithText(ADD_LABEL, useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription(ADD_DESC)
             .assertHasClickAction()
             // #436 — a11y : the toggle exposes its state, not just the action verb.
@@ -129,7 +139,7 @@ class TopicPostCardMultiQuoteTest {
             }
         }
 
-        composeTestRule.onNodeWithText(REMOVE_LABEL).assertIsDisplayed()
+        composeTestRule.onNodeWithText(REMOVE_LABEL, useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription(REMOVE_DESC)
             // #436 — a11y : TalkBack hears « sélectionné », not only the « Retirer » verb.
             .assertIsSelected()
@@ -147,7 +157,7 @@ class TopicPostCardMultiQuoteTest {
                 TopicPostCard(
                     post = samplePost().copy(editedAt = Instant.EPOCH),
                     citedCount = 2,
-                    quoteActionsInHeader = inHeader.value,
+                    postActions = if (inHeader.value) HEADER_ICONS else PostActionPreferences(),
                     onQuote = { events += "quote" },
                     onQuoteLongPress = { events += "full editor" },
                     onEdit = { events += "edit" },
@@ -173,7 +183,7 @@ class TopicPostCardMultiQuoteTest {
         composeTestRule.onNodeWithText("Citer").assertDoesNotExist()
         composeTestRule.onNodeWithText(REMOVE_LABEL).assertDoesNotExist()
         composeTestRule.onNodeWithText(ADD_LABEL).assertDoesNotExist()
-        composeTestRule.onNodeWithText("Modifier").assert(footer).assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Modifier").assert(header).assertIsDisplayed().performClick()
         composeTestRule.onNodeWithContentDescription("édité").assert(header).assertIsDisplayed()
         composeTestRule.onNodeWithText("cité 2 fois").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription(REMOVE_DESC)
@@ -191,7 +201,143 @@ class TopicPostCardMultiQuoteTest {
         quote.performClick()
         quote.performTouchInput { longClick() }
 
-        assertEquals(listOf("add", "quote", "remove", "add", "quote", "full editor"), events)
+        assertEquals(listOf("add", "quote", "edit", "remove", "add", "quote", "full editor"), events)
+    }
+
+    @Test
+    fun `all placement and format combinations show the same three eligible topic actions`() {
+        val preferences = mutableStateOf(PostActionPreferences())
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                TopicPostCard(
+                    post = samplePost(),
+                    citedCount = 0,
+                    postActions = preferences.value,
+                    onQuote = {},
+                    onEdit = {},
+                    onToggleMultiQuote = {},
+                )
+            }
+        }
+
+        for (placement in PostActionPlacement.entries) {
+            for (format in PostActionFormat.entries) {
+                composeTestRule.runOnIdle { preferences.value = PostActionPreferences(placement, format) }
+                assertTopicActions(placement, format)
+            }
+        }
+    }
+
+    private fun assertTopicActions(placement: PostActionPlacement, format: PostActionFormat) {
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val actions = listOf(
+            if (format == PostActionFormat.TEXT) hasText("Citer") else hasContentDescription("Citer"),
+            if (format == PostActionFormat.TEXT) hasText("Modifier") else hasContentDescription("Modifier"),
+            hasContentDescription(ADD_DESC),
+        )
+        for (action in actions) {
+            composeTestRule.onAllNodes(button and action and hasAnyAncestor(hasTestTag(TOPIC_POST_IDENTITY_BAND_TAG)))
+                .assertCountEquals(if (placement.showsTop) 1 else 0)
+            composeTestRule.onAllNodes(button and action and hasAnyAncestor(hasTestTag(TOPIC_POST_ACTIONS_ROW_TAG)))
+                .assertCountEquals(if (placement.showsBottom) 1 else 0)
+        }
+    }
+
+    @Test
+    fun `both action rows target their own topic post`() {
+        val posts = listOf(
+            samplePost().copy(numreponse = 101, author = "Alice", quoteRef = 7, isEditable = true),
+            samplePost().copy(numreponse = 205, author = "Bob", quoteRef = 19, isEditable = true),
+        )
+        val topic = fakeTopic(page = 2, totalPages = 2, posts = posts)
+        val state = TopicUiState(
+            request = TopicRequest(topic.cat, topic.post, topic.page, null),
+            mode = TopicUiState.Mode.Loaded(topic),
+            availablePages = listOf(1, 2),
+            isAuthenticated = true,
+            postActions = PostActionPreferences(placement = PostActionPlacement.BOTH),
+        )
+        val quotes = mutableListOf<QuoteLocator>()
+        val fullEditorQuotes = mutableListOf<QuoteLocator>()
+        val toggles = mutableListOf<QuoteLocator>()
+        val edits = mutableListOf<Triple<Int, Int, Int>>()
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false) {
+                TopicPostList(
+                    state = state,
+                    listState = rememberLazyListState(),
+                    pollManualExpanded = null,
+                    multiQuoteSelection = emptyList(),
+                    onQuoteRequested = { quotes += it.locator },
+                    onQuoteFullEditorRequested = { fullEditorQuotes += it.locator },
+                    onToggleMultiQuote = { toggles += it.locator },
+                    onEdit = { subcat, page, id -> edits += Triple(subcat, page, id) },
+                )
+            }
+        }
+
+        for (post in posts) {
+            val card = SemanticsMatcher.keyIsDefined(PostCardShellContainerColorKey) and
+                hasAnyDescendant(hasText(post.author))
+            for (row in listOf(TOPIC_POST_IDENTITY_BAND_TAG, TOPIC_POST_ACTIONS_ROW_TAG)) {
+                val inRow = hasAnyAncestor(card) and hasAnyAncestor(hasTestTag(row))
+                val quote = composeTestRule.onNode(inRow and hasText("Citer")).assertIsDisplayed()
+                quote.performClick()
+                quote.performTouchInput { longClick() }
+                composeTestRule.onNode(inRow and hasContentDescription(ADD_DESC)).assertIsDisplayed().performClick()
+                composeTestRule.onNode(inRow and hasText("Modifier")).assertIsDisplayed().performClick()
+            }
+        }
+
+        val locators = posts.flatMap { post -> List(2) { QuoteLocator(topic.page, post.numreponse, post.quoteRef) } }
+        assertEquals(locators, quotes)
+        assertEquals(locators, fullEditorQuotes)
+        assertEquals(locators, toggles)
+        assertEquals(posts.flatMap { post -> List(2) { Triple(topic.subcat, topic.page, post.numreponse) } }, edits)
+    }
+
+    @Test
+    fun `both text rows share selection and keep their targets below the long pseudo at large font scale`() {
+        val selected = mutableStateOf(true)
+        val author = "A deliberately very long author name for the narrow header"
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    TopicPostCard(
+                        post = samplePost().copy(author = author),
+                        citedCount = 0,
+                        postActions = PostActionPreferences(placement = PostActionPlacement.BOTH),
+                        onQuote = {},
+                        onEdit = {},
+                        onOpenMenu = {},
+                        onToggleMultiQuote = { selected.value = !selected.value },
+                        multiQuoteSelected = selected.value,
+                    )
+                }
+            }
+        }
+
+        val header = hasAnyAncestor(hasTestTag(TOPIC_POST_IDENTITY_BAND_TAG))
+        val footer = hasAnyAncestor(hasTestTag(TOPIC_POST_ACTIONS_ROW_TAG))
+        val authorNode = composeTestRule.onNodeWithText(author)
+        val layouts = mutableListOf<TextLayoutResult>()
+        authorNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.single().lineCount)
+        assertTrue(layouts.single().isLineEllipsized(0))
+        val firstRowBottom = composeTestRule.onNodeWithContentDescription("Options du post")
+            .fetchSemanticsNode().boundsInRoot.bottom
+
+        for (action in listOf(hasText("Modifier"), hasText("Citer"), hasContentDescription(REMOVE_DESC))) {
+            val node = composeTestRule.onNode(header and action)
+            node.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            assertTrue(node.fetchSemanticsNode().boundsInRoot.top >= firstRowBottom)
+        }
+        composeTestRule.onAllNodes(hasText(REMOVE_LABEL)).assertCountEquals(0)
+        composeTestRule.onAllNodes(hasText(REMOVE_LABEL), useUnmergedTree = true).assertCountEquals(2)
+        composeTestRule.onNode(header and hasContentDescription(REMOVE_DESC)).assertIsSelected().performClick()
+        composeTestRule.onNode(header and hasContentDescription(ADD_DESC)).assertIsNotSelected()
+        composeTestRule.onNode(footer and hasContentDescription(ADD_DESC)).assertIsNotSelected().performClick()
+        composeTestRule.onAllNodes(hasContentDescription(REMOVE_DESC)).assertCountEquals(2)
     }
 
     @Test
@@ -203,7 +349,7 @@ class TopicPostCardMultiQuoteTest {
             mode = TopicUiState.Mode.Loaded(topic),
             availablePages = listOf(1, 2),
             isAuthenticated = true,
-            quoteActionsInHeader = true,
+            postActions = HEADER_ICONS,
         )
         val state = mutableStateOf(initialState)
         val locators = mutableListOf<QuoteLocator>()
@@ -388,13 +534,13 @@ class TopicPostCardMultiQuoteTest {
     @Test
     @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
     fun `a revealed blocked post offers quote actions in the footer and menu`() {
-        assertRevealedPostQuoteActions(quoteActionsInHeader = false)
+        assertRevealedPostQuoteActions(inHeader = false)
     }
 
     @Test
     @Config(shadows = [TopicLandingAlignmentComposeTest.ImageMenuFactory::class])
     fun `a revealed blocked post offers quote actions in the header and menu`() {
-        assertRevealedPostQuoteActions(quoteActionsInHeader = true)
+        assertRevealedPostQuoteActions(inHeader = true)
     }
 
     @Test
@@ -466,15 +612,16 @@ class TopicPostCardMultiQuoteTest {
         composeTestRule.runOnIdle { assertTrue(basket.value.isEmpty()) }
     }
 
-    private fun assertRevealedPostQuoteActions(quoteActionsInHeader: Boolean) {
+    private fun assertRevealedPostQuoteActions(inHeader: Boolean) {
         val post = samplePost()
-        val initial = blockedTopicState(post).copy(quoteActionsInHeader = quoteActionsInHeader)
+        val preferences = if (inHeader) HEADER_ICONS else PostActionPreferences()
+        val initial = blockedTopicState(post).copy(postActions = preferences)
         val basket = mutableStateOf(listOf(post.toQuoteSelection(initial.request.page)))
         mountQuoteTopic(mutableStateOf(initial), basket)
 
         val footerQuote = composeTestRule.onNodeWithText("Citer")
         val headerQuote = composeTestRule.onNodeWithContentDescription("Citer")
-        val addLabel = composeTestRule.onNodeWithText(ADD_LABEL)
+        val addLabel = composeTestRule.onNodeWithText(ADD_LABEL, useUnmergedTree = true)
         val add = composeTestRule.onNodeWithContentDescription(ADD_DESC)
         val menu = composeTestRule.onNodeWithContentDescription("Options du post")
         val quoteFab = singleQuoteFab()
@@ -486,9 +633,9 @@ class TopicPostCardMultiQuoteTest {
         quoteFab.assertDoesNotExist()
 
         composeTestRule.onNodeWithText("Afficher").performClick()
-        val actionBand = if (quoteActionsInHeader) TOPIC_POST_IDENTITY_BAND_TAG else TOPIC_POST_ACTIONS_ROW_TAG
+        val actionBand = if (inHeader) TOPIC_POST_IDENTITY_BAND_TAG else TOPIC_POST_ACTIONS_ROW_TAG
         val inActionBand = hasAnyAncestor(hasTestTag(actionBand))
-        val quote = if (quoteActionsInHeader) {
+        val quote = if (inHeader) {
             addLabel.assertDoesNotExist()
             headerQuote
         } else {
@@ -573,6 +720,7 @@ class TopicPostCardMultiQuoteTest {
     )
 
     private companion object {
+        val HEADER_ICONS = PostActionPreferences(PostActionPlacement.TOP, PostActionFormat.ICONS)
         const val ADD_LABEL = "+ Citer"
         const val REMOVE_LABEL = "✓ Cité"
         const val ADD_DESC = "Ajouter à la citation multiple"

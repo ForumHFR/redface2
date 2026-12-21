@@ -372,7 +372,9 @@ private fun threadPreview(
 ): SwipePreview = SwipePreview(page) {
     ThreadPreviewPane(
         page, source, preview?.takeIf { it.content.thread.page == page }, multiQuoteSelections,
-        callbacks.onQuote != null, callbacks.onGoToCitedPost != null,
+        showQuote = callbacks.onQuote != null,
+        linkQuotes = callbacks.onGoToCitedPost != null,
+        showEdit = callbacks.onEdit != null,
     )
 }
 

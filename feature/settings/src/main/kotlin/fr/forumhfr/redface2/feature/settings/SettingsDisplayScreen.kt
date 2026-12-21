@@ -165,6 +165,8 @@ fun SettingsDisplayScreen(
                 PreferencePersistError(R.string.settings_display_font_scale_persist_failed)
             }
 
+            PostActionsSettings(state, viewModel::submit)
+
             PostImageMaxWidthSetting(
                 selected = state.postImageMaxWidth,
                 enabled = state.canChangePostImageMaxWidth,

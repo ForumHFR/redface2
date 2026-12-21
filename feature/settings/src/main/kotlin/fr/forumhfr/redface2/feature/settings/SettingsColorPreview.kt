@@ -34,8 +34,6 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
-import fr.forumhfr.redface2.core.ui.post.PostHeaderQuoteActionsPreview
-import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
@@ -43,7 +41,6 @@ import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 internal const val SETTINGS_COLOR_PREVIEW_TAG = "settings_color_preview"
 internal const val SETTINGS_COLOR_PREVIEW_POST_TAG = "settings_color_preview_post"
 internal const val SETTINGS_COLOR_PREVIEW_HEADER_TAG = "settings_color_preview_header"
-internal const val SETTINGS_COLOR_PREVIEW_HEADER_QUOTE_ACTIONS_TAG = "settings_color_preview_header_quote_actions"
 internal const val SETTINGS_COLOR_PREVIEW_QUOTE_TAG = "settings_color_preview_quote"
 internal const val SETTINGS_COLOR_PREVIEW_SPOILER_TAG = "settings_color_preview_spoiler"
 internal val SettingsColorPreviewPostContainerColorKey = SemanticsPropertyKey<Color>(
@@ -72,7 +69,6 @@ internal fun SettingsColorPreview(
     preferences: ThemeColorPreferences,
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
-    quoteActionsInHeader: Boolean = false,
 ) {
     RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences) {
         val previewDescription = stringResource(R.string.settings_colors_preview_description)
@@ -96,14 +92,14 @@ internal fun SettingsColorPreview(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
-                PreviewPost(preferences.postHeaderEmphasis, quoteActionsInHeader)
+                PreviewPost(preferences.postHeaderEmphasis)
             }
         }
     }
 }
 
 @Composable
-private fun PreviewPost(postHeaderEmphasis: PostHeaderEmphasis, quoteActionsInHeader: Boolean) {
+private fun PreviewPost(postHeaderEmphasis: PostHeaderEmphasis) {
     val postContainerColor = MaterialTheme.colorScheme.surfaceContainer
     Surface(
         modifier = Modifier
@@ -118,14 +114,14 @@ private fun PreviewPost(postHeaderEmphasis: PostHeaderEmphasis, quoteActionsInHe
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PreviewHeader(postHeaderEmphasis, quoteActionsInHeader)
+            PreviewHeader(postHeaderEmphasis)
             PreviewBody()
         }
     }
 }
 
 @Composable
-private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis, quoteActionsInHeader: Boolean) {
+private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis) {
     val headerColors = postHeaderColors(postHeaderEmphasis)
     Surface(
         modifier = Modifier
@@ -139,26 +135,13 @@ private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis, quoteActionsIn
         val pseudo = stringResource(R.string.settings_colors_preview_pseudo)
         val date = stringResource(R.string.settings_colors_preview_date)
         val padding = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        if (quoteActionsInHeader) {
-            PostIdentityHeader(
-                author = pseudo,
-                avatarUrl = null,
-                dateText = date,
-                modifier = padding,
-                supportingContentColorOverride = headerColors.contentColor,
-                quoteActions = {
-                    PostHeaderQuoteActionsPreview(Modifier.testTag(SETTINGS_COLOR_PREVIEW_HEADER_QUOTE_ACTIONS_TAG))
-                },
-            )
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth().then(padding),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(text = pseudo, style = MaterialTheme.typography.titleSmall)
-                Text(text = date, style = MaterialTheme.typography.labelMedium)
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth().then(padding),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = pseudo, style = MaterialTheme.typography.titleSmall)
+            Text(text = date, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

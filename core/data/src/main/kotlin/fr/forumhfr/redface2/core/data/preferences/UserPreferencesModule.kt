@@ -27,9 +27,10 @@ object UserPreferencesModule {
     @Singleton
     @UserPreferencesDataStore
     fun provideUserPreferencesDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
-        PreferenceDataStoreFactory.create(produceFile = {
-            context.preferencesDataStoreFile(DATASTORE_FILE_NAME)
-        })
+        PreferenceDataStoreFactory.create(
+            migrations = listOf(PostActionPreferencesMigration),
+            produceFile = { context.preferencesDataStoreFile(DATASTORE_FILE_NAME) },
+        )
 
     private const val DATASTORE_FILE_NAME = "user_preferences"
 }

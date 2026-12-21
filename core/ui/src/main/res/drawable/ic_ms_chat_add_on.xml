@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960"
+    android:autoMirrored="true">
+    <!-- #1753 — Material Symbols Outlined (chat_add_on), 960 grid (viewBox 0 -960 960 960), shifted by translateY=960. Tinted at the call site. -->
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M120,-160L120,-760Q120,-793 143.5,-816.5Q167,-840 200,-840L680,-840Q713,-840 736.5,-816.5Q760,-793 760,-760L760,-557Q750,-559 740,-559.5Q730,-560 720,-560Q710,-560 700,-559.5Q690,-559 680,-557L680,-760Q680,-760 680,-760Q680,-760 680,-760L200,-760Q200,-760 200,-760Q200,-760 200,-760L200,-360L483,-360Q481,-350 480.5,-340Q480,-330 480,-320Q480,-310 480.5,-300Q481,-290 483,-280L240,-280L120,-160ZM280,-600L600,-600L600,-680L280,-680L280,-600ZM280,-440L480,-440L480,-520L280,-520L280,-440ZM680,-160L680,-280L560,-280L560,-360L680,-360L680,-480L760,-480L760,-360L880,-360L880,-280L760,-280L760,-160L680,-160ZM200,-360L200,-360L200,-760Q200,-760 200,-760Q200,-760 200,-760L200,-760Q200,-760 200,-760Q200,-760 200,-760L200,-557Q200,-507 200,-458.5Q200,-410 200,-360Z" />
+    </group>
+</vector>
