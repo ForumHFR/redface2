@@ -1,4 +1,6 @@
-Redface 2 v0.76.11 — dev.
-- Post buttons: top, bottom or both, as text or icons (Réglages › Affichage).
-- Quoting a selection keeps bold, links, smileys and images (topics).
-- Favourite from a category: confirmation when unread messages would be marked read.
+Redface 2 v0.77.0 — beta.
+- Post buttons at the top, bottom or both, as text or icons (Réglages › Affichage).
+- "Citer" on a text selection; in topics, the formatting is kept.
+- "Partager" and "Recherche Web" on a selection.
+- Favourite on the last post from a category list (long press).
+- Search: date filter.

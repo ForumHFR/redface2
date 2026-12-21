@@ -16,6 +16,33 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.77.0` — `open` (bêta) — 2026-12-21
+
+Promotion bêta du lot développé en dev de `0.76.1` à `0.76.11`, depuis la précédente bêta `0.76.0`. Le détail par version dev figure dans les entrées ci-dessous ; en cas d'écart, cette entrée fait foi. Contenu :
+
+- **Boutons des messages** ([#480](https://github.com/ForumHFR/redface2/issues/480), [#1753](https://github.com/ForumHFR/redface2/issues/1753)) : deux réglages dans Réglages › Affichage, pour les sujets et les MP. « Emplacement des boutons » : en bas (par défaut), en haut dans la bande du pseudo, ou les deux. « Style des boutons » : texte (par défaut) ou icônes. Ils concernent « Citer », « + Citer » et « Modifier ». En MP, « Modifier » devient un bouton et reste dans le menu « ⋯ ».
+- **Citer une sélection** ([#381](https://github.com/ForumHFR/redface2/issues/381), [#1751](https://github.com/ForumHFR/redface2/issues/1751)) : la barre de sélection d'un message propose « Citer », en premier. Seule la portion sélectionnée est citée, sous l'en-tête de citation fourni par HFR, dans la réponse rapide ou l'éditeur selon le réglage (éditeur de réponse en MP).
+  - Sujets : la mise en forme est gardée (gras, italique, couleurs, liens, smileys, images entièrement sélectionnées, `[fixed]`, `[code]`), grâce au BBCode source du message, lu sans utiliser votre compte. Si la source est indisponible, ne correspond pas à l'affichage, ou si l'extrait ne peut pas être repris fidèlement, la citation reprend le texte affiché.
+  - MP : le texte affiché est cité, avec ses smileys, spoilers, citations imbriquées, `[fixed]` et code ; un lien n'est gardé que si tout son texte est sélectionné.
+  - Une sélection impossible à reprendre fidèlement affiche un message au lieu d'une citation fausse.
+- **Partager et rechercher une sélection** ([#929](https://github.com/ForumHFR/redface2/issues/929)) : « Partager » et « Recherche Web » s'ajoutent à « Copier ». Les libellés de mise en forme (« Citation de … », « (afficher) » des spoilers, « Déplier ») ne font plus partie de la sélection. Une sélection en cours disparaît à la rotation, à l'ouverture ou à la fermeture d'un spoiler ou d'une citation, ou quand le message change ; une longue citation repliée n'est sélectionnable qu'une fois dépliée.
+- **Favori depuis la liste d'une catégorie** ([#297](https://github.com/ForumHFR/redface2/issues/297), [#1766](https://github.com/ForumHFR/redface2/issues/1766)) : connecté, un appui long sur un sujet propose « Favori sur le dernier message », sans ouvrir le sujet. Poser le favori marque le sujet comme lu jusqu'à ce message, et la feuille le dit.
+  - Si l'état du suivi, relu juste avant la pose, montre des messages non lus, une confirmation le signale ; en cas de doute, l'app demande aussi, ou refuse la pose si le sujet a quitté la liste affichée. Un sujet jamais suivi n'a pas de confirmation.
+  - Un favori existant n'est déplacé qu'après « Déplacer le favori ? ». Une réponse d'HFR incomplète ou qui ne correspond pas à la catégorie bloque la pose, et l'action est refusée après un changement de compte.
+  - Ensuite, ouvrir le sujet depuis les Drapeaux reprend sur la page du nouveau favori.
+  - Sur les pages qu'HFR sert avec des liens « citer-….htm », le menu « ⋯ » d'un message propose aussi le favori ; il en était absent.
+- **Reprise de lecture depuis un drapeau** ([#394](https://github.com/ForumHFR/redface2/issues/394), [#477](https://github.com/ForumHFR/redface2/issues/477)) : si le dernier message lu a été supprimé, la page s'ouvre sur le message suivant, ou à défaut sur le dernier de la page, avec le séparateur « Reprise de lecture ». Quand le dernier message lu est connu, le haut de la page n'apparaît plus avant l'arrivée sur ce message ou sur son remplaçant. Quitter le sujet avant son premier affichage ne fait plus perdre la reprise.
+- **Utilisateurs masqués** ([#1760](https://github.com/ForumHFR/redface2/issues/1760)) : après « Afficher » sur un message d'un utilisateur masqué, les actions de citation sont proposées, dans les sujets comme en MP.
+- **Recherche** ([#290](https://github.com/ForumHFR/redface2/issues/290)) : filtre Date (« Toutes dates », « À partir du… », « Le… », heure de Paris) ; le formulaire déplié défile avec les résultats.
+- **Réglages** ([#554](https://github.com/ForumHFR/redface2/issues/554)) : au retour d'une rubrique, la liste reprend sa position.
+- **Documentation** : six entrées du guide des limitations connues corrigées ([#1755](https://github.com/ForumHFR/redface2/pull/1755)).
+- Limites connues :
+  - Dans un sujet, « Citer » sur une sélection peut prendre quelques secondes avant que la citation apparaisse (2,4 à 3,5 s mesurées sur émulateur), sans indicateur au début.
+  - Sujets, utilisateur masqué : un message affiché puis ajouté à la citation multiple en sort au passage à la page suivante, si cette page le reprend en tête (HFR répète le dernier message d'une page au début de la suivante).
+  - Sujets : masquer un utilisateur (ou le démasquer puis le remasquer) ne retire pas de la citation multiple un de ses messages choisi sur une autre page que celle affichée ; il n'en sort qu'au retour sur sa page.
+  - Si Android ferme l'app pendant l'ouverture d'un sujet depuis un drapeau, avant que la position soit enregistrée, la reprise peut se faire sur la copie en cache de la page, avant son actualisation.
+  - Après « Favori sur le dernier message », si la position exacte du message n'a pas pu être relue, l'ouverture depuis les Drapeaux se fait en haut de la page du favori, et non sur le message.
+
 ## `0.76.11` — `internal` (dev) — 2026-12-21
 
 Boutons des messages ([#480](https://github.com/ForumHFR/redface2/issues/480), [#1753](https://github.com/ForumHFR/redface2/issues/1753)) :

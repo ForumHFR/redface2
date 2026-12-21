@@ -34,7 +34,7 @@ Liste de référence des limitations connues de Redface 2 et des compromis **ass
 
 ## Messages privés
 
-- **État de lecture des MP** (#313, #361). HFR indique si chaque conversation est lue ou non lue. La position précise de lecture est conservée sur l'appareil. Le badge est calculé à partir des conversations non lues de la première page de la boîte de réception.
+- **État de lecture des MP** (#313, #361). HFR indique si chaque conversation est lue ou non lue. La dernière page consultée de chaque conversation est conservée sur l'appareil. Le badge est calculé à partir des conversations non lues de la première page de la boîte de réception.
 
 ## Réglages
 
