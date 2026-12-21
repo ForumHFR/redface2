@@ -695,6 +695,16 @@ class CategoryViewModel @AssistedInject constructor(
         }
 
         currentCoroutineContext().ensureActive()
+        addFavoriteAtResolvedPosition(topic, session, context, allowMove, unreadConfirmed)
+    }
+
+    private suspend fun addFavoriteAtResolvedPosition(
+        topic: TopicSummary,
+        session: AuthState.Authenticated,
+        context: FlagAddContext,
+        allowMove: Boolean,
+        unreadConfirmed: Boolean,
+    ) {
         val protection = favoriteUnreadProtection
         // While the row is visible, the write-time check can resolve stale unread evidence.
         // If it disappeared, keep the existing guard because there is nowhere to ask for consent.

@@ -91,7 +91,8 @@ internal fun RestList<RestTopic>.requireFavoritePage(
     val expectedRows = minOf(resultsPerPage.toLong(), (resultsCount - offset).coerceAtLeast(0))
     val validPageSize = resultsPerPage > 0 || (resultsPerPage == 0 && resultsCount == 0)
     val validPage = page == expectedPage && (precedingRows == null || offset == precedingRows.toLong())
-    if (resultsCount < 0 || !validPageSize || !validPage || expectedRows != paginatedRows.toLong()) {
+    val validRowCounts = resultsCount >= 0 && expectedRows == paginatedRows.toLong()
+    if (!validPageSize || !validPage || !validRowCounts) {
         throw SerializationException("Inconsistent pagination in favourite position lookup")
     }
 }
