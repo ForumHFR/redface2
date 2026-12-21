@@ -596,7 +596,7 @@ data class ReplyContext(
 
 data class PrivateMessageQuote(
     val numreponse: Int,              // message privé cité, strictement positif
-    val ref: Int,                     // rang 1-based dans la page source, obligatoire en MP (#1074)
+    val ref: Int,                     // ref >= 0 servi par HFR sur la page affichée (0 pour le récapitulatif)
 )
 
 data class PrivateMessageReplyContext(

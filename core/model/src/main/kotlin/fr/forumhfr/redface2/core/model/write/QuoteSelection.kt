@@ -5,7 +5,8 @@ package fr.forumhfr.redface2.core.model.write
  *
  * [page] and [ref] are retained even though the proven topic contract currently resolves a quote
  * from [numreponse] alone. Private-message quoting has only been observed with both values in the
- * quote URL, so consumers for that scope must preserve them and fail closed when [ref] is absent.
+ * quote URL, so consumers for that scope must preserve them, including an explicit zero for the
+ * recap row, and fail closed when [ref] is absent.
  */
 data class QuoteLocator(
     val page: Int,

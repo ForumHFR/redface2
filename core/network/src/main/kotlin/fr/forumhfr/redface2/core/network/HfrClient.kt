@@ -265,9 +265,9 @@ class HfrClient @Inject constructor(
 
     /**
      * #1074 — GET one private-message citation form from the measured HFR URL. Unlike a simple MP
-     * reply this path never follows a page-provided href: [numreponse] is the cited message and [ref]
-     * is its 1-based rank inside [page], forwarded unchanged. Both are mandatory for MP; callers
-     * hide the affordance when `ref` was not parsed rather than using the topic-only omission fallback.
+     * reply this path builds the URL from typed coordinates. [numreponse] is the cited message and
+     * [ref] is the value served on [page], including zero for the previous-page recap. Callers
+     * forward it unchanged and hide the affordance when it is absent.
      */
     suspend fun getPrivateMessageQuoteForm(
         threadId: Int,

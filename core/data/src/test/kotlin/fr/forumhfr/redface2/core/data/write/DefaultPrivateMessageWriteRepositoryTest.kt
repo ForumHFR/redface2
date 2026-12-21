@@ -164,6 +164,29 @@ class DefaultPrivateMessageWriteRepositoryTest {
     }
 
     @Test
+    fun `private recap quote GET forwards zero ref and the displayed page`() = runTest {
+        // The ordinary quote fixture is only a local response for inspecting the outgoing request.
+        server.enqueue(MockResponse().setBody(fixture("private_message_quote_form.html")))
+        val recapContext = quoteContext.copy(
+            page = 2,
+            quote = PrivateMessageQuote(numreponse = 1_980_000_004, ref = 0),
+        )
+
+        repository.fetchReplyForm(recapContext)
+
+        val request = server.takeRequest()
+        val url = requireNotNull(request.requestUrl)
+        assertEquals("GET", request.method)
+        assertEquals("/message.php", url.encodedPath)
+        assertEquals("prive", url.queryParameter("cat"))
+        assertEquals("3000001", url.queryParameter("post"))
+        assertEquals("1980000004", url.queryParameter("numrep"))
+        assertEquals("0", url.queryParameter("ref"))
+        assertEquals("2", url.queryParameter("page"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun `private multi quote POST keeps the first form routing and forwards every block`() = runTest {
         // Client-only proof: the first form comes from the real capture, while the second block is
         // synthetic BBCode. MockWebServer records serialization; it cannot prove HFR accepts it.

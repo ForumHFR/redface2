@@ -820,9 +820,9 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `revealed message selection quotes through the direct reply with source page and ref`() {
+    fun `revealed recap selection quotes through the direct reply with displayed page and zero ref`() {
         val text = "Selected"
-        val post = message(101, "Alice", text).copy(quoteRef = 4)
+        val post = message(101, "Alice", text).copy(quoteRef = 0)
         val initial = contentState(
             messages = listOf(post),
             hiddenNumreponses = setOf(101),
@@ -890,7 +890,7 @@ class PrivateMessageThreadContentTest {
                 override fun close() = Unit
             })
         }
-        assertEquals(QuoteLocator(2, 101, 4), direct.single().locator)
+        assertEquals(QuoteLocator(2, 101, 0), direct.single().locator)
         assertEquals("Selected", (direct.single().body as QuoteBody.Excerpt).bbcode)
     }
 
@@ -1243,10 +1243,28 @@ class PrivateMessageThreadContentTest {
     }
 
     @Test
-    fun `missing ref recap and hidden message expose neither quote action`() {
+    fun `recap exposes both quote actions with the displayed page and zero ref`() {
+        val recap = message(103, "Charles", "Previous page recap").copy(quoteRef = 0)
+        val quoted = mutableListOf<QuoteSelection>()
+        val toggled = mutableListOf<QuoteSelection>()
+        mountState(
+            state = contentState(messages = listOf(recap), page = 2, totalPages = 2, canReply = true),
+            callbacks = NO_OP_CALLBACKS.copy(onQuote = { quoted += it }, onToggleMultiQuote = { toggled += it }),
+        )
+
+        compose.onNodeWithText("Citer").assertIsDisplayed().performClick()
+        compose.onNodeWithText("+ Citer", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
+
+        val locator = QuoteLocator(page = 2, numreponse = recap.numreponse, ref = 0)
+        assertEquals(locator, quoted.single().locator)
+        assertEquals(locator, toggled.single().locator)
+    }
+
+    @Test
+    fun `missing ref and hidden message expose neither quote action`() {
         val state = contentState(
             messages = listOf(
-                message(103, "Charles", "Rappel visible").copy(quoteRef = 0),
                 message(101, "Alice", "Visible sans rang"),
                 message(102, "Bob", "Masqué avec rang").copy(quoteRef = 2),
             ),
@@ -1268,7 +1286,6 @@ class PrivateMessageThreadContentTest {
 
         compose.onNodeWithText("Visible sans rang").assertIsDisplayed()
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
-        compose.onNodeWithText("Rappel visible").assertIsDisplayed()
         compose.onNodeWithText("Citer").assertDoesNotExist()
         compose.onNodeWithText("+ Citer").assertDoesNotExist()
         compose.onNodeWithText("✓ Cité").assertDoesNotExist()
@@ -1605,7 +1622,7 @@ class PrivateMessageThreadContentTest {
         compose.onNodeWithText("Citer 1").assertIsDisplayed()
 
         compose.runOnIdle {
-            // The recap repeats the selected message ID but has no citable locator on this page.
+            // The recap repeats the selected message ID while the basket still points to page 1.
             state.value = contentState(
                 messages = listOf(post.copy(quoteRef = 0), message(201, "Bob", "Second page message")),
                 hiddenNumreponses = setOf(101),

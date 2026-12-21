@@ -148,15 +148,15 @@ class PrivateMessageThreadViewModelTest {
     }
 
     @Test
-    fun `MP direct excerpt joins a full quote and waits for durable storage before navigating`() = runTest {
+    fun `MP recap excerpt joins a full quote and waits for durable storage before navigating`() = runTest {
         val drafts = VersionedEditorDraftStore()
         val vm = threadViewModel(loadedRepository(), draftStore = drafts)
-        val full = PendingInlineQuoteRequest.Quote(202, 4, 8)
+        val full = PendingInlineQuoteRequest.Quote(numreponse = 202, page = 2, ref = 0)
         vm.enqueueQuotes(listOf(full)) {}
         val returned = CompletableDeferred<Unit>()
         drafts.saveReturnGate = returned
         val body = QuoteBody.Excerpt("part")
-        val selection = QuoteSelection(QuoteLocator(4, 202, 8), "Alice", "", body)
+        val selection = QuoteSelection(QuoteLocator(full.page, full.numreponse, full.ref), "Alice", "", body)
         val navigation = mutableListOf<Pair<Int, PrivateMessageQuote>>()
 
         vm.enqueueQuote(selection.copy(locator = selection.locator.copy(ref = null))) { page, quote ->
@@ -171,7 +171,10 @@ class PrivateMessageThreadViewModelTest {
         assertTrue(navigation.isEmpty())
         returned.complete(Unit)
         testScheduler.runCurrent()
-        assertEquals(listOf(4 to PrivateMessageQuote(202, 8)), navigation)
+        val (page, quote) = navigation.single()
+        assertEquals(2, page)
+        assertEquals(202, quote.numreponse)
+        assertEquals(0, quote.ref)
     }
 
     @Test
