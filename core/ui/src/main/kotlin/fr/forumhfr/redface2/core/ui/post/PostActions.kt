@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -171,8 +172,17 @@ private fun PostActionTextButton(
     appearance: PostActionAppearance,
     interaction: Modifier,
 ) {
-    val target = if (appearance.inHeader) {
-        Modifier.heightIn(min = PostActionTargetSize)
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val lineHeight = labelStyle.lineHeight
+    // Reserve the extra line height at larger font scales even when Text trims the outer leading.
+    val minimumHeight = if (lineHeight.isSp) {
+        val scaledLineHeight = with(LocalDensity.current) { lineHeight.toDp() }
+        PostActionTargetSize + (scaledLineHeight - lineHeight.value.dp).coerceAtLeast(0.dp)
+    } else {
+        PostActionTargetSize
+    }
+    val target = if (appearance.inHeader || minimumHeight > PostActionTargetSize) {
+        Modifier.heightIn(min = minimumHeight)
     } else {
         Modifier
     }
@@ -198,7 +208,7 @@ private fun PostActionTextButton(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(labelSemantics) {
-                    Text(label.text, style = MaterialTheme.typography.labelLarge)
+                    Text(label.text, style = labelStyle)
                 }
             }
         }
