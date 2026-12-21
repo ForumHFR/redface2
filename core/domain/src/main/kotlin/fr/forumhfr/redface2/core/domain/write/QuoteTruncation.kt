@@ -30,21 +30,23 @@ fun replaceQuoteBody(bbcode: String, numreponse: Int, replacement: String): Stri
 }
 
 /**
- * Materialize the requested quote body, appending missing closing tags to full prefills.
+ * Materialize the requested quote body after appending the closing tags missing from the prefill.
  * Literal openings in `[code]` or `[fixed]` also count and can leave an extra editable closing tag.
  */
 internal fun materializeQuoteBody(prefill: String, numreponse: Int, body: QuoteBody): String {
     check(prefill.isNotBlank()) { "Quote prefill came back blank" }
+    val balanced = closeQuotes(prefill)
     return when (body) {
-        QuoteBody.Full -> {
-            val unclosed = QuotedNumreponses.QUOTEMSG_OPEN_TAG.findAll(prefill).count() -
-                QUOTEMSG_CLOSE_TAG.findAll(prefill).count()
-            prefill + "[/quotemsg]".repeat(unclosed.coerceAtLeast(0))
-        }
-
-        QuoteBody.Beginning -> truncateQuote(prefill.trimEnd())
-        is QuoteBody.Excerpt -> replaceQuoteBody(prefill, numreponse, body.bbcode)
+        QuoteBody.Full -> balanced
+        QuoteBody.Beginning -> truncateQuote(balanced.trimEnd())
+        is QuoteBody.Excerpt -> replaceQuoteBody(balanced, numreponse, body.bbcode)
     }
+}
+
+private fun closeQuotes(prefill: String): String {
+    val unclosed = QuotedNumreponses.QUOTEMSG_OPEN_TAG.findAll(prefill).count() -
+        QUOTEMSG_CLOSE_TAG.findAll(prefill).count()
+    return prefill + "[/quotemsg]".repeat(unclosed.coerceAtLeast(0))
 }
 
 @Suppress("ReturnCount") // Reject an invalid opening, boundary, or closing tag before building the quote.

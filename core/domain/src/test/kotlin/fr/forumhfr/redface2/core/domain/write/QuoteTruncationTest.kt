@@ -45,18 +45,24 @@ class QuoteTruncationTest {
     }
 
     @Test
-    fun `beginning materialization keeps trimming malformed prefills without repairing them`() {
+    fun `beginning materialization closes an orphaned outer quote before truncating`() {
         val prefill = "[quotemsg=10]abc [quotemsg=7]def[/quotemsg]"
+        val long = "[quotemsg=10]${"mot ".repeat(200)}[quotemsg=7]def[/quotemsg]"
 
-        assertEquals(prefill, materializeQuoteBody("$prefill\n ", 10, QuoteBody.Beginning))
+        assertEquals("$prefill\n [/quotemsg]", materializeQuoteBody("$prefill\n ", 10, QuoteBody.Beginning))
+        val beginning = materializeQuoteBody(long, 10, QuoteBody.Beginning)
+        val truncated = editorQuoteBlocks(beginning, outerOnly = true).single()
+        assertEquals(10, truncated.identity.first)
+        assertTrue(truncated.identity.second.endsWith(" [...]"))
     }
 
     @Test
-    fun `excerpt materialization still rejects a malformed prefill`() {
+    fun `excerpt materialization keeps the outer quote of a malformed prefill`() {
         val prefill = "[quotemsg=10]abc [quotemsg=7]def[/quotemsg]"
 
+        assertEquals("[quotemsg=10]part[/quotemsg]", materializeQuoteBody(prefill, 10, QuoteBody.Excerpt("part")))
         assertThrows(IllegalStateException::class.java) {
-            materializeQuoteBody(prefill, 10, QuoteBody.Excerpt("part"))
+            materializeQuoteBody(prefill, 7, QuoteBody.Excerpt("part"))
         }
     }
 
