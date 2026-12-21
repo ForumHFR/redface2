@@ -18,6 +18,7 @@ import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.EditorSessionResources
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
@@ -182,6 +183,40 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `edit opens while an ordinary inline quote is still writing`() = runTest {
+        val enqueueReturned = CompletableDeferred<Unit>()
+        val drafts = VersionedEditorDraftStore().apply { saveReturnGate = enqueueReturned }
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 1)))),
+            authRepository = FakeAuthRepository(AuthState.Authenticated("tester")),
+            userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = false),
+            draftStore = drafts,
+        )
+        var routeCurrent = true
+        var quoteOpenings = 0
+        val quote = QuoteSelection(QuoteLocator(1, 101, null), "alice", "preview")
+        model.prepareEditorQuotes(listOf(quote)) {
+            if (routeCurrent) quoteOpenings++
+        }
+        runCurrent()
+        assertEquals(1, drafts.writes)
+        assertEquals(0, quoteOpenings)
+
+        model.prepareEditorOpening {
+            routeCurrent = false // Navigation makes the topic route inactive.
+            model.onTopicRouteLeft()
+        }
+        val editedDuringWrite = !routeCurrent
+        enqueueReturned.complete(Unit)
+        runCurrent()
+
+        assertTrue(editedDuringWrite)
+        assertEquals(0, quoteOpenings)
+        destroyViewModel(model)
+    }
+
+    @Test
     fun `selected quote is stored inline even with cards enabled`() = runTest {
         val drafts = VersionedEditorDraftStore()
         val model = topicViewModel(
@@ -338,6 +373,8 @@ class TopicViewModelTest {
         runCurrent()
         assertEquals(listOf(SAMPLE_CAT to 101), sourceRepository.calls)
 
+        var supersededOpenings = 0
+        model.prepareEditorOpening { supersededOpenings++ }
         var replyOpenings = 0
         model.prepareEditorQuotes(emptyList()) { cards ->
             replyOpenings++
@@ -354,6 +391,7 @@ class TopicViewModelTest {
         enqueueReturned.complete(Unit)
         runCurrent()
         assertEquals(1, replyOpenings)
+        assertEquals(0, supersededOpenings)
         assertEquals(0, quoteOpenings)
         val quotedBody = "[quotemsg=101]part[/quotemsg]\n"
         assertEquals(quotedBody, sheet.state.value.text.text)
@@ -372,6 +410,72 @@ class TopicViewModelTest {
         assertEquals(delivered.version + 1, saved.version)
         assertEquals(typedBody, saved.draft.body)
         assertNull(saved.draft.pendingInlineQuoteRequest)
+        destroyViewModel(sheet)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `reply on a retained route reads the selection committed after leaving`() = runTest {
+        val post = fakePost(101)
+        val enqueueStarted = CompletableDeferred<Unit>()
+        val allowEnqueue = CompletableDeferred<Unit>()
+        val drafts = object : VersionedEditorDraftStore() {
+            override suspend fun enqueueInlineQuoteRequest(
+                owner: String?, key: String, request: PendingInlineQuoteRequest, expectedVersion: Long,
+            ): EditorDraftStore.StoreWriteResult {
+                enqueueStarted.complete(Unit)
+                allowEnqueue.await()
+                return super.enqueueInlineQuoteRequest(owner, key, request, expectedVersion)
+            }
+        }
+        val auth = FakeAuthRepository(AuthState.Authenticated("tester"))
+        val preferences = FakeUserPreferencesRepository(quoteCardsEnabled = false)
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 1, posts = listOf(post))))),
+            authRepository = auth,
+            userPreferencesRepository = preferences,
+            draftStore = drafts,
+            postSourceRepository = TestPostSourceRepository { PostSourceResult.Found("part") },
+        )
+        val repository = FakeQuickReplyRepository()
+        val sheet = QuickReplyViewModel(
+            QuickReplyRequest(SAMPLE_CAT, SAMPLE_SUBCAT, SAMPLE_POST, 1),
+            SavedStateHandle(),
+            repository,
+            TopicReplyQuoteMaterializer(repository),
+            EditorSessionResources(drafts, preferences, auth, DiagnosticsClock { 0L }, DiagnosticsLog()),
+        )
+        runCurrent()
+        var quoteOpenings = 0
+        model.prepareSelectionQuote(TopicExcerptTarget(post, 1, false), { true }, {
+            selectionRequest(QuoteBody.Excerpt("part")) { error("Expected fallback") }
+        }) { _, _ -> quoteOpenings++ }
+        runCurrent()
+        assertTrue(enqueueStarted.isCompleted)
+        model.onTopicRouteLeft()
+        runCurrent()
+
+        // The same ViewModel receives the next gesture when its route returns to the foreground.
+        var replyOpenings = 0
+        model.prepareEditorQuotes(emptyList()) { cards ->
+            replyOpenings++
+            sheet.onSheetAttached(1, cards, restored = false)
+        }
+        runCurrent()
+        assertEquals(0, drafts.writes)
+        assertEquals(0, replyOpenings)
+
+        allowEnqueue.complete(Unit)
+        runCurrent()
+        assertEquals(1, replyOpenings)
+        assertEquals(0, quoteOpenings)
+        val quotedBody = "[quotemsg=101]part[/quotemsg]\n"
+        assertEquals(quotedBody, sheet.state.value.text.text)
+        val delivered = checkNotNull(drafts.entries[EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_POST)])
+        assertEquals(2L, delivered.version)
+        assertEquals(quotedBody, delivered.draft.body)
+        assertNull(delivered.draft.pendingInlineQuoteRequest)
         destroyViewModel(sheet)
         destroyViewModel(model)
     }
@@ -2601,6 +2705,7 @@ class TopicViewModelTest {
         val model = topicViewModel(
             flagResumeRequest(2, 55), flagRevalidation(cached, fresh, networkReady),
             FakeAuthRepository(AuthState.Anonymous),
+            userPreferencesRepository = FakeUserPreferencesRepository(quoteCardsEnabled = true),
         )
         val drain = CompletableDeferred<Unit>()
         val landed = CompletableDeferred<TopicEffect>()
@@ -2610,8 +2715,9 @@ class TopicViewModelTest {
                 effect is TopicEffect.ScrollToPost
             })
         }
+        val quotes = listOf(QuoteSelection(QuoteLocator(1, 101, null), "alice", "preview"))
         repeat(128) {
-            model.prepareEditorQuotes(emptyList()) { throw IllegalArgumentException("Quote preparation failed") }
+            model.prepareEditorQuotes(quotes) { throw IllegalArgumentException("Quote preparation failed") }
         }
         networkReady.complete(Unit)
         assertEquals(fresh, assertMode<TopicUiState.Mode.Loaded>(model.state.value).topic)
