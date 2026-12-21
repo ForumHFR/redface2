@@ -66,7 +66,11 @@ class QuoteTruncationTest {
 
     @Test
     fun `split quote with an ambiguous opening tag is rejected`() {
-        for (tag in listOf("[ quotemsg=202]", "[\tQUOTEMSG =202]", "[ quotemsg]", "[quotemsg =202]")) {
+        val tags = listOf(
+            "[ quotemsg=202]", "[\tQUOTEMSG =202]", "[ quotemsg]", "[quotemsg =202]",
+            "[\nQUOTEMSG =202]", "[ QUOTEMSG=202,\n1]", "[ quotemsg=202,\r1]", "[ quotemsg=202,[b]",
+        )
+        for (tag in tags) {
             val shell = "[quotemsg=101]A$tag[/quotemsg][quotemsg=101]B suite[/quotemsg]"
 
             assertEquals(tag, shell, truncateQuote(shell, limit = 8))
@@ -203,6 +207,13 @@ class QuoteTruncationTest {
         assertEquals(bbcode, truncateQuote(bbcode, limit = 5))
         val split = "[quotemsg=101]premier bloc[/quotemsg]\n$bbcode"
         assertEquals(split, truncateQuote(split, limit = 5))
+    }
+
+    @Test(timeout = 1_000)
+    fun `many unterminated spaced quote openings are rejected promptly`() {
+        val bbcode = "[quotemsg=101]" + "[ quotemsg=\n".repeat(20_000)
+
+        assertEquals(bbcode, truncateQuote(bbcode))
     }
 
     @Test

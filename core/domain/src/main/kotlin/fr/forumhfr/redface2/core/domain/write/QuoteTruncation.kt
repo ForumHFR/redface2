@@ -274,9 +274,10 @@ private const val TRUNCATION_MARKER = " [...]"
 private const val QUOTEMSG_TAG_SPACE = """[\p{javaWhitespace}\p{Z}]"""
 
 // Include spaced tags so matchingQuoteClose rejects ambiguous quote boundaries.
+// Stop at the first bracket or line break, including when it interrupts an argument.
 private val QUOTEMSG_TAG_START = Regex(
     """\[(?:/?quotemsg\b|$QUOTEMSG_TAG_SPACE*(?:/$QUOTEMSG_TAG_SPACE*)?""" +
-        """quotemsg$QUOTEMSG_TAG_SPACE*(?:=[^\]]*)?])""",
+        """quotemsg$QUOTEMSG_TAG_SPACE*(?:=[^\[\]\r\n]*[\[\]\r\n]|]))""",
     RegexOption.IGNORE_CASE,
 )
 private val QUOTEMSG_CLOSE_TAG = Regex("""\[/quotemsg]""", RegexOption.IGNORE_CASE)
