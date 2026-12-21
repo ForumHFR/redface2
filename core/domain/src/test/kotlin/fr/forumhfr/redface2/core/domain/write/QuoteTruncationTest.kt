@@ -55,6 +55,44 @@ class QuoteTruncationTest {
     }
 
     @Test
+    fun `split quote with an ambiguous closing tag is rejected`() {
+        for (tag in listOf("[/ quotemsg]", "[/\tQUOTEMSG ]", "[/\u00A0quotemsg]", "[/quotemsg ]")) {
+            val shell = "[quotemsg=101]A$tag[/quotemsg][quotemsg=101]B suite[/quotemsg]"
+
+            assertEquals(tag, shell, truncateQuote(shell, limit = 17))
+            assertThrows(tag, IllegalStateException::class.java) { replaceQuoteBody(shell, 101, "part") }
+        }
+    }
+
+    @Test
+    fun `split quote with an ambiguous opening tag is rejected`() {
+        for (tag in listOf("[ quotemsg=202]", "[\tQUOTEMSG =202]", "[ quotemsg]", "[quotemsg =202]")) {
+            val shell = "[quotemsg=101]A$tag[/quotemsg][quotemsg=101]B suite[/quotemsg]"
+
+            assertEquals(tag, shell, truncateQuote(shell, limit = 8))
+            assertThrows(tag, IllegalStateException::class.java) { replaceQuoteBody(shell, 101, "part") }
+        }
+    }
+
+    @Test
+    fun `single quote with an ambiguous tag is rejected`() {
+        for (tag in listOf("[/ quotemsg]", "[ QUOTEMSG=202]")) {
+            val shell = "[quotemsg=101]A$tag B suite[/quotemsg]"
+
+            assertEquals(tag, shell, truncateQuote(shell, limit = 8))
+            assertThrows(tag, IllegalStateException::class.java) { replaceQuoteBody(shell, 101, "part") }
+        }
+    }
+
+    @Test
+    fun `space before the slash does not make a quote close`() {
+        val shell = "[quotemsg=101]A[ /quotemsg][/quotemsg][quotemsg=101]B suite[/quotemsg]"
+
+        assertEquals("[quotemsg=101]A[ /quotemsg]\n\nB [...][/quotemsg]", truncateQuote(shell, limit = 17))
+        assertEquals("[quotemsg=101]part[/quotemsg]", replaceQuoteBody(shell, 101, "part"))
+    }
+
+    @Test
     fun `replacement rejects unusable server shells`() {
         val valid = "[quotemsg=101]body[/quotemsg]"
         val invalid = listOf(
