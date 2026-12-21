@@ -85,11 +85,16 @@ class QuoteTruncationTest {
     }
 
     @Test
-    fun `space before the slash does not make a quote close`() {
-        val shell = "[quotemsg=101]A[ /quotemsg][/quotemsg][quotemsg=101]B suite[/quotemsg]"
+    fun `spaced quotemsg variants are rejected in single and split quotes`() {
+        for (tag in listOf("[ /quotemsg]", "[ / quotemsg]", "[/ quotemsg=101]", "[ quotemsg=101]")) {
+            val single = "[quotemsg=101]A$tag B suite[/quotemsg]"
+            val split = "[quotemsg=101]A$tag[/quotemsg][quotemsg=101]B suite[/quotemsg]"
 
-        assertEquals("[quotemsg=101]A[ /quotemsg]\n\nB [...][/quotemsg]", truncateQuote(shell, limit = 17))
-        assertEquals("[quotemsg=101]part[/quotemsg]", replaceQuoteBody(shell, 101, "part"))
+            for (shell in listOf(single, split)) {
+                assertEquals(tag, shell, truncateQuote(shell, limit = 8))
+                assertThrows(tag, IllegalStateException::class.java) { replaceQuoteBody(shell, 101, "part") }
+            }
+        }
     }
 
     @Test

@@ -271,13 +271,12 @@ const val DEFAULT_TRUNCATED_QUOTE_LIMIT = 300
 
 private const val TRUNCATION_MARKER = " [...]"
 
-// Match the preview tokenizer's trim() without CR or LF. It checks for '/' before trimming.
-private const val PREVIEW_TAG_SPACE = """[\p{javaWhitespace}\p{Z}&&[^\r\n]]"""
+private const val QUOTEMSG_TAG_SPACE = """[\p{javaWhitespace}\p{Z}]"""
 
-// Include spaced names so matchingQuoteClose rejects tags it cannot count towards quote depth.
+// Include spaced tags so matchingQuoteClose rejects ambiguous quote boundaries.
 private val QUOTEMSG_TAG_START = Regex(
-    """\[(?:/?quotemsg\b|/$PREVIEW_TAG_SPACE+quotemsg$PREVIEW_TAG_SPACE*]|""" +
-        """$PREVIEW_TAG_SPACE+quotemsg$PREVIEW_TAG_SPACE*(?:=[^\]\r\n]*)?])""",
+    """\[(?:/?quotemsg\b|$QUOTEMSG_TAG_SPACE*(?:/$QUOTEMSG_TAG_SPACE*)?""" +
+        """quotemsg$QUOTEMSG_TAG_SPACE*(?:=[^\]]*)?])""",
     RegexOption.IGNORE_CASE,
 )
 private val QUOTEMSG_CLOSE_TAG = Regex("""\[/quotemsg]""", RegexOption.IGNORE_CASE)
