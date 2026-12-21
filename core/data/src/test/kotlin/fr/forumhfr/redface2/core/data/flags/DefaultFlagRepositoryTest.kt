@@ -3110,7 +3110,8 @@ class DefaultFlagRepositoryTest {
     fun `a fresh never-followed topic can receive a favourite without unread confirmation`() = runTest {
         // The authenticated listing reports zero for both read positions and no flag on this row.
         val context = FlagAddContext(13, null, 121_557, 83, 28_173_029, 34, postIndex = 3314)
-        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES) }
+        val emptyBucket = fixture("rest_cat13_favorites_empty_despite_sticky.json")
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, emptyBucket) }
         coEvery {
             api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
         } returns fixture("rest_cat13_topics_last_sticky_favorite.json")
@@ -3213,6 +3214,23 @@ class DefaultFlagRepositoryTest {
         assertFavoriteWriteRefused(
             fixture("rest_oldplatform_cat13_topics_last.json"),
             "Missing authenticated fields in favourite position lookup",
+        )
+    }
+
+    @Test
+    fun `listing unread confirmation cannot authorize a favourite without target tracking fields`() = runTest {
+        assertFavoriteWriteRefused(
+            listing = capturedStickyListingWithoutTargetTracking(),
+            reason = "Missing authenticated flag state for target in favourite position lookup",
+            listingOrigin = FlagAddContext.ListingOrigin(subcat = null, page = 1),
+        )
+    }
+
+    @Test
+    fun `adding a favourite from the reader requires tracking evidence on the target row`() = runTest {
+        assertFavoriteWriteRefused(
+            listing = capturedStickyListingWithoutTargetTracking(),
+            reason = "Missing authenticated flag state for target in favourite position lookup",
         )
     }
 
@@ -4716,8 +4734,9 @@ class DefaultFlagRepositoryTest {
         listing: String,
         reason: String,
         bucket: String = fixture("rest_cat13_favorites_empty_despite_sticky.json"),
+        listingOrigin: FlagAddContext.ListingOrigin? = null,
     ) {
-        val context = sampleFlagAddContext().copy(cat = 13, topicId = 100_217, subcat = null)
+        val context = FlagAddContext(13, 422, 100_217, 1, 28_173_029, 1, postIndex = 1, listingOrigin = listingOrigin)
         val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, bucket) }
         coEvery { api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true) } returns listing
         val hfr = mockk<HfrClient>()
@@ -4725,7 +4744,13 @@ class DefaultFlagRepositoryTest {
         val repo = buildRepository(api, forum, hfrClient = hfr)
 
         for (allowMove in listOf(false, true)) {
-            val failure = repo.addFlag(context, "xat", allowMove).exceptionOrNull()
+            // Listing callers pass true after unread confirmation. The reader uses the default.
+            val result = if (listingOrigin != null) {
+                repo.addFlag(context, "xat", allowMove, allowMarkUnread = true)
+            } else {
+                repo.addFlag(context, "xat", allowMove)
+            }
+            val failure = result.exceptionOrNull()
             coVerify(exactly = 0) { hfr.addFlag(any()) }
             assertTrue("Expected a schema failure, got $failure", failure is SerializationException)
             assertEquals(reason, failure?.message)
@@ -4904,6 +4929,19 @@ class DefaultFlagRepositoryTest {
     )
 
     private fun globalTopics(body: String) = HfrGlobalFlagTopicsResponse(body, sessionOwner = "xat")
+
+    private fun capturedStickyListingWithoutTargetTracking(): String {
+        val capture = fixture("rest_cat13_topics_last_sticky_favorite.json")
+        val envelope = json.parseToJsonElement(capture).jsonObject
+        val resource = envelope.getValue("resource").jsonObject
+        val rows = resource.getValue("resources").jsonArray
+        val trackingFields = setOf("is_read", "flag_owntopic", "last_position", "last_post_read_id")
+        val target = rows.single { it.jsonObject["id"] == JsonPrimitive(100_217) }
+        val updatedRows = JsonArray(rows.map { row ->
+            if (row == target) JsonObject(row.jsonObject - trackingFields) else row
+        })
+        return JsonObject(envelope + ("resource" to JsonObject(resource + ("resources" to updatedRows)))).toString()
+    }
 
     private fun capturedDiscussionsListingPage(page: Int, subcat: Int? = null): String {
         val capture = fixture("rest_cat13_topics_last_sticky_favorite.json")
