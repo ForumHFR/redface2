@@ -1717,9 +1717,6 @@ internal fun ThreadMessages(
             } else {
                 val nextMessage = messages.getOrNull(index + 1)
                 val hasFollowingVisibleMessage = nextMessage != null && nextMessage.numreponse !in collapsedNumreponses
-                // #1074/#1102 — derive simple quote and direct basket toggle ONCE, under the same
-                // writable + positive-ref + quote-callback gate for visible messages. One nullable
-                // value keeps the gate in one place for a future #1110 relaxation.
                 val quoteAffordances = messageQuoteAffordances(
                     canReply = mode.thread.canReply,
                     message = message,
@@ -1779,7 +1776,7 @@ private fun PrivateMessageThreadUiState.canEditMessage(
     message: Post,
 ): Boolean = canEditPrivateMessage(message, connectedPseudo, editActionsAvailable, mode.thread)
 
-/** Fail-closed MP quote gate shared structurally by « Citer » and the direct basket toggle. */
+/** Shared MP quote gate for the card actions and text selection. */
 private fun messageQuoteAffordances(
     canReply: Boolean,
     message: Post,
@@ -1800,9 +1797,9 @@ private fun messageQuoteAffordances(
     }
 }
 
-/** Builds the complete locator only when the measured MP contract can be represented. */
+/** Preserves HFR's explicit reference on the displayed page, including zero for the recap. */
 internal fun Post.toPrivateMessageQuoteSelectionOrNull(page: Int): QuoteSelection? {
-    val ref = quoteRef?.takeIf { it >= 1 } ?: return null
+    val ref = quoteRef?.takeIf { it >= 0 } ?: return null
     return QuoteSelection(
         locator = QuoteLocator(page = page, numreponse = numreponse, ref = ref),
         author = author,
@@ -1819,7 +1816,7 @@ internal fun hiddenMultiQuoteNumreponses(
 ): Set<Int> = selections
     .asSequence()
     .filter { selection ->
-        // A recap can repeat the previous page's numreponse without owning its quote locator.
+        // A collapsed recap can share a numreponse with a selection from the previous page.
         (selection.locator.page == page && selection.numreponse in collapsedNumreponses) ||
             canonicalizePseudo(selection.author) in newlyBlockedAuthors
     }
@@ -1906,9 +1903,8 @@ private fun submitVisibleMultiQuotes(
  * hosts that omit it keep every content image inert (editor previews and signatures stay unchanged).
  * [onGoToCitedPost] wires parsed quote-header targets to the thread ViewModel's page/account-scoped
  * landing. A null host keeps the shared quote header inert.
- * [quoteAffordances] supplies « Citer » and the direct basket toggle as one nullable
- * capability. The list passes both only for a writable thread and a message carrying a positive
- * server-provided `quoteRef`; hidden messages never mount this card.
+ * [quoteAffordances] supplies the direct quote, basket toggle and text-selection quote. The list
+ * passes it for visible messages carrying a non-negative server-provided `quoteRef` in a writable thread.
  * [multiQuoteSelected] reuses the shared selected border/semantics without adding a dynamic badge.
  * [presentation] is the shared render-only state bundle. The list derives its values from reader
  * preferences, the session pseudo (#1050 Ego markers) and message position, while this adapter

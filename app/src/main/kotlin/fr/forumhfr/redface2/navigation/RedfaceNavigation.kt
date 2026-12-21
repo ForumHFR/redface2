@@ -243,7 +243,7 @@ data class PrivateMessageReplyRoute(
      * owner's draft row, enqueued before this route is pushed.
      */
     val quotedNumreponse: Int? = null,
-    /** Legacy, see [quotedNumreponse]; present together with it or not at all. */
+    /** Legacy HFR reference, including zero for a recap; paired with [quotedNumreponse]. */
     val quoteRef: Int? = null,
     /** #868-#870, ED-88 — true for a « Citer N » launch: its durable quote delivery empties the basket. */
     val consumesQuoteBasket: Boolean = false,
@@ -256,7 +256,7 @@ data class PrivateMessageReplyRoute(
             "Private-message quote cannot open the recipient manager"
         }
         quotedNumreponse?.let { require(it > 0) { "Private-message quote target must be positive" } }
-        quoteRef?.let { require(it >= 1) { "Private-message quote ref must be 1-based" } }
+        quoteRef?.let { require(it >= 0) { "Private-message quote ref must be non-negative" } }
     }
 }
 
