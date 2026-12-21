@@ -11,6 +11,9 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -887,9 +890,12 @@ class TopicRepositoryImplTest {
 
         override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
 
-        override fun observeQuoteActionsInHeader(): Flow<Boolean> = MutableStateFlow(false)
+        override fun observePostActions(): Flow<PostActionPreferences> =
+            MutableStateFlow(PostActionPreferences())
 
-        override suspend fun setQuoteActionsInHeader(enabled: Boolean) = Unit
+        override suspend fun setPostActionPlacement(placement: PostActionPlacement) = Unit
+
+        override suspend fun setPostActionFormat(format: PostActionFormat) = Unit
 
         override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(true)
 

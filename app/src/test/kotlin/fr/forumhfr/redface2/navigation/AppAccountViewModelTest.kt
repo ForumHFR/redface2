@@ -249,6 +249,7 @@ class AppAccountViewModelTest {
             context: fr.forumhfr.redface2.core.model.write.FlagAddContext,
             expectedAccount: String,
             allowMove: Boolean,
+            allowMarkUnread: Boolean,
         ): Result<Unit> {
             // Not exercised in these tests — included to satisfy the interface (#986).
             return Result.success(Unit)

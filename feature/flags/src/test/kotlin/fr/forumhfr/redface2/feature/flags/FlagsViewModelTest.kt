@@ -37,6 +37,9 @@ import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageRepository
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -3763,6 +3766,7 @@ class FlagsViewModelTest {
             context: FlagAddContext,
             expectedAccount: String,
             allowMove: Boolean,
+            allowMarkUnread: Boolean,
         ): Result<Unit> {
             // #986 — not exercised by the Drapeaux-view tests (posting a favourite is a topic-screen
             // action); present to satisfy the interface.
@@ -4107,9 +4111,12 @@ class FlagsViewModelTest {
 
         override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
 
-        override fun observeQuoteActionsInHeader(): Flow<Boolean> = MutableStateFlow(false)
+        override fun observePostActions(): Flow<PostActionPreferences> =
+            MutableStateFlow(PostActionPreferences())
 
-        override suspend fun setQuoteActionsInHeader(enabled: Boolean) = Unit
+        override suspend fun setPostActionPlacement(placement: PostActionPlacement) = Unit
+
+        override suspend fun setPostActionFormat(format: PostActionFormat) = Unit
 
         override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(true)
 

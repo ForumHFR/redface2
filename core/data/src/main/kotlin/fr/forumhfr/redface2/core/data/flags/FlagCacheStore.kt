@@ -81,13 +81,17 @@ class FlagCacheStore @Inject constructor(
             hasUnread = flag.hasUnread,
             totalPages = flag.totalPages,
             replyCount = flag.replyCount,
-            lastReadPage = flag.lastReadPage,
+            lastReadPage = if (flag.isPositionStale) -flag.lastReadPage else flag.lastReadPage,
             lastPosition = flag.lastPosition,
             lastPostReadId = flag.favoriteResumePostId?.let { -it.toLong() } ?: flag.lastPostReadId,
             fetchedAt = if (flag.isPositionStale) STALE_FLAG_POSITION else row.fetchedAt,
         )
         flagDao.updateFlag(updated)
         snapshot.copy(rows = snapshot.rows.map { if (it === row) updated else it }).toResult()
+    }
+
+    internal suspend fun invalidateFavorites(userId: String) {
+        withContext(ioDispatcher) { flagDao.deleteForType(userId, FlagType.FAVORITE) }
     }
 
     internal suspend fun purgeUser(userId: String) {
@@ -107,7 +111,13 @@ internal fun Flag.afterFavoriteAdded(context: FlagAddContext): Flag {
     if (cat != context.cat || topicId != context.topicId) return this
     val position = context.postIndex
     return if (isPositionStale || position == null || postsPerPage <= 0) {
-        copy(isFavorite = true, isPositionStale = true, favoriteResumePostId = context.numreponse)
+        copy(
+            isFavorite = true,
+            isPositionStale = true,
+            totalPages = maxOf(totalPages, context.page),
+            lastReadPage = context.page,
+            favoriteResumePostId = context.numreponse,
+        )
     } else {
         val page = (position - 1) / postsPerPage + 1
         copy(
@@ -122,9 +132,9 @@ internal fun Flag.afterFavoriteAdded(context: FlagAddContext): Flag {
     }
 }
 
-/** Expose the topic without offering the obsolete reading position. */
+/** Clear obsolete reading fields and preserve the page on which the favourite was placed. */
 internal fun Flag.withoutStalePosition(): Flag = if (isPositionStale) {
-    copy(hasUnread = false, lastReadPage = 1, lastPosition = null, lastPostReadId = null)
+    copy(hasUnread = false, lastPosition = null, lastPostReadId = null)
 } else {
     this
 }
@@ -134,6 +144,8 @@ internal fun FlagTopicEntity.toFlag(): Flag {
     val resumePostId = lastPostReadId
         ?.takeIf { stale && it in -Int.MAX_VALUE.toLong()..-1L }
         ?.let { (-it).toInt() }
+    // Older stale rows still carry the previous REST page as a positive value.
+    val page = if (stale) -lastReadPage.coerceIn(-Int.MAX_VALUE, -1) else lastReadPage
     return Flag(
         cat = cat,
         subcat = subcat,
@@ -144,7 +156,7 @@ internal fun FlagTopicEntity.toFlag(): Flag {
         type = type,
         isFavorite = isFavorite,
         hasUnread = hasUnread,
-        lastReadPage = lastReadPage,
+        lastReadPage = page,
         lastPostReadId = lastPostReadId.takeUnless { stale },
         lastPosition = lastPosition,
         postsPerPage = postsPerPage,

@@ -96,6 +96,11 @@ interface FlagRepository {
      * the result carries [FavoriteMoveConfirmationRequired]. Set [allowMove] only after
      * explicit confirmation. HFR offers no conditional write, so another client can
      * still change the favourite between the lookup and the write.
+     * Listing callers pass [allowMarkUnread] as false until the user confirms that
+     * unread posts may be marked read. In that case the result carries
+     * [FavoriteUnreadConfirmationRequired] unless the fresh lookup rules out that effect.
+     * The topic reader uses the default `allowMarkUnread = true` for favourites placed on
+     * posts in the open topic.
      *
      * On **success**, reconcile the topic's cached rows and leave the next inventory
      * to the normal refresh cadence.
@@ -110,6 +115,7 @@ interface FlagRepository {
         context: FlagAddContext,
         expectedAccount: String,
         allowMove: Boolean = false,
+        allowMarkUnread: Boolean = true,
     ): Result<Unit>
 
     /**
@@ -180,6 +186,10 @@ data class FlagRefreshCategory(val id: Int, val name: String?)
 
 /** A favourite exists at write time and moving it requires user confirmation. */
 class FavoriteMoveConfirmationRequired : Exception("Moving a favourite requires confirmation")
+
+/** A last-post favourite may mark unread posts read. [move] also warns of an existing favourite. */
+class FavoriteUnreadConfirmationRequired(val move: Boolean) :
+    Exception("Marking unread posts read requires confirmation")
 
 /** Absence is certified separately from an incomplete or failed lookup. */
 sealed interface FlagLookup {

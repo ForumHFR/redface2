@@ -13,6 +13,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
@@ -116,7 +119,7 @@ class MessageCardRoborazziTest {
                         val quoteActions = MessageQuoteAffordances(onQuote = {}, onToggleMultiQuote = {})
                         MessageCard(
                             message = sampleMessage(1, "NuageBleu", RECEIVED_BODY).copy(quoteRef = 1),
-                            quoteActionsInHeader = true,
+                            postActions = PostActionPreferences(PostActionPlacement.TOP, PostActionFormat.ICONS),
                             quoteAffordances = quoteActions,
                             onOpenProfile = {},
                             onOpenMenu = {},
@@ -126,10 +129,12 @@ class MessageCardRoborazziTest {
                                 editedAt = Instant.parse("2026-08-02T14:30:00Z"),
                                 citedCount = 3,
                                 quoteRef = 2,
+                                isEditable = true,
                             ),
-                            quoteActionsInHeader = true,
+                            postActions = PostActionPreferences(PostActionPlacement.TOP, PostActionFormat.ICONS),
                             quoteAffordances = quoteActions,
                             multiQuoteSelected = true,
+                            onEdit = {},
                             onOpenProfile = {},
                             onOpenMenu = {},
                         )

@@ -28,6 +28,9 @@ import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -676,17 +679,30 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         }
     }
 
-    override fun observeQuoteActionsInHeader(): Flow<Boolean> =
+    override fun observePostActions(): Flow<PostActionPreferences> =
         dataStore.data
-            .map { prefs -> prefs[KEY_QUOTE_ACTIONS_IN_HEADER] ?: false }
-            .distinctUntilChanged()
-            .catch { emit(false) }
-
-    override suspend fun setQuoteActionsInHeader(enabled: Boolean) {
-        persist {
-            dataStore.edit { prefs ->
-                prefs[KEY_QUOTE_ACTIONS_IN_HEADER] = enabled
+            .map { prefs ->
+                PostActionPreferences(
+                    placement = PostActionPlacement.entries.firstOrNull {
+                        it.name == prefs[POST_ACTION_PLACEMENT_KEY]
+                    } ?: PostActionPlacement.BOTTOM,
+                    format = PostActionFormat.entries.firstOrNull {
+                        it.name == prefs[POST_ACTION_FORMAT_KEY]
+                    } ?: PostActionFormat.TEXT,
+                )
             }
+            .distinctUntilChanged()
+            .catch { emit(PostActionPreferences()) }
+
+    override suspend fun setPostActionPlacement(placement: PostActionPlacement) {
+        persist {
+            dataStore.edit { it[POST_ACTION_PLACEMENT_KEY] = placement.name }
+        }
+    }
+
+    override suspend fun setPostActionFormat(format: PostActionFormat) {
+        persist {
+            dataStore.edit { it[POST_ACTION_FORMAT_KEY] = format.name }
         }
     }
 
@@ -1557,7 +1573,6 @@ class DataStoreUserPreferencesRepository @Inject constructor(
 
         // #884 — render topic posts full-width / edge-to-edge (default false = historical card inset).
         val KEY_TOPIC_FULL_WIDTH_POSTS = booleanPreferencesKey("topic_full_width_posts")
-        val KEY_QUOTE_ACTIONS_IN_HEADER = booleanPreferencesKey("quote_actions_in_header")
 
         // #874 — independent EgoQuote / EgoPost switches; named separately from future style keys.
         val KEY_TOPIC_EGO_QUOTE_ENABLED = booleanPreferencesKey("topic_ego_quote_enabled")

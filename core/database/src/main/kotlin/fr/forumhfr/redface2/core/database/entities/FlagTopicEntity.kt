@@ -46,6 +46,7 @@ data class FlagTopicEntity(
     @ColumnInfo(defaultValue = "0")
     val isFavorite: Boolean = false,
     val hasUnread: Boolean,
+    /** On a stale row, a negative page encodes where the new favourite was placed. */
     val lastReadPage: Int,
     /**
      * `numreponse` of the **last post the user read** (REST `last_post_read_id`).

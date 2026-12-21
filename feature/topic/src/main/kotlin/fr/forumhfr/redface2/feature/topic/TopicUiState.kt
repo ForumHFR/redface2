@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.topic
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -98,7 +99,7 @@ data class TopicUiState(
     val fullWidthPosts: Boolean = false,
     /** Vivid/subtle identity-band colour preference, render-only like [fullWidthPosts]. */
     val postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
-    val quoteActionsInHeader: Boolean = false,
+    val postActions: PostActionPreferences = PostActionPreferences(),
     /**
      * #806 — mirrors `UserPreferencesRepository.observeWritingSurfacePreset()`. Feeds
      * [writingSurfaceFor] AT TAP TIME on the three write entry points (reply FAB, « Citer »,

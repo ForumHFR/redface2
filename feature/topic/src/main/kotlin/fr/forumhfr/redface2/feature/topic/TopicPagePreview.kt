@@ -94,6 +94,7 @@ internal fun TopicPreviewPane(
             listState = list,
             pollManualExpanded = pollManualExpanded,
             multiQuoteSelection = multiQuoteSelection,
+            postActionsInteractive = false,
         )
     }
 }

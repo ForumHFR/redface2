@@ -31,7 +31,6 @@
 
     <!-- #301 — réponse à une conversation privée (écriture MP). -->
     <string name="messages_reply">Répondre</string>
-    <string name="messages_quote">Citer</string>
     <plurals name="messages_multi_quote_count">
         <item quantity="one">Citer %1$d message sélectionné</item>
         <item quantity="other">Citer %1$d messages sélectionnés</item>
@@ -41,8 +40,6 @@
     <string name="messages_multi_quote_add">Ajouter à la citation multiple</string>
     <string name="messages_multi_quote_remove">Retirer de la citation multiple</string>
     <!-- Labels visuels courts ; les libellés longs ci-dessus portent l'action TalkBack. -->
-    <string name="messages_multi_quote_add_short">+ Citer</string>
-    <string name="messages_multi_quote_remove_short">✓ Cité</string>
     <string name="messages_reply_title">Répondre</string>
     <string name="messages_compose_title">Nouveau MP</string>
     <string name="messages_compose_new">Nouveau</string>

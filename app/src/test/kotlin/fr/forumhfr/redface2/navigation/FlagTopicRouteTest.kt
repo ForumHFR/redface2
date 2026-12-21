@@ -30,17 +30,27 @@ class FlagTopicRouteTest {
     }
 
     @Test
-    fun `resuming a stale flag resolves the new favorite post without using the old anchor`() {
+    fun `resuming a moved favourite uses its placement page while probing the post`() {
+        val stale = flag.copy(isPositionStale = true, favoriteResumePostId = 456, lastReadPage = 4)
+
+        assertEquals(
+            TopicRoute(
+                cat = 13, post = 42, page = 4, scrollTo = 456,
+                forceRefresh = true, resolveScrollToPage = true, resumeFlagReading = true,
+            ),
+            flagTopicRoute(stale, page = 4, resumeReading = true),
+        )
+    }
+
+    @Test
+    fun `explicitly opening a stale flag's last page forces a refresh without an anchor`() {
         val stale = flag.copy(isPositionStale = true, favoriteResumePostId = 456)
 
         assertEquals(
-            TopicRoute(cat = 13, post = 42, scrollTo = 456, forceRefresh = true, resolveScrollToPage = true),
-            flagTopicRoute(stale, page = 5, resumeReading = true),
-        )
-        assertEquals(
-            TopicRoute(cat = 13, post = 42, page = 5),
+            TopicRoute(cat = 13, post = 42, page = 5, forceRefresh = true),
             flagTopicRoute(stale, page = 5, resumeReading = false),
         )
+        assertEquals(TopicRoute(cat = 13, post = 42, page = 3), flagTopicRoute(stale, 3, resumeReading = false))
     }
 
     @Test

@@ -183,7 +183,7 @@ class FlagCacheStoreTest {
         dao.replaceSnapshot("alice", FlagType.CYAN, FlagCacheSnapshot(listOf(target, other), coverage))
         assertTrue(requireNotNull(store.load(FlagType.CYAN, "alice")).isFresh)
 
-        val context = FlagAddContext(13, null, 1, 2, 42, 3)
+        val context = FlagAddContext(13, null, 1, 4, 42, 3)
         store.updateFavoritePosition("alice", FlagType.CYAN, context)
         database.close()
         open()
@@ -194,7 +194,8 @@ class FlagCacheStoreTest {
         assertTrue(stale.isFavorite)
         assertTrue(stale.isPositionStale)
         assertFalse(stale.hasUnread)
-        assertEquals(1, stale.lastReadPage)
+        assertEquals(4, stale.lastReadPage)
+        assertEquals(4, stale.totalPages)
         assertNull(stale.lastPosition)
         assertNull(stale.lastPostReadId)
         assertEquals(context.numreponse, stale.favoriteResumePostId)
@@ -203,6 +204,8 @@ class FlagCacheStoreTest {
         assertEquals(other, rows.single { it.cat == 23 })
         val staleRow = target.copy(
             isFavorite = true,
+            totalPages = 4,
+            lastReadPage = -4,
             lastPostReadId = -context.numreponse.toLong(),
             fetchedAt = STALE_FLAG_POSITION,
         )
@@ -222,6 +225,22 @@ class FlagCacheStoreTest {
         assertTrue(fresh.hasUnread)
         assertEquals(50L, fresh.lastPostReadId)
         assertNull(fresh.favoriteResumePostId)
+    }
+
+    @Test
+    fun `an older stale row without a favorite page keeps its post target and opens on page one`() = runTest {
+        val stale = row(13).copy(
+            lastReadPage = 7,
+            lastPostReadId = -42L,
+            fetchedAt = STALE_FLAG_POSITION,
+        )
+        database.flagDao().replaceSnapshot("alice", FlagType.CYAN, FlagCacheSnapshot(listOf(stale), emptyList()))
+
+        val cached = requireNotNull(store.load(FlagType.CYAN, "alice")).result.flags.single()
+
+        assertEquals(1, cached.lastReadPage)
+        assertEquals(42, cached.favoriteResumePostId)
+        assertNull(cached.lastPostReadId)
     }
 
     @Test

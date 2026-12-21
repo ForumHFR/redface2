@@ -107,6 +107,7 @@ internal fun ThreadPreviewPane(
     multiQuoteSelections: List<QuoteSelection>,
     showQuote: Boolean,
     linkQuotes: Boolean,
+    showEdit: Boolean = false,
 ) {
     // A captured projection can outlive its neighbour subscription.
     val current = preview?.let { key(it.isCurrent) { it.isCurrent.collectAsState().value } }
@@ -125,6 +126,8 @@ internal fun ThreadPreviewPane(
                     multiQuoteSelections = multiQuoteSelections,
                     quoteCallbacks = MessageQuoteCallbacks(if (showQuote) ({}) else null, {}),
                     onGoToCitedPost = if (linkQuotes) ({ _, _ -> }) else null,
+                    onEdit = if (showEdit) ({ _ -> }) else null,
+                    actionsInteractive = false,
                 )
             }
         }

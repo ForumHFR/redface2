@@ -30,6 +30,7 @@ internal data class RestList<T>(
     @SerialName("results_count") val resultsCount: Int = 0,
     @SerialName("results_per_page") val resultsPerPage: Int = 0,
     @SerialName("resources") val resources: List<T> = emptyList(),
+    @SerialName("href") val href: String? = null,
 )
 
 @Serializable

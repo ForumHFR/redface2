@@ -1,6 +1,8 @@
 package fr.forumhfr.redface2.core.data.flags
 
 import android.util.Log
+import fr.forumhfr.redface2.core.data.forum.RestListEnvelope
+import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.database.dao.FlagCacheSnapshot
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
@@ -16,6 +18,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.HfrRequestQueued
 import fr.forumhfr.redface2.core.domain.error.HfrRestAvailability
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
+import fr.forumhfr.redface2.core.domain.flags.FavoriteUnreadConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
 import fr.forumhfr.redface2.core.domain.flags.FlagPullBatch
@@ -597,14 +600,16 @@ class DefaultFlagRepository @Inject constructor(
         context: FlagAddContext,
         expectedAccount: String,
         allowMove: Boolean,
+        allowMarkUnread: Boolean,
     ): Result<Unit> = withTopicMutation(context.cat, context.topicId) {
-        addOwnedFlag(context, expectedAccount, allowMove)
+        addOwnedFlag(context, expectedAccount, allowMove, allowMarkUnread)
     }
 
     private suspend fun addOwnedFlag(
         context: FlagAddContext,
         expectedAccount: String,
         allowMove: Boolean,
+        allowMarkUnread: Boolean,
     ): Result<Unit> {
         val session = currentCacheSession()
         if (session.userId != expectedAccount) {
@@ -613,7 +618,7 @@ class DefaultFlagRepository @Inject constructor(
 
         return runCatching {
             val result = withContext(ioDispatcher + FlagMutationAccount(expectedAccount)) {
-                checkFavoriteWrite(session, context, expectedAccount, allowMove)
+                checkFavoriteWrite(session, context, expectedAccount, allowMove, allowMarkUnread)
                 val response = hfrClient.addFlag(context)
                 flagAddResponseParser.parse(response)
             }
@@ -624,7 +629,9 @@ class DefaultFlagRepository @Inject constructor(
         }.onFailure { raised ->
             // #1144 — same rule as [removeFlag]: cancellation propagates, it is not a failed add.
             if (raised is CancellationException) throw raised
-            if (raised is FavoriteMoveConfirmationRequired) return@onFailure
+            if (raised is FavoriteMoveConfirmationRequired || raised is FavoriteUnreadConfirmationRequired) {
+                return@onFailure
+            }
             diagnostics.record(
                 DiagnosticsLog.Level.WARN,
                 LOG_TAG,
@@ -650,20 +657,29 @@ class DefaultFlagRepository @Inject constructor(
         context: FlagAddContext,
         expectedAccount: String,
         allowMove: Boolean,
+        allowMarkUnread: Boolean,
     ) {
         check(isCurrentSession(session)) { "HFR account changed before checking the favourite" }
-        val found = resolveFavoriteFromNetwork(context.cat, context.topicId, expectedAccount).getOrThrow()
+        val state = resolveFavoriteFromNetwork(
+            cat = context.cat,
+            topicId = context.topicId,
+            userId = expectedAccount,
+            listingOrigin = context.listingOrigin,
+        ).getOrThrow()
         check(isCurrentSession(session)) { "HFR account changed before adding a favourite" }
-        if (found && !allowMove) throw FavoriteMoveConfirmationRequired()
+        if (!allowMarkUnread && state.mayMarkUnread(context)) {
+            throw FavoriteUnreadConfirmationRequired(move = state.isFavorite)
+        }
+        if (state.isFavorite && !allowMove) throw FavoriteMoveConfirmationRequired()
     }
 
     /**
      * #986 — bounded-fresh topic-level favourite lookup used before offering the add/move action.
      *
      * The favourites bucket is authoritative for ordinary topics, but HFR omits sticky topics from
-     * it (#251/#862). A miss therefore performs the same category-level `topics/last` supplement as
-     * the list fetch, except failures are NOT best-effort here: returning a false negative would let
-     * the UI move an existing favourite without confirmation. Both calls stay scoped to [cat], so
+     * it (#251/#862). A miss therefore checks the first category-level `topics/last` page, where HFR
+     * lists its stickies. Any row carrying a favourite is evidence, and an incomplete page fails the
+     * lookup. Both calls stay scoped to [cat], so
      * opening one post menu does not fan out over the whole forum. Positive answers are memoized
      * for 30 seconds and concurrent callers share one app-scoped request, so closing/reopening a menu
      * cannot cancel and restart the same HTTP lookup. Failures are never cached.
@@ -729,7 +745,7 @@ class DefaultFlagRepository @Inject constructor(
                         cat = resolutionKey.cat,
                         topicId = resolutionKey.topicId,
                         userId = checkNotNull(resolutionKey.session.userId),
-                    )
+                    ).map { it.isFavorite }
                     storeFavoriteResolutionIfCurrent(
                         resolutionKey = resolutionKey,
                         cacheGeneration = cacheGeneration,
@@ -777,39 +793,59 @@ class DefaultFlagRepository @Inject constructor(
         cat: Int,
         topicId: Int,
         userId: String,
-    ): Result<Boolean> = try {
-        val isFavorite = withContext(ioDispatcher) {
+        listingOrigin: FlagAddContext.ListingOrigin? = null,
+    ): Result<FavoriteTopicState> = try {
+        val state = withContext(ioDispatcher) {
             val bucketMatch = fetchAllPages(
                 cat = cat,
                 bucket = HfrRestFlagBucket.FAVORITES,
                 type = FlagType.FAVORITE,
                 failOnTruncation = true,
-                rejectDivergentCount = true,
-            ).flags.any { it.topicId == topicId }
-            if (bucketMatch) {
-                true
-            } else {
-                val body = apiClient.getTopicList(
-                    cat = cat,
-                    subcat = null,
-                    page = 1,
-                    resultsPerPage = DEFAULT_RESULTS_PER_PAGE,
-                    useAuth = true,
+                forFavoriteLookup = true,
+            ).flags.firstOrNull { it.topicId == topicId }
+            if (bucketMatch != null) {
+                FavoriteTopicState(
+                    isFavorite = true,
+                    hasUnread = bucketMatch.hasUnread,
+                    lastPostReadId = bucketMatch.lastPostReadId,
+                    lastPosition = bucketMatch.lastPosition,
                 )
-                val envelope = decodeFlagPage(json, body)
-                RestFlagMappers.toStickyFlags(
-                    envelope = envelope,
-                    type = FlagType.FAVORITE,
-                    fallbackCat = cat,
-                ).any { it.topicId == topicId }
+            } else {
+                // Page one of the category covers stickies missing from the favourites bucket.
+                findFavoriteInListing(cat, topicId)
+                    ?: listingOrigin?.let { findFavoriteInListing(cat, topicId, it) }
+                    ?: FavoriteTopicState()
             }
         }
         check(currentUserId() == userId) { "HFR account changed while resolving the favourite" }
-        Result.success(isFavorite)
+        Result.success(state)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
         Result.failure(error)
+    }
+
+    private suspend fun findFavoriteInListing(
+        cat: Int,
+        topicId: Int,
+        origin: FlagAddContext.ListingOrigin? = null,
+    ): FavoriteTopicState? {
+        val page = origin?.page ?: 1
+        val body = apiClient.getTopicList(
+            cat = cat,
+            subcat = origin?.subcat,
+            page = page,
+            resultsPerPage = DEFAULT_RESULTS_PER_PAGE,
+            useAuth = true,
+        )
+        val listing = decodeFlagPage(json, body, requirePagination = true).resource
+        listing.requireFavoriteSource(cat, bucket = "last", subcat = origin?.subcat)
+        // HFR prepends stickies outside the page size and total of ordinary topics.
+        listing.requireFavoritePage(expectedPage = page, paginatedRows = listing.resources.count { !it.isSticky })
+        check(listing.resources.distinctBy { it.id }.size == listing.resources.size) {
+            "Duplicate topics in favourite position lookup"
+        }
+        return listing.resources.firstOrNull { it.id == topicId }?.let(RestFlagMappers::favoriteTopicState)
     }
 
     /**
@@ -964,7 +1000,12 @@ class DefaultFlagRepository @Inject constructor(
                     val disk = updateRoomFavorite(session, type, context)
                     val updated = snapshots[type] ?: disk
                     publishCacheUpdate(type)
-                    if (updated != null) publishRefresh(type, session, updated)
+                    if (updated != null) {
+                        publishRefresh(type, session, updated)
+                    } else if (type == FlagType.FAVORITE) {
+                        invalidateFavoriteInventory(session)
+                        publishRefresh(type, session, FlagsResult.NotLoaded)
+                    }
                 }
             }
         } finally {
@@ -980,10 +1021,29 @@ class DefaultFlagRepository @Inject constructor(
         FlagType.entries.associateWith { type ->
             bumpCacheGeneration(type)
             cachedFetchTraces.remove(type)
-            cachedSuccesses[type]?.let { snapshot ->
-                snapshot.copy(flags = snapshot.flags.map { it.afterFavoriteAdded(context).withoutStalePosition() })
-                    .also { cachedSuccesses[type] = it }
+            val snapshot = cachedSuccesses[type]
+            val missingFavorite = type == FlagType.FAVORITE &&
+                snapshot?.flags?.none { it.cat == context.cat && it.topicId == context.topicId } == true
+            if (missingFavorite) {
+                cachedSuccesses.remove(type)
+                null
+            } else {
+                snapshot?.let {
+                    it.copy(flags = it.flags.map { flag -> flag.afterFavoriteAdded(context).withoutStalePosition() })
+                        .also { updated -> cachedSuccesses[type] = updated }
+                }
             }
+        }
+    }
+
+    /** A cached miss predates this successful write. Let the next normal inventory reload it. */
+    private suspend fun invalidateFavoriteInventory(session: CacheSession) {
+        readCache(session) { refreshFailures.remove(FlagType.FAVORITE) }
+        runCatching {
+            flagCacheStore.invalidateFavorites(checkNotNull(session.userId))
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            Log.w(LOG_TAG, "Could not invalidate the favourite Room cache", throwable)
         }
     }
 
@@ -1568,7 +1628,7 @@ class DefaultFlagRepository @Inject constructor(
         type: FlagType,
         failOnTruncation: Boolean = false,
         sessionExpired: AtomicBoolean? = null,
-        rejectDivergentCount: Boolean = false,
+        forFavoriteLookup: Boolean = false,
     ): BucketRows {
         val accumulated = mutableListOf<Flag>()
         var readOrder = 0L
@@ -1577,26 +1637,30 @@ class DefaultFlagRepository @Inject constructor(
         var lastResultsCount = 0
         while (page <= MAX_PAGES) {
             trace?.page(sticky = false)
-            val envelope = try {
+            val (mapped, resultsCount) = try {
                 checkFlagSession(sessionExpired)
                 val response = fetchBucketPage(cat, bucket, page)
                 if (page == 1) readOrder = response.readOrder
-                decodeFlagPage(json, response.body)
+                val envelope = decodeFlagPage(json, response.body, requirePagination = forFavoriteLookup)
+                val resource = envelope.resource
+                if (forFavoriteLookup) {
+                    resource.requireFavoriteSource(cat, bucket.uriSegment)
+                    resource.requireFavoritePage(page, resource.resources.size, precedingRows = accumulated.size)
+                    check(page == 1 || lastResultsCount == resource.resultsCount) {
+                        "Favourite count changed during position lookup"
+                    }
+                }
+                mapBucketPage(envelope, type, cat) to resource.resultsCount
             } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
                 trace?.failed(FlagRefreshPhase.BUCKETS, error, fatal = true)
                 throw error
             }
-            val mapped = RestFlagMappers.toFlags(
-                envelope = envelope,
-                type = type,
-                fallbackCat = cat,
-            )
             accumulated += mapped
-            lastResultsCount = envelope.resource.resultsCount
+            lastResultsCount = resultsCount
             if (mapped.isEmpty() || accumulated.size >= lastResultsCount) {
                 if (accumulated.size < lastResultsCount) trace?.gap(FlagRefreshGap.EMPTY_BUCKET_PAGE)
                 // The destructive favourite-position gate remains stricter than list replacement.
-                check(!rejectDivergentCount || accumulated.size >= lastResultsCount) {
+                check(!forFavoriteLookup || accumulated.distinctBy { it.topicId }.size == lastResultsCount) {
                     "Incomplete favourite position lookup"
                 }
                 return BucketRows(accumulated, readOrder)
@@ -1617,6 +1681,14 @@ class DefaultFlagRepository @Inject constructor(
             }
         }
         return BucketRows(accumulated, readOrder)
+    }
+
+    private fun mapBucketPage(envelope: RestListEnvelope<RestTopic>, type: FlagType, cat: Int): List<Flag> {
+        val flags = RestFlagMappers.toFlags(envelope, type, fallbackCat = cat)
+        if (flags.isEmpty() && envelope.resource.resources.isNotEmpty()) {
+            throw SerializationException("Flag bucket page contains only topics outside the requested category")
+        }
+        return flags
     }
 
     /**
