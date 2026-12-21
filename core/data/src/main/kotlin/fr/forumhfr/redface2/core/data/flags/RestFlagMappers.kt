@@ -41,9 +41,8 @@ import kotlin.math.max
  * - `replyCount = max(posts.count - 1, 0)` and `totalPages = ceil(posts.count /
  *   posts_results_per_page)` mirror the existing forum mapper semantics so a topic
  *   summary surfaced from a flag list and from a category list look identical.
- * - `cat` is taken from [fallbackCat] when present (per-cat REST endpoint) ; otherwise
- *   it is parsed from `links.category.href`. When neither is available, the row is
- *   skipped — the UI cannot route a tap on a flag without a known cat.
+ * - `cat` is parsed from `links.category.href`, with [fallbackCat] used for a missing category.
+ *   A row without a known category or whose category conflicts with [fallbackCat] is skipped.
  *
  * The mapper is pure ; tests live in `core/data/src/test/.../RestFlagMappersTest.kt`
  * and consume the captured fixture.
@@ -117,9 +116,8 @@ internal object RestFlagMappers {
         type: FlagType,
         fallbackCat: Int?,
     ): Flag? {
-        val cat = fallbackCat
-            ?: dto.links.category?.href?.let(::extractCatId)
-            ?: return null
+        val cat = dto.links.category?.href?.let(::extractCatId) ?: fallbackCat
+        if (cat == null || (fallbackCat != null && cat != fallbackCat)) return null
         val subcat = dto.links.subcategory?.href?.let(::extractSubcatId)
         val postsHref = dto.links.posts?.href
         val postsCount = dto.links.posts?.count ?: 0

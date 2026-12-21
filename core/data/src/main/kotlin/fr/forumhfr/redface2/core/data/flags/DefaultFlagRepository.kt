@@ -784,7 +784,7 @@ class DefaultFlagRepository @Inject constructor(
                 bucket = HfrRestFlagBucket.FAVORITES,
                 type = FlagType.FAVORITE,
                 failOnTruncation = true,
-                rejectDivergentCount = true,
+                forFavoriteLookup = true,
             ).flags.any { it.topicId == topicId }
             if (bucketMatch) {
                 true
@@ -798,6 +798,7 @@ class DefaultFlagRepository @Inject constructor(
                 )
                 val envelope = decodeFlagPage(json, body, requirePagination = true)
                 val listing = envelope.resource
+                listing.requireFavoriteSource(cat, bucket = "last")
                 // HFR prepends stickies outside the page size and total of ordinary topics.
                 listing.requireFavoritePage(expectedPage = 1, paginatedRows = listing.resources.count { !it.isSticky })
                 check(listing.resources.distinctBy { it.id }.size == listing.resources.size) {
@@ -1594,7 +1595,7 @@ class DefaultFlagRepository @Inject constructor(
         type: FlagType,
         failOnTruncation: Boolean = false,
         sessionExpired: AtomicBoolean? = null,
-        rejectDivergentCount: Boolean = false,
+        forFavoriteLookup: Boolean = false,
     ): BucketRows {
         val accumulated = mutableListOf<Flag>()
         var readOrder = 0L
@@ -1607,9 +1608,10 @@ class DefaultFlagRepository @Inject constructor(
                 checkFlagSession(sessionExpired)
                 val response = fetchBucketPage(cat, bucket, page)
                 if (page == 1) readOrder = response.readOrder
-                decodeFlagPage(json, response.body, requirePagination = rejectDivergentCount).also { decoded ->
-                    if (rejectDivergentCount) {
+                decodeFlagPage(json, response.body, requirePagination = forFavoriteLookup).also { decoded ->
+                    if (forFavoriteLookup) {
                         val resource = decoded.resource
+                        resource.requireFavoriteSource(cat, bucket.uriSegment)
                         resource.requireFavoritePage(page, resource.resources.size, precedingRows = accumulated.size)
                         check(page == 1 || lastResultsCount == resource.resultsCount) {
                             "Favourite count changed during position lookup"
@@ -1630,7 +1632,7 @@ class DefaultFlagRepository @Inject constructor(
             if (mapped.isEmpty() || accumulated.size >= lastResultsCount) {
                 if (accumulated.size < lastResultsCount) trace?.gap(FlagRefreshGap.EMPTY_BUCKET_PAGE)
                 // The destructive favourite-position gate remains stricter than list replacement.
-                check(!rejectDivergentCount || accumulated.distinctBy { it.topicId }.size == lastResultsCount) {
+                check(!forFavoriteLookup || accumulated.distinctBy { it.topicId }.size == lastResultsCount) {
                     "Incomplete favourite position lookup"
                 }
                 return BucketRows(accumulated, readOrder)

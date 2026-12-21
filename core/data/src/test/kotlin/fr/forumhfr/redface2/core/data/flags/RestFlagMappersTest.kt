@@ -65,6 +65,13 @@ class RestFlagMappersTest {
     }
 
     @Test
+    fun `a fallback category cannot reassign a topic from another category`() {
+        val envelope = json.decodeFromString<RestListEnvelope<RestTopic>>(fixture("rest_cat23_participated.json"))
+
+        assertTrue(RestFlagMappers.toFlags(envelope, FlagType.FAVORITE, fallbackCat = 13).isEmpty())
+    }
+
+    @Test
     fun `last poster is links last_author, never the topic author - regression 331`() {
         // #331 (@tinc, HFR #2786280): « mes sujets » showed an incorrect last poster.
         // The real cat23 participated fixture has DISTINCT people on the two author slots —

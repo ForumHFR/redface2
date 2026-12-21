@@ -31,6 +31,51 @@ internal fun decodeFlagPage(
     return json.decodeFromString<RestListEnvelope<RestTopic>>(body)
 }
 
+/**
+ * HFR may omit session fields on individual topics. A nonempty page needs at least one row with
+ * session fields, while a genuine empty bucket has no rows to carry them.
+ */
+internal fun RestList<RestTopic>.requireFavoriteSource(cat: Int, bucket: String) {
+    val reason = when {
+        href?.substringBefore('?') != "$CATEGORY_HREF_PREFIX$cat/topics/$bucket/" ->
+            "Unexpected category or bucket in favourite position lookup"
+        resources.any { !it.hasFlagTopicIdentity(cat) } ->
+            "Invalid topic identity in favourite position lookup"
+        resources.isNotEmpty() && resources.none(RestTopic::hasAuthenticatedFlagFields) ->
+            "Missing authenticated fields in favourite position lookup"
+        else -> return
+    }
+    throw SerializationException(reason)
+}
+
+private fun RestTopic.hasAuthenticatedFlagFields(): Boolean =
+    isRead != null || flagOwntopic != null || lastPosition != null || lastPostReadId != null
+
+internal fun RestTopic.hasFlagTopicIdentity(cat: Int): Boolean =
+    id > 0 && links.category?.href?.let(::flagCategoryId) == cat && hasFlagPostIdentity(cat)
+
+private fun RestTopic.hasFlagPostIdentity(cat: Int): Boolean {
+    val identity = links.posts?.href?.substringBefore('?')?.let(FLAG_POSTS::matchEntire) ?: return false
+    return identity.groupValues[1].toIntOrNull() == cat &&
+        identity.groupValues[3].toIntOrNull() == id &&
+        hasFlagSubcategoryIdentity(cat, identity.groupValues[2])
+}
+
+private fun RestTopic.hasFlagSubcategoryIdentity(cat: Int, postsSubcat: String): Boolean {
+    val link = links.subcategory ?: return true
+    val identity = link.href?.let(FLAG_SUBCATEGORY::matchEntire)
+    val subcat = identity?.groupValues?.get(2)?.toIntOrNull()
+    return subcat != null && identity.groupValues[1].toIntOrNull() == cat &&
+        (postsSubcat.isEmpty() || postsSubcat.toIntOrNull() == subcat)
+}
+
+private const val CATEGORY_HREF_PREFIX = "https://forum.hardware.fr/api/forums/hardwarefr/categories/"
+private val FLAG_CATEGORY = Regex(Regex.escape(CATEGORY_HREF_PREFIX) + "([1-9][0-9]*)/")
+private val FLAG_SUBCATEGORY = Regex("${FLAG_CATEGORY.pattern}subcategories/([1-9][0-9]*)/")
+private val FLAG_POSTS = Regex("${FLAG_CATEGORY.pattern}(?:subcategories/([1-9][0-9]*)/)?topics/([1-9][0-9]*)/posts/")
+
+internal fun flagCategoryId(href: String): Int? = FLAG_CATEGORY.matchEntire(href)?.groupValues?.get(1)?.toIntOrNull()
+
 internal fun RestList<RestTopic>.requireFavoritePage(expectedPage: Int, paginatedRows: Int, precedingRows: Int = 0) {
     val offset = (expectedPage - 1L) * resultsPerPage
     val expectedRows = minOf(resultsPerPage.toLong(), resultsCount - offset)

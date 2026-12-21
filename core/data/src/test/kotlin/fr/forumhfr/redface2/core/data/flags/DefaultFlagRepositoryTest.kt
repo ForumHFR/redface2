@@ -128,6 +128,9 @@ class DefaultFlagRepositoryTest {
     )
 
     private val capturedParticipatedFixture: String = fixture("rest_cat23_participated.json")
+    private val favoriteBucketResponse = capturedParticipatedFixture
+        .replaceFirst("/topics/participated/", "/topics/favorites/")
+        .replace("\"flag_owntopic\": 1", "\"flag_owntopic\": 3")
 
     @Test
     fun `cold targeted lookup leaves other catalogue categories unverified in memory and Room - P2c fix`() = runTest {
@@ -291,7 +294,7 @@ class DefaultFlagRepositoryTest {
     @Test
     fun `lookup cannot certify absence of a favourite added during an already admitted lookup`() = runTest {
         val (api, forum) = wireDeps {
-            HfrRestFlagBucket.entries.forEach { stubFlagsCall(23, it, EMPTY_PAGE) }
+            HfrRestFlagBucket.entries.forEach { stubFlagsCall(23, it) }
         }
         val release = CompletableDeferred<Unit>()
         coEvery { api.getCategoryFlagTopics(23, HfrRestFlagBucket.READ, page = any(),
@@ -1169,7 +1172,7 @@ class DefaultFlagRepositoryTest {
         val api = diagnosticApi(failSticky = true)
         coEvery {
             api.getCategoryFlagTopics(23, HfrRestFlagBucket.FAVORITES, page = 1, resultsPerPage = 50)
-        } returns EMPTY_PAGE
+        } returns emptyTopicPage(23, "favorites")
         val dao = stubFlagDao()
         val hfr = mockk<HfrClient>()
         coEvery { hfr.addFlag(any()) } returns ADD_SUCCESS_HTML
@@ -1180,7 +1183,7 @@ class DefaultFlagRepositoryTest {
         // The write-time check reads topics/last outside the inventory's FlagFetchTrace.
         coEvery {
             api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
-        } returns EMPTY_PAGE
+        } returns emptyTopicPage(context.cat, "last")
         assertTrue(repo.addFlag(context, "xat").isSuccess)
         val warm = (repo.findFlag(context.cat, context.topicId) as FlagLookup.Found).flag
         assertTrue(warm.isPositionStale)
@@ -2826,7 +2829,7 @@ class DefaultFlagRepositoryTest {
     @Test
     fun `addFlag updates only its topic in selected and cached tabs without an inventory`() = runTest {
         val (api, forum) = wireDeps {
-            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES)
         }
         val dao = stubFlagDao()
         val hfr = mockk<HfrClient>()
@@ -2881,8 +2884,8 @@ class DefaultFlagRepositoryTest {
     fun `a newly added favourite invalidates an empty inventory until the next requested refresh`() = runTest {
         val context = sampleFlagAddContext()
         val (api, forum) = wireDeps {
-            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
-            stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(13, HfrRestFlagBucket.FAVORITES)
+            stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES)
         }
         val dao = stubFlagDao()
         val now = Instant.parse("2026-05-03T12:00:00Z")
@@ -2917,7 +2920,7 @@ class DefaultFlagRepositoryTest {
     @Test
     fun `a favourite found by the write-time lookup requires confirmation`() = runTest {
         val (api, forum) = wireDeps {
-            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES)
         }
         val context = sampleFlagAddContext()
         val hfr = mockk<HfrClient>()
@@ -2927,7 +2930,7 @@ class DefaultFlagRepositoryTest {
         assertFalse(repo.resolveFavorite(context.cat, context.topicId).getOrThrow())
         coEvery {
             api.getCategoryFlagTopics(23, HfrRestFlagBucket.FAVORITES, page = 1, resultsPerPage = 50)
-        } returns capturedParticipatedFixture
+        } returns favoriteBucketResponse
 
         val result = repo.addFlag(context, "xat")
         assertTrue(result.exceptionOrNull() is FavoriteMoveConfirmationRequired)
@@ -2939,12 +2942,12 @@ class DefaultFlagRepositoryTest {
     @Test
     fun `an ordinary favourite found in topics last after a bucket miss requires confirmation`() = runTest {
         val context = sampleFlagAddContext()
-        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES) }
         val hfr = mockk<HfrClient>()
         coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(api, forum, hfrClient = hfr)
         assertFalse(repo.resolveFavorite(context.cat, context.topicId).getOrThrow())
-        val favourite = capturedParticipatedFixture.replace("\"flag_owntopic\": 1", "\"flag_owntopic\": 3")
+        val favourite = favoriteBucketResponse.replaceFirst("/topics/favorites/", "/topics/last/")
         coEvery {
             api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
         } returns favourite
@@ -2960,7 +2963,7 @@ class DefaultFlagRepositoryTest {
         val context = sampleFlagAddContext().copy(cat = 13, topicId = 100_217, subcat = null)
         val emptyBucket = fixture("rest_cat13_favorites_empty_despite_sticky.json")
         val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, emptyBucket) }
-        val missingRows = EMPTY_PAGE.replace("\"results_count\": 0", "\"results_count\": 42")
+        val missingRows = emptyTopicPage(context.cat, "last").replace("\"results_count\": 0", "\"results_count\": 42")
         coEvery {
             api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
         } returns missingRows
@@ -2979,9 +2982,66 @@ class DefaultFlagRepositoryTest {
     }
 
     @Test
+    fun `addFlag refuses the anonymous listing containing the omitted sticky`() = runTest {
+        assertFavoriteWriteRefused(
+            fixture("rest_oldplatform_cat13_topics_last.json"),
+            "Missing authenticated fields in favourite position lookup",
+        )
+    }
+
+    @Test
+    fun `addFlag refuses the authenticated listing from a different category`() = runTest {
+        assertFavoriteWriteRefused(
+            fixture("rest_cat32_topics_last_sticky.json"),
+            "Unexpected category or bucket in favourite position lookup",
+        )
+    }
+
+    @Test
+    fun `addFlag refuses foreign listing rows even when the page declares the requested category`() = runTest {
+        val listing = fixture("rest_cat32_topics_last_sticky.json")
+            .replaceFirst("/categories/32/topics/last/", "/categories/13/topics/last/")
+
+        assertFavoriteWriteRefused(listing, "Invalid topic identity in favourite position lookup")
+    }
+
+    @Test
+    fun `addFlag refuses a bucket without the requested category and bucket in its href`() = runTest {
+        val foreignCategory = favoriteBucketResponse
+        val wrongBucket = fixture("rest_cat13_participated_favorites.json")
+        for (bucket in listOf(foreignCategory, wrongBucket, EMPTY_PAGE)) {
+            assertFavoriteWriteRefused(
+                listing = emptyTopicPage(13, "last"),
+                reason = "Unexpected category or bucket in favourite position lookup",
+                bucket = bucket,
+            )
+        }
+    }
+
+    @Test
+    fun `addFlag writes when an authenticated listing and its bucket omit the target topic`() = runTest {
+        // Topic 121657 is in rest_cat13_participated_favorites.json, outside this topics/last page.
+        val context = sampleFlagAddContext().copy(cat = 13, subcat = 432, topicId = 121_657)
+        val emptyBucket = fixture("rest_cat13_favorites_empty_despite_sticky.json")
+        val (api, forum) = wireDeps {
+            stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, emptyBucket)
+        }
+        coEvery {
+            api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true)
+        } returns fixture("rest_cat13_topics_last_sticky_favorite.json")
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+
+        repo.addFlag(context, "xat").getOrThrow()
+
+        coVerify(exactly = 1) { hfr.addFlag(context) }
+    }
+
+    @Test
     fun `addFlag refuses to write when the final sticky response is invalid`() = runTest {
         val context = sampleFlagAddContext()
-        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES) }
         val hfr = mockk<HfrClient>()
         coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(api, forum, hfrClient = hfr)
@@ -3011,7 +3071,7 @@ class DefaultFlagRepositoryTest {
         var hasFavorite = false
         coEvery {
             api.getCategoryFlagTopics(23, HfrRestFlagBucket.FAVORITES, page = 1, resultsPerPage = 50)
-        } coAnswers { if (hasFavorite) capturedParticipatedFixture else EMPTY_PAGE }
+        } coAnswers { if (hasFavorite) favoriteBucketResponse else emptyTopicPage(23, "favorites") }
         val hfr = mockk<HfrClient>()
         coEvery { hfr.addFlag(context) } coAnswers {
             release.await()
@@ -3039,7 +3099,7 @@ class DefaultFlagRepositoryTest {
     @Test
     fun `resolveFavorite finds an ordinary favorite in the fresh category bucket - 986`() = runTest {
         val (apiClient, forumRepository) = wireDeps {
-            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, capturedParticipatedFixture)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, favoriteBucketResponse)
         }
         val repo = buildRepository(apiClient, forumRepository)
 
@@ -3088,7 +3148,7 @@ class DefaultFlagRepositoryTest {
                 cat = 13, bucket = HfrRestFlagBucket.FAVORITES,
                 page = any(), resultsPerPage = any(), useAuth = true,
             )
-        } returns EMPTY_PAGE
+        } returns emptyTopicPage(13, "favorites")
         coEvery {
             apiClient.getTopicList(
                 cat = 13, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
@@ -3098,17 +3158,18 @@ class DefaultFlagRepositoryTest {
 
         val result = repo.resolveFavorite(cat = 13, topicId = 999_999)
 
-        assertTrue("a fallback failure must not be reported as not-favorite", result.isFailure)
+        assertEquals("offline", result.exceptionOrNull()?.message)
     }
 
     @Test
     fun `resolveFavorite fails closed when the favorites pagination is incomplete - 986`() = runTest {
-        val pageOne = capturedParticipatedFixture.replace(
+        val pageOne = favoriteBucketResponse.replace(
             oldValue = "\"results_count\": 1",
             newValue = "\"results_count\": 2",
         )
-        val incompletePageTwo = EMPTY_PAGE
+        val incompletePageTwo = emptyTopicPage(23, "favorites")
             .replace(oldValue = "\"page\": 1", newValue = "\"page\": 2")
+            .replace(oldValue = "\"results_per_page\": 50", newValue = "\"results_per_page\": 1")
             .replace(oldValue = "\"results_count\": 0", newValue = "\"results_count\": 2")
         val apiClient = mockk<HfrApiClient>()
         coEvery {
@@ -3130,7 +3191,7 @@ class DefaultFlagRepositoryTest {
 
         val result = repo.resolveFavorite(cat = 23, topicId = 999_999)
 
-        assertTrue("a truncated bucket must not become a destructive false", result.isFailure)
+        assertEquals("Inconsistent pagination in favourite position lookup", result.exceptionOrNull()?.message)
         coVerify(exactly = 0) {
             apiClient.getTopicList(
                 cat = any(), subcat = any(), page = any(), resultsPerPage = any(), useAuth = any(),
@@ -3149,7 +3210,7 @@ class DefaultFlagRepositoryTest {
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
                 page = 1, resultsPerPage = 50, useAuth = true,
             )
-        } returns capturedParticipatedFixture
+        } returns favoriteBucketResponse
         val repo = buildRepository(
             apiClient = apiClient,
             forumRepository = stubForumRepository(sampleCategories),
@@ -3183,12 +3244,12 @@ class DefaultFlagRepositoryTest {
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
                 page = 1, resultsPerPage = 50, useAuth = true,
             )
-        } returnsMany listOf(EMPTY_PAGE, capturedParticipatedFixture)
+        } returnsMany listOf(emptyTopicPage(23, "favorites"), favoriteBucketResponse)
         coEvery {
             apiClient.getTopicList(
                 cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
             )
-        } returns EMPTY_PAGE
+        } returns emptyTopicPage(23, "last")
         val repo = buildRepository(apiClient, stubForumRepository(sampleCategories))
 
         assertFalse(repo.resolveFavorite(cat = 23, topicId = 35395).getOrThrow())
@@ -3206,13 +3267,13 @@ class DefaultFlagRepositoryTest {
             )
         } coAnswers {
             gate.await()
-            EMPTY_PAGE
+            emptyTopicPage(23, "favorites")
         }
         coEvery {
             apiClient.getTopicList(
                 cat = 23, subcat = null, page = 1, resultsPerPage = 50, useAuth = true,
             )
-        } returns EMPTY_PAGE
+        } returns emptyTopicPage(23, "last")
         val repo = buildRepository(apiClient, stubForumRepository(sampleCategories))
 
         val firstCaller = launch { repo.resolveFavorite(cat = 23, topicId = 999_999) }
@@ -3248,7 +3309,7 @@ class DefaultFlagRepositoryTest {
             )
         } coAnswers {
             gate.await()
-            capturedParticipatedFixture
+            favoriteBucketResponse
         }
         val repo = buildRepository(apiClient, stubForumRepository(sampleCategories))
 
@@ -3276,7 +3337,7 @@ class DefaultFlagRepositoryTest {
                 cat = 23, bucket = HfrRestFlagBucket.FAVORITES,
                 page = 1, resultsPerPage = 50, useAuth = true,
             )
-        } returns capturedParticipatedFixture
+        } returns favoriteBucketResponse
         val hfrClient = mockk<HfrClient>()
         coEvery { hfrClient.addFlag(any()) } returns ADD_SUCCESS_HTML
         val repo = buildRepository(
@@ -3300,7 +3361,7 @@ class DefaultFlagRepositoryTest {
     fun `an already admitted inventory rejects data from before a favourite write`() = runTest {
         val gate = CompletableDeferred<Unit>()
         var inventoryCalls = 0
-        val (api, _) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val (api, _) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES) }
         coEvery {
             api.getCategoryFlagTopics(23, HfrRestFlagBucket.PARTICIPATED, page = 1, resultsPerPage = 50)
         } coAnswers {
@@ -3328,7 +3389,7 @@ class DefaultFlagRepositoryTest {
     @Test
     fun `addFlag failure touches no cache and returns failure`() = runTest {
         val (apiClient, forumRepository) = wireDeps {
-            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES)
             stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
         }
@@ -3355,7 +3416,7 @@ class DefaultFlagRepositoryTest {
     @Test
     fun `addFlag session expiry touches no cache and returns failure`() = runTest {
         val (apiClient, forumRepository) = wireDeps {
-            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
+            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES)
             stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
         }
@@ -3388,7 +3449,7 @@ class DefaultFlagRepositoryTest {
             assertEquals("bob", currentCoroutineContext()[FlagMutationAccount]?.pseudo)
             ADD_SUCCESS_HTML
         }
-        val (api, forum) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val (api, forum) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES) }
         val repo = buildRepository(
             apiClient = api,
             forumRepository = forum,
@@ -3436,7 +3497,7 @@ class DefaultFlagRepositoryTest {
     fun `addFlag re-throws a cancellation instead of folding it into a failed Result (#1144)`() = runTest {
         val hfrClient = mockk<HfrClient>()
         coEvery { hfrClient.addFlag(any()) } throws CancellationException("caller went away")
-        val (api, forum) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val (api, forum) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES) }
         val repo = buildRepository(
             apiClient = api,
             forumRepository = forum,
@@ -3489,7 +3550,7 @@ class DefaultFlagRepositoryTest {
         val diagnostics = DiagnosticsLog()
         val hfrClient = mockk<HfrClient>()
         coEvery { hfrClient.addFlag(any()) } throws SessionExpiredException("https://forum.hardware.fr/login.php")
-        val (api, forum) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE) }
+        val (api, forum) = wireDeps { stubFlagsCall(23, HfrRestFlagBucket.FAVORITES) }
         val repo = buildRepository(
             apiClient = api,
             forumRepository = forum,
@@ -4369,7 +4430,6 @@ class DefaultFlagRepositoryTest {
         val (api, forum) = wireDeps {
             stubFlagsCall(13, HfrRestFlagBucket.PARTICIPATED, EMPTY_PAGE)
             stubFlagsCall(23, HfrRestFlagBucket.PARTICIPATED, capturedParticipatedFixture)
-            stubFlagsCall(23, HfrRestFlagBucket.FAVORITES, EMPTY_PAGE)
         }
         coEvery { forum.getCategories(any()) } coAnswers {
             assertTrue(currentCoroutineContext()[FlagReadSession] != null)
@@ -4380,7 +4440,7 @@ class DefaultFlagRepositoryTest {
                 page = any(), resultsPerPage = any(), useAuth = true)
         } coAnswers {
             assertNull(currentCoroutineContext()[FlagReadSession])
-            EMPTY_PAGE
+            emptyTopicPage(23, "favorites")
         }
         val repo = buildRepository(api, forum)
         repo.refresh(FlagType.CYAN)
@@ -4388,7 +4448,7 @@ class DefaultFlagRepositoryTest {
             api.getTopicList(23, null, page = 1, resultsPerPage = any(), useAuth = true)
         } coAnswers {
             assertNull(currentCoroutineContext()[FlagReadSession])
-            EMPTY_PAGE
+            emptyTopicPage(23, "last")
         }
         val menuRepo = buildRepository(api, forum)
         assertEquals(false, menuRepo.resolveFavorite(23, 999).getOrThrow())
@@ -4417,6 +4477,26 @@ class DefaultFlagRepositoryTest {
         return repo
     }
 
+    private suspend fun assertFavoriteWriteRefused(
+        listing: String,
+        reason: String,
+        bucket: String = fixture("rest_cat13_favorites_empty_despite_sticky.json"),
+    ) {
+        val context = sampleFlagAddContext().copy(cat = 13, topicId = 100_217, subcat = null)
+        val (api, forum) = wireDeps { stubFlagsCall(context.cat, HfrRestFlagBucket.FAVORITES, bucket) }
+        coEvery { api.getTopicList(context.cat, null, page = 1, resultsPerPage = 50, useAuth = true) } returns listing
+        val hfr = mockk<HfrClient>()
+        coEvery { hfr.addFlag(context) } returns ADD_SUCCESS_HTML
+        val repo = buildRepository(api, forum, hfrClient = hfr)
+
+        for (allowMove in listOf(false, true)) {
+            val failure = repo.addFlag(context, "xat", allowMove).exceptionOrNull()
+            coVerify(exactly = 0) { hfr.addFlag(any()) }
+            assertTrue("Expected a schema failure, got $failure", failure is SerializationException)
+            assertEquals(reason, failure?.message)
+        }
+    }
+
     private fun wireDeps(
         configure: ApiStubScope.() -> Unit,
     ): Pair<HfrApiClient, ForumRepository> {
@@ -4425,13 +4505,13 @@ class DefaultFlagRepositoryTest {
         // Otherwise an unstubbed call now correctly adds an incomplete-list issue (#984).
         coEvery {
             apiClient.getTopicList(cat = any(), subcat = null, page = 1, resultsPerPage = any(), useAuth = true)
-        } returns EMPTY_PAGE
+        } coAnswers { emptyTopicPage(firstArg(), "last") }
         ApiStubScope(apiClient).configure()
         return apiClient to stubForumRepository(sampleCategories)
     }
 
     private class ApiStubScope(val apiClient: HfrApiClient) {
-        fun stubFlagsCall(cat: Int, bucket: HfrRestFlagBucket, body: String) {
+        fun stubFlagsCall(cat: Int, bucket: HfrRestFlagBucket, body: String = emptyTopicPage(cat, bucket.uriSegment)) {
             coEvery {
                 apiClient.getCategoryFlagTopics(
                     cat = cat,
@@ -4610,6 +4690,11 @@ class DefaultFlagRepositoryTest {
               }
             }
         """
+
+        fun emptyTopicPage(cat: Int, bucket: String): String = EMPTY_PAGE.replace(
+            "\"page\": 1,",
+            "\"href\": \"$CATEGORIES_URL/$cat/topics/$bucket/\", \"page\": 1,",
+        )
 
         // #251 dedup test — a participated-bucket page that DOES contain the cat 32 sticky (id=1), so
         // the (cat, topicId) dedup must drop the topics/last supplement's copy. Test stub (same kind
