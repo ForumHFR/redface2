@@ -119,7 +119,7 @@ private fun dispatchRichQuote(
             fallback = (result as? SelectedPostBbcode.Success)?.let { QuoteBody.Excerpt(it.bbcode) },
             isStillVisible = {
                 val current = state.getSelectableTexts()
-                if (capture == null) current == selectable else current.containsAll(capture.segments)
+                capture?.isStillVisible(current) ?: (current == selectable)
             },
             showRefusal = { context.showQuoteSelectionMessage(result) },
         )

@@ -6,8 +6,11 @@ import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
 
 internal data class PostExcerptCapture(
     val selection: PostExcerptSelection,
-    val segments: List<AnnotatedString>,
-)
+    private val segments: List<AnnotatedString>,
+) {
+    // Include the complete annotated text so edits under the same segment ID invalidate the capture.
+    fun isStillVisible(current: List<AnnotatedString>): Boolean = current.toHashSet().containsAll(segments)
+}
 
 /** Match Compose's clipped annotations against the complete selectable captured at click time. */
 internal fun capturePostExcerpt(
@@ -30,35 +33,61 @@ internal fun capturePostExcerpt(
     )
 }
 
-// Exhausting the comparison budget leaves the occurrence unproved, even if a candidate matched.
-@Suppress("ReturnCount")
 private fun locateFragment(
     fragment: AnnotatedString,
     whole: AnnotatedString,
     id: PostSelectionSegment,
-): CapturedFragment? {
-    val lastStart = whole.length - fragment.length
-    val first = fragment.text.first()
-    var match = whole.text.indexOf(first)
-    var matchStart: Int? = null
-    var remaining = MAX_OCCURRENCE_COMPARISON_UNITS
-    var annotationComparisons = 0
-    while (match in 0..lastStart) {
-        remaining -= fragment.length
-        if (remaining < 0) return null
-        if (whole.text.regionMatches(match, fragment.text, 0, fragment.length)) {
-            if (++annotationComparisons > MAX_ANNOTATION_COMPARISONS) return null
-            if (whole.subSequence(match, match + fragment.length) == fragment) {
-                if (matchStart != null) return null
-                matchStart = match
-            }
-        }
-        match = whole.text.indexOf(first, match + 1)
-    }
-    return matchStart?.let { toCapturedFragment(whole, id, it, it + fragment.length) }
+): CapturedFragment? = uniqueAnnotatedMatch(fragment, whole)?.let {
+    toCapturedFragment(whole, id, it, it + fragment.length)
 }
 
-private const val MAX_OCCURRENCE_COMPARISON_UNITS = 64 * 1024
+// Exhausting the annotation budget leaves the occurrence unproved, even if a candidate matched.
+@Suppress("ReturnCount")
+private fun uniqueAnnotatedMatch(
+    fragment: AnnotatedString,
+    whole: AnnotatedString,
+): Int? {
+    if (fragment.length >= whole.length) return 0.takeIf { whole == fragment }
+
+    val pattern = fragment.text
+    val prefixLengths = pattern.prefixLengths()
+    var matchedLength = 0
+    var matchStart: Int? = null
+    var annotationComparisons = 0
+    for (index in whole.text.indices) {
+        matchedLength = pattern.extendMatch(whole.text[index], matchedLength, prefixLengths)
+        if (matchedLength != pattern.length) continue
+
+        if (++annotationComparisons > MAX_ANNOTATION_COMPARISONS) return null
+        val end = index + 1
+        val start = end - matchedLength
+        if (whole.subSequence(start, end) == fragment) {
+            if (matchStart != null) return null
+            matchStart = start
+        }
+        // Keep the matched suffix so overlapping occurrences are checked too.
+        matchedLength = prefixLengths[matchedLength - 1]
+    }
+    return matchStart
+}
+
+// Knuth–Morris–Pratt reuses the longest matching prefix when a candidate fails.
+private fun String.prefixLengths(): IntArray {
+    val lengths = IntArray(length)
+    for (index in 1 until length) {
+        lengths[index] = extendMatch(this[index], lengths[index - 1], lengths)
+    }
+    return lengths
+}
+
+private fun String.extendMatch(char: Char, matchedLength: Int, prefixLengths: IntArray): Int {
+    var prefix = matchedLength
+    while (prefix > 0 && this[prefix] != char) {
+        prefix = prefixLengths[prefix - 1]
+    }
+    return if (this[prefix] == char) prefix + 1 else prefix
+}
+
 private const val MAX_ANNOTATION_COMPARISONS = 64
 
 private fun toCapturedFragment(

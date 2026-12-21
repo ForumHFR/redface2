@@ -2,11 +2,21 @@ package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import fr.forumhfr.redface2.core.model.PostBlock
+import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.write.PostExcerptRange
+import fr.forumhfr.redface2.core.model.write.PostExcerptResult
+import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.parser.BbcodeContentParser
+import fr.forumhfr.redface2.core.parser.PostExcerptResolver
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PostExcerptCaptureTest {
@@ -41,6 +51,59 @@ class PostExcerptCaptureTest {
         val fragment = whole.subSequence(half.length, whole.length)
 
         assertNull(capturePostExcerpt(listOf(fragment), listOf(whole))?.selection)
+    }
+
+    @Test
+    fun `the DEV changelog excerpt preserves authored formatting after many partial text matches`() {
+        // Source from viewbbcode_2808605.html and viewbbcode_2808604.html in :core:parser.
+        val source = checkNotNull(javaClass.getResource("/fixtures/post_excerpt_dev_concat.bbcode"))
+            .readText().trimEnd('\n').replace("[*]", "- ")
+        val parser = BbcodeContentParser()
+        // Flatten the paragraphs into one selectable while keeping their separators.
+        val paragraphBreak = listOf(PostInline.LineBreak, PostInline.LineBreak)
+        val inlines = parser.parse(source).blocks.flatMapIndexed { index, block ->
+            val paragraph = block as PostBlock.Paragraph
+            if (index == 0) paragraph.inlines else paragraphBreak + paragraph.inlines
+        }
+        val displayed = PostContent(listOf(PostBlock.Paragraph(inlines)))
+        val whole = buildInlineText(inlines, TextLinkStyles(), imageAlt = "\uFFFC")
+            .withPostSelectionBlock(PostSelectionBlock("/0"))
+        val marker = "et F-Droid dev."
+        val start = whole.text.lastIndexOf(marker)
+        val fragment = whole.subSequence(start, whole.length)
+        assertEquals(938, fragment.length)
+
+        val capture = checkNotNull(capturePostExcerpt(listOf(fragment), listOf(whole)))
+        val expected = QuoteBody.Excerpt(source.substring(source.lastIndexOf(marker)))
+        val result = PostExcerptResolver(parser).resolve(source, displayed, capture.selection)
+        assertEquals(PostExcerptResult.Enriched(expected), result)
+    }
+
+    @Test
+    fun `checking 500 selected fixed blocks reads the visible segments once and rejects edits`() {
+        val segments = List(500) { index ->
+            val path = "119/101/body/$index"
+            val block = PostSelectionBlock(path, listOf(PostSelectionFrame(path, PostSelectionTag.Fixed)))
+            AnnotatedString("x").withPostSelectionBlock(block)
+        }
+        val capture = checkNotNull(capturePostExcerpt(segments, segments))
+        var reads = 0
+        val visible = object : AbstractList<AnnotatedString>() {
+            override val size: Int get() = segments.size
+
+            override fun get(index: Int): AnnotatedString = segments[index].also { reads++ }
+        }
+
+        assertEquals(segments.size, capture.selection.ranges.size)
+        assertTrue(capture.isStillVisible(visible))
+        assertEquals(segments.size, reads)
+
+        val edited = segments.toMutableList()
+        edited[0] = buildAnnotatedString {
+            append(segments[0])
+            addStyle(SpanStyle(fontWeight = FontWeight.Bold), 0, length)
+        }
+        assertFalse(capture.isStillVisible(edited))
     }
 
     @Test
