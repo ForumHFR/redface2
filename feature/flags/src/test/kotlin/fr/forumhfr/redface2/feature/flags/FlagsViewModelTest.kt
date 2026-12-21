@@ -3573,6 +3573,7 @@ class FlagsViewModelTest {
 
     /** Builds a ViewModel with a custom [clock] for the #378 throttle tests; everything else is a
      * fresh default fake. */
+    @Suppress("LongParameterList") // Every collaborator but the first three has a default.
     private fun viewModelWithClock(
         auth: FakeAuthRepository,
         flags: FakeFlagRepository,
