@@ -608,8 +608,8 @@ cette citation imbriquée et coupe le bloc externe en plusieurs blocs consécuti
 strictement identique (capture : post 2808603 du sujet DEV) : ces blocs forment une seule
 citation, et l’extrait les remplace par un bloc unique. « Citer le début » les tronque de même.
 Les balises serveur et leurs blancs extérieurs sont conservés. Une coquille vide, mal fermée,
-portant un autre numéro, mêlant des en-têtes différents ou du texte entre les blocs fait échouer
-la préparation avec réessai. En MP, l’envoi reprend le formulaire et le contexte de la première citation du lot.
+portant un autre numéro, mêlant des en-têtes différents ou du texte entre les blocs, ou contenant
+une balise `quotemsg` mal formée (comme `[/ quotemsg]`) fait échouer la préparation avec réessai. En MP, l’envoi reprend le formulaire et le contexte de la première citation du lot.
 En sujet, une citation insérée dans le texte laisse l’envoi partir d’un contexte de réponse simple.
 Lors d’un envoi avec des cartes, le formulaire et le contexte de la première carte sont utilisés.
 
