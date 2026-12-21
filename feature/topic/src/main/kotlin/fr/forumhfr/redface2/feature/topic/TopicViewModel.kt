@@ -69,6 +69,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -148,21 +149,64 @@ class TopicViewModel @AssistedInject constructor(
 
     private var quotePreparation: Job? = null
     private var excerptPreparation: Job? = null
+    private var editorOpeningAfterExcerpt: Job? = null
 
     /**
      * #1553: commit inline coordinates through the domain store before opening an editor.
      * Card previews travel in memory. Restoration never calls this entry point.
      */
-    fun prepareEditorQuotes(quotes: List<QuoteSelection>, onPrepared: (List<QuoteSelection>) -> Unit) =
-        prepareQuotes {
+    fun prepareEditorQuotes(quotes: List<QuoteSelection>, onPrepared: (List<QuoteSelection>) -> Unit) {
+        if (quotes.isEmpty()) {
+            prepareEditorOpening { onPrepared(quotes) }
+            return
+        }
+
+        val prepare = suspend {
             val cards = quotes.none { it.body is QuoteBody.Excerpt } &&
                 userPreferencesRepository.observeQuoteCardsEnabled().first()
-            if (quotes.isEmpty() || cards) {
+            if (cards) {
                 onPrepared(quotes)
             } else {
                 persistEditorQuotes(quotes, onPrepared = { onPrepared(emptyList()) })
             }
         }
+        val excerpt = excerptPreparation
+        if (excerpt?.isActive == true) {
+            openAfterExcerpt(excerpt) {
+                if (!excerpt.isCancelled) prepareQuotes(prepare = prepare)
+            }
+        } else {
+            prepareQuotes(prepare = prepare)
+        }
+    }
+
+    internal fun prepareEditorOpening(open: () -> Unit) {
+        val excerpt = excerptPreparation
+        if (excerpt != null && !excerpt.isCompleted) {
+            openAfterExcerpt(excerpt, open)
+        } else {
+            cancelPendingEditorOpening()
+            open()
+        }
+    }
+
+    private fun openAfterExcerpt(excerpt: Job, open: () -> Unit) {
+        cancelPendingEditorOpening()
+        // The enqueue can commit after cancellation. Wait for the job to finish before reading
+        // the draft, and keep the waiter independent so a new visit can still open the editor.
+        val opening = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            excerpt.join()
+            editorOpeningAfterExcerpt = null
+            open()
+        }
+        editorOpeningAfterExcerpt = opening
+        opening.start()
+    }
+
+    private fun cancelPendingEditorOpening() {
+        editorOpeningAfterExcerpt?.cancel()
+        editorOpeningAfterExcerpt = null
+    }
 
     internal fun prepareSelectionQuote(
         target: TopicExcerptTarget,
@@ -180,18 +224,31 @@ class TopicViewModel @AssistedInject constructor(
 
         prepareQuotes(excerpt = true) {
             if (!canContinue()) return@prepareQuotes
-            val excerpt = prepare()
-            fun canUseExcerpt(): Boolean = canContinue() && excerpt.isStillVisible()
-            if (!canUseExcerpt()) return@prepareQuotes
-            val enriched = resolveSelectionExcerpt(target.post, excerpt.selection)
-            if (!canUseExcerpt()) return@prepareQuotes
+            prepareSelectionExcerpt(target, ::canContinue, prepare, draftOwner, onPrepared)
+        }
+    }
 
-            val body = (enriched as? PostExcerptResult.Enriched)?.excerpt ?: excerpt.fallback
-            if (body == null) {
-                excerpt.onRefused()
-            } else {
-                val quote = target.post.toQuoteSelection(target.page, body)
-                persistEditorQuotes(listOf(quote), canContinue = ::canUseExcerpt, expectedOwner = draftOwner) {
+    private suspend fun prepareSelectionExcerpt(
+        target: TopicExcerptTarget,
+        canContinue: () -> Boolean,
+        prepare: suspend () -> TopicExcerptRequest,
+        draftOwner: String,
+        onPrepared: (subcat: Int, page: Int) -> Unit,
+    ) {
+        val context = currentCoroutineContext()
+        val excerpt = prepare()
+        fun canUseExcerpt(): Boolean = context.isActive && canContinue() && excerpt.isStillVisible()
+        if (!canUseExcerpt()) return
+        val enriched = resolveSelectionExcerpt(target.post, excerpt.selection)
+        if (!canUseExcerpt()) return
+
+        val body = (enriched as? PostExcerptResult.Enriched)?.excerpt ?: excerpt.fallback
+        if (body == null) {
+            excerpt.onRefused()
+        } else {
+            val quote = target.post.toQuoteSelection(target.page, body)
+            persistEditorQuotes(listOf(quote), canContinue = ::canUseExcerpt, expectedOwner = draftOwner) {
+                if (editorOpeningAfterExcerpt == null) {
                     currentExcerptTopic(target)?.let { onPrepared(it.subcat, it.page) }
                 }
             }
@@ -221,12 +278,11 @@ class TopicViewModel @AssistedInject constructor(
     }
 
     private fun prepareQuotes(excerpt: Boolean = false, prepare: suspend () -> Unit) {
-        if (quotePreparation?.isActive == true) return
+        if (quotePreparation?.isCompleted == false) return
+        cancelPendingEditorOpening()
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 prepare()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
             } catch (_: IllegalArgumentException) {
                 _effects.send(TopicEffect.QuotePreparationFailed)
             } catch (_: IOException) {
@@ -1910,6 +1966,7 @@ class TopicViewModel @AssistedInject constructor(
 
     /** #1296 — a retained nav-entry VM starts a fresh visit when its route is left. */
     fun onTopicRouteLeft() {
+        cancelPendingEditorOpening()
         excerptPreparation?.cancel()
         // A temporary departure can interrupt delivery before the first landing is acknowledged.
         if (landingVisit?.applied == true) invalidateFlagLanding()

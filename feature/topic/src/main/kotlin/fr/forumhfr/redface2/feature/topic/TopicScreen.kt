@@ -659,6 +659,12 @@ fun TopicScreen(
         }
     }
 
+    fun openTopicEditor(open: () -> Unit) {
+        viewModel.prepareEditorOpening {
+            if (currentRouteCheck.value()) open()
+        }
+    }
+
     TopicContent(
         state = state,
         alignment = alignment,
@@ -674,7 +680,9 @@ fun TopicScreen(
                 if (currentRouteCheck.value()) onReply(subcat, page, cards)
             }
         },
-        onEscalateToFullEditor = onEscalateToFullEditor,
+        onEscalateToFullEditor = { subcat, page, quotes, consumesBasket, consumesInlineBasket ->
+            openTopicEditor { onEscalateToFullEditor(subcat, page, quotes, consumesBasket, consumesInlineBasket) }
+        },
         prepareSheetQuotes = { quotes, onPrepared ->
             viewModel.prepareEditorQuotes(quotes) { cards ->
                 if (currentRouteCheck.value()) onPrepared(cards)
@@ -700,8 +708,8 @@ fun TopicScreen(
         onQuickReplySubmitted = { page, post, quotes ->
             viewModel.applySubmitResult(page, post, quotes)
         },
-        onEdit = onEdit,
-        onEditFirstPost = onEditFirstPost,
+        onEdit = { subcat, page, numreponse -> openTopicEditor { onEdit(subcat, page, numreponse) } },
+        onEditFirstPost = { subcat, page, numreponse -> openTopicEditor { onEditFirstPost(subcat, page, numreponse) } },
         // #895 étape 4 — MANUAL page change (swipe, header pager, ‹/› FABs, boundary cards) :
         // the in-VM engine switches in place (LRU snapshot, armed landing) — no navigation.
         // The departure anchor is captured tap-time so revisiting this page restores it.
@@ -1419,14 +1427,17 @@ internal fun TopicContent(
                 // only the FULL_EDITOR preset skips the sheet.
                 onReply = { subcat, page ->
                     when (writingSurfaceFor(state.writingSurfacePreset, quoteCount = 0)) {
-                        WritingSurface.SHEET -> quickReplyFor = QuickReplyLaunch(
-                            request = QuickReplyRequest(
-                                cat = state.request.cat,
-                                subcat = subcat,
-                                topicId = state.request.post,
-                                page = page,
-                            ),
-                        )
+                        WritingSurface.SHEET -> prepareSheetQuotes(emptyList()) { cards ->
+                            quickReplyFor = QuickReplyLaunch(
+                                request = QuickReplyRequest(
+                                    cat = state.request.cat,
+                                    subcat = subcat,
+                                    topicId = state.request.post,
+                                    page = page,
+                                ),
+                                initialQuotes = cards,
+                            )
+                        }
                         // #843 — cold full-editor open (no sheet in flight): in-memory quote handoff
                         // (empty) + PostEditorRoute(resumeSharedDraft = false) → an existing draft is
                         // offered via the restore banner, not silently re-applied.
