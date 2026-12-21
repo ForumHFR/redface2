@@ -8,6 +8,7 @@ import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlinx.serialization.SerializationException
 
 /**
  * Maps REST drapeaux payloads from the per-cat endpoint
@@ -85,13 +86,17 @@ internal object RestFlagMappers {
     fun favoriteTopicState(topic: RestTopic): FavoriteTopicState {
         val hasNoFlag = topic.flagOwntopic == null || topic.flagOwntopic == 0
         val hasReadNothing = topic.lastPostReadId == 0L && topic.lastPosition == 0
+        // HFR omits flag_owntopic for never-read topics and returns zero for both positions.
+        val isNeverFollowed = hasNoFlag && topic.isRead == false && hasReadNothing
+        if (topic.flagOwntopic == null && !isNeverFollowed) {
+            throw SerializationException("Missing authenticated flag state for target in favourite position lookup")
+        }
         return FavoriteTopicState(
             isFavorite = topic.flagOwntopic == FLAG_OWNTOPIC_FAVORITE,
             hasUnread = topic.isRead?.let { !it },
             lastPostReadId = topic.lastPostReadId,
             lastPosition = topic.lastPosition,
-            // HFR omits flag_owntopic for never-read topics and returns zero for both positions.
-            isNeverFollowed = hasNoFlag && topic.isRead == false && hasReadNothing,
+            isNeverFollowed = isNeverFollowed,
         )
     }
 
