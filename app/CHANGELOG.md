@@ -16,6 +16,27 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.11` — `internal` (dev) — 2026-12-21
+
+Boutons des messages ([#480](https://github.com/ForumHFR/redface2/issues/480), [#1753](https://github.com/ForumHFR/redface2/issues/1753)) :
+- Deux réglages dans Réglages › Affichage. « Emplacement des boutons » : en haut, dans la bande du pseudo ; en bas ; ou les deux. « Style des boutons » : texte ou icônes. Ils concernent « Citer », « + Citer » et « Modifier », dans les sujets et les MP.
+- Ils remplacent « Citer depuis l'en-tête du message », qui était dans Couleurs. Ceux qui l'avaient activé passent en haut, en icônes ; les autres gardent les boutons en bas, en texte.
+- Nouvelles icônes : une bulle pour « Citer », une bulle avec « + » pour « + Citer », une bulle cochée quand le message est dans la citation multiple, et une bulle avec un crayon pour « Modifier ».
+- MP : « Modifier » devient un bouton, comme dans les sujets, et reste aussi dans le menu « ⋯ ».
+
+Citer une sélection ([#1751](https://github.com/ForumHFR/redface2/issues/1751)) :
+- Dans les sujets, « Citer » sur une sélection de texte garde la mise en forme du message : gras, italique, couleurs, liens titrés entiers, smileys, images entièrement sélectionnées, blocs `[fixed]` et `[code]`. L'app lit pour cela le BBCode source du message, sans utiliser votre compte.
+- Si la source est indisponible, ne correspond pas à l'affichage, ou si l'extrait ne peut pas être repris fidèlement, la citation reprend le texte affiché, comme avant. Les MP ne changent pas.
+
+Citer ([#381](https://github.com/ForumHFR/redface2/issues/381)) :
+- « Citer » sur une sélection fonctionne aussi dans un message qui cite un autre message au milieu de son texte. HFR renvoie alors sa citation en plusieurs blocs, que l'app refusait : l'éditeur s'ouvrait vide avec « Échec citation ».
+- Sur ces mêmes messages, « Citer le début » raccourcit bien la citation ; il l'insérait en entier.
+
+Favori depuis la liste d'une catégorie ([#297](https://github.com/ForumHFR/redface2/issues/297)) :
+- Un favori existant n'est plus déplacé sans confirmation : la vérification faite juste avant la pose reconnaît le favori d'un sujet non épinglé, et refuse la pose si la réponse d'HFR est incomplète ou ne correspond pas à la catégorie.
+- La confirmation des messages non lus s'appuie sur l'état du suivi relu au moment de la pose, et non sur la ligne de la liste, qui peut être ancienne. En cas de doute, l'app demande.
+- « Dernière page » recharge de nouveau la page. Après un favori posé sur un message, ouvrir le sujet depuis les Drapeaux reprend sur la page de ce message, même si sa position exacte n'a pas pu être relue ; la reprise repartait de la page 1.
+
 ## `0.76.10` — `internal` (dev) — 2026-12-20
 
 Citer la sélection ([#381](https://github.com/ForumHFR/redface2/issues/381)) :

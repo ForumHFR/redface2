@@ -1,2 +1,4 @@
-Redface 2 v0.76.10 — dev.
-- Citer la sélection : « Citer » passe avant « Copier » dans la barre de sélection de texte.
+Redface 2 v0.76.11 — dev.
+- Boutons des messages : en haut, en bas ou les deux, en texte ou en icônes (Réglages › Affichage).
+- Citer une sélection garde le gras, les liens, les smileys et les images (sujets).
+- Favori depuis une catégorie : confirmation quand des messages non lus seraient marqués lus.
