@@ -16,11 +16,51 @@ class QuoteTruncationTest {
     }
 
     @Test
+    fun `replacement folds split server quotes into one quote for the selection`() {
+        val opening = "[quotemsg=2808603,4744,1214571]"
+        val shell = " \n${opening}Message de test avant la citation.[/quotemsg]\n\n" +
+            "$opening\n[quote]Une citation simple avec [b]du gras[/b].[/quote] suite[/quotemsg]\n "
+
+        assertEquals(
+            " \n[quotemsg=2808603,4744,1214571][b]du gras[/b][/quotemsg]\n ",
+            replaceQuoteBody(shell, 2808603, "[b]du gras[/b]"),
+        )
+    }
+
+    @Test
+    fun `replacement accepts an empty first quote followed by a nonempty quote`() {
+        val shell = "[quotemsg=101][/quotemsg][quotemsg=101]un deux trois quatre[/quotemsg]"
+
+        assertEquals("[quotemsg=101]deux[/quotemsg]", replaceQuoteBody(shell, 101, "deux"))
+        assertEquals("[quotemsg=101]un deux [...][/quotemsg]", truncateQuote(shell, limit = 8))
+    }
+
+    @Test
+    fun `different quote openings are rejected even for the same post`() {
+        val first = "[quotemsg=101,4,9]un deux trois[/quotemsg]"
+        for (opening in listOf("[quotemsg=202,4,9]", "[quotemsg=101,5,9]", "[QuoteMsg=101,4,9]")) {
+            val shell = "$first\n${opening}quatre cinq[/quotemsg]"
+
+            assertThrows(IllegalStateException::class.java) { replaceQuoteBody(shell, 101, "part") }
+            assertEquals(shell, truncateQuote(shell, limit = 8))
+        }
+    }
+
+    @Test
+    fun `text between quote blocks is rejected`() {
+        val shell = "[quotemsg=101]un deux trois[/quotemsg]\ntext\n[quotemsg=101]quatre cinq[/quotemsg]"
+
+        assertThrows(IllegalStateException::class.java) { replaceQuoteBody(shell, 101, "part") }
+        assertEquals(shell, truncateQuote(shell, limit = 8))
+    }
+
+    @Test
     fun `replacement rejects unusable server shells`() {
         val valid = "[quotemsg=101]body[/quotemsg]"
         val invalid = listOf(
-            "", "[quotemsg=101] [/quotemsg]", valid + valid, "prefix $valid",
+            "", "[quotemsg=101] [/quotemsg]", "prefix $valid", "$valid suffix",
             "[quotemsg=101]body", "[quotemsg=101]body[quotemsg=bad][/quotemsg]",
+            "$valid\n[quotemsg=101]without a closing tag",
             valid.replace("101", "202"),
         )
         invalid.forEach { shell ->
@@ -31,13 +71,14 @@ class QuoteTruncationTest {
     }
 
     @Test
-    fun `replacement rejects line breaks inside the server quote opening`() {
+    fun `line breaks inside the server quote opening are rejected`() {
         for (lineBreak in listOf("\n", "\r", "\r\n")) {
             val shell = "[quotemsg=101,1,${lineBreak}7]body[/quotemsg]"
 
             assertThrows(IllegalStateException::class.java) {
                 replaceQuoteBody(shell, 101, "part")
             }
+            assertEquals(shell, truncateQuote(shell, limit = 2))
         }
     }
 
@@ -69,6 +110,17 @@ class QuoteTruncationTest {
         val bbcode = "[quotemsg=101]texte court[/quotemsg]"
 
         assertEquals(bbcode, truncateQuote(bbcode, limit = 300))
+    }
+
+    @Test
+    fun `truncation counts both quote bodies and keeps a paragraph break between them`() {
+        val bbcode = "[quotemsg=101]un deux[/quotemsg]\n\n[quotemsg=101]trois quatre cinq[/quotemsg]"
+
+        assertEquals(
+            "[quotemsg=101]un deux\n\ntrois [...][/quotemsg]",
+            truncateQuote(bbcode, limit = 15),
+        )
+        assertEquals(bbcode, truncateQuote(bbcode))
     }
 
     @Test
@@ -106,6 +158,8 @@ class QuoteTruncationTest {
         val bbcode = "[quotemsg=101]sans fermeture"
 
         assertEquals(bbcode, truncateQuote(bbcode, limit = 5))
+        val split = "[quotemsg=101]premier bloc[/quotemsg]\n$bbcode"
+        assertEquals(split, truncateQuote(split, limit = 5))
     }
 
     @Test
