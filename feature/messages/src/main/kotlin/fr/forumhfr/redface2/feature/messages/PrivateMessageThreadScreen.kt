@@ -2082,18 +2082,8 @@ internal fun MessageCard(
                             )
                         }
                     },
-                    // #483/#1051 — same compact data-driven marker as the topic; null emits no slot.
-                    dateTrailing = if (message.editedAt != null) {
-                        {
-                            val editedLabel = stringResource(R.string.messages_message_edited_inline)
-                            Text(
-                                text = "· $editedLabel",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = supportingContentColorOverride
-                                    ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.semantics { contentDescription = editedLabel },
-                            )
-                        }
+                    editedLabel = if (message.editedAt != null) {
+                        stringResource(R.string.messages_message_edited_inline)
                     } else {
                         null
                     },

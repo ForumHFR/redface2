@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -22,6 +23,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
 import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.testing.captureRoboImage
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +77,17 @@ class SettingsPostActionsRoborazziTest {
         actions.assertCountEquals(1)
         compose.onNodeWithText("Les deux").performClick().assertIsSelected()
         actions.assertCountEquals(2)
+        listOf("Modifier", "+ Citer", "Citer").forEach { label ->
+            val buttons = compose.onAllNodes(
+                hasText(label) and hasAnyAncestor(hasTestTag(SETTINGS_TAG)),
+                useUnmergedTree = true,
+            )
+            buttons.assertCountEquals(2)
+            assertEquals(
+                buttons[0].getUnclippedBoundsInRoot().left,
+                buttons[1].getUnclippedBoundsInRoot().left,
+            )
+        }
 
         compose.onNodeWithTag(SETTINGS_TAG)
             .captureRoboImage(filePath = "src/test/screenshots/settings_post_actions_both_text_360dp.png")

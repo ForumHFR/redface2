@@ -1,13 +1,14 @@
 package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -25,6 +27,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
@@ -76,37 +80,77 @@ class PostIdentityHeaderTest {
     }
 
     @Test
-    @Config(qualifiers = "w480dp-h780dp-xxhdpi")
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `header icons move below the menu when the date would lose its width`() {
-        val width = mutableStateOf(420.dp)
+    fun `two icons share the identity row at 360 dp with card gutters`() {
+        setIconHeader(width = 360.dp, horizontalPadding = 20.dp, onEdit = null)
+
+        assertIconsOnMenuRow("Ajouter à la citation multiple", "Citer")
+        val date = composeTestRule.onNodeWithText("01/08/2026").getUnclippedBoundsInRoot()
+        val time = composeTestRule.onNodeWithText("12:15:00").getUnclippedBoundsInRoot()
+        val marker = composeTestRule.onNodeWithText("· édité").getUnclippedBoundsInRoot()
+        assertTrue(time.top >= date.bottom)
+        assertEquals(time.top, marker.top)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `three icons share the identity row when the header has 360 dp`() {
+        setIconHeader(width = 360.dp)
+
+        assertIconsOnMenuRow("Modifier", "Ajouter à la citation multiple", "Citer")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `header icons move below the menu when the date groups need more width`() {
+        setIconHeader(width = 280.dp)
+
+        val quote = composeTestRule.onNodeWithContentDescription("Citer").getUnclippedBoundsInRoot()
+        val menu = composeTestRule.onNodeWithTag("menu").getUnclippedBoundsInRoot()
+        assertTrue(quote.top >= menu.bottom)
+        composeTestRule.onNodeWithText("01/08/2026").assertIsDisplayed()
+        composeTestRule.onNodeWithText("12:15:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("· édité").assertIsDisplayed()
+    }
+
+    private fun setIconHeader(
+        width: Dp,
+        horizontalPadding: Dp = 0.dp,
+        onEdit: (() -> Unit)? = {},
+    ) {
         composeTestRule.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                Box(Modifier.width(width.value)) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f)) {
                     PostIdentityHeader(
-                        author = "PlumeVerte",
+                        author = "NuageBleu",
                         avatarUrl = null,
                         dateText = "01/08/2026 12:15:00",
+                        modifier = Modifier.width(width).padding(horizontal = horizontalPadding),
                         onAvatarClick = {},
                         actions = PostHeaderActions(
-                            PostActions(onQuote = {}, onEdit = {}, onToggleMultiQuote = {}),
+                            PostActions(onQuote = {}, onEdit = onEdit, onToggleMultiQuote = {}),
                             PostActionFormat.ICONS,
                         ),
                         trailing = { Box(Modifier.size(48.dp).testTag("menu")) },
-                        dateTrailing = { Text("· édité", style = MaterialTheme.typography.labelMedium) },
+                        editedLabel = "édité",
                     )
                 }
             }
         }
 
-        val quote = composeTestRule.onNodeWithContentDescription("Citer")
-        val menu = composeTestRule.onNodeWithTag("menu")
-        assertEquals(menu.fetchSemanticsNode().boundsInRoot.top, quote.fetchSemanticsNode().boundsInRoot.top, 0f)
-        composeTestRule.runOnIdle { width.value = 240.dp }
-        assertTrue(quote.fetchSemanticsNode().boundsInRoot.top >= menu.fetchSemanticsNode().boundsInRoot.bottom)
-        composeTestRule.onNodeWithText("01/08/2026").assertIsDisplayed()
-        composeTestRule.onNodeWithText("12:15:00").assertIsDisplayed()
-        composeTestRule.onNodeWithText("· édité").assertIsDisplayed()
+    }
+
+    private fun assertIconsOnMenuRow(vararg labels: String) {
+        val menu = composeTestRule.onNodeWithTag("menu").getUnclippedBoundsInRoot()
+        labels.forEach { label ->
+            val icon = composeTestRule.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
+            assertEquals(menu.top, icon.top)
+            assertEquals(48.dp, icon.right - icon.left)
+            assertEquals(48.dp, icon.bottom - icon.top)
+        }
     }
 
     @Test

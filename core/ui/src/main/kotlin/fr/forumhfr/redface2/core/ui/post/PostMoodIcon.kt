@@ -27,4 +27,4 @@ fun PostMoodIcon(
 }
 
 /** Native-sized footprint used by HFR for the post-number mood sprite. */
-private val POST_MOOD_ICON_SIZE: Dp = 16.dp
+internal val POST_MOOD_ICON_SIZE: Dp = 16.dp

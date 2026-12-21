@@ -7,18 +7,19 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -160,53 +161,46 @@ private fun PostActionButton(
             RedfaceVectorIcon(label.icon, tint = appearance.color)
         }
     } else {
-        PostActionTextButton(label, appearance, PostActionTextInteraction(onClick, longPress, semantics, interaction))
+        PostActionTextButton(label, appearance, interaction.then(semantics))
     }
 }
-
-private data class PostActionTextInteraction(
-    val onClick: () -> Unit,
-    val longPress: PostQuoteLongPress?,
-    val semantics: Modifier,
-    val modifier: Modifier,
-)
 
 @Composable
 private fun PostActionTextButton(
     label: PostActionLabel,
     appearance: PostActionAppearance,
-    interaction: PostActionTextInteraction,
+    interaction: Modifier,
 ) {
-    val minimumTarget = if (appearance.inHeader) {
-        Modifier.sizeIn(minWidth = PostActionTargetSize, minHeight = PostActionTargetSize)
+    val target = if (appearance.inHeader) {
+        Modifier.heightIn(min = PostActionTargetSize)
     } else {
         Modifier
     }
-    if (appearance.interactive && interaction.longPress == null) {
-        TextButton(
-            onClick = interaction.onClick,
-            modifier = minimumTarget.then(interaction.semantics),
-            colors = ButtonDefaults.textButtonColors(contentColor = appearance.color),
-        ) {
-            if (label.selected != null) {
-                Box(Modifier.clearAndSetSemantics {}) { Text(label.text) }
-            } else {
-                Text(label.text)
-            }
-        }
+    val labelSemantics = if (appearance.interactive && label.selected != null) {
+        Modifier.clearAndSetSemantics {}
     } else {
-        // TextButton owns its tap gesture. A combinedClickable surface preserves the topic long press.
+        Modifier
+    }
+    // Keep the Material text button's measurement and centering across every gesture mode.
+    CompositionLocalProvider(LocalContentColor provides appearance.color) {
         Box(
-            modifier = minimumTarget
+            modifier = target
                 .minimumInteractiveComponentSize()
                 .clip(ButtonDefaults.textShape)
-                .then(interaction.modifier)
-                .then(interaction.semantics)
-                .defaultMinSize(minWidth = ButtonDefaults.MinWidth, minHeight = ButtonDefaults.MinHeight)
-                .padding(ButtonDefaults.TextButtonContentPadding),
-            contentAlignment = Alignment.Center,
+                .then(interaction),
+            propagateMinConstraints = true,
         ) {
-            Text(label.text, color = appearance.color, style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = ButtonDefaults.MinWidth, minHeight = ButtonDefaults.MinHeight)
+                    .padding(ButtonDefaults.TextButtonContentPadding),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(labelSemantics) {
+                    Text(label.text, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }

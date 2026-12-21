@@ -144,7 +144,6 @@ import fr.forumhfr.redface2.core.ui.post.PostImageActions
 import fr.forumhfr.redface2.core.ui.post.PostImageMenuSheet
 import fr.forumhfr.redface2.core.ui.post.PostImageTarget
 import fr.forumhfr.redface2.core.ui.post.PostListScaffold
-import fr.forumhfr.redface2.core.ui.post.PostMoodIcon
 import fr.forumhfr.redface2.core.ui.post.PostQuoteLongPress
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
@@ -3643,7 +3642,7 @@ internal const val TOPIC_POST_IDENTITY_BAND_TAG = "TopicPostIdentityBand"
  * pseudo, date, optional `⋯` trailing — lives in `:core:ui`; the topic-specific bits stay here:
  *  - `pseudo` slot — the pseudo (gold-sheen [CreatorPseudoText] for an RF2 creator #221, plain
  *    ellipsised text otherwise), tappable to open the profile (#208);
- *  - `dateIcon` and `dateTrailing` slots — the mood icon (#340) and the edit marker (#483);
+ *  - `moodIcon` and `editedLabel` — the mood icon (#340) and the edit marker (#483);
  *  - `trailing` slot — the per-post `⋯` contextual-menu glyph (#362).
  * Profile-tap labels/min-size and the pseudo's no-min-size convention come from the primitive.
  */
@@ -3725,21 +3724,8 @@ private fun TopicPostIdentityHeader(
                 authorRole?.let { AuthorRolePill(role = it) }
             }
         },
-        dateIcon = post.msgIcon?.let { msgIcon -> { PostMoodIcon(n = msgIcon) } },
-        dateTrailing = if (post.editedAt != null) {
-            {
-                val editedLabel = stringResource(R.string.topic_post_edited_inline)
-                Text(
-                    // The content description lets TalkBack skip the decorative dot.
-                    text = "· $editedLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = supportingContentColorOverride ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.semantics { contentDescription = editedLabel },
-                )
-            }
-        } else {
-            null
-        },
+        moodIcon = post.msgIcon,
+        editedLabel = if (post.editedAt != null) stringResource(R.string.topic_post_edited_inline) else null,
         // #362 — per-post contextual menu trigger, flush right of the header. A text glyph, not a
         // Material icon (detekt ForbiddenImport blocks androidx.compose.material.*) — same pattern as
         // PageFab/ReplyFab. Its 48dp touch target sits in the trailing slot, never inflating the pseudo.
