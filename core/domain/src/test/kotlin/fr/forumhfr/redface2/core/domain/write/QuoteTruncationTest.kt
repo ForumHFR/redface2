@@ -170,6 +170,18 @@ class QuoteTruncationTest {
         assertEquals(bbcode, truncateQuote(bbcode))
     }
 
+    @Test(timeout = 1_000)
+    fun `truncation bounds the scan of two long plain text quote blocks`() {
+        val firstBlock = "a".repeat(200_000)
+        val secondBlock = "b".repeat(200_000)
+        val bbcode = "[quotemsg=101]$firstBlock[/quotemsg]\n[quotemsg=101]$secondBlock[/quotemsg]"
+
+        assertEquals(
+            "[quotemsg=101]${firstBlock.take(DEFAULT_TRUNCATED_QUOTE_LIMIT)} [...][/quotemsg]",
+            truncateQuote(bbcode),
+        )
+    }
+
     @Test
     fun `truncation cuts on a word boundary`() {
         val bbcode = "[quotemsg=101]un deux trois quatre[/quotemsg]"

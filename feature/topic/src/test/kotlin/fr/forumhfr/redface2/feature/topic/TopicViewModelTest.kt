@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.feature.topic
 
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -9,11 +10,14 @@ import fr.forumhfr.redface2.core.domain.author.AuthorRoleRepository
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
 import fr.forumhfr.redface2.core.domain.blacklist.BlacklistRepository
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
+import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsClock
+import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
+import fr.forumhfr.redface2.core.domain.editor.EditorSessionResources
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
 import fr.forumhfr.redface2.core.domain.flags.FlagLookup
@@ -295,6 +299,80 @@ class TopicViewModelTest {
         )
         assertEquals(listOf(101), formRepository.fetchedQuotedNumreponses)
         assertEquals("[quotemsg=101,43,9]part[/quotemsg]", prepared.initialContent)
+        destroyViewModel(model)
+    }
+
+    @Test
+    fun `reply waits for a delayed selection quote and saves the typed draft`() = runTest {
+        val post = fakePost(101)
+        val source = CompletableDeferred<PostSourceResult>()
+        val sourceRepository = TestPostSourceRepository { source.await() }
+        val enqueueReturned = CompletableDeferred<Unit>()
+        val drafts = VersionedEditorDraftStore().apply { saveReturnGate = enqueueReturned }
+        val key = EditorDraftKey.reply(SAMPLE_CAT, SAMPLE_POST)
+        val auth = FakeAuthRepository(AuthState.Authenticated("tester"))
+        val preferences = FakeUserPreferencesRepository(quoteCardsEnabled = false)
+        val model = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = FakeTopicRepository(listOf(flowOf(fakeTopic(1, 1, posts = listOf(post))))),
+            authRepository = auth,
+            userPreferencesRepository = preferences,
+            draftStore = drafts,
+            postSourceRepository = sourceRepository,
+        )
+        val repository = FakeQuickReplyRepository()
+        val sheet = QuickReplyViewModel(
+            QuickReplyRequest(SAMPLE_CAT, SAMPLE_SUBCAT, SAMPLE_POST, 1),
+            SavedStateHandle(),
+            repository,
+            TopicReplyQuoteMaterializer(repository),
+            EditorSessionResources(drafts, preferences, auth, DiagnosticsClock { 0L }, DiagnosticsLog()),
+        )
+        runCurrent()
+        var quoteOpenings = 0
+        model.prepareSelectionQuote(TopicExcerptTarget(post, 1, false), { true }, {
+            selectionRequest(QuoteBody.Excerpt("part")) { error("Expected fallback") }
+        }) { _, _ ->
+            quoteOpenings++
+        }
+        runCurrent()
+        assertEquals(listOf(SAMPLE_CAT to 101), sourceRepository.calls)
+
+        var replyOpenings = 0
+        model.prepareEditorQuotes(emptyList()) { cards ->
+            replyOpenings++
+            sheet.onSheetAttached(1, cards, restored = false)
+        }
+        runCurrent()
+        assertEquals(0, replyOpenings)
+        assertEquals(0, drafts.writes)
+
+        source.complete(PostSourceResult.Found("part"))
+        runCurrent()
+        assertEquals(QuoteBody.Excerpt("part"), drafts.pendingSelectionBody())
+        assertEquals(0, replyOpenings)
+        enqueueReturned.complete(Unit)
+        runCurrent()
+        assertEquals(1, replyOpenings)
+        assertEquals(0, quoteOpenings)
+        val quotedBody = "[quotemsg=101]part[/quotemsg]\n"
+        assertEquals(quotedBody, sheet.state.value.text.text)
+        assertTrue(sheet.state.value.pendingQuotes.isEmpty())
+        val delivered = checkNotNull(drafts.entries[key])
+        assertNull(delivered.draft.pendingInlineQuoteRequest)
+
+        val typedBody = quotedBody + "My reply"
+        sheet.onTextChanged(TextFieldValue(typedBody))
+        sheet.effects.test {
+            sheet.onDismissed()
+            assertTrue(awaitItem() is QuickReplyEffect.CloseCommitted)
+            cancelAndIgnoreRemainingEvents()
+        }
+        val saved = checkNotNull(drafts.entries[key])
+        assertEquals(delivered.version + 1, saved.version)
+        assertEquals(typedBody, saved.draft.body)
+        assertNull(saved.draft.pendingInlineQuoteRequest)
+        destroyViewModel(sheet)
         destroyViewModel(model)
     }
 

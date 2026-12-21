@@ -97,7 +97,7 @@ private fun matchingQuoteClose(bbcode: String, startIndex: Int): MatchResult? {
 }
 
 private fun truncatedQuoteContent(content: String, limit: Int): String? =
-    if (visibleLength(content) <= limit) {
+    if (!exceedsVisibleLength(content, limit)) {
         null
     } else {
         val scan = scanQuoteContent(content, limit)
@@ -196,10 +196,10 @@ private fun Boundary.hasExcludedOpenTag(): Boolean =
 private fun closingTagsFor(boundary: Boundary): String =
     boundary.openTags.asReversed().joinToString(separator = "") { tag -> "[/$tag]" }
 
-private fun visibleLength(content: String): Int {
+private fun exceedsVisibleLength(content: String, limit: Int): Boolean {
     var index = 0
     var length = 0
-    while (index < content.length) {
+    while (index < content.length && length <= limit) {
         val tag = bbcodeTagAt(content, index)
         if (tag != null) {
             index = tag.range.last + 1
@@ -209,15 +209,15 @@ private fun visibleLength(content: String): Int {
             index += Character.charCount(codePoint)
         }
     }
-    return length
+    return length > limit
 }
 
 private fun bbcodeTagAt(content: String, index: Int): MatchResult? =
-    BBCODE_TAG.find(content, index)?.takeIf { it.range.first == index }
+    BBCODE_TAG.matchAt(content, index)
 
 private fun nonSplittableAtomAt(content: String, index: Int): MatchResult? =
     NON_SPLITTABLE_ATOMS.firstNotNullOfOrNull { regex ->
-        regex.find(content, index)?.takeIf { it.range.first == index }
+        regex.matchAt(content, index)
     }
 
 private fun MatchResult.isClosingTag(): Boolean =
@@ -237,7 +237,7 @@ private data class QuoteShell(
 
 private fun QuoteShell.isAlreadyTruncated(limit: Int): Boolean =
     content.trimEnd().endsWith(TRUNCATION_MARKER) &&
-        visibleLength(content) <= limit + TRUNCATION_MARKER.length
+        !exceedsVisibleLength(content, limit + TRUNCATION_MARKER.length)
 
 private fun QuoteShell.renderContent(content: String): String =
     leading + openTag + content + closeTag + trailing

@@ -148,14 +148,15 @@ class TopicViewModel @AssistedInject constructor(
 
     private var quotePreparation: Job? = null
     private var excerptPreparation: Job? = null
+    private var openAfterExcerpt: (suspend () -> Unit)? = null
 
     /**
      * #1553: commit inline coordinates through the domain store before opening an editor.
      * Card previews travel in memory. Restoration never calls this entry point.
      */
     fun prepareEditorQuotes(quotes: List<QuoteSelection>, onPrepared: (List<QuoteSelection>) -> Unit) =
-        prepareQuotes {
-            val cards = quotes.none { it.body is QuoteBody.Excerpt } &&
+        prepareEditorOpening {
+            val cards = quotes.isNotEmpty() && quotes.none { it.body is QuoteBody.Excerpt } &&
                 userPreferencesRepository.observeQuoteCardsEnabled().first()
             if (quotes.isEmpty() || cards) {
                 onPrepared(quotes)
@@ -163,6 +164,16 @@ class TopicViewModel @AssistedInject constructor(
                 persistEditorQuotes(quotes, onPrepared = { onPrepared(emptyList()) })
             }
         }
+
+    internal fun prepareEditorOpening(prepare: suspend () -> Unit) {
+        // The draft enqueue can finish after cancellation. Let it settle before the editor
+        // loads the row, and give the latest explicit opening the launch.
+        if (excerptPreparation?.isActive == true) {
+            openAfterExcerpt = prepare
+        } else {
+            prepareQuotes(prepare = prepare)
+        }
+    }
 
     internal fun prepareSelectionQuote(
         target: TopicExcerptTarget,
@@ -192,7 +203,9 @@ class TopicViewModel @AssistedInject constructor(
             } else {
                 val quote = target.post.toQuoteSelection(target.page, body)
                 persistEditorQuotes(listOf(quote), canContinue = ::canUseExcerpt, expectedOwner = draftOwner) {
-                    currentExcerptTopic(target)?.let { onPrepared(it.subcat, it.page) }
+                    if (openAfterExcerpt == null) {
+                        currentExcerptTopic(target)?.let { onPrepared(it.subcat, it.page) }
+                    }
                 }
             }
         }
@@ -221,21 +234,32 @@ class TopicViewModel @AssistedInject constructor(
     }
 
     private fun prepareQuotes(excerpt: Boolean = false, prepare: suspend () -> Unit) {
-        if (quotePreparation?.isActive == true) return
+        if (quotePreparation?.isCompleted == false) return
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                prepare()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IllegalArgumentException) {
-                _effects.send(TopicEffect.QuotePreparationFailed)
-            } catch (_: IOException) {
-                _effects.send(TopicEffect.QuotePreparationFailed)
+                runQuotePreparation(prepare)
+                val opening = openAfterExcerpt ?: return@launch
+                ensureActive()
+                openAfterExcerpt = null
+                excerptPreparation = null
+                runQuotePreparation(opening)
+            } finally {
+                openAfterExcerpt = null
             }
         }
         quotePreparation = job
         excerptPreparation = job.takeIf { excerpt }
         job.start()
+    }
+
+    private suspend fun runQuotePreparation(prepare: suspend () -> Unit) {
+        try {
+            prepare()
+        } catch (_: IllegalArgumentException) {
+            _effects.send(TopicEffect.QuotePreparationFailed)
+        } catch (_: IOException) {
+            _effects.send(TopicEffect.QuotePreparationFailed)
+        }
     }
 
     private suspend fun persistEditorQuotes(
