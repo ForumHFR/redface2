@@ -133,11 +133,15 @@ class FlagsRefreshTriggerBudgetTest {
             val context = FlagAddContext(CATEGORY_ID, 1, PINNED_TOPIC_ID, 4, 40_580, 2)
             assertTrue(flags.addFlag(context, "xat", allowMove = false).isSuccess)
             settle()
-            assertEquals(context.numreponse.toLong(), displayedRow().flag.lastPostReadId)
+            assertNull(displayedRow().flag.lastPostReadId)
+            assertEquals(context.numreponse, displayedRow().flag.favoriteResumePostId)
+            assertEquals(context.page, displayedRow().flag.lastReadPage)
             assertCalls()
 
             visit(FlagTab.Red)
-            assertEquals(context.numreponse.toLong(), displayedRow().flag.lastPostReadId)
+            assertNull(displayedRow().flag.lastPostReadId)
+            assertEquals(context.numreponse, displayedRow().flag.favoriteResumePostId)
+            assertEquals(context.page, displayedRow().flag.lastReadPage)
             assertCalls()
 
             resumeAfter(111_000)
@@ -1530,6 +1534,7 @@ class FlagsRefreshTriggerBudgetTest {
             context: FlagAddContext,
             expectedAccount: String,
             allowMove: Boolean,
+            allowMarkUnread: Boolean,
         ): Result<Unit> {
             val owner = currentAccount()
             if (owner?.lowercase() != expectedAccount) return Result.failure(IllegalStateException("Account changed"))
@@ -1537,7 +1542,7 @@ class FlagsRefreshTriggerBudgetTest {
                 val cached = cachedSuccess(type, owner) ?: continue
                 val rows = cached.flags.map { row ->
                     if (row.cat == context.cat && row.topicId == context.topicId) {
-                        row.copy(isFavorite = true, lastPostReadId = context.numreponse.toLong())
+                        row.afterFavoriteAdded(context)
                     } else {
                         row
                     }
@@ -1548,6 +1553,34 @@ class FlagsRefreshTriggerBudgetTest {
             }
             return Result.success(Unit)
         }
+
+        private fun Flag.afterFavoriteAdded(context: FlagAddContext): Flag {
+            val position = context.postIndex
+            return if (isPositionStale || position == null || postsPerPage <= 0) {
+                copy(
+                    isFavorite = true,
+                    isPositionStale = true,
+                    favoriteResumePostId = context.numreponse,
+                    hasUnread = false,
+                    totalPages = maxOf(totalPages, context.page),
+                    lastReadPage = context.page,
+                    lastPosition = null,
+                    lastPostReadId = null,
+                )
+            } else {
+                val page = (position - 1) / postsPerPage + 1
+                copy(
+                    isFavorite = true,
+                    hasUnread = position <= replyCount,
+                    totalPages = maxOf(totalPages, page),
+                    replyCount = maxOf(replyCount, position - 1),
+                    lastReadPage = page,
+                    lastPosition = position,
+                    lastPostReadId = context.numreponse.toLong(),
+                )
+            }
+        }
+
         override suspend fun removeFlag(flag: Flag, expectedAccount: String): Result<Unit> =
             error("Unexpected removeFlag")
         override suspend fun resolveFavorite(cat: Int, topicId: Int): Result<Boolean> =

@@ -3763,6 +3763,7 @@ class FlagsViewModelTest {
             context: FlagAddContext,
             expectedAccount: String,
             allowMove: Boolean,
+            allowMarkUnread: Boolean,
         ): Result<Unit> {
             // #986 — not exercised by the Drapeaux-view tests (posting a favourite is a topic-screen
             // action); present to satisfy the interface.

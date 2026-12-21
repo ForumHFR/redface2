@@ -18,6 +18,8 @@ data class FlagAddContext(
     val ref: Int,
     /** 1-based position in the whole topic, when the caller can establish it. */
     val postIndex: Int? = null,
+    /** REST listing that supplied the row, when outside the first page of the category. */
+    val listingOrigin: ListingOrigin? = null,
 ) {
     init {
         require(cat >= 0) { "cat must be >= 0, was $cat" }
@@ -30,4 +32,7 @@ data class FlagAddContext(
         require(postIndex == null || postIndex >= 1) { "postIndex must be null or >= 1" }
         require(ref >= 1) { "ref must be >= 1, was $ref" }
     }
+
+    /** Listing scope and page, independent of the topic's own subcategory and post page. */
+    data class ListingOrigin(val subcat: Int?, val page: Int)
 }

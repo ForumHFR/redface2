@@ -382,8 +382,8 @@ data class TopicRoute(
      * #750 — `true` when [page] is untrusted: HFR email-notification links always say `page=1`
      * while the real target travels as `numreponse`. Forwarded to `TopicRequest.resolveScrollToPage`
      * so the ViewModel resolves the actual page (server-side redirect probe, #277 mechanism) before
-     * the first load. Inbound links with an anchor on page 1 and favourite resumes with an unknown
-     * page use it. The default keeps older serialised back stacks readable.
+     * the first load. Inbound links with an anchor on page 1 and favourite resumes that need to
+     * relocate a post use it. The default keeps older serialised back stacks readable.
      */
     val resolveScrollToPage: Boolean = false,
     /** #293 — open this post's moderation alert on entry; default preserves older saved stacks. */
@@ -395,13 +395,16 @@ data class TopicRoute(
 internal fun flagTopicRoute(flag: Flag, page: Int, resumeReading: Boolean): TopicRoute {
     if (flag.isPositionStale) {
         val target = flag.favoriteResumePostId.takeIf { resumeReading }
+        val opensLastPage = !resumeReading && page == flag.totalPages.coerceAtLeast(1)
+        val resumePage = flag.lastReadPage.takeIf { target != null } ?: 1
         return TopicRoute(
             cat = flag.cat,
             post = flag.topicId,
-            page = if (resumeReading) 1 else page,
+            page = if (resumeReading) resumePage else page,
             scrollTo = target,
-            forceRefresh = target != null,
+            forceRefresh = target != null || opensLastPage,
             resolveScrollToPage = target != null,
+            resumeFlagReading = target != null,
         )
     }
     return TopicRoute(
