@@ -1,7 +1,4 @@
-Redface 2 v0.77.0 — bêta.
-- Boutons des messages en haut, en bas ou les deux, en texte ou en icônes (Réglages › Affichage).
-- « Citer » sur une sélection de texte ; dans les sujets, la mise en forme est gardée si possible.
-- « Partager » et « Recherche Web » sur une sélection.
+Redface 2 v0.76.12 — dev.
 - MP : « Citer » aussi sur le premier message des pages 2 et suivantes.
-- Favori sur le dernier message depuis la liste d'une catégorie (appui long).
-- Recherche : filtre par date.
+- Citer de nouveau un message qui contient une citation mal fermée.
+- Onglet Favoris : la liste se recharge après un favori posé depuis une catégorie.
