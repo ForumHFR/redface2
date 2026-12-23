@@ -979,7 +979,11 @@ class SettingsViewModelTest {
     @Test
     fun `post action preferences roll back optimistic placement and format after failed writes`() = runTest {
         val viewModel = newViewModel()
-        val expected = PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS, quotesReplaceReply = false)
+        val expected = PostActionPreferences(
+            PostActionPlacement.BOTH,
+            PostActionFormat.ICONS,
+            quotesReplaceReply = false,
+        )
         assertEquals(PostActionPreferences(), viewModel.state.value.postActions)
 
         viewModel.submit(SettingsIntent.PostActionPlacementChanged(PostActionPlacement.BOTH))
