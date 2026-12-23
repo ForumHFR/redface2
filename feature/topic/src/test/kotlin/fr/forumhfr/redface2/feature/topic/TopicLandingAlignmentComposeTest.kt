@@ -574,6 +574,22 @@ class TopicLandingAlignmentComposeTest {
         }
     }
 
+    @Test
+    fun `a scrollbar drag in the frame where the unread rows arrive is kept`() {
+        val reader = mountClampedFlag()
+        compose.mainClock.advanceTimeBy(160)
+        val moved = compose.runOnIdle {
+            reader.list.dispatchRawDelta(-30f)
+            confirmFlagPage()
+            reader.list.visiblePostKey() to reader.list.firstVisibleItemScrollOffset
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.runOnIdle {
+            assertTrue(reader.list.canScrollForward)
+            assertEquals(moved, reader.list.visiblePostKey() to reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
     private var resumeFlagReading = true
     private var confirmFlagPage: () -> Unit = {}
 

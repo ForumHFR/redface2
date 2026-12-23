@@ -924,8 +924,12 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
     // (snapped fully above the viewport while the marker height is still 0) : reading 0 there would
     // flip the decision back to top-of-post and make the loop oscillate between the two pins.
     var targetSize = measuredSizeOf(target) ?: 0
+    var rest = readingPosition()
+    var untouched = true
     for (frame in 0 until REANCHOR_MAX_FRAMES) {
         withFrameNanos { }
+        // A scrollbar drag is instantaneous: it shows as a move this loop did not make.
+        untouched = readingPosition() == rest
         if (isScrollInProgress) return false // user took over — never fight a manual scroll
         measuredSizeOf(target)?.let { targetSize = it }
         val current = ReanchorFrame(firstVisibleItemIndex, firstVisibleItemScrollOffset, targetSize)
@@ -952,9 +956,12 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
             }
         }
         previous = current
+        rest = readingPosition()
     }
-    return true
+    return untouched
 }
+
+private fun LazyListState.readingPosition() = firstVisibleItemKey() to firstVisibleItemScrollOffset
 
 /**
  * #1137 — how a `ScrollToPost` landing aligns its target, for the one-shot snap ([landOn]) and for
@@ -1031,12 +1038,11 @@ private suspend fun TopicListAlignment.finishClampedLanding(
     landing: LandingAlignment,
 ) {
     if (!effect.lastRead || (landed.mode as? TopicUiState.Mode.Loaded)?.provisional != true) return
-    fun position() = list.firstVisibleItemKey() to list.firstVisibleItemScrollOffset
     fun ownsPage() = model.state.value.placement().copy(mode = landed.mode) == landed
-    val rest = position()
+    val rest = list.readingPosition()
     model.state.first { !ownsPage() || (it.mode as? TopicUiState.Mode.Loaded)?.provisional != true }
     val fresh = awaitPage(model, landed.page)
-        ?.takeIf { ownsPage() && !list.isScrollInProgress && position() == rest }
+        ?.takeIf { ownsPage() && !list.isScrollInProgress && list.readingPosition() == rest }
     val target = fresh?.topic?.posts?.itemIndex(effect.numreponse) ?: return
     if (list.landOn(target, landing)) saveSettledLanding(model, list)
 }
