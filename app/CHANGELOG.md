@@ -16,6 +16,11 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.15` — `internal` (dev) — 2026-12-23
+
+Reprise depuis un drapeau ([#1137](https://github.com/ForumHFR/redface2/issues/1137)) :
+- Quand tout avait été lu à la visite précédente, les nouveaux messages restaient en bas de l'écran : l'app se plaçait sur la page en cache, qui finissait au dernier message lu, et ne bougeait plus à leur arrivée. Elle termine maintenant le placement, sauf si vous avez déjà fait défiler.
+
 ## `0.76.14` — `internal` (dev) — 2026-12-23
 
 Citations ([#480](https://github.com/ForumHFR/redface2/issues/480)) :

@@ -910,21 +910,24 @@ private fun MoveFavoriteConfirmDialog(
  *
  * The per-frame decision is delegated to the pure [reanchorStep] so the state machine is unit-tested
  * without a frame clock or a live `LazyListState`.
+ *
+ * Returns false when the user took the list over, true otherwise.
  */
 private suspend fun LazyListState.reanchorWhileMediaSettles(
     target: Int,
     landing: LandingAlignment,
     ownerStillValid: () -> Boolean,
-) {
+): Boolean {
     var stableFrames = 0
     var previous: ReanchorFrame? = null
     // #1137 — the target's last measured size, carried over the frames where it is not laid out
     // (snapped fully above the viewport while the marker height is still 0) : reading 0 there would
     // flip the decision back to top-of-post and make the loop oscillate between the two pins.
     var targetSize = measuredSizeOf(target) ?: 0
-    repeat(REANCHOR_MAX_FRAMES) { frame ->
+    var rest = readingPosition()
+    for (frame in 0 until REANCHOR_MAX_FRAMES) {
         withFrameNanos { }
-        if (isScrollInProgress) return // user took over — never fight a manual scroll
+        if (isScrollInProgress || draggedFrom(rest)) return false // user took over — never fight a manual scroll
         measuredSizeOf(target)?.let { targetSize = it }
         val current = ReanchorFrame(firstVisibleItemIndex, firstVisibleItemScrollOffset, targetSize)
         val targetOffset = landingOffset(landing, targetSize)
@@ -943,14 +946,31 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
                 ownerStillValid = ownerStillValid(),
             )
         ) {
-            ReanchorStep.Stop -> return
+            ReanchorStep.Stop -> break
             is ReanchorStep.Continue -> {
                 stableFrames = step.stableFrames
                 if (step.repin) scrollToItem(target, targetOffset)
             }
         }
         previous = current
+        rest = readingPosition()
     }
+    return true
+}
+
+private data class ReadingPosition(val key: Any?, val index: Int, val offset: Int)
+
+private fun LazyListState.readingPosition() =
+    ReadingPosition(firstVisibleItemKey(), firstVisibleItemIndex, firstVisibleItemScrollOffset)
+
+/**
+ * A scrollbar drag is instantaneous: it only shows as a move the re-pin did not make. Content that
+ * shrinks can also move the list, but only backwards and onto its end.
+ */
+private fun LazyListState.draggedFrom(rest: ReadingPosition): Boolean {
+    val now = readingPosition()
+    val forward = compareValuesBy(now, rest, ReadingPosition::index, ReadingPosition::offset) > 0
+    return (now.key != rest.key || now.offset != rest.offset) && (canScrollForward || forward)
 }
 
 /**
@@ -1002,14 +1022,39 @@ internal suspend fun TopicListAlignment.applyPostLanding(
     // #197 — repin only a successful snap while media settles. An interrupted snap yields to the reader.
     if (scrolled != null) {
         val topic = loaded.displayTopic
-        list.reanchorWhileMediaSettles(scrolled, landing) {
+        val landed = model.state.value.placement().copy(mode = loaded)
+        val untouched = list.reanchorWhileMediaSettles(scrolled, landing) {
             val current = model.state.value
             // Placement can be briefly absent as identical rows are laid out under a new state.
             current.request.page == page && (marker == null ||
                 current.placement().hasFlagRows(marker, topic) && placed?.hasFlagRows(marker, topic) != false)
         }
         saveSettledLanding(model, list)
+        if (untouched) finishClampedLanding(model, list, landed, effect, landing)
     }
+}
+
+/**
+ * The cached page often ends with the last-read post, so the landing stops at the end of the list. The
+ * unread posts then arrive from the network below it: finish the landing with them, unless the reader
+ * has moved the list since. A single snap: the re-pin already watched the media settle, and a second
+ * one could undo a drag of the scrollbar.
+ */
+private suspend fun TopicListAlignment.finishClampedLanding(
+    model: TopicViewModel,
+    list: LazyListState,
+    landed: TopicPlacement,
+    effect: TopicEffect.ScrollToPost,
+    landing: LandingAlignment,
+) {
+    if (!effect.lastRead || (landed.mode as? TopicUiState.Mode.Loaded)?.provisional != true) return
+    fun ownsPage() = model.state.value.placement().copy(mode = landed.mode) == landed
+    val rest = list.readingPosition()
+    model.state.first { !ownsPage() || (it.mode as? TopicUiState.Mode.Loaded)?.provisional != true }
+    val fresh = awaitPage(model, landed.page)
+        ?.takeIf { ownsPage() && !list.isScrollInProgress && list.readingPosition() == rest }
+    val target = fresh?.topic?.posts?.itemIndex(effect.numreponse) ?: return
+    if (list.landOn(target, landing)) saveSettledLanding(model, list)
 }
 
 /**
