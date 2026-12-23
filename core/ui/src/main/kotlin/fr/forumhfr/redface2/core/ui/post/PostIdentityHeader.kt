@@ -275,8 +275,9 @@ private fun PostIdentityMetadata(metadata: PostDateMetadata, color: Color, adapt
 @Composable
 private fun PostDateLineRow(line: PostDateLine, metadata: PostDateMetadata, color: Color, maxLines: Int = 1) {
     val editedLabel = metadata.editedLabel
-    // The marker announces itself while it is on screen; once dropped, the date carries it.
-    val reduced = line.text != metadata.date.text || (editedLabel != null && line.editMarker == EditMarker.NONE)
+    // The short formats leave out the year or the seconds, so TalkBack always reads the complete date. The
+    // marker announces itself while it is on screen; once dropped, the date carries it.
+    val description = if (line.editMarker == EditMarker.NONE) metadata.fullDescription() else metadata.date.full
     Row(
         horizontalArrangement = Arrangement.spacedBy(DATE_METADATA_SPACING),
         verticalAlignment = Alignment.CenterVertically,
@@ -287,16 +288,7 @@ private fun PostDateLineRow(line: PostDateLine, metadata: PostDateMetadata, colo
             color = color,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
-            modifier = if (reduced) {
-                val description = if (line.editMarker == EditMarker.NONE) {
-                    metadata.fullDescription()
-                } else {
-                    metadata.date.full
-                }
-                Modifier.weight(1f, fill = false).semantics { contentDescription = description }
-            } else {
-                Modifier.weight(1f, fill = false)
-            },
+            modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = description },
         )
         line.moodIcon?.let { PostMoodIcon(it) }
         when {

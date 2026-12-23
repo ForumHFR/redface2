@@ -24,7 +24,7 @@ val LocalPostDateClock = staticCompositionLocalOf<Clock> { Clock.systemUTC() }
 
 /**
  * The date line of a post header. When the header lacks room, [short] drops the seconds and [day] the
- * time. [full] is what accessibility services read once something is left out.
+ * time. [full] is what accessibility services always read.
  */
 @Immutable
 data class PostHeaderDate(

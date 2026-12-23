@@ -19,8 +19,8 @@ class PostRendererSmileyCollisionTest {
 
         val box = smileyDisplayBox(smiley, measured, maxWidthSp = 300)
 
-        assertEquals(16.sp, box.placeholderWidth)
-        assertEquals(16.sp, box.placeholderHeight)
+        assertEquals(20.sp, box.placeholderWidth)
+        assertEquals(20.sp, box.placeholderHeight)
     }
 
     @Test

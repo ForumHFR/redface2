@@ -112,6 +112,7 @@ class PostIdentityHeaderTest {
         assertIconsOnMenuRow("Modifier", "Ajouter à la citation multiple", "Citer")
         composeTestRule.onNodeWithText("01/08 12h15:00").assertIsDisplayed()
         composeTestRule.onNodeWithText("· édité").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("01/08/2026 12:15:00").assertIsDisplayed()
     }
 
     @Test
@@ -122,6 +123,7 @@ class PostIdentityHeaderTest {
 
         assertIconsOnMenuRow("Ajouter à la citation multiple", "Citer")
         composeTestRule.onNodeWithText("NuageBleu").assertIsDisplayed()
+        composeTestRule.onNodeWithText("01/08").assertIsDisplayed()
     }
 
     @Test

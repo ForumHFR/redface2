@@ -1008,7 +1008,18 @@ internal suspend fun TopicListAlignment.applyPostLanding(
             current.request.page == page && (marker == null ||
                 current.placement().hasFlagRows(marker, topic) && placed?.hasFlagRows(marker, topic) != false)
         }
+        saveSettledLanding(model, list)
     }
+}
+
+/**
+ * The acknowledgement saved the position before the media settled. A re-pin is instantaneous, so the
+ * scroll observer may miss it: save where the landing really came to rest. A scroll in progress saves its own end.
+ */
+private fun TopicListAlignment.saveSettledLanding(model: TopicViewModel, list: LazyListState) {
+    val state = model.state.value
+    val placement = placed?.takeIf { it == state.placement() } ?: return
+    if (!list.isScrollInProgress && shouldPersist(state)) model.reportPageAnchor(list.readingAnchor(placement))
 }
 
 /** Revalidation can rebuild the same rows, or move/unclamp the flag by changing the list keys. */
