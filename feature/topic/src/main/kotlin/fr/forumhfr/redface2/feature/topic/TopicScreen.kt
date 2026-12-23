@@ -925,12 +925,12 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
     // flip the decision back to top-of-post and make the loop oscillate between the two pins.
     var targetSize = measuredSizeOf(target) ?: 0
     var rest = readingPosition()
-    var untouched = true
     for (frame in 0 until REANCHOR_MAX_FRAMES) {
         withFrameNanos { }
-        // A scrollbar drag is instantaneous: it shows as a move this loop did not make.
-        untouched = readingPosition() == rest
-        if (isScrollInProgress) return false // user took over — never fight a manual scroll
+        // A scrollbar drag is instantaneous: it only shows as a move this loop did not make. Content
+        // that shrinks also moves a list resting at its end, but leaves it at the end.
+        val dragged = canScrollForward && readingPosition() != rest
+        if (isScrollInProgress || dragged) return false // user took over — never fight a manual scroll
         measuredSizeOf(target)?.let { targetSize = it }
         val current = ReanchorFrame(firstVisibleItemIndex, firstVisibleItemScrollOffset, targetSize)
         val targetOffset = landingOffset(landing, targetSize)
@@ -958,7 +958,7 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
         previous = current
         rest = readingPosition()
     }
-    return untouched
+    return true
 }
 
 private fun LazyListState.readingPosition() = firstVisibleItemKey() to firstVisibleItemScrollOffset
