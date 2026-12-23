@@ -1389,6 +1389,11 @@ class DataStoreUserPreferencesRepositoryTest {
             assertEquals(PostActionPreferences(placement = PostActionPlacement.BOTH), awaitItem())
             repository.setPostActionFormat(PostActionFormat.ICONS)
             assertEquals(PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS), awaitItem())
+            repository.setQuotesReplaceReply(false)
+            assertEquals(
+                PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS, quotesReplaceReply = false),
+                awaitItem(),
+            )
             cancelAndIgnoreRemainingEvents()
         }
         val preferences = dataStore.data.first()

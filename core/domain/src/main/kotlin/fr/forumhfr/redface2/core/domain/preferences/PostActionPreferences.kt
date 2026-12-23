@@ -18,4 +18,6 @@ enum class PostActionFormat {
 data class PostActionPreferences(
     val placement: PostActionPlacement = PostActionPlacement.BOTTOM,
     val format: PostActionFormat = PostActionFormat.TEXT,
+    /** While posts are selected, « ❝N » takes the reply button's place. Off, both buttons stay. */
+    val quotesReplaceReply: Boolean = true,
 )

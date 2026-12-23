@@ -409,6 +409,8 @@ interface UserPreferencesRepository {
 
     suspend fun setPostActionFormat(format: PostActionFormat)
 
+    suspend fun setQuotesReplaceReply(enabled: Boolean)
+
     /**
      * #874 — whether top-level quotes authored by the connected user receive the EgoQuote
      * highlight in topic posts. Default `true`; users can disable this independently from

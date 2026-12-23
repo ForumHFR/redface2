@@ -177,7 +177,7 @@ class MessageCardIdentityBandTest {
             SemanticsMatcher.expectValue(PostIdentityBandContentColorKey, Color.White),
         )
         compose.onNodeWithContentDescription("Rôle : Modérateur").assertDoesNotExist()
-        assertTextColor("01/01/70 01h00", Color.White)
+        assertTextColor("01/01/70 01:00", Color.White)
         assertTextColor("· édité", Color.White)
         assertTextColor("⋯", Color.White)
         assertTextColor("+ Citer", MODERATION_VARIANT_LIGHT)
@@ -200,7 +200,7 @@ class MessageCardIdentityBandTest {
                 RedfaceLightColorScheme.onPrimary,
             ),
         )
-        assertTextColor("01/01/70 01h00", RedfaceLightColorScheme.onPrimary)
+        assertTextColor("01/01/70 01:00", RedfaceLightColorScheme.onPrimary)
     }
 
     private fun setCard(

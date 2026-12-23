@@ -62,6 +62,13 @@ internal fun PostActionsSettings(state: SettingsState, onIntent: (SettingsIntent
         enabled = !state.isUpdatingPostActions,
         onSelected = { onIntent(SettingsIntent.PostActionFormatChanged(it)) },
     )
+    DisplayToggleRow(
+        title = stringResource(R.string.settings_quotes_replace_reply_title),
+        description = stringResource(R.string.settings_quotes_replace_reply_description),
+        checked = state.postActions.quotesReplaceReply,
+        enabled = !state.isUpdatingPostActions,
+        onCheckedChange = { onIntent(SettingsIntent.QuotesReplaceReplyChanged(it)) },
+    )
     if (state.postActionsError) {
         PreferencePersistError(R.string.settings_post_actions_persist_failed)
     }
@@ -69,7 +76,7 @@ internal fun PostActionsSettings(state: SettingsState, onIntent: (SettingsIntent
 }
 
 /** Fixed sample, so the preview shortens its date the way a real header does. */
-private val PreviewDate = PostHeaderDate("29/12 12h12:12", short = "29/12 12h12", day = "29/12")
+private val PreviewDate = PostHeaderDate("29/12 12:12:12", short = "29/12 12:12", day = "29/12")
 
 @Composable
 private fun PostActionsPreview(preferences: PostActionPreferences, emphasis: PostHeaderEmphasis) {

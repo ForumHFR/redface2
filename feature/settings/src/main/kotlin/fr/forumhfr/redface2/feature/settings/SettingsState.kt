@@ -604,6 +604,7 @@ sealed interface SettingsIntent {
 
     data class PostActionPlacementChanged(val placement: PostActionPlacement) : SettingsIntent
     data class PostActionFormatChanged(val format: PostActionFormat) : SettingsIntent
+    data class QuotesReplaceReplyChanged(val enabled: Boolean) : SettingsIntent
 
     /** #874 — highlight quotes that reproduce a post authored by the connected user. */
     data class EgoQuoteChanged(val enabled: Boolean) : SettingsIntent

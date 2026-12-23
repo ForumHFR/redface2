@@ -196,14 +196,16 @@ L'écran central de l'app. Affiche les posts d'un topic avec pagination.
   (« En haut », « En bas », « Les deux ») et « Style des boutons » (« Texte », « Icônes »).
   Les deux choix s’appliquent à « Citer », « + Citer » et « Modifier » dans les sujets et les MP.
   Par défaut, les boutons sont en bas, en texte. L’ancienne bascule activée devient « En haut » et « Icônes ».
-- **En-tête de message, date et icônes (sujets et MP)** — la date s'écrit `29/12 12h12:12` pour l'année en cours et
-  `29/12/25 12h12` pour les autres (fuseau `Europe/Paris`). En haut et en icônes, les boutons restent sur la ligne
+- **En-tête de message, date et icônes (sujets et MP)** — la date s'écrit `29/12 12:12:12` pour l'année en cours et
+  `29/12/25 12:12` pour les autres (fuseau `Europe/Paris`). En haut et en icônes, les boutons restent sur la ligne
   du pseudo ; c'est la ligne de date qui se réduit, dans cet ordre : « édité » devient un pictogramme, puis
   disparaissent l'icône du message, les secondes, le pictogramme « édité » et l'heure. La date complète et
   « Édité le … » restent dans le menu `⋯`, et TalkBack lit la date complète. Les boutons ne passent sur leur propre
   ligne que s'il reste moins de 48 dp pour le pseudo. En texte, ils ont toujours leur propre ligne.
 - **Panier de citations** — tant que des messages sont sélectionnés, « ❝N » prend la place du crayon (« ❝N Répondre »
   en MP) : tap = répondre avec ces citations, appui long = vider la sélection et retrouver le crayon.
+  Réglage « Répondre avec les citations » (activé par défaut) : désactivé, « ❝N » s'ajoute à gauche du groupe et le
+  crayon reste. Dans les deux cas, sélectionner un message ne déplace pas les boutons de page.
 - **Citer** → éditeur plein écran pré-armé avec la citation (surface par défaut depuis #951). Le réglage expérimental « Surface d'écriture » (#806) permet d'ouvrir à la place la feuille de réponse rapide : sous « Toujours la feuille », « Citer » ouvre la feuille (escalade possible vers le plein écran) et « Citer N » (multi-quote) bascule en plein écran à partir de 3 citations (seuil épinglé par test, propre à ce préréglage) ; sous « Feuille sauf citations », toute citation ouvre directement le plein écran. Rendu des citations : cf. arbitrage #805
 - **Modifier** (sur un sujet où l’on peut répondre, avec le droit d’édition HFR ou si le message appartient au compte) → ouvre l’éditeur avec le contenu actuel
 - **Modifier le premier message** (si `isFirstPostOwner`, menu `⋯`) → éditeur spécial avec sujet et sondage

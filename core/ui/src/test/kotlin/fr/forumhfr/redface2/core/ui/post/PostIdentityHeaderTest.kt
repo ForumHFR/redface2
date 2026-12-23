@@ -86,7 +86,7 @@ class PostIdentityHeaderTest {
         setIconHeader(width = 360.dp, horizontalPadding = 20.dp, onEdit = null)
 
         assertIconsOnMenuRow("Ajouter à la citation multiple", "Citer")
-        composeTestRule.onNodeWithText("01/08 12h15:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("01/08 12:15:00").assertIsDisplayed()
         composeTestRule.onNodeWithText("· édité").assertDoesNotExist()
         composeTestRule.onNodeWithContentDescription("édité").assertIsDisplayed()
     }
@@ -110,7 +110,7 @@ class PostIdentityHeaderTest {
         setIconHeader(width = 600.dp)
 
         assertIconsOnMenuRow("Modifier", "Ajouter à la citation multiple", "Citer")
-        composeTestRule.onNodeWithText("01/08 12h15:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("01/08 12:15:00").assertIsDisplayed()
         composeTestRule.onNodeWithText("· édité").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("01/08/2026 12:15:00").assertIsDisplayed()
     }
@@ -135,7 +135,7 @@ class PostIdentityHeaderTest {
         val quote = composeTestRule.onNodeWithContentDescription("Citer").getUnclippedBoundsInRoot()
         val menu = composeTestRule.onNodeWithTag("menu").getUnclippedBoundsInRoot()
         assertTrue(quote.top >= menu.bottom)
-        composeTestRule.onNodeWithText("01/08 12h15:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("01/08 12:15:00").assertIsDisplayed()
     }
 
     private fun setIconHeader(
@@ -150,7 +150,7 @@ class PostIdentityHeaderTest {
                     PostIdentityHeader(
                         author = "NuageBleu",
                         avatarUrl = null,
-                        date = PostHeaderDate("01/08 12h15:00", "01/08 12h15", "01/08", "01/08/2026 12:15:00"),
+                        date = PostHeaderDate("01/08 12:15:00", "01/08 12:15", "01/08", "01/08/2026 12:15:00"),
                         modifier = Modifier.width(width).padding(horizontal = horizontalPadding),
                         onAvatarClick = {},
                         actions = PostHeaderActions(

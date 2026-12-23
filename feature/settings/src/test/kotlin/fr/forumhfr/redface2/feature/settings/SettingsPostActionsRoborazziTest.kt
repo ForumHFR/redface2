@@ -56,6 +56,8 @@ class SettingsPostActionsRoborazziTest {
                                 preferences.copy(placement = intent.placement)
                             is SettingsIntent.PostActionFormatChanged ->
                                 preferences.copy(format = intent.format)
+                            is SettingsIntent.QuotesReplaceReplyChanged ->
+                                preferences.copy(quotesReplaceReply = intent.enabled)
                             else -> preferences
                         }
                         state.value = state.value.copy(postActions = updated)

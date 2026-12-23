@@ -4105,6 +4105,7 @@ internal fun TopicBottomActionsHost(
             onReply = { readable?.let { onReply(it.topic.subcat, it.topic.page) } },
             onMultiQuote = { readable?.let { onMultiQuote(it.topic.subcat, it.topic.page) } },
             onClearMultiQuote = onClearMultiQuote,
+            quotesReplaceReply = state.postActions.quotesReplaceReply,
         )
     }
 }
@@ -4122,7 +4123,8 @@ internal fun TopicBottomActionsHost(
  * dev feedback antiseptiqueIncolore). Two deliberate choices:
  *  - the #383 « FABs de page » preference OFF drops the ‹/› SLOTS entirely (the user opted out of
  *    page navigation here; there is nothing to keep stable);
- *  - « ❝N » and « Répondre » share the last slot, so arming the basket moves nothing.
+ *  - « ❝N » and « Répondre » share the last slot by default, or « ❝N » gets its own at the far left.
+ *    Both slots measure the 48.dp touch target of the M3 reply FAB: arming the basket moves nothing.
  * An empty slot renders nothing and carries no semantics — invisible to TalkBack.
  */
 @Composable
@@ -4141,6 +4143,7 @@ private fun TopicBottomActions(
     onReply: () -> Unit,
     onMultiQuote: () -> Unit,
     onClearMultiQuote: () -> Unit,
+    quotesReplaceReply: Boolean,
 ) {
     val previousLabel = stringResource(R.string.topic_fab_previous_page)
     val nextLabel = stringResource(R.string.topic_fab_next_page)
@@ -4150,6 +4153,13 @@ private fun TopicBottomActions(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val quotes: @Composable () -> Unit = {
+            MultiQuoteFab(count = multiQuoteCount, onClick = onMultiQuote, onClear = onClearMultiQuote)
+        }
+        // With both buttons kept, « ❝N » has its own reserved slot at the far left: arming moves nothing.
+        if (!quotesReplaceReply) {
+            FabSlot(visible = multiQuoteCount > 0, size = WriteFabSlotSize, content = quotes)
+        }
         // #383 — the preference only governs the ‹/› page FABs; the write slot keeps its own gate.
         if (showPageFabs) {
             FabSlot(visible = canGoPrevious) {
@@ -4173,12 +4183,12 @@ private fun TopicBottomActions(
                 )
             }
         }
-        // One write action at a time: with an armed basket, « ❝N » takes the pencil's place so a tap
-        // there cannot open a reply without the selected quotes. The call-site zeroes the count when
-        // quoting is unavailable.
-        FabSlot(visible = showReply || multiQuoteCount > 0) {
-            if (multiQuoteCount > 0) {
-                MultiQuoteFab(count = multiQuoteCount, onClick = onMultiQuote, onClear = onClearMultiQuote)
+        // By default an armed basket takes the pencil's place, so a tap there cannot open a reply
+        // without the selected quotes. The call-site zeroes the count when quoting is unavailable.
+        val quotesInReplySlot = quotesReplaceReply && multiQuoteCount > 0
+        FabSlot(visible = showReply || quotesInReplySlot, size = WriteFabSlotSize) {
+            if (quotesInReplySlot) {
+                quotes()
             } else {
                 ReplyFab(onClick = onReply)
             }
@@ -4192,17 +4202,17 @@ private fun TopicBottomActions(
  * slot may grow past the minimum for a two-digit count — the rare 9→10 growth is accepted.
  */
 @Composable
-private fun FabSlot(visible: Boolean, content: @Composable () -> Unit) {
+private fun FabSlot(visible: Boolean, size: Dp = PageFabDefaults.Size, content: @Composable () -> Unit) {
     Box(
-        modifier = Modifier.sizeIn(
-            minWidth = PageFabDefaults.Size,
-            minHeight = PageFabDefaults.Size,
-        ),
+        modifier = Modifier.sizeIn(minWidth = size, minHeight = size),
         contentAlignment = Alignment.Center,
     ) {
         if (visible) content()
     }
 }
+
+/** The M3 small FAB measures its 48.dp touch target, not its 40.dp visual. */
+private val WriteFabSlotSize = 48.dp
 
 // `internal` (#436): MultiQuoteFabClearTest mounts the FAB directly to pin the « Tout vider »
 // long-press wiring (tap → onClick, long press → onClear) without standing up the whole screen.

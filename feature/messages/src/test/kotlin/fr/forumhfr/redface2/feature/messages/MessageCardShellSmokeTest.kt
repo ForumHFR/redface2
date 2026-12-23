@@ -61,7 +61,7 @@ class MessageCardShellSmokeTest {
 
         // Header slot: author pseudo + formatted date (Instant.EPOCH in Europe/Paris).
         composeTestRule.onNodeWithText("XaTriX").assertIsDisplayed()
-        composeTestRule.onNodeWithText("01/01/70 01h00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("01/01/70 01:00").assertIsDisplayed()
         // Body slot: the rendered paragraph.
         composeTestRule.onNodeWithText("bonjour").assertIsDisplayed()
         // No flat hairline on the default (card) shell.

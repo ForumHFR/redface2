@@ -1,5 +1,4 @@
-Redface 2 v0.76.13 — dev.
-- Selected posts: "❝N" replaces the reply button and brings the quotes along.
-- Header: shorter date, icons stay on the author line.
-- Flags: unread posts start at mid-screen at the lowest.
-- Smileys :??:, :bounce:, :jap: and four others at their real size.
+Redface 2 v0.76.14 — dev.
+- Selecting a post no longer shifts the page buttons at the bottom of the screen.
+- New Display setting: "❝N" replaces the reply button, or appears next to it.
+- Header: time is written 12:12:12 again.
