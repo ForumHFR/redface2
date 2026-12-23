@@ -264,7 +264,7 @@ class TopicLandingAlignmentComposeTest {
     fun `an exact cache flag stays covered through placement and reveals the anchor before the network`() {
         val repository = FlagResumeRepository().apply { provisional = exact }
         val allowSnap = CompletableDeferred<Unit>()
-        val reader = mountFlagReader(repository, handle, allowSnap = allowSnap).value
+        val reader = mountFlagReader(repository, SavedStateHandle(), allowSnap = allowSnap).value
 
         compose.mainClock.advanceTimeBy(250)
         assertFlagReaderCovered(reader)
@@ -299,7 +299,7 @@ class TopicLandingAlignmentComposeTest {
             terminal = TopicPageEmission(exact, provisional = false, fromNetwork = true)
         }
         val allowSnap = CompletableDeferred<Unit>()
-        val reader = mountFlagReader(repository, handle, allowSnap = allowSnap).value
+        val reader = mountFlagReader(repository, SavedStateHandle(), allowSnap = allowSnap).value
 
         if (cold) {
             assertFalse(flagListPainted())

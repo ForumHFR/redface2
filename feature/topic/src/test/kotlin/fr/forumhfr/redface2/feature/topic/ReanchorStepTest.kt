@@ -223,8 +223,9 @@ class ReanchorStepTest {
 
     @Test
     fun `a reading normalised to the next item asks for a harmless re-pin`() {
-        // A goal as tall as the item : Lazy normalises the position to the next item at offset 0. The reading differs from the goal, so the step asks for a re-pin (a
-        // no-op scroll, same stance as a tail post resting at max scroll) and stillness stops it.
+        // A goal as tall as the item : Lazy normalises the position to the next item at offset 0.
+        // The reading differs from the goal, so the step asks for a re-pin (a no-op scroll, same
+        // stance as a tail post resting at max scroll) and stillness stops it.
         val step = reanchorStep(
             current = ReanchorFrame(target + 1, 0, targetSize = 1800),
             previous = ReanchorFrame(target, 0, targetSize = 1800),
