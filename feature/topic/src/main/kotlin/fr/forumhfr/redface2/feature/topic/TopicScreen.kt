@@ -927,10 +927,7 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
     var rest = readingPosition()
     for (frame in 0 until REANCHOR_MAX_FRAMES) {
         withFrameNanos { }
-        // A scrollbar drag is instantaneous: it only shows as a move this loop did not make. Content
-        // that shrinks also moves a list resting at its end, but leaves it at the end.
-        val dragged = canScrollForward && readingPosition() != rest
-        if (isScrollInProgress || dragged) return false // user took over — never fight a manual scroll
+        if (isScrollInProgress || draggedFrom(rest)) return false // user took over — never fight a manual scroll
         measuredSizeOf(target)?.let { targetSize = it }
         val current = ReanchorFrame(firstVisibleItemIndex, firstVisibleItemScrollOffset, targetSize)
         val targetOffset = landingOffset(landing, targetSize)
@@ -961,7 +958,20 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
     return true
 }
 
-private fun LazyListState.readingPosition() = firstVisibleItemKey() to firstVisibleItemScrollOffset
+private data class ReadingPosition(val key: Any?, val index: Int, val offset: Int)
+
+private fun LazyListState.readingPosition() =
+    ReadingPosition(firstVisibleItemKey(), firstVisibleItemIndex, firstVisibleItemScrollOffset)
+
+/**
+ * A scrollbar drag is instantaneous: it only shows as a move the re-pin did not make. Content that
+ * shrinks can also move the list, but only backwards and onto its end.
+ */
+private fun LazyListState.draggedFrom(rest: ReadingPosition): Boolean {
+    val now = readingPosition()
+    val forward = compareValuesBy(now, rest, ReadingPosition::index, ReadingPosition::offset) > 0
+    return (now.key != rest.key || now.offset != rest.offset) && (canScrollForward || forward)
+}
 
 /**
  * #1137 — how a `ScrollToPost` landing aligns its target, for the one-shot snap ([landOn]) and for

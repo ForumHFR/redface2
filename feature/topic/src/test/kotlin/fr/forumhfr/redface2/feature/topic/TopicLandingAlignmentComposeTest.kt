@@ -583,6 +583,29 @@ class TopicLandingAlignmentComposeTest {
     @Test
     fun `a scrollbar drag well before the unread rows arrive is kept`() = checkDragDuringRePin(framesBefore = 20)
 
+    @Test
+    fun `a scrollbar drag to the end in the frame where an unread row arrives is kept`() {
+        val repository = FlagResumeRepository().apply {
+            val lastPage = exact.copy(totalPages = exact.page)
+            provisional = lastPage
+            val added = cached.posts.single().copy(numreponse = 65)
+            terminal = TopicPageEmission(lastPage.copy(posts = lastPage.posts + added), false, fromNetwork = true)
+        }
+        val reader = mountAppliedFlagWithManualClock(repository)
+        compose.mainClock.advanceTimeBy(160)
+        val moved = compose.runOnIdle {
+            assertLastReadAtTop(reader)
+            reader.list.dispatchRawDelta(100_000f)
+            assertFalse(reader.list.canScrollForward)
+            repository.network.complete(Unit)
+            reader.list.visiblePostKey() to reader.list.firstVisibleItemScrollOffset
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.runOnIdle {
+            assertEquals(moved, reader.list.visiblePostKey() to reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
     private fun checkDragDuringRePin(framesBefore: Int) {
         val reader = mountClampedFlag()
         compose.mainClock.advanceTimeBy(160)
