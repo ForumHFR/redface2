@@ -500,28 +500,74 @@ class TopicLandingAlignmentComposeTest {
     }
 
     @Test
-    fun `network confirmation appending rows leaves the clamped cache position in place`() {
-        val repository = FlagResumeRepository().apply {
-            val before = cached.posts.single().copy(numreponse = 50)
-            val shortAnchor = exact.posts.first()
-            val lastPage = cached.copy(totalPages = cached.page)
-            provisional = lastPage.copy(posts = listOf(before, shortAnchor))
-            val fresh = lastPage.copy(posts = listOf(before, shortAnchor) + cached.posts)
-            terminal = TopicPageEmission(fresh, provisional = false, fromNetwork = true)
-        }
-        val reader = mountAppliedFlagWithManualClock(repository, viewportHeight = 480.dp)
-        val offset = compose.runOnIdle {
-            assertFalse(reader.list.canScrollForward)
-            assertEquals(50, reader.list.visiblePostKey())
-            assertTrue(reader.list.layoutInfo.visibleItemsInfo.single { it.key == 55 }.offset > 0)
-            reader.list.firstVisibleItemScrollOffset.also { repository.network.complete(Unit) }
-        }
+    fun `unread rows arriving during the re pin finish a landing clamped by the cache`() {
+        val reader = mountClampedFlag()
+        confirmPage()
         compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle { assertLastReadAtTop(reader) }
+    }
+
+    @Test
+    fun `unread rows arriving late finish a landing clamped by the cache and save it`() {
+        val handle = SavedStateHandle()
+        val reader = mountClampedFlag(handle = handle)
+        compose.mainClock.advanceTimeBy(3_000)
+        confirmPage()
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.runOnIdle {
+            assertLastReadAtTop(reader)
+            assertEquals(0, handle.get<Int>("topic.anchorOffset"))
+        }
+    }
+
+    @Test
+    fun `unread rows below a long last read post bring its marker to mid screen`() {
+        val reader = mountClampedFlag(longLastRead = true)
+        compose.mainClock.advanceTimeBy(3_000)
+        confirmPage()
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle { assertMeasuredFlagMarkerAligned(reader) }
+    }
+
+    @Test
+    fun `unread rows never move a reader who scrolled after the clamped landing`() {
+        val reader = mountClampedFlag()
+        compose.mainClock.advanceTimeBy(3_000)
+        val moved = compose.runOnIdle {
+            reader.list.dispatchRawDelta(-30f)
+            reader.list.visiblePostKey() to reader.list.firstVisibleItemScrollOffset
+        }
+        confirmPage()
+        compose.mainClock.advanceTimeBy(3_000)
         compose.runOnIdle {
             assertTrue(reader.list.canScrollForward)
-            assertEquals(50, reader.list.visiblePostKey())
-            assertEquals(offset, reader.list.firstVisibleItemScrollOffset)
+            assertEquals(moved, reader.list.visiblePostKey() to reader.list.firstVisibleItemScrollOffset)
         }
+    }
+
+    private var confirmFlagPage: () -> Unit = {}
+
+    private fun confirmPage() = compose.runOnIdle { confirmFlagPage() }
+
+    /** Everything was read on the last visit: the cached last page ends with the last-read post. */
+    private fun mountClampedFlag(longLastRead: Boolean = false, handle: SavedStateHandle = SavedStateHandle()): Reader {
+        val repository = FlagResumeRepository().apply {
+            val before = cached.posts.single().copy(numreponse = 50)
+            val lastRead = if (longLastRead) before.copy(numreponse = 55) else exact.posts.first()
+            val lastPage = cached.copy(totalPages = cached.page)
+            provisional = lastPage.copy(posts = listOf(before, lastRead))
+            val fresh = lastPage.copy(posts = listOf(before, lastRead) + cached.posts)
+            terminal = TopicPageEmission(fresh, provisional = false, fromNetwork = true)
+        }
+        confirmFlagPage = { repository.network.complete(Unit) }
+        val reader = mountAppliedFlagWithManualClock(repository, viewportHeight = 480.dp, handle = handle)
+        compose.runOnIdle { assertFalse(reader.list.canScrollForward) }
+        return reader
+    }
+
+    private fun assertLastReadAtTop(reader: Reader) {
+        assertEquals(55, reader.list.visiblePostKey())
+        assertEquals(0, reader.list.firstVisibleItemScrollOffset)
     }
 
     private fun assertMeasuredFlagMarkerAligned(reader: Reader, postId: Int = 55) {

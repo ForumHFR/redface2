@@ -910,12 +910,14 @@ private fun MoveFavoriteConfirmDialog(
  *
  * The per-frame decision is delegated to the pure [reanchorStep] so the state machine is unit-tested
  * without a frame clock or a live `LazyListState`.
+ *
+ * Returns false when the user took the list over, true otherwise.
  */
 private suspend fun LazyListState.reanchorWhileMediaSettles(
     target: Int,
     landing: LandingAlignment,
     ownerStillValid: () -> Boolean,
-) {
+): Boolean {
     var stableFrames = 0
     var previous: ReanchorFrame? = null
     // #1137 — the target's last measured size, carried over the frames where it is not laid out
@@ -924,7 +926,7 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
     var targetSize = measuredSizeOf(target) ?: 0
     repeat(REANCHOR_MAX_FRAMES) { frame ->
         withFrameNanos { }
-        if (isScrollInProgress) return // user took over — never fight a manual scroll
+        if (isScrollInProgress) return false // user took over — never fight a manual scroll
         measuredSizeOf(target)?.let { targetSize = it }
         val current = ReanchorFrame(firstVisibleItemIndex, firstVisibleItemScrollOffset, targetSize)
         val targetOffset = landingOffset(landing, targetSize)
@@ -943,7 +945,7 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
                 ownerStillValid = ownerStillValid(),
             )
         ) {
-            ReanchorStep.Stop -> return
+            ReanchorStep.Stop -> return true
             is ReanchorStep.Continue -> {
                 stableFrames = step.stableFrames
                 if (step.repin) scrollToItem(target, targetOffset)
@@ -951,6 +953,7 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
         }
         previous = current
     }
+    return true
 }
 
 /**
@@ -1002,12 +1005,39 @@ internal suspend fun TopicListAlignment.applyPostLanding(
     // #197 — repin only a successful snap while media settles. An interrupted snap yields to the reader.
     if (scrolled != null) {
         val topic = loaded.displayTopic
-        list.reanchorWhileMediaSettles(scrolled, landing) {
+        val untouched = list.reanchorWhileMediaSettles(scrolled, landing) {
             val current = model.state.value
             // Placement can be briefly absent as identical rows are laid out under a new state.
             current.request.page == page && (marker == null ||
                 current.placement().hasFlagRows(marker, topic) && placed?.hasFlagRows(marker, topic) != false)
         }
+        saveSettledLanding(model, list)
+        if (untouched && loaded.provisional && marker?.exact == true) {
+            finishClampedLanding(model, list, marker, landing)
+        }
+    }
+}
+
+/**
+ * The cached page often ends with the last-read post, so the landing stops at the end of the list. The
+ * unread posts then arrive from the network below it: finish the landing with them, unless the reader
+ * has moved the list since.
+ */
+private suspend fun TopicListAlignment.finishClampedLanding(
+    model: TopicViewModel,
+    list: LazyListState,
+    marker: TopicUiState.EntryReadMarker,
+    landing: LandingAlignment,
+) {
+    fun position() = list.firstVisibleItemKey() to list.firstVisibleItemScrollOffset
+    fun ownsPage() = model.state.value.let { it.request.page == marker.page && it.entryReadMarker == marker }
+    val rest = position()
+    model.state.first { !ownsPage() || (it.mode as? TopicUiState.Mode.Loaded)?.provisional != true }
+    val fresh = awaitPage(model, marker.page) ?: return
+    if (!ownsPage() || list.isScrollInProgress || position() != rest) return
+    val target = fresh.topic.posts.itemIndex(marker.targetId) ?: return
+    // Already at its goal, the landing does not move.
+    if (list.landOn(target, landing) && list.reanchorWhileMediaSettles(target, landing, ::ownsPage)) {
         saveSettledLanding(model, list)
     }
 }
