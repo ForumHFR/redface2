@@ -1,4 +1,5 @@
-Redface 2 v0.76.12 — dev.
-- MP : « Citer » aussi sur le premier message des pages 2 et suivantes.
-- Citer de nouveau un message qui contient une citation mal fermée.
-- Onglet Favoris : la liste se recharge après un favori posé depuis une catégorie.
+Redface 2 v0.76.13 — dev.
+- Messages sélectionnés : « ❝N » remplace le bouton Répondre et reprend les citations.
+- En-tête : date plus courte, les icônes restent sur la ligne du pseudo.
+- Drapeaux : les non-lus commencent au plus bas à mi-écran.
+- Smileys :??:, :bounce:, :jap: et quatre autres à leur vraie taille.

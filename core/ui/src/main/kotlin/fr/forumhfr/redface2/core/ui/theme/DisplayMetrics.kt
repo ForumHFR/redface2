@@ -26,6 +26,8 @@ data class DisplayMetrics(
     val cardBodyTop: Dp,
     val cardBodyBottom: Dp,
     val cardHeaderVertical: Dp,
+    /** Shortest body, paddings included, of a card without a footer. */
+    val cardBodyMinHeight: Dp,
     val listRowVertical: Dp,
     val postSpacing: Dp,
 ) {
@@ -36,6 +38,7 @@ data class DisplayMetrics(
             cardBodyTop = 10.dp,
             cardBodyBottom = 8.dp,
             cardHeaderVertical = 6.dp,
+            cardBodyMinHeight = 60.dp,
             listRowVertical = 10.dp,
             postSpacing = 8.dp,
         )
@@ -46,6 +49,7 @@ data class DisplayMetrics(
             cardBodyTop = 6.dp,
             cardBodyBottom = 5.dp,
             cardHeaderVertical = 4.dp,
+            cardBodyMinHeight = 48.dp,
             listRowVertical = 6.dp,
             postSpacing = 4.dp,
         )

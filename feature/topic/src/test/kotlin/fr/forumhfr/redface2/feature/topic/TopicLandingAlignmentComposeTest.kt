@@ -421,8 +421,7 @@ class TopicLandingAlignmentComposeTest {
         }
         compose.runOnIdle {
             assertEquals(50, reader.list.visiblePostKey())
-            assertFalse(reader.list.canScrollForward)
-            assertTrue(reader.list.firstVisibleItemScrollOffset > reader.list.layoutInfo.viewportEndOffset)
+            assertMeasuredFlagMarkerAligned(reader, postId = 50)
         }
         compose.onNodeWithText(resumeMarkerText()).assertIsDisplayed()
     }
@@ -470,13 +469,14 @@ class TopicLandingAlignmentComposeTest {
 
     @Test
     fun `network confirmation with the same keys keeps the measured marker aligned as the row grows`() {
+        val handle = SavedStateHandle()
         val repository = FlagResumeRepository().apply {
             val longLastRead = cached.posts.single().copy(numreponse = 55)
             val page = cached.copy(posts = listOf(longLastRead) + cached.posts)
             provisional = page
             terminal = TopicPageEmission(page.copy(), false, fromNetwork = true)
         }
-        val reader = mountAppliedFlagWithManualClock(repository)
+        val reader = mountAppliedFlagWithManualClock(repository, handle = handle)
         val originalOffset = compose.runOnIdle {
             assertMeasuredFlagMarkerAligned(reader)
             reader.list.firstVisibleItemScrollOffset.also { repository.network.complete(Unit) }
@@ -491,6 +491,11 @@ class TopicLandingAlignmentComposeTest {
         compose.runOnIdle {
             assertTrue(reader.list.firstVisibleItemScrollOffset > originalOffset)
             assertMeasuredFlagMarkerAligned(reader)
+        }
+        // The re-pin outlives the acknowledgement: the saved position must follow it to its resting place.
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.runOnIdle {
+            assertEquals(reader.list.firstVisibleItemScrollOffset, handle.get<Int>("topic.anchorOffset"))
         }
     }
 
@@ -519,21 +524,23 @@ class TopicLandingAlignmentComposeTest {
         }
     }
 
-    private fun assertMeasuredFlagMarkerAligned(reader: Reader) {
-        assertEquals(55, reader.list.visiblePostKey())
-        val row = reader.list.layoutInfo.visibleItemsInfo.single { it.key == 55 }
+    private fun assertMeasuredFlagMarkerAligned(reader: Reader, postId: Int = 55) {
+        assertEquals(postId, reader.list.visiblePostKey())
+        val row = reader.list.layoutInfo.visibleItemsInfo.single { it.key == postId }
         assertTrue(row.size > reader.list.layoutInfo.viewportEndOffset)
         assertTrue(reader.markerHeightPx > 0)
-        assertEquals(reader.markerHeightPx, row.size - reader.list.firstVisibleItemScrollOffset)
+        val markerTop = row.size - reader.markerHeightPx - reader.list.firstVisibleItemScrollOffset
+        assertEquals(reader.list.layoutInfo.viewportEndOffset / 2, markerTop)
     }
 
     private fun mountAppliedFlagWithManualClock(
         repository: FlagResumeRepository,
         viewportHeight: Dp = 300.dp,
+        handle: SavedStateHandle = SavedStateHandle(),
     ): Reader {
         val allowSnap = CompletableDeferred<Unit>()
         val reader = mountFlagReader(
-            repository, SavedStateHandle(), allowSnap = allowSnap, viewportHeight = viewportHeight,
+            repository, handle, allowSnap = allowSnap, viewportHeight = viewportHeight,
         ).value
         compose.mainClock.autoAdvance = false
         compose.runOnIdle { allowSnap.complete(Unit) }

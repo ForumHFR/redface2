@@ -2104,8 +2104,8 @@ internal fun smileyDisplayBox(
     measured: Map<String, IntSize?>,
     maxWidthSp: Int,
 ): InlineMediaBox {
-    val base = when (smiley.kind) {
-        is SmileyKind.Builtin -> builtinPreseedSize
+    val base = when (val kind = smiley.kind) {
+        is SmileyKind.Builtin -> builtinSmileySize(kind.code)
         is SmileyKind.Perso -> {
             val size = smiley.imageUrl?.let { measured[it] }
             if (size != null) intrinsicSmileyDisplaySize(PixelSize(size.width, size.height)) else persoColdFallbackSize

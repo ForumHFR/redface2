@@ -1360,7 +1360,7 @@ class PrivateMessageThreadContentTest {
         )
         val basket = mutableStateOf(selected)
         mountQuoteBasket(state, basket)
-        compose.onNodeWithText("Citer 2").assertIsDisplayed()
+        compose.onNodeWithText("❝2").assertIsDisplayed()
 
         compose.runOnIdle {
             val mode = state.value.mode as PrivateMessageThreadUiState.Mode.Content
@@ -1390,7 +1390,7 @@ class PrivateMessageThreadContentTest {
         val basket = mutableStateOf(listOf(checkNotNull(alice.toPrivateMessageQuoteSelectionOrNull(1)), bobSelection))
         mountQuoteBasket(state, basket)
 
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(bobSelection), basket.value) }
     }
 
@@ -1427,11 +1427,11 @@ class PrivateMessageThreadContentTest {
         }
 
         compose.onNodeWithText("Post de Alice masqué").assertIsDisplayed()
-        compose.onNodeWithText("Citer 3").performClick()
+        compose.onNodeWithText("❝3").performClick()
         compose.runOnIdle { assertEquals(listOf(2 to listOf(selections.first())), delivered) }
 
         compose.onNodeWithText("Afficher").performClick()
-        compose.onNodeWithText("Citer 3").performClick()
+        compose.onNodeWithText("❝3").performClick()
         compose.runOnIdle {
             assertEquals(2, delivered.size)
             assertEquals(2 to selections.take(2), delivered.last())
@@ -1457,7 +1457,7 @@ class PrivateMessageThreadContentTest {
         compose.onNodeWithText("Copier le texte").assertIsEnabled()
         compose.onNodeWithText("Ne plus masquer cet utilisateur").assertIsDisplayed()
         compose.onNodeWithText("Ajouter à la citation multiple").performClick()
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
         compose.runOnIdle { assertEquals(QuoteLocator(1, 102, 2), basket.value.single().locator) }
         compose.onNodeWithContentDescription("Options du message").performClick()
         compose.onNodeWithText("Retirer de la citation multiple").performClick()
@@ -1620,7 +1620,7 @@ class PrivateMessageThreadContentTest {
         compose.onNodeWithText("First page message").assertDoesNotExist()
         compose.onNodeWithText("Afficher").performClick()
         compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
 
         compose.runOnIdle {
             // The recap repeats the selected message ID while the basket still points to page 1.
@@ -1634,7 +1634,7 @@ class PrivateMessageThreadContentTest {
             )
         }
         compose.onNodeWithText("Second page message").assertIsDisplayed()
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
 
         compose.runOnIdle {
             val mode = state.value.mode as PrivateMessageThreadUiState.Mode.Content
@@ -1646,12 +1646,12 @@ class PrivateMessageThreadContentTest {
             )
         }
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
 
         // A fullscreen viewer can dispose the reader without touching the navigation-owned basket.
         compose.runOnIdle { showReader.value = false }
         compose.onNodeWithTag(PRIVATE_MESSAGE_THREAD_READER_TAG).assertDoesNotExist()
-        compose.onNodeWithText("Citer 1").assertDoesNotExist()
+        compose.onNodeWithText("❝1").assertDoesNotExist()
         val secondPage = compose.runOnIdle { state.value }
         val secondPageMode = secondPage.mode as PrivateMessageThreadUiState.Mode.Content
         compose.runOnIdle {
@@ -1660,10 +1660,10 @@ class PrivateMessageThreadContentTest {
             )
         }
         compose.runOnIdle { showReader.value = true }
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
         compose.runOnIdle { state.value = secondPage }
         compose.onNodeWithText("Post de Bob masqué").assertIsDisplayed()
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
 
         compose.runOnIdle { state.value = firstPage }
         compose.onNodeWithText("Post de Alice masqué").assertIsDisplayed()
@@ -1697,13 +1697,13 @@ class PrivateMessageThreadContentTest {
 
         compose.onNodeWithText("Afficher").performClick()
         compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
         compose.runOnIdle { state.value = secondPage }
         compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
-        compose.onNodeWithText("Citer 2").assertIsDisplayed()
+        compose.onNodeWithText("❝2").assertIsDisplayed()
 
         compose.runOnIdle { showReader.value = false }
-        compose.onNodeWithText("Citer 2").assertDoesNotExist()
+        compose.onNodeWithText("❝2").assertDoesNotExist()
         val secondPageMode = secondPage.mode as PrivateMessageThreadUiState.Mode.Content
         // The repository emits both Settings writes while the reader is absent.
         compose.runOnIdle {
@@ -1715,7 +1715,7 @@ class PrivateMessageThreadContentTest {
         compose.runOnIdle { showReader.value = true }
 
         val bobSelection = checkNotNull(bob.toPrivateMessageQuoteSelectionOrNull(page = 2))
-        compose.onNodeWithText("Citer 1").assertIsDisplayed().performClick()
+        compose.onNodeWithText("❝1").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(listOf(bobSelection), basket.value)
             assertEquals(listOf(2 to listOf(bobSelection)), delivered)
@@ -1739,7 +1739,7 @@ class PrivateMessageThreadContentTest {
         compose.onNodeWithText("Revealed message").assertIsDisplayed()
         compose.runOnIdle { state.value = contentState(messages = listOf(post), canReply = true) }
         compose.onNodeWithContentDescription(QUOTE_TARGET_DESCRIPTION).performClick()
-        compose.onNodeWithText("Citer 1").assertIsDisplayed()
+        compose.onNodeWithText("❝1").assertIsDisplayed()
 
         compose.runOnIdle { state.value = blocked }
         compose.onNodeWithText("Post de Alice masqué").assertIsDisplayed()

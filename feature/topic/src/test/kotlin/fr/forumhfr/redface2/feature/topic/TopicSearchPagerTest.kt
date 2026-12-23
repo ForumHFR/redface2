@@ -1,12 +1,17 @@
 package fr.forumhfr.redface2.feature.topic
 
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
@@ -98,6 +103,35 @@ class TopicSearchPagerTest {
         compose.onNodeWithContentDescription("Page suivante").performClick()
 
         assertEquals(listOf(41), opened)
+    }
+
+    @Test
+    fun `an armed basket takes the place of the reply button`() {
+        val writable = occurrence.copy(topic = occurrence.topic.copy(canReply = true))
+        var basket by mutableStateOf(listOf(12, 14))
+        val tapped = mutableListOf<String>()
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                TopicBottomActionsHost(
+                    state = state.copy(mode = writable, isAuthenticated = true),
+                    loaded = writable,
+                    bottomActionsVisible = true,
+                    multiQuoteSelection = basket,
+                    onOpenPage = {},
+                    onReply = { _, _ -> tapped += "reply" },
+                    onMultiQuote = { _, _ -> tapped += "quotes" },
+                    onClearMultiQuote = { basket = emptyList() },
+                )
+            }
+        }
+
+        val quotes = compose.onNodeWithContentDescription("Citer 2 messages sélectionnés")
+        compose.onNodeWithContentDescription("Répondre").assertDoesNotExist()
+        quotes.performClick()
+        quotes.performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("Répondre").performClick()
+
+        assertEquals(listOf("quotes", "reply"), tapped)
     }
 
     @Test

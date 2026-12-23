@@ -184,7 +184,7 @@ class TopicPostCardMultiQuoteTest {
         composeTestRule.onNodeWithText(REMOVE_LABEL).assertDoesNotExist()
         composeTestRule.onNodeWithText(ADD_LABEL).assertDoesNotExist()
         composeTestRule.onNodeWithContentDescription("Modifier").assert(header).assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithContentDescription("édité").assert(header).assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("01/01/1970 01:00:00, édité").assert(header).assertIsDisplayed()
         composeTestRule.onNodeWithText("cité 2 fois").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription(REMOVE_DESC)
             .assert(header and button)
