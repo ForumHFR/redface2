@@ -516,7 +516,36 @@ class TopicLandingAlignmentComposeTest {
         compose.mainClock.advanceTimeBy(3_000)
         compose.runOnIdle {
             assertLastReadAtTop(reader)
+            assertEquals(55, handle.get<Int>("topic.anchorPostId"))
+            assertEquals(2, handle.get<Int>("topic.anchorIndex"))
             assertEquals(0, handle.get<Int>("topic.anchorOffset"))
+        }
+    }
+
+    @Test
+    fun `unread rows finish a clamped landing on the last page without a resume marker`() {
+        resumeFlagReading = false
+        val reader = mountClampedFlag()
+        compose.mainClock.advanceTimeBy(3_000)
+        confirmPage()
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle { assertLastReadAtTop(reader) }
+    }
+
+    @Test
+    fun `a scrollbar drag right after the unread rows arrived is kept`() {
+        val reader = mountClampedFlag()
+        compose.mainClock.advanceTimeBy(3_000)
+        confirmPage()
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle {
+            assertLastReadAtTop(reader)
+            reader.list.requestScrollToItem(3, 40)
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.runOnIdle {
+            assertEquals(60, reader.list.visiblePostKey())
+            assertEquals(40, reader.list.firstVisibleItemScrollOffset)
         }
     }
 
@@ -545,6 +574,7 @@ class TopicLandingAlignmentComposeTest {
         }
     }
 
+    private var resumeFlagReading = true
     private var confirmFlagPage: () -> Unit = {}
 
     private fun confirmPage() = compose.runOnIdle { confirmFlagPage() }
@@ -750,7 +780,8 @@ class TopicLandingAlignmentComposeTest {
     private fun newFlagReader(repository: FlagResumeRepository, handle: SavedStateHandle): Reader {
         val topic = repository.cached
         val request = TopicRequest(
-            topic.cat, topic.post, topic.page, scrollTo = 55, forceRefresh = true, resumeFlagReading = true,
+            topic.cat, topic.post, topic.page,
+            scrollTo = 55, forceRefresh = true, resumeFlagReading = resumeFlagReading,
         )
         val model = submitFeedbackTestViewModel(repository, request = request, savedStateHandle = handle)
         models += model

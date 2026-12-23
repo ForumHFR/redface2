@@ -924,7 +924,7 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
     // (snapped fully above the viewport while the marker height is still 0) : reading 0 there would
     // flip the decision back to top-of-post and make the loop oscillate between the two pins.
     var targetSize = measuredSizeOf(target) ?: 0
-    repeat(REANCHOR_MAX_FRAMES) { frame ->
+    for (frame in 0 until REANCHOR_MAX_FRAMES) {
         withFrameNanos { }
         if (isScrollInProgress) return false // user took over — never fight a manual scroll
         measuredSizeOf(target)?.let { targetSize = it }
@@ -945,7 +945,7 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
                 ownerStillValid = ownerStillValid(),
             )
         ) {
-            ReanchorStep.Stop -> return true
+            ReanchorStep.Stop -> break
             is ReanchorStep.Continue -> {
                 stableFrames = step.stableFrames
                 if (step.repin) scrollToItem(target, targetOffset)
@@ -1005,6 +1005,7 @@ internal suspend fun TopicListAlignment.applyPostLanding(
     // #197 — repin only a successful snap while media settles. An interrupted snap yields to the reader.
     if (scrolled != null) {
         val topic = loaded.displayTopic
+        val landed = model.state.value.placement().copy(mode = loaded)
         val untouched = list.reanchorWhileMediaSettles(scrolled, landing) {
             val current = model.state.value
             // Placement can be briefly absent as identical rows are laid out under a new state.
@@ -1012,34 +1013,32 @@ internal suspend fun TopicListAlignment.applyPostLanding(
                 current.placement().hasFlagRows(marker, topic) && placed?.hasFlagRows(marker, topic) != false)
         }
         saveSettledLanding(model, list)
-        if (untouched && loaded.provisional && marker?.exact == true) {
-            finishClampedLanding(model, list, marker, landing)
-        }
+        if (untouched) finishClampedLanding(model, list, landed, effect, landing)
     }
 }
 
 /**
  * The cached page often ends with the last-read post, so the landing stops at the end of the list. The
  * unread posts then arrive from the network below it: finish the landing with them, unless the reader
- * has moved the list since.
+ * has moved the list since. A single snap: the re-pin already watched the media settle, and a second
+ * one could undo a drag of the scrollbar.
  */
 private suspend fun TopicListAlignment.finishClampedLanding(
     model: TopicViewModel,
     list: LazyListState,
-    marker: TopicUiState.EntryReadMarker,
+    landed: TopicPlacement,
+    effect: TopicEffect.ScrollToPost,
     landing: LandingAlignment,
 ) {
+    if (!effect.lastRead || (landed.mode as? TopicUiState.Mode.Loaded)?.provisional != true) return
     fun position() = list.firstVisibleItemKey() to list.firstVisibleItemScrollOffset
-    fun ownsPage() = model.state.value.let { it.request.page == marker.page && it.entryReadMarker == marker }
+    fun ownsPage() = model.state.value.placement().copy(mode = landed.mode) == landed
     val rest = position()
     model.state.first { !ownsPage() || (it.mode as? TopicUiState.Mode.Loaded)?.provisional != true }
-    val fresh = awaitPage(model, marker.page) ?: return
-    if (!ownsPage() || list.isScrollInProgress || position() != rest) return
-    val target = fresh.topic.posts.itemIndex(marker.targetId) ?: return
-    // Already at its goal, the landing does not move.
-    if (list.landOn(target, landing) && list.reanchorWhileMediaSettles(target, landing, ::ownsPage)) {
-        saveSettledLanding(model, list)
-    }
+    val fresh = awaitPage(model, landed.page)
+        ?.takeIf { ownsPage() && !list.isScrollInProgress && position() == rest }
+    val target = fresh?.topic?.posts?.itemIndex(effect.numreponse) ?: return
+    if (list.landOn(target, landing)) saveSettledLanding(model, list)
 }
 
 /**
