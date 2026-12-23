@@ -11540,6 +11540,10 @@ internal class FakeUserPreferencesRepository(
         postActions.value = postActions.value.copy(format = format)
     }
 
+    override suspend fun setQuotesReplaceReply(enabled: Boolean) {
+        postActions.value = postActions.value.copy(quotesReplaceReply = enabled)
+    }
+
     override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(topicEgoQuoteEnabled)
 
     override suspend fun setTopicEgoQuoteEnabled(enabled: Boolean) = Unit

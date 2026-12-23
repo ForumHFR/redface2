@@ -9,6 +9,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
 
 internal val POST_ACTION_PLACEMENT_KEY = stringPreferencesKey("post_action_placement")
 internal val POST_ACTION_FORMAT_KEY = stringPreferencesKey("post_action_format")
+internal val QUOTES_REPLACE_REPLY_KEY = booleanPreferencesKey("quotes_replace_reply")
 private val legacyQuoteActionsKey = booleanPreferencesKey("quote_actions_in_header")
 
 internal object PostActionPreferencesMigration : DataMigration<Preferences> {

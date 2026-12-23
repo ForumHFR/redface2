@@ -4664,6 +4664,8 @@ class TopicFormViewModelTest {
 
         override suspend fun setPostActionFormat(format: PostActionFormat) = Unit
 
+        override suspend fun setQuotesReplaceReply(enabled: Boolean) = Unit
+
         override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(true)
 
         override suspend fun setTopicEgoQuoteEnabled(enabled: Boolean) = Unit

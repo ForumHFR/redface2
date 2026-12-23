@@ -44,6 +44,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -1336,6 +1337,39 @@ class PrivateMessageThreadContentTest {
         compose.onNodeWithText("Ne plus masquer cet utilisateur").assertIsDisplayed()
         compose.onNodeWithText("Ajouter à la citation multiple").assertDoesNotExist()
         compose.onNodeWithText("Citer").assertDoesNotExist()
+    }
+
+    // Real fonts: the write button is as wide as its label.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `arming the basket never moves the page buttons`() {
+        val selection = QuoteSelection(
+            locator = QuoteLocator(page = 2, numreponse = 102, ref = 2),
+            author = "Bob",
+            excerpt = "Current page",
+        )
+        val initial = contentState(
+            messages = listOf(message(102, "Bob", "Current page").copy(quoteRef = 2)),
+            page = 2,
+            totalPages = 4,
+            canReply = true,
+        )
+        val state = mutableStateOf(initial)
+        val basket = mutableStateOf(emptyList<QuoteSelection>())
+        mountQuoteBasket(state, basket)
+        fun pages() = listOf("Page précédente", "Page suivante").map {
+            compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot()
+        }
+        for (replaces in listOf(true, false)) {
+            compose.runOnIdle {
+                state.value = initial.copy(postActions = PostActionPreferences(quotesReplaceReply = replaces))
+                basket.value = emptyList()
+            }
+            val before = pages()
+            compose.runOnIdle { basket.value = listOf(selection) }
+            assertEquals("replaces=$replaces", before, pages())
+            compose.onNodeWithContentDescription("Citer 1 message sélectionné").assertIsDisplayed()
+        }
     }
 
     @Test

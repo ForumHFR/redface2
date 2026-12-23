@@ -423,6 +423,10 @@ class SettingsViewModel @Inject constructor(
                 updatePostActions(change = { it.copy(format = intent.format) }) {
                     userPreferencesRepository.setPostActionFormat(intent.format)
                 }
+            is SettingsIntent.QuotesReplaceReplyChanged ->
+                updatePostActions(change = { it.copy(quotesReplaceReply = intent.enabled) }) {
+                    userPreferencesRepository.setQuotesReplaceReply(intent.enabled)
+                }
             is SettingsIntent.LightSurfaceToneChanged -> updateLightSurfaceTone(intent.tone)
             is SettingsIntent.DarkSurfaceToneChanged -> updateDarkSurfaceTone(intent.tone)
             is SettingsIntent.DynamicColorEnabledChanged -> updateDynamicColor(intent.enabled)

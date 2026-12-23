@@ -493,6 +493,8 @@ internal fun buildSettingsCatalogue(
                     stringResource(R.string.settings_post_actions_both),
                     stringResource(R.string.settings_post_actions_text),
                     stringResource(R.string.settings_post_actions_icons),
+                    stringResource(R.string.settings_quotes_replace_reply_title),
+                    stringResource(R.string.settings_quotes_replace_reply_description),
                     stringResource(R.string.settings_colors_accent_title),
                     stringResource(R.string.settings_colors_custom_label),
                     stringResource(R.string.settings_colors_system_title),

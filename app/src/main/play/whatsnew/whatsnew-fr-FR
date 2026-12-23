@@ -1,5 +1,3 @@
-Redface 2 v0.76.13 — dev.
-- Messages sélectionnés : « ❝N » remplace le bouton Répondre et reprend les citations.
-- En-tête : date plus courte, les icônes restent sur la ligne du pseudo.
-- Drapeaux : les non-lus commencent au plus bas à mi-écran.
-- Smileys :??:, :bounce:, :jap: et quatre autres à leur vraie taille.
+Redface 2 v0.76.14 — dev.
+- Sélectionner un message ne décale plus les boutons de page en bas de l'écran.
+- Nouveau réglage dans Affichage : « ❝N » remplace le bouton Répondre, ou s'affiche à côté.

@@ -62,6 +62,13 @@ internal fun PostActionsSettings(state: SettingsState, onIntent: (SettingsIntent
         enabled = !state.isUpdatingPostActions,
         onSelected = { onIntent(SettingsIntent.PostActionFormatChanged(it)) },
     )
+    DisplayToggleRow(
+        title = stringResource(R.string.settings_quotes_replace_reply_title),
+        description = stringResource(R.string.settings_quotes_replace_reply_description),
+        checked = state.postActions.quotesReplaceReply,
+        enabled = !state.isUpdatingPostActions,
+        onCheckedChange = { onIntent(SettingsIntent.QuotesReplaceReplyChanged(it)) },
+    )
     if (state.postActionsError) {
         PreferencePersistError(R.string.settings_post_actions_persist_failed)
     }

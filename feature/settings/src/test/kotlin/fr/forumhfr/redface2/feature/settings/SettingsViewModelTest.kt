@@ -979,11 +979,12 @@ class SettingsViewModelTest {
     @Test
     fun `post action preferences roll back optimistic placement and format after failed writes`() = runTest {
         val viewModel = newViewModel()
-        val expected = PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS)
+        val expected = PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS, quotesReplaceReply = false)
         assertEquals(PostActionPreferences(), viewModel.state.value.postActions)
 
         viewModel.submit(SettingsIntent.PostActionPlacementChanged(PostActionPlacement.BOTH))
         viewModel.submit(SettingsIntent.PostActionFormatChanged(PostActionFormat.ICONS))
+        viewModel.submit(SettingsIntent.QuotesReplaceReplyChanged(false))
         assertEquals(expected, repository.observePostActions().first())
         assertEquals(expected, viewModel.state.value.postActions)
 
@@ -3007,6 +3008,12 @@ class SettingsViewModelTest {
             postActionsWriteGate?.await()
             check(!failOnPostActionsSet) { "boom" }
             postActions.value = postActions.value.copy(format = format)
+        }
+
+        override suspend fun setQuotesReplaceReply(enabled: Boolean) {
+            postActionsWriteGate?.await()
+            check(!failOnPostActionsSet) { "boom" }
+            postActions.value = postActions.value.copy(quotesReplaceReply = enabled)
         }
 
         private val egoQuoteEnabled = MutableStateFlow(true)

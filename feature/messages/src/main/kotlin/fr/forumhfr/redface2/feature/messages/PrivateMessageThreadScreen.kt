@@ -12,7 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -704,6 +705,7 @@ internal fun PrivateMessageThreadContent(
                 } else {
                     0
                 },
+                quotesReplaceReply = state.postActions.quotesReplaceReply,
                 pageChrome = threadPageFabChrome(
                     showPageFabs = state.showPageFabs,
                     content = content,
@@ -1464,6 +1466,7 @@ private data class ThreadBottomActionCallbacks(
 private fun ThreadBottomActions(
     canReply: Boolean,
     multiQuoteCount: Int,
+    quotesReplaceReply: Boolean,
     pageChrome: ThreadPageFabChrome,
     callbacks: ThreadBottomActionCallbacks,
 ) {
@@ -1475,6 +1478,15 @@ private fun ThreadBottomActions(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Leftmost: showing it moves none of the others.
+        if (!quotesReplaceReply && multiQuoteCount > 0) {
+            MessageMultiQuoteFab(
+                count = multiQuoteCount,
+                onClick = callbacks.onMultiQuote,
+                onClear = callbacks.onClearMultiQuote,
+                replacesReply = false,
+            )
+        }
         if (pageChrome.show) {
             ThreadFabSlot(visible = pageChrome.canGoPrevious) {
                 PageFab(
@@ -1497,9 +1509,10 @@ private fun ThreadBottomActions(
                 )
             }
         }
-        // Topic parity: with an armed basket, the quote action takes the reply button's place.
-        ThreadFabSlot(visible = canReply || multiQuoteCount > 0) {
-            if (multiQuoteCount > 0) {
+        // Topic parity: by default an armed basket takes the reply button's place.
+        val quotesInReplySlot = quotesReplaceReply && multiQuoteCount > 0
+        ThreadFabSlot(visible = canReply || quotesInReplySlot) {
+            if (quotesInReplySlot) {
                 MessageMultiQuoteFab(
                     count = multiQuoteCount,
                     onClick = callbacks.onMultiQuote,
@@ -1529,9 +1542,15 @@ private fun ThreadFabSlot(visible: Boolean, content: @Composable () -> Unit) {
 /**
  * #1074 — visible « Citer N » entry to the MP editor. A long press mirrors the topic affordance and
  * clears the complete scoped basket without navigating; the semantics exposes both gestures.
+ * [replacesReply] gives it the label and the metrics of the reply FAB, so the page FABs stay put.
  */
 @Composable
-internal fun MessageMultiQuoteFab(count: Int, onClick: () -> Unit, onClear: () -> Unit) {
+internal fun MessageMultiQuoteFab(
+    count: Int,
+    onClick: () -> Unit,
+    onClear: () -> Unit,
+    replacesReply: Boolean = true,
+) {
     val label = pluralStringResource(R.plurals.messages_multi_quote_count, count, count)
     val clearLabel = stringResource(R.string.messages_multi_quote_clear)
     Surface(
@@ -1548,18 +1567,24 @@ internal fun MessageMultiQuoteFab(count: Int, onClick: () -> Unit, onClear: () -
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         shadowElevation = 6.dp,
     ) {
-        // Same metrics as the extended reply FAB it replaces, so the page FABs stay put.
         Row(
             modifier = Modifier
-                .sizeIn(minHeight = 56.dp)
-                .padding(start = 16.dp, end = 20.dp),
+                // The M3 extended FAB is never narrower than 80.dp.
+                .sizeIn(minWidth = if (replacesReply) 80.dp else 56.dp, minHeight = 56.dp)
+                .padding(start = 16.dp, end = if (replacesReply) 20.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.widthIn(min = RedfaceIconDefaults.Size), contentAlignment = Alignment.Center) {
-                Text(text = "❝$count", style = MaterialTheme.typography.labelLarge)
+            // The pencil's exact width: a wider count spills into the gaps instead of moving the cluster.
+            Text(
+                text = "❝$count",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.width(RedfaceIconDefaults.Size).wrapContentWidth(unbounded = true),
+            )
+            if (replacesReply) {
+                Text(text = stringResource(R.string.messages_reply), style = MaterialTheme.typography.labelLarge)
             }
-            Text(text = stringResource(R.string.messages_reply), style = MaterialTheme.typography.labelLarge)
         }
     }
 }

@@ -689,6 +689,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                     format = PostActionFormat.entries.firstOrNull {
                         it.name == prefs[POST_ACTION_FORMAT_KEY]
                     } ?: PostActionFormat.TEXT,
+                    quotesReplaceReply = prefs[QUOTES_REPLACE_REPLY_KEY] ?: true,
                 )
             }
             .distinctUntilChanged()
@@ -703,6 +704,12 @@ class DataStoreUserPreferencesRepository @Inject constructor(
     override suspend fun setPostActionFormat(format: PostActionFormat) {
         persist {
             dataStore.edit { it[POST_ACTION_FORMAT_KEY] = format.name }
+        }
+    }
+
+    override suspend fun setQuotesReplaceReply(enabled: Boolean) {
+        persist {
+            dataStore.edit { it[QUOTES_REPLACE_REPLY_KEY] = enabled }
         }
     }
 

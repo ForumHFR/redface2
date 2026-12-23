@@ -330,6 +330,8 @@
     <string name="settings_post_actions_both">Les deux</string>
     <string name="settings_post_actions_text">Texte</string>
     <string name="settings_post_actions_icons">Icônes</string>
+    <string name="settings_quotes_replace_reply_title">Répondre avec les citations</string>
+    <string name="settings_quotes_replace_reply_description">Quand des messages sont sélectionnés, le bouton « ❝N » prend la place du crayon. Désactivé : les deux boutons restent affichés.</string>
     <string name="settings_post_actions_persist_failed">Impossible d’enregistrer le réglage des boutons.</string>
     <string name="settings_post_actions_preview_body">Un message pour voir où apparaissent les boutons.</string>
     <string name="settings_post_actions_preview_menu" translatable="false">⋯</string>

@@ -280,7 +280,7 @@ private fun NavBarLabelsSetting(
 }
 
 @Composable
-private fun DisplayToggleRow(
+internal fun DisplayToggleRow(
     title: String,
     description: String,
     checked: Boolean,
