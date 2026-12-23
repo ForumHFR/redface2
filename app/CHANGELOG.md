@@ -16,6 +16,22 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.76.13` — `internal` (dev) — 2026-12-23
+
+Citations ([#480](https://github.com/ForumHFR/redface2/issues/480)), décidé après l'appel à avis du 22/12 sur le topic DEV :
+- Tant que des messages sont sélectionnés, « ❝N » prend la place du bouton pour répondre, dans les sujets et les MP. Un tap répond avec ces citations ; un appui long vide la sélection. « Citer » et « + Citer » ne changent pas.
+
+En-tête des messages, sujets et MP ([#480](https://github.com/ForumHFR/redface2/issues/480)) :
+- Date plus courte : `29/12 12h12:12` pour l'année en cours, `29/12/25 12h12` pour les autres. La date complète reste dans le menu « ⋯ ».
+- Boutons en haut et en icônes : ils restent sur la ligne du pseudo. Quand la place manque, c'est la date qui se réduit : « édité » devient un pictogramme, puis l'icône du message, les secondes, ce pictogramme et l'heure disparaissent. Sur un écran très étroit, les boutons passent encore sur leur propre ligne.
+- Un message d'une ligne sans boutons en bas a une hauteur minimale.
+
+Reprise depuis un drapeau ([#1137](https://github.com/ForumHFR/redface2/issues/1137)) :
+- Les messages non lus commencent au plus bas au milieu de l'écran, sauf si la page se termine avant. Ils pouvaient commencer tout en bas quand le dernier message lu remplissait presque l'écran.
+
+Smileys ([#989](https://github.com/ForumHFR/redface2/issues/989)) :
+- `:??:` n'est plus réduit. Même correction pour `:ange:`, `:bounce:`, `:hello:`, `:jap:`, `:non:` et `:sleep:`.
+
 ## `0.76.12` — `internal` (dev) — 2026-12-22
 
 La build dev précédente, `app-v425` du 21/12, portait par erreur le numéro `0.77.0`, réservé à la prochaine bêta. Les versions dev reprennent en `0.76.x`. Cette entrée couvre tout ce qui a changé depuis `0.76.11`.

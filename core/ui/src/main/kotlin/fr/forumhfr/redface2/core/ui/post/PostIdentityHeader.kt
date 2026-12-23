@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,8 +27,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.ui.R
 import fr.forumhfr.redface2.core.ui.avatar.DEFAULT_AVATAR_SIZE
 import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
+import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 
 /**
  * #351 — the poster-identity line shared by the topic post card and the private-message thread card:
@@ -51,8 +53,9 @@ import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
  *    `PostIdentityHeaderTest` (contract, both directions) plus one exactly-one-heading assert per
  *    production variant (`TopicPostCardFullWidthTest`, `MessageCardShellSmokeTest`).
  *  - [editedLabel] (optional) — the accessible label for the edit marker (#483/#1051).
- *  - [moodIcon] (optional) — the topic's mood icon number (#340). With header actions, the date and
- *    icon can wrap as a group ahead of the time and edit marker. [dateText] uses a space before its time.
+ *  - [moodIcon] (optional) — the topic's mood icon number (#340).
+ *  - [actions] (optional) — icon actions stay on the identity row. The date line gives way instead: the
+ *    edit marker becomes an icon, then the mood icon, the seconds, the edit marker and the time go, in that order.
  *  - [supportingContentColorOverride] — lets a structural two-tone band make the date explicit
  *    (white for moderation); `null` preserves the historical `onSurfaceVariant` role.
  *  - [subline] (optional) — extra line under the date; unused by the topic now, available for MP.
@@ -82,7 +85,7 @@ import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
 fun PostIdentityHeader(
     author: String,
     avatarUrl: String?,
-    dateText: String,
+    date: PostHeaderDate,
     modifier: Modifier = Modifier,
     onAvatarClick: (() -> Unit)? = null,
     onAvatarClickLabel: String? = null,
@@ -101,7 +104,7 @@ fun PostIdentityHeader(
 ) {
     val supportingContentColor =
         supportingContentColorOverride ?: MaterialTheme.colorScheme.onSurfaceVariant
-    val metadata = PostDateMetadata(dateText, editedLabel, moodIcon)
+    val metadata = PostDateMetadata(date, editedLabel, moodIcon)
     val identity: @Composable (Boolean) -> Unit = { inlineActions ->
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -163,7 +166,7 @@ fun PostIdentityHeader(
                 PostIdentityMetadata(
                     metadata = metadata,
                     color = supportingContentColor,
-                    wrapGroups = actions != null,
+                    adaptive = actions != null,
                 )
                 subline?.invoke()
             }
@@ -188,43 +191,48 @@ fun PostIdentityHeader(
             reservedWidth = avatarSpacing +
                 (if (onAvatarClick == null) DEFAULT_AVATAR_SIZE else PostActionTargetSize) +
                 (if (trailing == null) 0.dp else PostActionTargetSize),
-            metadata = metadata,
             modifier = modifier,
             identity = identity,
         )
     }
 }
 
-private data class PostDateMetadata(val text: String, val editedLabel: String?, val moodIcon: Int?) {
-    val date: String get() = text.substringBeforeLast(' ')
-    val time: String get() = text.substringAfterLast(' ', missingDelimiterValue = "")
+private data class PostDateMetadata(val date: PostHeaderDate, val editedLabel: String?, val moodIcon: Int?) {
+    /** From the complete line to the bare day. A header short of room takes the first one that fits. */
+    fun variants(): List<PostDateLine> = listOf(
+        PostDateLine(date.text, moodIcon, EditMarker.TEXT),
+        PostDateLine(date.text, moodIcon, EditMarker.ICON),
+        PostDateLine(date.text, null, EditMarker.ICON),
+        PostDateLine(date.short, null, EditMarker.ICON),
+        PostDateLine(date.short, null, EditMarker.NONE),
+        PostDateLine(date.day, null, EditMarker.NONE),
+    )
+
+    fun complete() = PostDateLine(date.text, moodIcon, EditMarker.TEXT)
+
+    fun fullDescription(): String = listOfNotNull(date.full, editedLabel).joinToString(", ")
 }
+
+private data class PostDateLine(val text: String, val moodIcon: Int?, val editMarker: EditMarker)
+
+private enum class EditMarker { TEXT, ICON, NONE }
 
 private fun editMarkerText(label: String) = "· $label"
 
+/**
+ * The icons keep their place beside the pseudo and the date line gives way. Only a header too narrow to
+ * leave [MIN_IDENTITY_WIDTH] for the pseudo sends the icons to their own row.
+ */
 @Composable
 private fun HeaderWithIconActions(
     actions: PostHeaderActions,
     reservedWidth: Dp,
-    metadata: PostDateMetadata,
     modifier: Modifier,
     identity: @Composable (Boolean) -> Unit,
 ) {
-    val textMeasurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelMedium
-    val inlineWidth = with(LocalDensity.current) {
-        val gap = DATE_METADATA_SPACING.roundToPx()
-        val iconWidth = if (metadata.moodIcon == null) 0 else gap + POST_MOOD_ICON_SIZE.roundToPx()
-        val dateWidth = textMeasurer.measure(metadata.date, style).size.width + iconWidth
-        val timeWidth = textMeasurer.measure(metadata.time, style).size.width
-        val editWidth = metadata.editedLabel?.let { textMeasurer.measure(editMarkerText(it), style).size.width } ?: 0
-        val timeGap = if (timeWidth > 0 && editWidth > 0) gap else 0
-        // The metadata can wrap between groups, so only the widest group needs to fit.
-        val metadataWidth = maxOf(dateWidth, timeWidth + timeGap + editWidth)
-        reservedWidth.roundToPx() + metadataWidth + PostActionTargetSize.roundToPx() * actions.actions.count
-    }
+    val inlineWidth = reservedWidth + MIN_IDENTITY_WIDTH + PostActionTargetSize * actions.actions.count
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val inline = constraints.maxWidth >= inlineWidth
+        val inline = maxWidth >= inlineWidth
         Column {
             identity(inline)
             if (!inline) {
@@ -235,58 +243,85 @@ private fun HeaderWithIconActions(
 }
 
 @Composable
-private fun PostIdentityMetadata(
-    metadata: PostDateMetadata,
-    color: Color,
-    wrapGroups: Boolean,
-) {
-    val spacing = Arrangement.spacedBy(DATE_METADATA_SPACING)
-    val moodIcon = metadata.moodIcon
-    val editedLabel = metadata.editedLabel
-    val editMarker: @Composable () -> Unit = {
-        if (editedLabel != null) {
-            Text(
-                text = editMarkerText(editedLabel),
-                style = MaterialTheme.typography.labelMedium,
-                color = color,
-                modifier = Modifier.semantics { contentDescription = editedLabel },
-            )
-        }
+private fun PostIdentityMetadata(metadata: PostDateMetadata, color: Color, adaptive: Boolean) {
+    if (!adaptive) {
+        PostDateLineRow(metadata.complete(), metadata, color, maxLines = Int.MAX_VALUE)
+        return
     }
-    when {
-        moodIcon == null && editedLabel == null -> PostIdentityDate(metadata.text, color)
-        wrapGroups -> {
-            FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) {
-                FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) {
-                    PostIdentityDate(metadata.date, color)
-                    moodIcon?.let { PostMoodIcon(it) }
+    val textMeasurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelMedium
+    val density = LocalDensity.current
+    BoxWithConstraints {
+        val line = remember(metadata, style, density, constraints.maxWidth, textMeasurer) {
+            val variants = metadata.variants()
+            variants.firstOrNull { candidate ->
+                with(density) {
+                    val gap = DATE_METADATA_SPACING.roundToPx()
+                    val markerWidth = when {
+                        metadata.editedLabel == null || candidate.editMarker == EditMarker.NONE -> 0
+                        candidate.editMarker == EditMarker.ICON -> gap + EDIT_MARKER_ICON_SIZE.roundToPx()
+                        else -> gap + textMeasurer.measure(editMarkerText(metadata.editedLabel), style).size.width
+                    }
+                    val moodWidth = if (candidate.moodIcon == null) 0 else gap + POST_MOOD_ICON_SIZE.roundToPx()
+                    textMeasurer.measure(candidate.text, style).size.width + moodWidth + markerWidth <=
+                        constraints.maxWidth
                 }
-                // Wrap the time and marker together whenever they fit. At larger font scales the
-                // group itself can wrap so both remain readable.
-                FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) {
-                    if (metadata.time.isNotEmpty()) PostIdentityDate(metadata.time, color)
-                    editMarker()
-                }
-            }
+            } ?: variants.last()
         }
-        else -> Row(horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) {
-            PostIdentityDate(metadata.text, color)
-            if (moodIcon == null) {
-                editMarker()
-            } else {
-                Row(horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) {
-                    PostMoodIcon(moodIcon)
-                    editMarker()
-                }
-            }
-        }
+        PostDateLineRow(line, metadata, color)
     }
 }
 
 @Composable
-private fun PostIdentityDate(text: String, color: Color) {
-    Text(text = text, style = MaterialTheme.typography.labelMedium, color = color)
+private fun PostDateLineRow(line: PostDateLine, metadata: PostDateMetadata, color: Color, maxLines: Int = 1) {
+    val editedLabel = metadata.editedLabel
+    // The marker announces itself while it is on screen; once dropped, the date carries it.
+    val reduced = line.text != metadata.date.text || (editedLabel != null && line.editMarker == EditMarker.NONE)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(DATE_METADATA_SPACING),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = line.text,
+            style = MaterialTheme.typography.labelMedium,
+            color = color,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (reduced) {
+                val description = if (line.editMarker == EditMarker.NONE) {
+                    metadata.fullDescription()
+                } else {
+                    metadata.date.full
+                }
+                Modifier.weight(1f, fill = false).semantics { contentDescription = description }
+            } else {
+                Modifier.weight(1f, fill = false)
+            },
+        )
+        line.moodIcon?.let { PostMoodIcon(it) }
+        when {
+            editedLabel == null || line.editMarker == EditMarker.NONE -> Unit
+            line.editMarker == EditMarker.ICON -> RedfaceVectorIcon(
+                resId = R.drawable.ic_edit,
+                contentDescription = editedLabel,
+                tint = color,
+                size = EDIT_MARKER_ICON_SIZE,
+            )
+            else -> Text(
+                text = editMarkerText(editedLabel),
+                style = MaterialTheme.typography.labelMedium,
+                color = color,
+                maxLines = 1,
+                modifier = Modifier.semantics { contentDescription = editedLabel },
+            )
+        }
+    }
 }
+
+private val EDIT_MARKER_ICON_SIZE = 12.dp
+
+/** Room for a few letters of the pseudo, below which sharing the row would hide the author. */
+private val MIN_IDENTITY_WIDTH = 48.dp
 
 private val DATE_METADATA_SPACING = 4.dp
 

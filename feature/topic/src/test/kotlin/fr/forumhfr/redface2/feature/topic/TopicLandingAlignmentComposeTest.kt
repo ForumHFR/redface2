@@ -421,8 +421,7 @@ class TopicLandingAlignmentComposeTest {
         }
         compose.runOnIdle {
             assertEquals(50, reader.list.visiblePostKey())
-            assertFalse(reader.list.canScrollForward)
-            assertTrue(reader.list.firstVisibleItemScrollOffset > reader.list.layoutInfo.viewportEndOffset)
+            assertMeasuredFlagMarkerAligned(reader, postId = 50)
         }
         compose.onNodeWithText(resumeMarkerText()).assertIsDisplayed()
     }
@@ -519,12 +518,13 @@ class TopicLandingAlignmentComposeTest {
         }
     }
 
-    private fun assertMeasuredFlagMarkerAligned(reader: Reader) {
-        assertEquals(55, reader.list.visiblePostKey())
-        val row = reader.list.layoutInfo.visibleItemsInfo.single { it.key == 55 }
+    private fun assertMeasuredFlagMarkerAligned(reader: Reader, postId: Int = 55) {
+        assertEquals(postId, reader.list.visiblePostKey())
+        val row = reader.list.layoutInfo.visibleItemsInfo.single { it.key == postId }
         assertTrue(row.size > reader.list.layoutInfo.viewportEndOffset)
         assertTrue(reader.markerHeightPx > 0)
-        assertEquals(reader.markerHeightPx, row.size - reader.list.firstVisibleItemScrollOffset)
+        val markerTop = row.size - reader.markerHeightPx - reader.list.firstVisibleItemScrollOffset
+        assertEquals(reader.list.layoutInfo.viewportEndOffset / 2, markerTop)
     }
 
     private fun mountAppliedFlagWithManualClock(

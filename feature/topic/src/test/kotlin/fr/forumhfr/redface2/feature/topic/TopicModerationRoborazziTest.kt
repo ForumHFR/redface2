@@ -118,7 +118,7 @@ class TopicModerationRoborazziTest {
     private fun moderationPost(): Post = Post(
         numreponse = 1112,
         author = "Modération",
-        date = Instant.parse("2026-08-29T10:15:00Z"),
+        date = Instant.parse("2025-08-29T10:15:00Z"),
         content = PostContent(
             blocks = listOf(
                 PostBlock.Paragraph(
@@ -153,7 +153,7 @@ class TopicModerationRoborazziTest {
         quotedAuthors = emptyList(),
         postIndex = null,
         signature = paragraph("Signature de la modération"),
-        editedAt = Instant.parse("2026-08-29T10:20:00Z"),
+        editedAt = Instant.parse("2025-08-29T10:20:00Z"),
         quoteRef = 1,
         citedCount = 2,
         isModerationPost = true,

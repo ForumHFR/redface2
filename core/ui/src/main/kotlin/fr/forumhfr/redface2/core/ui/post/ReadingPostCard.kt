@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
@@ -116,6 +117,7 @@ fun ReadingPostCard(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = if (hasFooter) 0.dp else m.cardBodyMinHeight)
                             .padding(
                                 start = m.cardBodyHorizontal,
                                 top = m.cardBodyTop,

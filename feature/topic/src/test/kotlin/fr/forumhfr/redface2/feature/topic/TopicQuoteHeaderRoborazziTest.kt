@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -22,8 +23,11 @@ import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.LocalPostDateClock
 import fr.forumhfr.redface2.testing.captureRoboImage
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,7 +52,7 @@ class TopicQuoteHeaderRoborazziTest {
 
     @Test
     fun bothTextAt360Dp() {
-        composeTestRule.setContent {
+        setContentIn2026 {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
@@ -74,8 +78,16 @@ class TopicQuoteHeaderRoborazziTest {
         )
     }
 
-    private fun capture(darkTheme: Boolean, fileName: String) {
+    /** Post headers leave out the current year: without a pinned clock the captures would change in January. */
+    private fun setContentIn2026(content: @Composable () -> Unit) {
+        val clock = Clock.fixed(Instant.parse("2026-12-23T12:00:00Z"), ZoneOffset.UTC)
         composeTestRule.setContent {
+            CompositionLocalProvider(LocalPostDateClock provides clock, content = content)
+        }
+    }
+
+    private fun capture(darkTheme: Boolean, fileName: String) {
+        setContentIn2026 {
             RedfaceTheme(darkTheme = darkTheme, amoledTheme = false, dynamicColor = false) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     Column(

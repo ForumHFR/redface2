@@ -66,4 +66,12 @@ class IntrinsicSmileyDisplaySizeTest {
     fun `capToWidth is defensive against a zero or negative container width`() {
         assertEquals(PixelSize(70, 50), capToWidth(PixelSize(70, 50), maxWidthSp = 0))
     }
+
+    @Test
+    fun `built-in sprites larger than the common box keep their native size`() {
+        assertEquals(PixelSize(15, 22), builtinSmileySize(":??:"))
+        assertEquals(PixelSize(31, 31), builtinSmileySize(":bounce:"))
+        assertEquals(PixelSize(16, 16), builtinSmileySize(":o"))
+        assertEquals(PixelSize(16, 16), builtinSmileySize(":unknown:"))
+    }
 }

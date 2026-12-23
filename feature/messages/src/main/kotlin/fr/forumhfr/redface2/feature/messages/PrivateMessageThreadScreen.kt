@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -95,6 +96,7 @@ import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.feedback.showAcknowledgement
+import fr.forumhfr.redface2.core.ui.icon.RedfaceIconDefaults
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
@@ -117,6 +119,7 @@ import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
+import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
@@ -1456,7 +1459,7 @@ private data class ThreadBottomActionCallbacks(
     val onClearMultiQuote: () -> Unit,
 )
 
-/** Bottom cluster: basket first, feature-owned page slots, then the stable reply affordance. */
+/** Bottom cluster: feature-owned page slots, then one write slot (reply, or the armed basket). */
 @Composable
 private fun ThreadBottomActions(
     canReply: Boolean,
@@ -1472,13 +1475,6 @@ private fun ThreadBottomActions(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (multiQuoteCount > 0) {
-            MessageMultiQuoteFab(
-                count = multiQuoteCount,
-                onClick = callbacks.onMultiQuote,
-                onClear = callbacks.onClearMultiQuote,
-            )
-        }
         if (pageChrome.show) {
             ThreadFabSlot(visible = pageChrome.canGoPrevious) {
                 PageFab(
@@ -1501,8 +1497,17 @@ private fun ThreadBottomActions(
                 )
             }
         }
-        ThreadFabSlot(visible = canReply) {
-            ThreadReplyFab(onReply = callbacks.onReply)
+        // Topic parity: with an armed basket, the quote action takes the reply button's place.
+        ThreadFabSlot(visible = canReply || multiQuoteCount > 0) {
+            if (multiQuoteCount > 0) {
+                MessageMultiQuoteFab(
+                    count = multiQuoteCount,
+                    onClick = callbacks.onMultiQuote,
+                    onClear = callbacks.onClearMultiQuote,
+                )
+            } else {
+                ThreadReplyFab(onReply = callbacks.onReply)
+            }
         }
     }
 }
@@ -1528,7 +1533,6 @@ private fun ThreadFabSlot(visible: Boolean, content: @Composable () -> Unit) {
 @Composable
 internal fun MessageMultiQuoteFab(count: Int, onClick: () -> Unit, onClear: () -> Unit) {
     val label = pluralStringResource(R.plurals.messages_multi_quote_count, count, count)
-    val shortLabel = stringResource(R.string.messages_multi_quote_short, count)
     val clearLabel = stringResource(R.string.messages_multi_quote_clear)
     Surface(
         modifier = Modifier
@@ -1544,13 +1548,18 @@ internal fun MessageMultiQuoteFab(count: Int, onClick: () -> Unit, onClear: () -
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         shadowElevation = 6.dp,
     ) {
-        Box(
+        // Same metrics as the extended reply FAB it replaces, so the page FABs stay put.
+        Row(
             modifier = Modifier
                 .sizeIn(minHeight = 56.dp)
-                .padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
+                .padding(start = 16.dp, end = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = shortLabel, style = MaterialTheme.typography.labelLarge)
+            Box(Modifier.widthIn(min = RedfaceIconDefaults.Size), contentAlignment = Alignment.Center) {
+                Text(text = "❝$count", style = MaterialTheme.typography.labelLarge)
+            }
+            Text(text = stringResource(R.string.messages_reply), style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -2015,7 +2024,7 @@ internal fun MessageCard(
                 PostIdentityHeader(
                     author = message.author,
                     avatarUrl = message.avatarUrl,
-                    dateText = message.date.asMessageDate(),
+                    date = rememberPostHeaderDate(message.date),
                     modifier = Modifier.padding(
                         horizontal = m.cardBodyHorizontal,
                         vertical = m.cardHeaderVertical,

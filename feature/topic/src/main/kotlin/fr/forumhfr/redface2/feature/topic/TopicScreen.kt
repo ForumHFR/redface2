@@ -150,6 +150,7 @@ import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
+import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.richQuoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
@@ -899,7 +900,7 @@ private fun MoveFavoriteConfirmDialog(
  * if a deep-link to a perso-heavy post drifts in practice (to validate on a cold-cache device).
  *
  * #1137 note — the pin is no longer always « target at offset 0 » : a flag landing whose post
- * overflows the viewport puts the top of the « Dernier message lu » marker on the landing line
+ * is taller than half the viewport puts the top of the « Dernier message lu » marker at mid-screen
  * ([LandingAlignment.LastReadMarker]), and the offset that achieves it depends on the post's CURRENT
  * height. That height is the very thing
  * a cold decode changes (the post inflates as its own images land), so the desired offset is
@@ -963,11 +964,10 @@ internal sealed interface LandingAlignment {
 
     /**
      * Flag-tap landing (`TopicEffect.ScrollToPost.lastRead`, set by the ViewModel's flag entry
-     * producer only) : when the post overflows the viewport, the TOP of the « Dernier message lu »
-     * separator — rendered at the bottom of the same item — comes to the landing line, so the marker
-     * is the first thing on screen and the first unread post follows it ; the post body itself is
-     * entirely above the line. When the post fits, top-of-post as before. The decision itself is the
-     * pure [lastReadLandingOffset].
+     * producer only) : the first unread post always gets the lower half of the screen. A post that
+     * fits in the upper half lands on its top ; a taller one is pushed up until the « Dernier message
+     * lu » separator, rendered at the bottom of the same item, sits at mid-screen. The decision itself
+     * is the pure [lastReadLandingOffset].
      *
      * [markerHeightPx] is read per decision, not captured : the marker is measured where it is
      * composed (`onLastReadMarkerMeasured`), possibly after the first snap ; `0` while unmeasured.
@@ -1225,29 +1225,23 @@ private fun TopicEffect.isScrollEffect(): Boolean =
  * #1137 — pure alignment decision of a last-read landing ([LandingAlignment.LastReadMarker]),
  * extracted so it is unit-testable without a `LazyListState` (same stance as [reanchorStep]).
  *
- * Returns the `scrollToItem` offset the target item should rest at :
- *  - `0` — the item fits below the landing line ([itemHeight] <= [viewportHeight]) : top-of-post,
- *    the historical landing, unchanged ;
- *  - [itemHeight] − [markerHeight] — the item overflows : the TOP of the marker comes to the landing
- *    line. Only the item's last [markerHeight] px (the marker) stay on screen, above the first unread
- *    post ; the post body is entirely above the line. An unmeasured marker (`0`) degrades to the
- *    whole item scrolled off, i.e. the first unread post at the top.
+ * Returns the `scrollToItem` offset the target item should rest at : `0` (top of post) while the post
+ * body fits in the upper half of the viewport, otherwise what brings the TOP of the marker to
+ * mid-screen. Both rules meet at the half, so a post growing past it never jumps.
  *
- * Re-evaluated on every re-anchor frame : the post GROWS while its images decode (cold cache), so
- * both the fit decision and the offset move with it — a decision frozen on the first frame would let
- * the marker drift down as the post inflates. Defensive on garbage : a non-positive height (nothing
- * laid out yet) and a marker at least as tall as its item return `0` — never a negative offset,
- * never a move decided on unmeasured geometry.
+ * Re-evaluated on every re-anchor frame : the post GROWS while its images decode (cold cache), and a
+ * decision frozen on the first frame would let the marker drift down as the post inflates. A
+ * non-positive height (nothing laid out yet) returns `0` — never a move decided on unmeasured geometry.
  *
  * @param itemHeight measured main-axis size of the target item (post card + marker)
  * @param viewportHeight main-axis span available below the landing line —
  *   `LazyListLayoutInfo.viewportEndOffset` (the top content padding sits above that line)
  * @param markerHeight measured height of the « Dernier message lu » separator, `0` while unknown
  */
-internal fun lastReadLandingOffset(itemHeight: Int, viewportHeight: Int, markerHeight: Int): Int = when {
-    itemHeight <= 0 || viewportHeight <= 0 -> 0
-    itemHeight <= viewportHeight -> 0
-    else -> (itemHeight - markerHeight.coerceAtLeast(0)).coerceAtLeast(0)
+internal fun lastReadLandingOffset(itemHeight: Int, viewportHeight: Int, markerHeight: Int): Int {
+    if (itemHeight <= 0 || viewportHeight <= 0) return 0
+    val postHeight = itemHeight - markerHeight.coerceAtLeast(0)
+    return (postHeight - viewportHeight / 2).coerceAtLeast(0)
 }
 
 /**
@@ -2807,8 +2801,7 @@ internal fun TopicPostList(
                     // through — it is a rule, not an island card.
                     // #1137 — measured where it is composed, OUTSIDE the separator padding (the
                     // outer modifier sees the padded size) : the flag landing puts the marker's top
-                    // edge on the landing line, i.e. keeps exactly this many px of the item on
-                    // screen.
+                    // edge at mid-screen at the lowest.
                     LastReadMarker(
                         modifier = Modifier
                             .onSizeChanged {
@@ -3731,7 +3724,7 @@ private fun TopicPostIdentityHeader(
     PostIdentityHeader(
         author = post.author,
         avatarUrl = post.avatarUrl,
-        dateText = post.date.asTopicDate(),
+        date = rememberPostHeaderDate(post.date),
         modifier = modifier,
         onAvatarClick = onOpenProfile,
         onAvatarClickLabel = openProfileLabel,
@@ -3868,8 +3861,7 @@ private val topicDateFormatter = DateTimeFormatter
     .ofPattern("dd/MM/yyyy HH:mm:ss", Locale.FRANCE)
     .withZone(ZoneId.of("Europe/Paris"))
 
-// `internal` (#362): PostMenuSheet renders the post date and the « Édité le … » line with the
-// exact same format as the post header, so both surfaces always agree.
+// The post menu always shows the complete date, which the header may shorten.
 internal fun java.time.Instant.asTopicDate(): String = topicDateFormatter.format(this)
 
 /**
@@ -4116,11 +4108,10 @@ internal fun TopicBottomActionsHost(
  * small-FAB footprint, empty-but-measured while unavailable, so nothing ever shifts sideways when an
  * affordance (dis)appears — page 1 hides ‹ without moving ›, and « Répondre » materialising after
  * the parse no longer displaces the page FABs under the user's finger (misclics,
- * dev feedback antiseptiqueIncolore). Two deliberate exceptions:
+ * dev feedback antiseptiqueIncolore). Two deliberate choices:
  *  - the #383 « FABs de page » preference OFF drops the ‹/› SLOTS entirely (the user opted out of
  *    page navigation here; there is nothing to keep stable);
- *  - the « ❝N » multi-quote slot is reserved like the others (its arming is a user action, but its
- *    appearance must not shift « Répondre »).
+ *  - « ❝N » and « Répondre » share the last slot, so arming the basket moves nothing.
  * An empty slot renders nothing and carries no semantics — invisible to TalkBack.
  */
 @Composable
@@ -4148,16 +4139,7 @@ private fun TopicBottomActions(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // #291/#599 — the « ❝N » multi-quote slot sits at the FAR LEFT of the cluster: arming the
-        // basket materialises it without shifting ‹ › ✎ (nothing is to its left), and while empty
-        // its reserved footprint reads as leading whitespace instead of a hole inside the cluster.
-        // NOT governed by the #383 page-FABs preference: it is a write affordance the user
-        // explicitly armed, not page navigation (call-site zeroes the count when quoting is
-        // unavailable).
-        FabSlot(visible = multiQuoteCount > 0) {
-            MultiQuoteFab(count = multiQuoteCount, onClick = onMultiQuote, onClear = onClearMultiQuote)
-        }
-        // #383 — the preference only governs the ‹/› page FABs; « Répondre » keeps its own gate.
+        // #383 — the preference only governs the ‹/› page FABs; the write slot keeps its own gate.
         if (showPageFabs) {
             FabSlot(visible = canGoPrevious) {
                 PageFab(
@@ -4180,8 +4162,15 @@ private fun TopicBottomActions(
                 )
             }
         }
-        FabSlot(visible = showReply) {
-            ReplyFab(onClick = onReply)
+        // One write action at a time: with an armed basket, « ❝N » takes the pencil's place so a tap
+        // there cannot open a reply without the selected quotes. The call-site zeroes the count when
+        // quoting is unavailable.
+        FabSlot(visible = showReply || multiQuoteCount > 0) {
+            if (multiQuoteCount > 0) {
+                MultiQuoteFab(count = multiQuoteCount, onClick = onMultiQuote, onClear = onClearMultiQuote)
+            } else {
+                ReplyFab(onClick = onReply)
+            }
         }
     }
 }

@@ -20,6 +20,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.ui.post.PostActionRow
 import fr.forumhfr.redface2.core.ui.post.PostActions
 import fr.forumhfr.redface2.core.ui.post.PostCardShell
+import fr.forumhfr.redface2.core.ui.post.PostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
@@ -80,7 +81,7 @@ private fun PostActionsPreview(preferences: PostActionPreferences, emphasis: Pos
                 PostIdentityHeader(
                     author = stringResource(R.string.settings_colors_preview_pseudo),
                     avatarUrl = null,
-                    dateText = stringResource(R.string.settings_colors_preview_date),
+                    date = PostHeaderDate(stringResource(R.string.settings_colors_preview_date)),
                     modifier = horizontalPadding.padding(vertical = metrics.cardHeaderVertical),
                     actions = actions.forHeader(preferences),
                     trailing = { PreviewPostMenu() },
