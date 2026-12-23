@@ -12,9 +12,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val PostDateZone: ZoneId = ZoneId.of("Europe/Paris")
-private val CurrentYearFormatter = postDateFormatter("dd/MM HH'h'mm:ss")
-private val CurrentYearShortFormatter = postDateFormatter("dd/MM HH'h'mm")
-private val OtherYearFormatter = postDateFormatter("dd/MM/yy HH'h'mm")
+private val CurrentYearFormatter = postDateFormatter("dd/MM HH:mm:ss")
+private val CurrentYearShortFormatter = postDateFormatter("dd/MM HH:mm")
+private val OtherYearFormatter = postDateFormatter("dd/MM/yy HH:mm")
 private val CurrentYearDayFormatter = postDateFormatter("dd/MM")
 private val OtherYearDayFormatter = postDateFormatter("dd/MM/yy")
 private val FullFormatter = postDateFormatter("dd/MM/yyyy HH:mm:ss")
@@ -34,7 +34,7 @@ data class PostHeaderDate(
     val full: String = text,
 )
 
-/** Current year: `29/12 12h12:12`. Any other year: `29/12/25 12h12`. */
+/** Current year: `29/12 12:12:12`. Any other year: `29/12/25 12:12`. */
 internal fun postHeaderDate(date: Instant, now: Instant): PostHeaderDate {
     val full = FullFormatter.format(date)
     if (Year.from(date.atZone(PostDateZone)) != Year.from(now.atZone(PostDateZone))) {

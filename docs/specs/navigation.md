@@ -196,8 +196,8 @@ L'écran central de l'app. Affiche les posts d'un topic avec pagination.
   (« En haut », « En bas », « Les deux ») et « Style des boutons » (« Texte », « Icônes »).
   Les deux choix s’appliquent à « Citer », « + Citer » et « Modifier » dans les sujets et les MP.
   Par défaut, les boutons sont en bas, en texte. L’ancienne bascule activée devient « En haut » et « Icônes ».
-- **En-tête de message, date et icônes (sujets et MP)** — la date s'écrit `29/12 12h12:12` pour l'année en cours et
-  `29/12/25 12h12` pour les autres (fuseau `Europe/Paris`). En haut et en icônes, les boutons restent sur la ligne
+- **En-tête de message, date et icônes (sujets et MP)** — la date s'écrit `29/12 12:12:12` pour l'année en cours et
+  `29/12/25 12:12` pour les autres (fuseau `Europe/Paris`). En haut et en icônes, les boutons restent sur la ligne
   du pseudo ; c'est la ligne de date qui se réduit, dans cet ordre : « édité » devient un pictogramme, puis
   disparaissent l'icône du message, les secondes, le pictogramme « édité » et l'heure. La date complète et
   « Édité le … » restent dans le menu `⋯`, et TalkBack lit la date complète. Les boutons ne passent sur leur propre

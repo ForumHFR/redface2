@@ -1368,7 +1368,15 @@ class PrivateMessageThreadContentTest {
             val before = pages()
             compose.runOnIdle { basket.value = listOf(selection) }
             assertEquals("replaces=$replaces", before, pages())
-            compose.onNodeWithContentDescription("Citer 1 message sélectionné").assertIsDisplayed()
+            val quotes = compose.onNodeWithContentDescription("Citer 1 message sélectionné")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            val expectedSide = if (replaces) {
+                quotes.left >= before.last().right
+            } else {
+                quotes.right <= before.first().left
+            }
+            assertTrue("replaces=$replaces", expectedSide)
         }
     }
 

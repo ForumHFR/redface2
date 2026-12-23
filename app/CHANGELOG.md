@@ -22,6 +22,9 @@ Citations ([#480](https://github.com/ForumHFR/redface2/issues/480)) :
 - Sélectionner un message ne décale plus les boutons de page en bas de l'écran, dans les sujets et les MP.
 - Nouveau réglage « Répondre avec les citations » (Réglages › Affichage), activé par défaut. Désactivé, « ❝N » s'affiche à côté du bouton pour répondre au lieu de le remplacer.
 
+En-tête des messages, sujets et MP :
+- L'heure s'écrit avec des deux-points : `29/12 12:12:12` pour l'année en cours, `29/12/25 12:12` pour les autres.
+
 ## `0.76.13` — `internal` (dev) — 2026-12-23
 
 Citations ([#480](https://github.com/ForumHFR/redface2/issues/480)), décidé après l'appel à avis du 22/12 sur le topic DEV :

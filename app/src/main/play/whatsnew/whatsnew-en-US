@@ -1,3 +1,4 @@
 Redface 2 v0.76.14 — dev.
 - Selecting a post no longer shifts the page buttons at the bottom of the screen.
 - New Display setting: "❝N" replaces the reply button, or appears next to it.
+- Header: time is written 12:12:12 again.

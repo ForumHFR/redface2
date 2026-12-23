@@ -1,9 +1,13 @@
 package fr.forumhfr.redface2.feature.topic
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -19,6 +23,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -147,20 +152,23 @@ class TopicSearchPagerTest {
         var replaces by mutableStateOf(true)
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                TopicBottomActionsHost(
-                    state = state.copy(
-                        mode = writable,
-                        isAuthenticated = true,
-                        postActions = PostActionPreferences(quotesReplaceReply = replaces),
-                    ),
-                    loaded = writable,
-                    bottomActionsVisible = true,
-                    multiQuoteSelection = basket,
-                    onOpenPage = {},
-                    onReply = { _, _ -> },
-                    onMultiQuote = { _, _ -> },
-                    onClearMultiQuote = {},
-                )
+                // Right-anchored like the reader's FAB slot, so a width change shows as a shift.
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+                    TopicBottomActionsHost(
+                        state = state.copy(
+                            mode = writable,
+                            isAuthenticated = true,
+                            postActions = PostActionPreferences(quotesReplaceReply = replaces),
+                        ),
+                        loaded = writable,
+                        bottomActionsVisible = true,
+                        multiQuoteSelection = basket,
+                        onOpenPage = {},
+                        onReply = { _, _ -> },
+                        onMultiQuote = { _, _ -> },
+                        onClearMultiQuote = {},
+                    )
+                }
             }
         }
         fun pages() = listOf("Page précédente", "Page suivante").map {
@@ -171,7 +179,11 @@ class TopicSearchPagerTest {
             val before = pages()
             compose.runOnIdle { basket = listOf(12) }
             assertEquals("replaces=$mode", before, pages())
-            compose.onNodeWithContentDescription("Citer 1 message sélectionné").assertIsDisplayed()
+            val quotes = compose.onNodeWithContentDescription("Citer 1 message sélectionné")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            val expectedSide = if (mode) quotes.left >= before.last().right else quotes.right <= before.first().left
+            assertTrue("replaces=$mode", expectedSide)
             compose.onAllNodesWithContentDescription("Répondre").assertCountEquals(if (mode) 0 else 1)
         }
     }

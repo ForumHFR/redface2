@@ -76,7 +76,7 @@ internal fun PostActionsSettings(state: SettingsState, onIntent: (SettingsIntent
 }
 
 /** Fixed sample, so the preview shortens its date the way a real header does. */
-private val PreviewDate = PostHeaderDate("29/12 12h12:12", short = "29/12 12h12", day = "29/12")
+private val PreviewDate = PostHeaderDate("29/12 12:12:12", short = "29/12 12:12", day = "29/12")
 
 @Composable
 private fun PostActionsPreview(preferences: PostActionPreferences, emphasis: PostHeaderEmphasis) {
