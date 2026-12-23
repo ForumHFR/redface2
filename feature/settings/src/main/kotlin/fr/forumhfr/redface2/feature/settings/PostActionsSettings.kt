@@ -68,6 +68,9 @@ internal fun PostActionsSettings(state: SettingsState, onIntent: (SettingsIntent
     PostActionsPreview(state.postActions, state.themeColorPreferences.postHeaderEmphasis)
 }
 
+/** Fixed sample, so the preview shortens its date the way a real header does. */
+private val PreviewDate = PostHeaderDate("29/12 12h12:12", short = "29/12 12h12", day = "29/12")
+
 @Composable
 private fun PostActionsPreview(preferences: PostActionPreferences, emphasis: PostHeaderEmphasis) {
     val actions = PostActions(onQuote = {}, onToggleMultiQuote = {}, onEdit = {}, interactive = false)
@@ -81,7 +84,7 @@ private fun PostActionsPreview(preferences: PostActionPreferences, emphasis: Pos
                 PostIdentityHeader(
                     author = stringResource(R.string.settings_colors_preview_pseudo),
                     avatarUrl = null,
-                    date = PostHeaderDate(stringResource(R.string.settings_colors_preview_date)),
+                    date = PreviewDate,
                     modifier = horizontalPadding.padding(vertical = metrics.cardHeaderVertical),
                     actions = actions.forHeader(preferences),
                     trailing = { PreviewPostMenu() },
