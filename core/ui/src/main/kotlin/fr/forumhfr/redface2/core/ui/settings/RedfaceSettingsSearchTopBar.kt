@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import fr.forumhfr.redface2.core.ui.R
+import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 
 /**
  * #494 — the settings shell top bar with an activable search field, built on the Material 3 stable
@@ -62,83 +63,85 @@ fun RedfaceSettingsSearchTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
-    TopAppBar(
-        modifier = modifier,
-        scrollBehavior = scrollBehavior,
-        colors = TopAppBarDefaults.topAppBarColors(
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        navigationIcon = {
-            // Search active → the icon CLOSES the search. Otherwise it's a back affordance, shown only
-            // when [onBack] is provided : a top-level/root use (Réglages onglet, #494 v2) passes null so
-            // no dead back button appears (Codex P2).
-            if (searchActive) {
-                NavigationIconButton(
-                    label = labels.closeSearchContentDescription,
-                    onClick = { onSearchActiveChange(false) },
-                )
-            } else if (onBack != null) {
-                NavigationIconButton(
-                    label = labels.backContentDescription,
-                    onClick = onBack,
-                )
-            }
-        },
-        title = {
-            if (searchActive) {
-                // Auto-focus + open the keyboard as soon as the search field enters composition
-                // (i.e. when search is activated): without this the field shows but stays unfocused.
-                val focusRequester = remember { FocusRequester() }
-                LaunchedEffect(Unit) { focusRequester.requestFocus() }
-                TextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                    singleLine = true,
-                    placeholder = { Text(labels.searchPlaceholder) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    // Filtering is live; the IME "Search" action just dismisses the keyboard.
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                )
-            } else {
-                Text(labels.title)
-            }
-        },
-        actions = {
-            if (searchActive) {
-                if (query.isNotEmpty()) {
-                    val clearLabel = labels.clearSearchContentDescription
+    ChristmasTopBar {
+        TopAppBar(
+            modifier = modifier,
+            scrollBehavior = scrollBehavior,
+            colors = TopAppBarDefaults.topAppBarColors(
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
+            navigationIcon = {
+                // Search active → the icon CLOSES the search. Otherwise it's a back affordance, shown only
+                // when [onBack] is provided : a top-level/root use (Réglages onglet, #494 v2) passes null so
+                // no dead back button appears (Codex P2).
+                if (searchActive) {
+                    NavigationIconButton(
+                        label = labels.closeSearchContentDescription,
+                        onClick = { onSearchActiveChange(false) },
+                    )
+                } else if (onBack != null) {
+                    NavigationIconButton(
+                        label = labels.backContentDescription,
+                        onClick = onBack,
+                    )
+                }
+            },
+            title = {
+                if (searchActive) {
+                    // Auto-focus + open the keyboard as soon as the search field enters composition
+                    // (i.e. when search is activated): without this the field shows but stays unfocused.
+                    val focusRequester = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                    TextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                        singleLine = true,
+                        placeholder = { Text(labels.searchPlaceholder) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        // Filtering is live; the IME "Search" action just dismisses the keyboard.
+                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        ),
+                    )
+                } else {
+                    Text(labels.title)
+                }
+            },
+            actions = {
+                if (searchActive) {
+                    if (query.isNotEmpty()) {
+                        val clearLabel = labels.clearSearchContentDescription
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.semantics { contentDescription = clearLabel },
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = null,
+                            )
+                        }
+                    }
+                } else {
+                    val openLabel = labels.openSearchContentDescription
                     IconButton(
-                        onClick = { onQueryChange("") },
-                        modifier = Modifier.semantics { contentDescription = clearLabel },
+                        onClick = { onSearchActiveChange(true) },
+                        modifier = Modifier.semantics { contentDescription = openLabel },
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_close),
+                            painter = painterResource(R.drawable.ic_search),
                             contentDescription = null,
                         )
                     }
+                    actions()
                 }
-            } else {
-                val openLabel = labels.openSearchContentDescription
-                IconButton(
-                    onClick = { onSearchActiveChange(true) },
-                    modifier = Modifier.semantics { contentDescription = openLabel },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_search),
-                        contentDescription = null,
-                    )
-                }
-                actions()
-            }
-        },
-    )
+            },
+        )
+    }
 }
 
 /** Bouton de navigation (flèche retour / fermer la recherche) partagé par le top bar de réglages. */

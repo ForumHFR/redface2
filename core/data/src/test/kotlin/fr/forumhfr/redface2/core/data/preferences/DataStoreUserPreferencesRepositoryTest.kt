@@ -177,6 +177,9 @@ class DataStoreUserPreferencesRepositoryTest {
         override fun writePostHeaderEmphasis(emphasis: PostHeaderEmphasis) {
             stored = stored.copy(postHeaderEmphasis = emphasis)
         }
+        override fun writeChristmasSweater(enabled: Boolean) {
+            stored = stored.copy(christmasSweater = enabled)
+        }
         override fun writeThemeColorPreferences(preferences: ThemeColorPreferences) {
             colorWrites += preferences
             super.writeThemeColorPreferences(preferences)
@@ -1029,6 +1032,7 @@ class DataStoreUserPreferencesRepositoryTest {
             darkSurfaceTone = DarkSurfaceTone.AMOLED,
             dynamicColorEnabled = true,
             postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+            christmasSweater = true,
         )
 
         repository.setThemeColorPreferences(preferences)

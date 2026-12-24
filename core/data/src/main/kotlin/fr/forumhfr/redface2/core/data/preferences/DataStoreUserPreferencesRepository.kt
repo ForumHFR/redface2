@@ -387,6 +387,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                         prefs[KEY_AMOLED_ENABLED] = latest.darkSurfaceTone == DarkSurfaceTone.AMOLED
                         prefs[KEY_DYNAMIC_COLOR_ENABLED] = latest.dynamicColorEnabled
                         prefs[KEY_POST_HEADER_EMPHASIS] = latest.postHeaderEmphasis.name
+                        prefs[KEY_CHRISTMAS_SWEATER] = latest.christmasSweater
                     }
                     backfillThemeColorBootstrap(latest)
                 }
@@ -1285,6 +1286,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             darkSurfaceTone = readDarkSurfaceTone(prefs),
             dynamicColorEnabled = prefs[KEY_DYNAMIC_COLOR_ENABLED] ?: false,
             postHeaderEmphasis = readPostHeaderEmphasis(prefs),
+            christmasSweater = prefs[KEY_CHRISTMAS_SWEATER] ?: false,
         )
 
     /**
@@ -1531,6 +1533,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val KEY_LIGHT_SURFACE_TONE = stringPreferencesKey("light_surface_tone")
         val KEY_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
         val KEY_POST_HEADER_EMPHASIS = stringPreferencesKey("post_header_emphasis")
+        val KEY_CHRISTMAS_SWEATER = booleanPreferencesKey("christmas_sweater")
 
         // #1207 — opt-in Android chooser for every explicit external-link opening.
         val KEY_ALWAYS_ASK_LINK_APP = booleanPreferencesKey("always_ask_link_app")

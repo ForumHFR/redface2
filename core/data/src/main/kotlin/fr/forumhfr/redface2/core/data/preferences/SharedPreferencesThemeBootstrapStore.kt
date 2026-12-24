@@ -49,6 +49,7 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         postHeaderEmphasis = prefs.getString(KEY_POST_HEADER_EMPHASIS, null)
             ?.let { stored -> PostHeaderEmphasis.entries.firstOrNull { it.name == stored } }
             ?: PostHeaderEmphasis.SUBTLE,
+        christmasSweater = prefs.getBoolean(KEY_CHRISTMAS_SWEATER, false),
     )
 
     // Per-key helpers stay non-blocking: observeThemeMode can backfill on the main thread.
@@ -78,6 +79,10 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         prefs.edit().putString(KEY_POST_HEADER_EMPHASIS, emphasis.name).apply()
     }
 
+    override fun writeChristmasSweater(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CHRISTMAS_SWEATER, enabled).apply()
+    }
+
     // Both callers (disk hydration and successful persist) run on IO in the repository. Wait for
     // the mirror's disk write so a process exit after this call keeps the confirmed first-frame theme.
     @SuppressLint("ApplySharedPref")
@@ -88,6 +93,7 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
             putBoolean(KEY_AMOLED_ENABLED, preferences.darkSurfaceTone == DarkSurfaceTone.AMOLED)
             putBoolean(KEY_DYNAMIC_COLOR_ENABLED, preferences.dynamicColorEnabled)
             putString(KEY_POST_HEADER_EMPHASIS, preferences.postHeaderEmphasis.name)
+            putBoolean(KEY_CHRISTMAS_SWEATER, preferences.christmasSweater)
         }.commit()
     }
 
@@ -135,6 +141,7 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         const val KEY_LIGHT_SURFACE_TONE = "light_surface_tone"
         const val KEY_DYNAMIC_COLOR_ENABLED = "dynamic_color_enabled"
         const val KEY_POST_HEADER_EMPHASIS = "post_header_emphasis"
+        const val KEY_CHRISTMAS_SWEATER = "christmas_sweater"
         const val CUSTOM_ACCENT_STORAGE_VALUE = "CUSTOM"
         const val MIN_RGB = 0x000000
         const val MAX_RGB = 0xFFFFFF

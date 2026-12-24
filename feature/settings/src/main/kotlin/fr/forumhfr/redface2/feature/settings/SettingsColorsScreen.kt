@@ -49,6 +49,8 @@ import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
+import fr.forumhfr.redface2.core.domain.preferences.forumToday
+import fr.forumhfr.redface2.core.domain.preferences.isChristmasSeason
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
@@ -97,6 +99,7 @@ private fun rememberSettingsColorsEnvironment(themeMode: ThemeMode): SettingsCol
     return SettingsColorsEnvironment(
         effectiveDark = effectiveDark,
         systemColorsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+        christmasSeason = isChristmasSeason(forumToday()),
     )
 }
 
@@ -108,6 +111,7 @@ internal data class SettingsColorsCallbacks(
 internal data class SettingsColorsEnvironment(
     val effectiveDark: Boolean,
     val systemColorsAvailable: Boolean,
+    val christmasSeason: Boolean = false,
 )
 
 @Composable
@@ -140,6 +144,15 @@ internal fun SettingsColorsContent(
                 preferences = state.themeColorPreferences,
                 darkTheme = environment.effectiveDark,
             )
+            if (environment.christmasSeason) {
+                ColorsToggleRow(
+                    title = stringResource(R.string.settings_colors_christmas_title),
+                    description = stringResource(R.string.settings_colors_christmas_description),
+                    checked = state.themeColorPreferences.christmasSweater,
+                    enabled = state.canChangeThemeColors,
+                    onCheckedChange = { callbacks.onIntent(SettingsIntent.ChristmasSweaterChanged(it)) },
+                )
+            }
             SettingsSectionTitle(
                 title = stringResource(R.string.settings_theme_title),
                 description = stringResource(R.string.settings_theme_intro),

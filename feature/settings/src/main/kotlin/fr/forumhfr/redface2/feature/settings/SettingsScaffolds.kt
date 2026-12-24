@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsSearchTopBarLabels
+import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 
 /**
  * #494 — resolves the localized labels for the settings shell search top bar from feature strings,
@@ -47,32 +48,34 @@ internal fun SettingsSubPageTopBar(
     subtitle: String? = null,
 ) {
     val backLabel = stringResource(R.string.settings_back)
-    TopAppBar(
-        title = {
-            Column {
-                Text(title)
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    ChristmasTopBar {
+        TopAppBar(
+            title = {
+                Column {
+                    Text(title)
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.semantics { contentDescription = backLabel },
+                ) {
+                    Icon(
+                        painter = painterResource(fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back),
+                        contentDescription = null,
                     )
                 }
-            }
-        },
-        navigationIcon = {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.semantics { contentDescription = backLabel },
-            ) {
-                Icon(
-                    painter = painterResource(fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back),
-                    contentDescription = null,
-                )
-            }
-        },
-        actions = { topBarActions?.invoke() },
-    )
+            },
+            actions = { topBarActions?.invoke() },
+        )
+    }
 }
 
 /** Settings sub-page shell with an optional account subtitle and account menu. */

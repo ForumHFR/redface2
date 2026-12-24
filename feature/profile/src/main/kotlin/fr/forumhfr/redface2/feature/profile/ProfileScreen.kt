@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.model.UserProfile
 import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
+import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 
 /**
  * Phase 2 finish (#208) — full profile screen.
@@ -109,38 +110,40 @@ internal fun ProfileScreen(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = when (val mode = state.mode) {
-                            is ProfileUiState.Mode.Loaded -> mode.profile.pseudo
-                            else -> state.pseudoHint.ifEmpty {
-                                stringResource(R.string.profile_title_fallback)
-                            }
-                        },
-                    )
-                },
-                navigationIcon = {
-                    // detekt ForbiddenImport blocks `androidx.compose.material.*` (incl.
-                    // `material-icons-core`), so `Icons.AutoMirrored.Filled.ArrowBack` is off-limits.
-                    // A text « ← » glyph proved unstable as an icon (size depends on the system font,
-                    // baseline and font-scale — cf. Codex review), so use a local dp-sized vector
-                    // drawable rendered with material3 `Icon` (allowed: material3, not material). The
-                    // a11y label stays on the IconButton; the icon is decorative (contentDescription
-                    // = null) to avoid duplicate semantics. TalkBack still announces « Retour, bouton ».
-                    val backLabel = stringResource(R.string.profile_back)
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = backLabel },
-                    ) {
-                        Icon(
-                            painter = painterResource(fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
+            ChristmasTopBar {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = when (val mode = state.mode) {
+                                is ProfileUiState.Mode.Loaded -> mode.profile.pseudo
+                                else -> state.pseudoHint.ifEmpty {
+                                    stringResource(R.string.profile_title_fallback)
+                                }
+                            },
                         )
-                    }
-                },
-            )
+                    },
+                    navigationIcon = {
+                        // detekt ForbiddenImport blocks `androidx.compose.material.*` (incl.
+                        // `material-icons-core`), so `Icons.AutoMirrored.Filled.ArrowBack` is off-limits.
+                        // A text « ← » glyph proved unstable as an icon (size depends on the system font,
+                        // baseline and font-scale — cf. Codex review), so use a local dp-sized vector
+                        // drawable rendered with material3 `Icon` (allowed: material3, not material). The
+                        // a11y label stays on the IconButton; the icon is decorative (contentDescription
+                        // = null) to avoid duplicate semantics. TalkBack still announces « Retour, bouton ».
+                        val backLabel = stringResource(R.string.profile_back)
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.semantics { contentDescription = backLabel },
+                        ) {
+                            Icon(
+                                painter = painterResource(fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Column(

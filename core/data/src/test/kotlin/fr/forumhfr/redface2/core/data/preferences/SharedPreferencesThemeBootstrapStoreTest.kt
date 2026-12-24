@@ -80,6 +80,7 @@ class SharedPreferencesThemeBootstrapStoreTest {
             darkSurfaceTone = DarkSurfaceTone.AMOLED,
             dynamicColorEnabled = true,
             postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+            christmasSweater = true,
         )
 
         store.writeThemeColorPreferences(preferences)
