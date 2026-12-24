@@ -17,9 +17,14 @@ import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
+import fr.forumhfr.redface2.core.domain.preferences.christmasSweaterActive
+import fr.forumhfr.redface2.core.domain.preferences.forSeason
+import fr.forumhfr.redface2.core.domain.preferences.forumToday
 import fr.forumhfr.redface2.core.domain.preferences.toAccentPreset
 import fr.forumhfr.redface2.core.ui.browser.LocalAlwaysAskLinkApp
 import fr.forumhfr.redface2.core.ui.theme.DisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
+import fr.forumhfr.redface2.core.ui.theme.withSweaterAccent
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageCorners
@@ -39,6 +44,7 @@ import fr.forumhfr.redface2.core.ui.theme.withRedfaceSlateTertiary
 import fr.forumhfr.redface2.core.ui.theme.withRedfaceSurfaceTones
 import fr.forumhfr.redface2.core.ui.viewer.LocalViewerBarsIntent
 import fr.forumhfr.redface2.core.ui.viewer.ViewerBarsIntent
+import java.time.LocalDate
 
 @Composable
 // LongParameterList: a theme composable legitimately takes several orthogonal, defaulted inputs
@@ -57,17 +63,22 @@ fun RedfaceTheme(
     // #1207 — chooser policy is global and read by the external-link menu leaves.
     alwaysAskLinkApp: Boolean = false,
     dynamicColor: Boolean = false,
+    // Decides whether the opt-in seasonal look applies; a parameter so tests can pick the date.
+    today: LocalDate = forumToday(),
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val resolvedColorPreferences = themeColorPreferences ?: legacyThemeColorPreferences(
+    val storedColorPreferences = themeColorPreferences ?: legacyThemeColorPreferences(
         amoledTheme = amoledTheme,
         accentColor = accentColor,
         dynamicColor = dynamicColor,
     )
+    val resolvedColorPreferences = storedColorPreferences.forSeason(today)
     val viewerBarsIntent = remember { ViewerBarsIntent() }
-    val colorScheme = remember(context, darkTheme, resolvedColorPreferences) {
+    val sweater = storedColorPreferences.christmasSweaterActive(today)
+    val colorScheme = remember(context, darkTheme, resolvedColorPreferences, sweater) {
         redfaceColorScheme(context, darkTheme, resolvedColorPreferences)
+            .let { scheme -> if (sweater) scheme.withSweaterAccent(darkTheme) else scheme }
     }
     val tileOutline = remember(darkTheme, resolvedColorPreferences.lightSurfaceTone, colorScheme.outlineVariant) {
         tileOutlineFor(resolvedColorPreferences.lightSurfaceTone, darkTheme, colorScheme.outlineVariant)
@@ -96,6 +107,7 @@ fun RedfaceTheme(
         // `remember`: an activity re-creation rebuilds it empty on purpose, because the viewer's own
         // chrome state is not saved either — the shell seeds the first frame from its active route.
         LocalViewerBarsIntent provides viewerBarsIntent,
+        LocalChristmasSweater provides sweater,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -187,4 +199,5 @@ fun redfaceBootstrapWindowBackground(
     context: Context,
     darkTheme: Boolean,
     preferences: ThemeColorPreferences,
-): androidx.compose.ui.graphics.Color = redfaceColorScheme(context, darkTheme, preferences).background
+): androidx.compose.ui.graphics.Color = 
+    redfaceColorScheme(context, darkTheme, preferences.forSeason(forumToday())).background

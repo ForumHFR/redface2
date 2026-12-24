@@ -572,6 +572,7 @@ sealed interface SettingsIntent {
     data class LightSurfaceToneChanged(val tone: LightSurfaceTone) : SettingsIntent
     data class DarkSurfaceToneChanged(val tone: DarkSurfaceTone) : SettingsIntent
     data class DynamicColorEnabledChanged(val enabled: Boolean) : SettingsIntent
+    data class ChristmasSweaterChanged(val enabled: Boolean) : SettingsIntent
 
     /** #1207 — use Android's app chooser for every explicit external-link opening. */
     data class AlwaysAskLinkAppChanged(val enabled: Boolean) : SettingsIntent

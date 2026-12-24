@@ -123,6 +123,7 @@ import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
+import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
@@ -655,47 +656,49 @@ internal fun PrivateMessageThreadContent(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHost) },
         topBar = {
-            TopAppBar(
-                title = {
-                    ThreadTopBarTitle(
-                        content = content,
-                        isMultiRecipientHint = isMultiRecipientHint,
-                        isRefreshing = state.isRefreshing,
-                        pagePickerEnabled = pageControlsEnabled,
-                        onOpenPagePicker = { pagePickerOpen = true },
-                    )
-                },
-                navigationIcon = {
-                    val backLabel = stringResource(R.string.messages_back)
-                    IconButton(
-                        onClick = callbacks.onBack,
-                        modifier = Modifier.semantics { contentDescription = backLabel },
-                    ) {
-                        // #360 / ADR-015 — vector stroke unifié, dimensionné en dp (indépendant de la
-                        // police et de la baseline, contrairement au glyphe « ← »), via le primitive
-                        // partagé :core:ui. a11y label sur l'IconButton ; l'icône est décorative.
-                        RedfaceVectorIcon(
-                            resId = fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back,
+            ChristmasTopBar {
+                TopAppBar(
+                    title = {
+                        ThreadTopBarTitle(
+                            content = content,
+                            isMultiRecipientHint = isMultiRecipientHint,
+                            isRefreshing = state.isRefreshing,
+                            pagePickerEnabled = pageControlsEnabled,
+                            onOpenPagePicker = { pagePickerOpen = true },
                         )
-                    }
-                },
-                actions = {
-                    // #612 — « Participants » action + the caller's slot. Extracted to keep the
-                    // screen host under detekt's cyclomatic-complexity threshold.
-                    ThreadTopBarActions(
-                        isMultiRecipient = (mode as? PrivateMessageThreadUiState.Mode.Content)
-                            ?.thread?.isMultiRecipient == true || isMultiRecipientHint,
-                        onOpenRoster = callbacks.onOpenRoster,
-                        topBarActions = topBarActions,
-                    )
-                },
-                // The title owns two lines. At large font scale the stock 64.dp bar clips them;
-                // titleMedium (24.sp line) + labelMedium (16.sp) need this scalable minimum.
-                expandedHeight = maxOf(
-                    TopAppBarDefaults.TopAppBarExpandedHeight,
-                    8.dp + 40.dp * LocalDensity.current.fontScale,
-                ),
-            )
+                    },
+                    navigationIcon = {
+                        val backLabel = stringResource(R.string.messages_back)
+                        IconButton(
+                            onClick = callbacks.onBack,
+                            modifier = Modifier.semantics { contentDescription = backLabel },
+                        ) {
+                            // #360 / ADR-015 — vector stroke unifié, dimensionné en dp (indépendant de la
+                            // police et de la baseline, contrairement au glyphe « ← »), via le primitive
+                            // partagé :core:ui. a11y label sur l'IconButton ; l'icône est décorative.
+                            RedfaceVectorIcon(
+                                resId = fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back,
+                            )
+                        }
+                    },
+                    actions = {
+                        // #612 — « Participants » action + the caller's slot. Extracted to keep the
+                        // screen host under detekt's cyclomatic-complexity threshold.
+                        ThreadTopBarActions(
+                            isMultiRecipient = (mode as? PrivateMessageThreadUiState.Mode.Content)
+                                ?.thread?.isMultiRecipient == true || isMultiRecipientHint,
+                            onOpenRoster = callbacks.onOpenRoster,
+                            topBarActions = topBarActions,
+                        )
+                    },
+                    // The title owns two lines. At large font scale the stock 64.dp bar clips them;
+                    // titleMedium (24.sp line) + labelMedium (16.sp) need this scalable minimum.
+                    expandedHeight = maxOf(
+                        TopAppBarDefaults.TopAppBarExpandedHeight,
+                        8.dp + 40.dp * LocalDensity.current.fontScale,
+                    ),
+                )
+            }
         },
         floatingActionButton = {
             ThreadBottomActions(

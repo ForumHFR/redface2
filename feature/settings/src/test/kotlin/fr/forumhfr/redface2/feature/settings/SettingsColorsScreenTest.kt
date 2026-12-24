@@ -111,6 +111,40 @@ class SettingsColorsScreenTest {
     }
 
     @Test
+    fun `the Christmas sweater is offered in season and emits its opt-in`() {
+        val intents = mutableListOf<SettingsIntent>()
+        mountForSeason(christmasSeason = true, intents = intents)
+
+        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").performScrollTo().performClick()
+
+        assertEquals(listOf(SettingsIntent.ChristmasSweaterChanged(true)), intents)
+    }
+
+    @Test
+    fun `the Christmas sweater is not offered out of season`() {
+        mountForSeason(christmasSeason = false, intents = mutableListOf())
+
+        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").assertDoesNotExist()
+    }
+
+    private fun mountForSeason(christmasSeason: Boolean, intents: MutableList<SettingsIntent>) {
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, dynamicColor = false) {
+                SettingsColorsContent(
+                    state = SettingsState(),
+                    callbacks = SettingsColorsCallbacks(onBack = {}, onIntent = { intents += it }),
+                    environment = SettingsColorsEnvironment(
+                        effectiveDark = false,
+                        systemColorsAvailable = true,
+                        christmasSeason = christmasSeason,
+                    ),
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+    }
+
+    @Test
     fun `post header emphasis group is shown and selecting vivid emits PostHeaderEmphasisChanged`() {
         val intents = mutableListOf<SettingsIntent>()
 

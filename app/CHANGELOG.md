@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.77.1` — `internal` (dev) — 2026-12-24
+
+Pull moche de Noël, désactivé par défaut (Réglages › Affichage › Couleurs, proposé du 1er décembre au 6 janvier inclus) :
+- Barre d'état et barres du haut rouges, avec un motif tricoté dans l'onglet Drapeaux et un ourlet dans les sujets, les MP, les profils et les réglages. Forum, Recherche, la liste des MP et les éditeurs n'ont que la barre d'état rouge.
+- Accent rouge et bonnet vert sur la Redface du tirer-pour-rafraîchir. Aucun décor n'est ajouté sur les messages, et aucune animation nouvelle.
+- Il remplace votre accent et les couleurs du système sans les modifier : elles reviennent quand vous le désactivez, ou à la fin de la période.
+- Limite connue : en thème clair, l'heure et les icônes de la barre d'état sont peu lisibles tant qu'une feuille est ouverte depuis le bas de l'écran.
+
 ## `0.77.0` — `open` (bêta) — 2026-12-24
 
 Promotion bêta du lot développé en dev de `0.76.1` à `0.76.15`, depuis la précédente bêta `0.76.0`. Le détail par version dev figure dans les entrées ci-dessous ; en cas d'écart, cette entrée fait foi. Contenu :

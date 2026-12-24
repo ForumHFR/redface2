@@ -133,6 +133,7 @@ import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
+import fr.forumhfr.redface2.core.ui.theme.topBarBackground
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -441,7 +442,7 @@ fun FlagsRoute(
             val density = LocalDensity.current
             var barHeightPx by remember { mutableIntStateOf(with(density) { ESTIMATED_BAR_HEIGHT.roundToPx() }) }
             val barScrim = flagsBarScrimBrush(elevated = barElevated)
-            Box(
+            PullPuckHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
@@ -453,7 +454,7 @@ fun FlagsRoute(
                         .align(Alignment.TopCenter)
                         .zIndex(1f)
                         .onSizeChanged { barHeightPx = it.height }
-                        .background(barScrim),
+                        .topBarBackground(barScrim),
                 ) {
                 FlagsTopBar(
                     state = FlagsAppBarState(
@@ -1500,13 +1501,15 @@ internal fun FlagListBody(
         state = pullState,
         indicator = {
             val puckTop = pullPuckTopOffset()
-            FlagsPullIndicator(
-                pullState,
-                state.isRefreshing,
-                manualRefresh,
-                settling,
-                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
-            )
+            PullPuckSlot {
+                FlagsPullIndicator(
+                    pullState,
+                    state.isRefreshing,
+                    manualRefresh,
+                    settling,
+                    Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
+                )
+            }
         },
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -2450,13 +2453,15 @@ private fun DtListBody(
         state = pullState,
         indicator = {
             val puckTop = pullPuckTopOffset()
-            FlagsPullIndicator(
-                pullState,
-                isRefreshing,
-                manualRefresh,
-                settling,
-                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
-            )
+            PullPuckSlot {
+                FlagsPullIndicator(
+                    pullState,
+                    isRefreshing,
+                    manualRefresh,
+                    settling,
+                    Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
+                )
+            }
         },
         modifier = Modifier.fillMaxSize(),
     ) {

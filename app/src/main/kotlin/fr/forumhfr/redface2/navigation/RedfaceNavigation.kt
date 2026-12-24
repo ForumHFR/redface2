@@ -109,7 +109,9 @@ import fr.forumhfr.redface2.core.ui.browser.openUrlInExternalBrowser
 import fr.forumhfr.redface2.core.ui.debug.DebugBoundsOverlay
 import fr.forumhfr.redface2.core.ui.post.LocalNeighbourImagePolicy
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
+import fr.forumhfr.redface2.core.ui.theme.ChristmasStatusBar
 import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
+import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerScreen
 import fr.forumhfr.redface2.core.ui.viewer.SystemBarsOwnerEffect
@@ -1064,6 +1066,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
     RedfaceTheme(
         darkTheme = darkTheme,
         themeColorPreferences = themeColorPreferences,
+        today = rememberForumToday(),
         alwaysAskLinkApp = alwaysAskLinkApp,
         reading = ReadingDisplaySettings(
             density = displayDensity,
@@ -1734,6 +1737,8 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
 
         ModerationAlertLinkHost(moderationAlertLinkViewModel, topicTitleCache, openInAppRoute)
 
+        // Seasonal look: one red status bar over every screen, matching the single icon contrast.
+        ChristmasStatusBar(viewerRouteActive = topRoute is ImageViewerRoute)
         // #445 — debug bounds overlay, emitted LAST so it paints on top of every sibling (the nav
         // scaffold + the profile sheet). The root content is Box-stacked by z-order = emission order,
         // so no explicit wrapper is needed.

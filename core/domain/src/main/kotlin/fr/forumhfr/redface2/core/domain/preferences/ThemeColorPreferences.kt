@@ -7,4 +7,6 @@ data class ThemeColorPreferences(
     val darkSurfaceTone: DarkSurfaceTone = DarkSurfaceTone.MATERIAL_TINTED,
     val dynamicColorEnabled: Boolean = false,
     val postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    /** Seasonal « pull moche » look; see [christmasSweaterActive]. */
+    val christmasSweater: Boolean = false,
 )

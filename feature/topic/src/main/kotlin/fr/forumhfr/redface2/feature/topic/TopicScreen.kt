@@ -156,6 +156,7 @@ import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
+import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
@@ -1959,81 +1960,83 @@ internal fun TopicTopBar(
     val titleLongPressLabel = stringResource(R.string.topic_remove_flag_long_press)
     val showRefreshHairline = loaded?.provisional == true || state.refreshKind.isPostSubmitRefresh()
     Column {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(
-                        text = barTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = if (titleExpanded) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            // #809 — combinedClickable adds the long-press (« Gérer le drapeau ») on
-                            // top of the #772 tap toggle. onClick is the SAME toggle as before
-                            // (heightOffset re-deploy included) so TopicTopBarTitleExpandTest stays
-                            // green; onClickLabel + the stateDescription semantics are preserved.
-                            .combinedClickable(
-                                onClickLabel = titleToggleLabel,
-                                onLongClickLabel = titleLongPressLabel,
-                                role = Role.Button,
-                                onLongClick = { onIntent(TopicIntent.RequestRemoveTopicFlag) },
-                                onClick = {
-                                    val expanding = !titleExpanded
-                                    titleExpanded = expanding
-                                    if (expanding) {
-                                        // enterAlways may hold the bar partially collapsed — re-deploy
-                                        // it so the freshly granted second line shows instead of
-                                        // staying clipped behind the current height offset.
-                                        scrollBehavior?.state?.heightOffset = 0f
-                                    }
-                                },
-                            )
-                            .semantics { stateDescription = titleStateLabel },
-                    )
-                    TopicBarPagePill(
-                        text = barPageIndicator,
-                        loaded = loaded,
-                        refreshing = showRefreshHairline && state.returnPage == null,
-                        canPick = canPick,
-                        onOpenPagePicker = { pagePickerOpen = true },
-                    )
-                }
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.semantics { contentDescription = backLabel },
-                ) {
-                    // #360 / ADR-015 — vector stroke unifié, dimensionné en dp (indépendant de la
-                    // police et de la baseline, contrairement à l'ancien glyphe « ← »), via le
-                    // primitive partagé :core:ui. L'étiquette a11y reste sur l'IconButton, donc
-                    // l'icône est décorative (contentDescription = null par défaut).
-                    RedfaceVectorIcon(
-                        resId = fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back,
-                    )
-                }
-            },
-            actions = {
-                // #877 — gated on canOpenSearch (auth + page à l'écran), PAS sur le form transient :
-                // les émissions cache n'en portent pas et faisaient disparaître la Loupe.
-                if (state.canOpenSearch && !state.search.isActive) {
-                    IconButton(
-                        onClick = { onIntent(TopicIntent.OpenSearch) },
-                        modifier = Modifier.semantics { contentDescription = searchLabel },
-                    ) {
-                        RedfaceVectorIcon(resId = fr.forumhfr.redface2.core.ui.R.drawable.ic_search)
+        ChristmasTopBar {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = barTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = if (titleExpanded) 2 else 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                // #809 — combinedClickable adds the long-press (« Gérer le drapeau ») on
+                                // top of the #772 tap toggle. onClick is the SAME toggle as before
+                                // (heightOffset re-deploy included) so TopicTopBarTitleExpandTest stays
+                                // green; onClickLabel + the stateDescription semantics are preserved.
+                                .combinedClickable(
+                                    onClickLabel = titleToggleLabel,
+                                    onLongClickLabel = titleLongPressLabel,
+                                    role = Role.Button,
+                                    onLongClick = { onIntent(TopicIntent.RequestRemoveTopicFlag) },
+                                    onClick = {
+                                        val expanding = !titleExpanded
+                                        titleExpanded = expanding
+                                        if (expanding) {
+                                            // enterAlways may hold the bar partially collapsed — re-deploy
+                                            // it so the freshly granted second line shows instead of
+                                            // staying clipped behind the current height offset.
+                                            scrollBehavior?.state?.heightOffset = 0f
+                                        }
+                                    },
+                                )
+                                .semantics { stateDescription = titleStateLabel },
+                        )
+                        TopicBarPagePill(
+                            text = barPageIndicator,
+                            loaded = loaded,
+                            refreshing = showRefreshHairline && state.returnPage == null,
+                            canPick = canPick,
+                            onOpenPagePicker = { pagePickerOpen = true },
+                        )
                     }
-                }
-            },
-            // #772 — the small M3 top app bar has a FIXED container height that never grows for a
-            // 2-line title : grant the extra line height while expanded, else keep the M3 default.
-            expandedHeight = if (titleExpanded) {
-                TopAppBarDefaults.TopAppBarExpandedHeight + TopBarExpandedTitleExtraHeight
-            } else {
-                TopAppBarDefaults.TopAppBarExpandedHeight
-            },
-            scrollBehavior = scrollBehavior,
-        )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.semantics { contentDescription = backLabel },
+                    ) {
+                        // #360 / ADR-015 — vector stroke unifié, dimensionné en dp (indépendant de la
+                        // police et de la baseline, contrairement à l'ancien glyphe « ← »), via le
+                        // primitive partagé :core:ui. L'étiquette a11y reste sur l'IconButton, donc
+                        // l'icône est décorative (contentDescription = null par défaut).
+                        RedfaceVectorIcon(
+                            resId = fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back,
+                        )
+                    }
+                },
+                actions = {
+                    // #877 — gated on canOpenSearch (auth + page à l'écran), PAS sur le form transient :
+                    // les émissions cache n'en portent pas et faisaient disparaître la Loupe.
+                    if (state.canOpenSearch && !state.search.isActive) {
+                        IconButton(
+                            onClick = { onIntent(TopicIntent.OpenSearch) },
+                            modifier = Modifier.semantics { contentDescription = searchLabel },
+                        ) {
+                            RedfaceVectorIcon(resId = fr.forumhfr.redface2.core.ui.R.drawable.ic_search)
+                        }
+                    }
+                },
+                // #772 — the small M3 top app bar has a FIXED container height that never grows for a
+                // 2-line title : grant the extra line height while expanded, else keep the M3 default.
+                expandedHeight = if (titleExpanded) {
+                    TopAppBarDefaults.TopAppBarExpandedHeight + TopBarExpandedTitleExtraHeight
+                } else {
+                    TopAppBarDefaults.TopAppBarExpandedHeight
+                },
+                scrollBehavior = scrollBehavior,
+            )
+        }
         // #895/#1301 — discreet refresh signal while the displayed page is provisional OR a
         // post-submit refresh is in flight. The strip is ALWAYS reserved (transparent when
         // settled) so its appearance never shifts the list below.
