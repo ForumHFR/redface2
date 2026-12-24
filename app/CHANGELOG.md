@@ -16,7 +16,9 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.2` — `internal` (dev) — 2026-12-24
+## `0.77.2` — `internal` (dev), puis `open` (bêta) — 2026-12-24
+
+Promue en bêta le même jour, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1`.
 
 Pull moche de Noël retouché (retour de XaTriX) :
 - Il s'active tout seul les 24, 25 et 26 décembre, et se coupe dans Réglages › Affichage › Couleurs. Un choix fait à la main est gardé. Le réglage est proposé du 21 décembre au 6 janvier inclus, et disparaît le reste de l'année.
