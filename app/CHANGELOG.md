@@ -16,9 +16,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.3` — `internal` (dev), puis `open` (bêta) — 2026-12-24
+## `0.77.4` — `internal` (dev), puis `open` (bêta) — 2026-12-24
 
-Candidate à la bêta suivante, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1` et `0.77.2`.
+Candidate à la bêta suivante, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1` à `0.77.3`.
+
+- Pull moche de Noël : les bandeaux de catégories des Drapeaux passent aussi en vert sapin (idée de XaTriX). Selon le style de bandeau choisi, c'est le fond, la pastille, le trait ou les icônes qui changent.
+
+## `0.77.3` — `internal` (dev) — 2026-12-24
 
 - Pull moche de Noël : l'en-tête des messages est vert sapin, dans les sujets et les MP, en thème clair et en thème sombre (idée de XaTriX). Le réglage de mise en valeur de l'en-tête (discret ou vif) reste respecté.
 

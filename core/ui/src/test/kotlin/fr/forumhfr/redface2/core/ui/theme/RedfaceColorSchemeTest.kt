@@ -169,6 +169,7 @@ class RedfaceColorSchemeTest {
             val fir = yarn.postHeaderColors(PostHeaderEmphasis.SUBTLE).containerColor
             assertContrast("$yarn date", scheme.onSurfaceVariant, fir, MIN_TEXT_CONTRAST)
             assertContrast("$yarn buttons", scheme.primary, fir, MIN_ACCENT_CONTRAST)
+            assertContrast("$yarn band icons", yarn.firAccent, scheme.surface, MIN_ACCENT_CONTRAST)
         }
     }
 

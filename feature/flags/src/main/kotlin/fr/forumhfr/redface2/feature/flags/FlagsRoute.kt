@@ -133,6 +133,7 @@ import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
+import fr.forumhfr.redface2.core.ui.theme.ChristmasFirBand
 import fr.forumhfr.redface2.core.ui.theme.ChristmasSweaterBand
 import fr.forumhfr.redface2.core.ui.theme.topBarBackground
 import kotlinx.coroutines.flow.Flow
@@ -1865,11 +1866,13 @@ private fun CategorySectionedFlagList(
  */
 @Composable
 internal fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandStyle, onClick: (() -> Unit)?) {
-    when (style) {
-        CategoryBandStyle.MINIMAL -> CategoryBandMinimal(catId, label, onClick)
-        CategoryBandStyle.SOFT -> CategoryBandSoft(catId, label, onClick)
-        CategoryBandStyle.ACCENT -> CategoryBandAccent(catId, label, onClick)
-        CategoryBandStyle.BULLET -> CategoryBandBullet(catId, label, onClick)
+    ChristmasFirBand {
+        when (style) {
+            CategoryBandStyle.MINIMAL -> CategoryBandMinimal(catId, label, onClick)
+            CategoryBandStyle.SOFT -> CategoryBandSoft(catId, label, onClick)
+            CategoryBandStyle.ACCENT -> CategoryBandAccent(catId, label, onClick)
+            CategoryBandStyle.BULLET -> CategoryBandBullet(catId, label, onClick)
+        }
     }
 }
 
