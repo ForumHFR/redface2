@@ -177,6 +177,26 @@ internal fun ColorScheme.dyed(yarn: SweaterYarn): ColorScheme = when (yarn) {
     )
 }
 
+/** Turns the accents of a category band fir green in season; off, it is [content] itself. */
+@Composable
+fun ChristmasFirBand(content: @Composable () -> Unit) {
+    val yarn = LocalChristmasSweater.current
+    if (yarn == null) {
+        content()
+        return
+    }
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme.copy(
+            primary = yarn.firAccent,
+            secondaryContainer = yarn.fir,
+            onSecondaryContainer = yarn.onFir,
+        ),
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes,
+        content = content,
+    )
+}
+
 private fun ColorScheme.onSweater(yarn: SweaterYarn): ColorScheme = copy(
     primary = Wool,
     onPrimary = yarn.shade,
