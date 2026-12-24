@@ -442,7 +442,7 @@ fun FlagsRoute(
             val density = LocalDensity.current
             var barHeightPx by remember { mutableIntStateOf(with(density) { ESTIMATED_BAR_HEIGHT.roundToPx() }) }
             val barScrim = flagsBarScrimBrush(elevated = barElevated)
-            Box(
+            PullPuckHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
@@ -1501,13 +1501,15 @@ internal fun FlagListBody(
         state = pullState,
         indicator = {
             val puckTop = pullPuckTopOffset()
-            FlagsPullIndicator(
-                pullState,
-                state.isRefreshing,
-                manualRefresh,
-                settling,
-                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
-            )
+            PullPuckSlot {
+                FlagsPullIndicator(
+                    pullState,
+                    state.isRefreshing,
+                    manualRefresh,
+                    settling,
+                    Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
+                )
+            }
         },
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -2451,13 +2453,15 @@ private fun DtListBody(
         state = pullState,
         indicator = {
             val puckTop = pullPuckTopOffset()
-            FlagsPullIndicator(
-                pullState,
-                isRefreshing,
-                manualRefresh,
-                settling,
-                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
-            )
+            PullPuckSlot {
+                FlagsPullIndicator(
+                    pullState,
+                    isRefreshing,
+                    manualRefresh,
+                    settling,
+                    Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
+                )
+            }
         },
         modifier = Modifier.fillMaxSize(),
     ) {

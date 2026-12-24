@@ -1,5 +1,10 @@
 package fr.forumhfr.redface2.core.domain.preferences
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import java.time.Clock
+import java.time.Duration
 import java.time.LocalDate
 import java.time.Month
 import java.time.ZoneId
@@ -9,6 +14,17 @@ private val ForumZone: ZoneId = ZoneId.of("Europe/Paris")
 
 /** Today on the forum's clock, so the seasonal look ends at the same time for everyone. */
 fun forumToday(): LocalDate = LocalDate.now(ForumZone)
+
+/** Emits the day of [clock], then each following day at its midnight. */
+fun forumDays(clock: Clock): Flow<LocalDate> = flow {
+    while (true) {
+        val now = clock.instant().atZone(clock.zone)
+        val day = now.toLocalDate()
+        emit(day)
+        val midnight = day.plusDays(1).atStartOfDay(clock.zone)
+        delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1))
+    }
+}
 
 /** The « pull moche » look exists from December 1st to January 6th, both included. */
 fun isChristmasSeason(date: LocalDate): Boolean =

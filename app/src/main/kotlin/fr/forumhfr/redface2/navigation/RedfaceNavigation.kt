@@ -111,6 +111,7 @@ import fr.forumhfr.redface2.core.ui.post.LocalNeighbourImagePolicy
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.theme.ChristmasStatusBar
 import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
+import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerScreen
 import fr.forumhfr.redface2.core.ui.viewer.SystemBarsOwnerEffect
@@ -1065,6 +1066,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
     RedfaceTheme(
         darkTheme = darkTheme,
         themeColorPreferences = themeColorPreferences,
+        today = rememberForumToday(),
         alwaysAskLinkApp = alwaysAskLinkApp,
         reading = ReadingDisplaySettings(
             density = displayDensity,

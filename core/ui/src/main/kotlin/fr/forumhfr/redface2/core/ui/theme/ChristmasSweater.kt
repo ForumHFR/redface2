@@ -29,6 +29,11 @@ import fr.forumhfr.redface2.core.ui.viewer.LocalViewerBarsIntent
 /** Whether the seasonal « pull moche » look is on right now. Resolved once by `RedfaceTheme`. */
 internal val LocalChristmasSweater = staticCompositionLocalOf { false }
 
+/** For a screen that must adapt its layering to the opaque seasonal bar. */
+@Composable
+@ReadOnlyComposable
+fun isChristmasSweaterOn(): Boolean = LocalChristmasSweater.current
+
 /** Background of a floating top bar: the knitted band in season, else the screen's own [brush]. */
 @Composable
 @ReadOnlyComposable

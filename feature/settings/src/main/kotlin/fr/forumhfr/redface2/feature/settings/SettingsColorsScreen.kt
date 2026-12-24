@@ -49,12 +49,12 @@ import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
-import fr.forumhfr.redface2.core.domain.preferences.forumToday
 import fr.forumhfr.redface2.core.domain.preferences.isChristmasSeason
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
+import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
 
 internal const val SETTINGS_COLORS_CUSTOM_HEX_FIELD_TAG = "settings_colors_custom_hex_field"
 internal const val SETTINGS_COLORS_CUSTOM_HEX_SWATCH_TAG = "settings_colors_custom_hex_swatch"
@@ -99,7 +99,7 @@ private fun rememberSettingsColorsEnvironment(themeMode: ThemeMode): SettingsCol
     return SettingsColorsEnvironment(
         effectiveDark = effectiveDark,
         systemColorsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-        christmasSeason = isChristmasSeason(forumToday()),
+        christmasSeason = isChristmasSeason(rememberForumToday()),
     )
 }
 
