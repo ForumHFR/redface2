@@ -20,6 +20,7 @@ import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
+import fr.forumhfr.redface2.core.ui.theme.SweaterYarn
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -57,7 +58,7 @@ class SystemBarsOwnerTest {
     private var immersive by mutableStateOf(false)
     private var navBarRevealed by mutableStateOf(false)
     private var darkTheme by mutableStateOf(false)
-    private var sweater by mutableStateOf(false)
+    private var sweater by mutableStateOf<SweaterYarn?>(null)
     private var viewerRouteActive by mutableStateOf(false)
     private var viewerAMounted by mutableStateOf(false)
     private var viewerBMounted by mutableStateOf(false)
@@ -112,7 +113,7 @@ class SystemBarsOwnerTest {
 
     @Test
     fun `the red seasonal status bar gets light icons while the navigation bar follows the light theme`() {
-        sweater = true
+        sweater = SweaterYarn.LIGHT
         mountShell()
 
         assertEquals(

@@ -24,7 +24,6 @@ import fr.forumhfr.redface2.core.domain.preferences.toAccentPreset
 import fr.forumhfr.redface2.core.ui.browser.LocalAlwaysAskLinkApp
 import fr.forumhfr.redface2.core.ui.theme.DisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
-import fr.forumhfr.redface2.core.ui.theme.withSweaterAccent
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageCorners
@@ -37,7 +36,9 @@ import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import fr.forumhfr.redface2.core.ui.theme.RedfaceColorSchemeOptions
 import fr.forumhfr.redface2.core.ui.theme.RedfaceShapes
 import fr.forumhfr.redface2.core.ui.theme.RedfaceTypography
+import fr.forumhfr.redface2.core.ui.theme.SweaterYarn
 import fr.forumhfr.redface2.core.ui.theme.buildRedfaceColorScheme
+import fr.forumhfr.redface2.core.ui.theme.dyed
 import fr.forumhfr.redface2.core.ui.theme.scaledForReading
 import fr.forumhfr.redface2.core.ui.theme.tileOutlineFor
 import fr.forumhfr.redface2.core.ui.theme.withRedfaceSlateTertiary
@@ -63,8 +64,9 @@ fun RedfaceTheme(
     // #1207 — chooser policy is global and read by the external-link menu leaves.
     alwaysAskLinkApp: Boolean = false,
     dynamicColor: Boolean = false,
-    // Decides whether the opt-in seasonal look applies; a parameter so tests can pick the date.
-    today: LocalDate = forumToday(),
+    // Only the app root passes the date: without it no seasonal look applies, so previews and tests
+    // render the same on December 24th as on any other day.
+    today: LocalDate? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -73,12 +75,13 @@ fun RedfaceTheme(
         accentColor = accentColor,
         dynamicColor = dynamicColor,
     )
-    val resolvedColorPreferences = storedColorPreferences.forSeason(today)
+    val resolvedColorPreferences = today?.let(storedColorPreferences::forSeason) ?: storedColorPreferences
     val viewerBarsIntent = remember { ViewerBarsIntent() }
-    val sweater = storedColorPreferences.christmasSweaterActive(today)
+    val sweater = (if (darkTheme) SweaterYarn.DARK else SweaterYarn.LIGHT)
+        .takeIf { today != null && storedColorPreferences.christmasSweaterActive(today) }
     val colorScheme = remember(context, darkTheme, resolvedColorPreferences, sweater) {
         redfaceColorScheme(context, darkTheme, resolvedColorPreferences)
-            .let { scheme -> if (sweater) scheme.withSweaterAccent(darkTheme) else scheme }
+            .let { scheme -> if (sweater != null) scheme.dyed(sweater) else scheme }
     }
     val tileOutline = remember(darkTheme, resolvedColorPreferences.lightSurfaceTone, colorScheme.outlineVariant) {
         tileOutlineFor(resolvedColorPreferences.lightSurfaceTone, darkTheme, colorScheme.outlineVariant)

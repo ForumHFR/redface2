@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -26,29 +25,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.ui.viewer.LocalViewerBarsIntent
 
-/** Whether the seasonal « pull moche » look is on right now. Resolved once by `RedfaceTheme`. */
-internal val LocalChristmasSweater = staticCompositionLocalOf { false }
+/** The seasonal « pull moche » look when it is on, else `null`. Resolved once by `RedfaceTheme`. */
+internal val LocalChristmasSweater = staticCompositionLocalOf<SweaterYarn?> { null }
 
 /** For a screen that must adapt its layering to the opaque seasonal bar. */
 @Composable
 @ReadOnlyComposable
-fun isChristmasSweaterOn(): Boolean = LocalChristmasSweater.current
+fun isChristmasSweaterOn(): Boolean = LocalChristmasSweater.current != null
 
-/** Background of a floating top bar: the knitted band in season, else the screen's own [brush]. */
+/** Background of a floating top bar: plain wool in season, else the screen's own [brush]. */
 @Composable
 @ReadOnlyComposable
 fun Modifier.topBarBackground(brush: Brush): Modifier =
-    if (LocalChristmasSweater.current) christmasSweater() else background(brush)
+    LocalChristmasSweater.current?.let { yarn -> background(yarn.bar) } ?: background(brush)
 
-const val CHRISTMAS_SWEATER_HEM_TAG = "christmas_sweater_hem"
+const val CHRISTMAS_SWEATER_BAND_TAG = "christmas_sweater_band"
 const val CHRISTMAS_STATUS_BAR_TAG = "christmas_status_bar"
 
-private val SweaterRed = Color(0xFFA81D26)
-private val SweaterRedDeep = Color(0xFF8A151D)
-private val SweaterRedDark = Color(0xFF6E1118)
-private val SweaterAccentDark = Color(0xFFFF8A80)
-private val SweaterWool = Color(0xFFFFFFFF)
-private val SweaterWoolSoft = Color(0xFFF9D5D2)
+private val Wool = Color(0xFFFFFFFF)
+private val WoolSoft = Color(0xFFF9D5D2)
 
 private val TreeMotif = listOf(
     "....1....",
@@ -72,58 +67,65 @@ private val FlakeMotif = listOf(
 private const val MOTIF_COLUMNS = 9
 private const val MOTIF_STRIDE = 12
 private const val STITCH_FILL = 0.86f
-private val MotifStitch = 4.dp
-private val HemStitch = 3.dp
-private const val HEM_ROWS = 3
-private val HemHeight = HemStitch * HEM_ROWS
 
-/** Flat, static knitting: no animation, one cached path per wool colour. */
-private fun Modifier.christmasSweater(): Modifier = drawWithCache {
-    val stitch = MotifStitch.toPx()
-    val knit = Size(stitch * STITCH_FILL, stitch * STITCH_FILL)
-    val trees = Path()
-    val flakes = Path()
-    // Anchored to the bottom: the status bar above the band stays plain, so its icons stay readable.
-    val top = size.height - stitch * (TreeMotif.size + 2)
-    val count = (size.width / (stitch * MOTIF_STRIDE)).toInt()
-    val inset = (size.width - count * stitch * MOTIF_STRIDE + stitch * (MOTIF_STRIDE - MOTIF_COLUMNS)) / 2
-    repeat(count) { index ->
-        val motif = if (index % 2 == 0) TreeMotif else FlakeMotif
-        val target = if (index % 2 == 0) trees else flakes
-        val left = inset + index * stitch * MOTIF_STRIDE
-        motif.forEachIndexed { row, line ->
-            line.forEachIndexed { column, mark ->
-                if (mark == '1') {
-                    target.addRect(Rect(Offset(left + column * stitch, top + row * stitch), knit))
-                }
-            }
-        }
-    }
-    onDrawBehind {
-        drawRect(SweaterRed)
-        drawPath(trees, SweaterWool)
-        drawPath(flakes, SweaterWoolSoft)
-    }
-}
+// One stitched row, a gap, the motifs, a gap, one stitched row.
+private const val MOTIF_TOP_ROW = 2
+private const val LAST_ROW = 10
+private const val BAND_ROWS = 11
+private val Stitch = 2.dp
+private val BandHeight = Stitch * BAND_ROWS
 
-/** Two offset rows of white stitches closing a plain red bar. */
+/**
+ * The knitted band closing a red top bar. Nothing is ever laid over it, so no motif is cut. Flat and
+ * static: two cached paths, no animation. Draws nothing when the look is off.
+ */
 @Composable
-private fun ChristmasSweaterHem() {
+fun ChristmasSweaterBand() {
+    val yarn = LocalChristmasSweater.current ?: return
     Box(
         Modifier
             .fillMaxWidth()
-            .height(HemHeight)
-            .testTag(CHRISTMAS_SWEATER_HEM_TAG)
-            .drawBehind {
-                drawRect(SweaterRed)
-                val stitch = HemStitch.toPx()
-                val knit = Size(stitch * STITCH_FILL, stitch * STITCH_FILL)
+            .height(BandHeight)
+            .testTag(CHRISTMAS_SWEATER_BAND_TAG)
+            .drawWithCache {
+                val white = Path()
+                val soft = Path()
+                val stitch = Stitch.toPx()
                 val columns = (size.width / stitch).toInt()
-                for (column in 0..columns) {
-                    drawRect(SweaterWool, Offset(column * stitch, (column % 2) * stitch), knit)
+                for (column in 0 until columns step 2) {
+                    white.addStitch(column, 0, stitch)
+                    white.addStitch(column, LAST_ROW, stitch)
+                }
+                val motifs = (columns + MOTIF_STRIDE - MOTIF_COLUMNS) / MOTIF_STRIDE
+                val inset = (columns - (motifs * MOTIF_STRIDE - (MOTIF_STRIDE - MOTIF_COLUMNS))) / 2
+                repeat(motifs) { index ->
+                    val tree = index % 2 == 0
+                    (if (tree) white else soft).addMotif(
+                        motif = if (tree) TreeMotif else FlakeMotif,
+                        column = inset + index * MOTIF_STRIDE,
+                        stitch = stitch,
+                    )
+                }
+                onDrawBehind {
+                    drawRect(yarn.bar)
+                    drawPath(white, Wool)
+                    drawPath(soft, WoolSoft)
                 }
             },
     )
+}
+
+private fun Path.addMotif(motif: List<String>, column: Int, stitch: Float) {
+    motif.forEachIndexed { row, line ->
+        line.forEachIndexed { offset, mark ->
+            if (mark == '1') addStitch(column + offset, MOTIF_TOP_ROW + row, stitch)
+        }
+    }
+}
+
+private fun Path.addStitch(column: Int, row: Int, stitch: Float) {
+    val side = stitch * STITCH_FILL
+    addRect(Rect(Offset(column * stitch, row * stitch), Size(side, side)))
 }
 
 /**
@@ -132,49 +134,70 @@ private fun ChristmasSweaterHem() {
  */
 @Composable
 fun ChristmasTopBar(content: @Composable () -> Unit) {
-    if (!LocalChristmasSweater.current) {
+    val yarn = LocalChristmasSweater.current
+    if (yarn == null) {
         content()
         return
     }
     Column {
         MaterialTheme(
-            colorScheme = MaterialTheme.colorScheme.onSweater(),
+            colorScheme = MaterialTheme.colorScheme.onSweater(yarn),
             typography = MaterialTheme.typography,
             shapes = MaterialTheme.shapes,
             content = content,
         )
-        ChristmasSweaterHem()
+        ChristmasSweaterBand()
     }
 }
 
-/** The generated red family turns brown on the neutral surfaces; the sweater wants its wool red. */
-internal fun ColorScheme.withSweaterAccent(darkTheme: Boolean): ColorScheme = if (darkTheme) {
-    copy(primary = SweaterAccentDark, onPrimary = SweaterRedDark)
-} else {
-    copy(primary = SweaterRed, onPrimary = SweaterWool)
+/**
+ * The generated red family turns brown on the neutral surfaces, so every chromatic role is dyed with
+ * the bar's own wool. Backgrounds and reading surfaces keep the tone the user chose.
+ */
+internal fun ColorScheme.dyed(yarn: SweaterYarn): ColorScheme = when (yarn) {
+    SweaterYarn.LIGHT -> copy(
+        primary = yarn.bar,
+        onPrimary = Wool,
+        primaryContainer = Color(0xFFFFDAD6),
+        onPrimaryContainer = yarn.shade,
+        secondary = yarn.deep,
+        onSecondary = Wool,
+        secondaryContainer = Color(0xFFFFDAD6),
+        onSecondaryContainer = yarn.shade,
+    )
+    SweaterYarn.DARK -> copy(
+        primary = Color(0xFFFFB4AB),
+        onPrimary = yarn.shade,
+        primaryContainer = yarn.bar,
+        onPrimaryContainer = Wool,
+        secondary = Color(0xFFF2B8B5),
+        onSecondary = yarn.shade,
+        secondaryContainer = Color(0xFF4A1519),
+        onSecondaryContainer = Color(0xFFFFDAD6),
+    )
 }
 
-private fun ColorScheme.onSweater(): ColorScheme = copy(
-    primary = SweaterWool,
-    onPrimary = SweaterRedDark,
-    primaryContainer = SweaterRedDark,
-    onPrimaryContainer = SweaterWool,
-    secondaryContainer = SweaterRedDark,
-    onSecondaryContainer = SweaterWool,
-    background = SweaterRed,
-    onBackground = SweaterWool,
-    surface = SweaterRed,
-    onSurface = SweaterWool,
-    surfaceVariant = SweaterRedDeep,
-    onSurfaceVariant = SweaterWoolSoft,
-    surfaceContainerLowest = SweaterRedDeep,
-    surfaceContainerLow = SweaterRedDeep,
-    surfaceContainer = SweaterRedDeep,
-    surfaceContainerHigh = SweaterRedDark,
-    surfaceContainerHighest = SweaterRedDark,
-    outline = SweaterWoolSoft,
-    outlineVariant = SweaterWoolSoft,
-    error = SweaterWool,
+private fun ColorScheme.onSweater(yarn: SweaterYarn): ColorScheme = copy(
+    primary = Wool,
+    onPrimary = yarn.shade,
+    primaryContainer = yarn.shade,
+    onPrimaryContainer = Wool,
+    secondaryContainer = yarn.shade,
+    onSecondaryContainer = Wool,
+    background = yarn.bar,
+    onBackground = Wool,
+    surface = yarn.bar,
+    onSurface = Wool,
+    surfaceVariant = yarn.deep,
+    onSurfaceVariant = WoolSoft,
+    surfaceContainerLowest = yarn.deep,
+    surfaceContainerLow = yarn.deep,
+    surfaceContainer = yarn.deep,
+    surfaceContainerHigh = yarn.shade,
+    surfaceContainerHighest = yarn.shade,
+    outline = WoolSoft,
+    outlineVariant = WoolSoft,
+    error = Wool,
     surfaceTint = Color.Transparent,
 )
 
@@ -185,12 +208,13 @@ private fun ColorScheme.onSweater(): ColorScheme = copy(
  */
 @Composable
 fun ChristmasStatusBar(viewerRouteActive: Boolean, modifier: Modifier = Modifier) {
-    if (!LocalChristmasSweater.current || viewerRouteActive || LocalViewerBarsIntent.current.active) return
+    val yarn = LocalChristmasSweater.current
+    if (yarn == null || viewerRouteActive || LocalViewerBarsIntent.current.active) return
     Box(
         modifier
             .fillMaxWidth()
             .windowInsetsTopHeight(WindowInsets.statusBars)
-            .background(SweaterRed)
+            .background(yarn.bar)
             .testTag(CHRISTMAS_STATUS_BAR_TAG),
     )
 }

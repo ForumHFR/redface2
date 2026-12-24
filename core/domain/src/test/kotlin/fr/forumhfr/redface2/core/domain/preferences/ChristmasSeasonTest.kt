@@ -16,9 +16,9 @@ class ChristmasSeasonTest {
     )
 
     @Test
-    fun `the season runs from December 1st to January 6th included`() {
-        assertFalse(isChristmasSeason(LocalDate.of(2026, 11, 30)))
-        assertTrue(isChristmasSeason(LocalDate.of(2026, 12, 1)))
+    fun `the season runs from December 21st to January 6th included`() {
+        assertFalse(isChristmasSeason(LocalDate.of(2026, 12, 20)))
+        assertTrue(isChristmasSeason(LocalDate.of(2026, 12, 21)))
         assertTrue(isChristmasSeason(LocalDate.of(2026, 12, 31)))
         assertTrue(isChristmasSeason(LocalDate.of(2027, 1, 6)))
         assertFalse(isChristmasSeason(LocalDate.of(2027, 1, 7)))
@@ -42,7 +42,16 @@ class ChristmasSeasonTest {
     }
 
     @Test
-    fun `without the opt-in nothing changes in season`() {
+    fun `without a choice it comes by itself from December 24th to 26th only`() {
+        val untouched = chosen.copy(christmasSweater = null)
+        val activeDays = (21..31).filter { untouched.christmasSweaterActive(LocalDate.of(2026, 12, it)) }
+
+        assertEquals(listOf(24, 25, 26), activeDays)
+        assertFalse(untouched.christmasSweaterActive(LocalDate.of(2027, 1, 1)))
+    }
+
+    @Test
+    fun `switched off, nothing changes in season`() {
         val plain = chosen.copy(christmasSweater = false)
 
         assertEquals(plain, plain.forSeason(LocalDate.of(2026, 12, 24)))

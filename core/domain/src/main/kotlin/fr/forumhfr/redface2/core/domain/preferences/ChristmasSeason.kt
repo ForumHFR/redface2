@@ -9,7 +9,9 @@ import java.time.LocalDate
 import java.time.Month
 import java.time.ZoneId
 
+private const val FIRST_DECEMBER_DAY = 21
 private const val LAST_JANUARY_DAY = 6
+private val AutomaticDecemberDays = 24..26
 private val ForumZone: ZoneId = ZoneId.of("Europe/Paris")
 
 /** Today on the forum's clock, so the seasonal look ends at the same time for everyone. */
@@ -26,13 +28,18 @@ fun forumDays(clock: Clock): Flow<LocalDate> = flow {
     }
 }
 
-/** The « pull moche » look exists from December 1st to January 6th, both included. */
+/** The « pull moche » look exists from December 21st to January 6th, both included. */
 fun isChristmasSeason(date: LocalDate): Boolean =
-    date.month == Month.DECEMBER || (date.month == Month.JANUARY && date.dayOfMonth <= LAST_JANUARY_DAY)
+    (date.month == Month.DECEMBER && date.dayOfMonth >= FIRST_DECEMBER_DAY) ||
+        (date.month == Month.JANUARY && date.dayOfMonth <= LAST_JANUARY_DAY)
 
-/** Opt-in AND in season: out of season the stored choice has no visible effect. */
+/**
+ * In season, the user's own choice wins. Without one, the look comes by itself from December 24th to
+ * 26th. Out of season nothing is shown, whatever is stored.
+ */
 fun ThemeColorPreferences.christmasSweaterActive(today: LocalDate): Boolean =
-    christmasSweater && isChristmasSeason(today)
+    isChristmasSeason(today) &&
+        (christmasSweater ?: (today.month == Month.DECEMBER && today.dayOfMonth in AutomaticDecemberDays))
 
 /**
  * Colours actually rendered. The sweater forces the Redface red accent and leaves the stored accent,

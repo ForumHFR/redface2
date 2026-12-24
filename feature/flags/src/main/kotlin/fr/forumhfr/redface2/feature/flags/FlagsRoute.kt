@@ -133,6 +133,7 @@ import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
+import fr.forumhfr.redface2.core.ui.theme.ChristmasSweaterBand
 import fr.forumhfr.redface2.core.ui.theme.topBarBackground
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -521,6 +522,7 @@ fun FlagsRoute(
                         )
                     },
                 )
+                ChristmasSweaterBand()
                 } // end overlaid top-bar Column
 
                 // BODY — fills the Box and scrolls UNDER the bar; the padding local reserves the bar

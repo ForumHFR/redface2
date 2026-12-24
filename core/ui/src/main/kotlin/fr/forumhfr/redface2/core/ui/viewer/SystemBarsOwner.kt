@@ -169,7 +169,7 @@ fun SystemBarsOwnerEffect(
         darkTheme = darkTheme,
     ).let { state ->
         // The seasonal bar is red whatever the theme: only the status bar changes contrast.
-        if (LocalChristmasSweater.current) state.copy(lightStatusBarIcons = true) else state
+        if (LocalChristmasSweater.current != null) state.copy(lightStatusBarIcons = true) else state
     }
     val behavior = if (bars.anyHidden) {
         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
