@@ -16,9 +16,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.2` — `internal` (dev), puis `open` (bêta) — 2026-12-24
+## `0.77.3` — `internal` (dev), puis `open` (bêta) — 2026-12-24
 
-Promue en bêta le même jour, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1`.
+Candidate à la bêta suivante, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1` et `0.77.2`.
+
+- Pull moche de Noël : l'en-tête des messages est vert sapin, dans les sujets et les MP, en thème clair et en thème sombre (idée de XaTriX). Le réglage de mise en valeur de l'en-tête (discret ou vif) reste respecté.
+
+## `0.77.2` — `internal` (dev) — 2026-12-24
 
 Pull moche de Noël retouché (retour de XaTriX) :
 - Il s'active tout seul les 24, 25 et 26 décembre, et se coupe dans Réglages › Affichage › Couleurs. Un choix fait à la main est gardé. Le réglage est proposé du 21 décembre au 6 janvier inclus, et disparaît le reste de l'année.
