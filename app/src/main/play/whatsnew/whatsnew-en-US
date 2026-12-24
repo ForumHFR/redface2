@@ -1,2 +1,8 @@
-Redface 2 v0.76.15 — dev.
-- Flags: new posts no longer stay at the bottom of the screen when you open a topic you had fully read.
+Redface 2 v0.77.0 — beta.
+- Post buttons at the top, bottom or both, as text or icons (Réglages › Affichage).
+- "Citer", "Partager" and "Recherche Web" on a text selection.
+- Multi-quote: "❝N" replaces the reply button (optional).
+- Flags: unread posts start at mid-screen at the lowest.
+- Shorter dates.
+- Favourite on the last post from a category list (long press).
+- Search: date filter.

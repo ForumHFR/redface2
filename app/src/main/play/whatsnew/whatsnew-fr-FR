@@ -1,2 +1,8 @@
-Redface 2 v0.76.15 — dev.
-- Drapeaux : les nouveaux messages ne restent plus en bas de l'écran à l'ouverture d'un sujet déjà lu en entier.
+Redface 2 v0.77.0 — bêta.
+- Boutons des messages en haut, en bas ou les deux, en texte ou en icônes (Réglages › Affichage).
+- « Citer », « Partager » et « Recherche Web » sur une sélection de texte.
+- Citation multiple : « ❝N » remplace le bouton Répondre (réglable).
+- Drapeaux : les non-lus commencent au plus bas à mi-écran.
+- Date plus courte.
+- Favori sur le dernier message depuis une catégorie (appui long).
+- Recherche : filtre par date.
