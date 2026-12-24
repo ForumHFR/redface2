@@ -251,9 +251,21 @@ class RedfaceColorSchemeTest {
                 assertContrast("$name moderation link", moderation.linkColor, container, MIN_ACCENT_CONTRAST)
             }
 
-            val creator = creatorGoldColors(surface)
+            val creator = pseudoSheenColors(PseudoSheen.GOLD, surface)
             assertContrast("$name creator base", creator.base, surface, MIN_LARGE_BOLD_CONTRAST)
             assertContrast("$name creator highlight", creator.highlight, surface, MIN_LARGE_BOLD_CONTRAST)
+        }
+    }
+
+    @Test
+    fun `silver pseudos read as text on every post header, fir green ones included`() {
+        allSchemes().forEach { (name, scheme) ->
+            val silver = pseudoSheenColors(PseudoSheen.SILVER, scheme.surface)
+            val fir = (if (scheme.surface.luminance() < HALF) SweaterYarn.DARK else SweaterYarn.LIGHT).fir
+            listOf(scheme.secondaryContainer, scheme.tertiaryContainer, fir).forEach { header ->
+                assertContrast("$name silver base", silver.base, header, MIN_TEXT_CONTRAST)
+                assertContrast("$name silver highlight", silver.highlight, header, MIN_TEXT_CONTRAST)
+            }
         }
     }
 
@@ -414,6 +426,7 @@ class RedfaceColorSchemeTest {
         val SlateTertiaryContainerLight = Color(0xFFDAE5F1)
         val SlateTertiaryContainerDark = Color(0xFF3E4854)
 
+        const val HALF = 0.5f
         const val MIN_TEXT_CONTRAST = 4.5f
         const val MIN_ACCENT_CONTRAST = 3f
         const val MIN_LINK_CONTRAST = 3f

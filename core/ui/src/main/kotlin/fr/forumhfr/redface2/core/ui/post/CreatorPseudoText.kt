@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import fr.forumhfr.redface2.core.ui.theme.PseudoSheen
 import fr.forumhfr.redface2.core.ui.theme.rememberCreatorPseudoBrush
 
 /**
@@ -16,22 +17,25 @@ import fr.forumhfr.redface2.core.ui.theme.rememberCreatorPseudoBrush
  * ([rememberCreatorPseudoBrush]) invalidates only this text node, never the enclosing (and expensive)
  * post card.
  *
- * The caller owns creator detection, interaction and accessibility semantics through [modifier]. In
- * particular, when this text fills the [PostIdentityHeader] `pseudo` slot, that modifier must put the
- * slot's single `heading()` on this real pseudo node. [colorOverride] disables the brush entirely:
- * a `TextStyle` brush wins over `color`, so merely copying a colour onto the animated style would
- * leave a moderation pseudo gold instead of white.
+ * [sheen] picks the metal: gold for a creator, silver for a regular of the DEV topic.
+ *
+ * The caller owns detection (`rememberPseudoSheen`), and interaction and accessibility semantics
+ * through [modifier]. In particular, when this text fills the [PostIdentityHeader] `pseudo` slot, that
+ * modifier must put the slot's single `heading()` on this real pseudo node. [colorOverride] disables
+ * the brush entirely: a `TextStyle` brush wins over `color`, so merely copying a colour onto the
+ * animated style would leave a moderation pseudo gold instead of white.
  */
 @Composable
 fun CreatorPseudoText(
     author: String,
     modifier: Modifier = Modifier,
+    sheen: PseudoSheen = PseudoSheen.GOLD,
     colorOverride: Color? = null,
 ) {
     val style = if (colorOverride != null) {
         MaterialTheme.typography.titleSmall.copy(color = colorOverride)
     } else {
-        MaterialTheme.typography.titleSmall.copy(brush = rememberCreatorPseudoBrush())
+        MaterialTheme.typography.titleSmall.copy(brush = rememberCreatorPseudoBrush(sheen))
     }
     Text(
         text = author,

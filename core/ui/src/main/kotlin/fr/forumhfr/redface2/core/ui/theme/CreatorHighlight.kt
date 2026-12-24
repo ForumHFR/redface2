@@ -33,11 +33,11 @@ import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
  * per-frame animation invalidates only that text node, never the enclosing post card.
  */
 @Composable
-fun rememberCreatorPseudoBrush(): Brush {
-    val gold = creatorGoldColors(MaterialTheme.colorScheme.surface)
+fun rememberCreatorPseudoBrush(sheen: PseudoSheen = PseudoSheen.GOLD): Brush {
+    val metal = pseudoSheenColors(sheen, MaterialTheme.colorScheme.surface)
 
     if (!rememberAnimationsEnabled()) {
-        return remember(gold) { Brush.linearGradient(listOf(gold.base, gold.highlight, gold.base)) }
+        return remember(metal) { Brush.linearGradient(listOf(metal.base, metal.highlight, metal.base)) }
     }
 
     val transition = rememberInfiniteTransition(label = "creator_gold")
@@ -50,15 +50,16 @@ fun rememberCreatorPseudoBrush(): Brush {
         ),
         label = "creator_gold_sheen",
     )
-    return creatorSheenBrush(travel, gold.base, gold.highlight)
+    return creatorSheenBrush(travel, metal.base, metal.highlight)
 }
 
-internal fun creatorGoldColors(surface: Color): CreatorGoldColors =
-    if (surface.luminance() < DARK_SURFACE_LUMINANCE) {
-        CreatorGoldColors(base = CreatorGoldBaseDark, highlight = CreatorGoldHighlightDark)
-    } else {
-        CreatorGoldColors(base = CreatorGoldBaseLight, highlight = CreatorGoldHighlightLight)
+internal fun pseudoSheenColors(sheen: PseudoSheen, surface: Color): PseudoSheenColors {
+    val dark = surface.luminance() < DARK_SURFACE_LUMINANCE
+    return when (sheen) {
+        PseudoSheen.GOLD -> if (dark) GoldDark else GoldLight
+        PseudoSheen.SILVER -> if (dark) SilverDark else SilverLight
     }
+}
 
 /**
  * A base-gold gradient carrying a narrow [highlight] band centred at the swept position. [travel] in
@@ -104,9 +105,11 @@ private const val DARK_SURFACE_LUMINANCE = 0.5f
 // it also sits at the centre of the STATIC reduce-motion gradient, so it must be legible there too.
 // A pale gold (#FFD700 / the earlier #C8901A ≈2.7:1) is inherently low-contrast on white, so on light
 // we trade sparkle for readability (#221 §5); the full brilliance lives on the dark palette below.
-private val CreatorGoldBaseLight = Color(0xFF7A5C00)
-private val CreatorGoldHighlightLight = Color(0xFF946E00)
+private val GoldLight = PseudoSheenColors(base = Color(0xFF7A5C00), highlight = Color(0xFF946E00))
 
 // Brighter gold on dark / AMOLED where a deep gold would be muddy.
-private val CreatorGoldBaseDark = Color(0xFFD4AF37)
-private val CreatorGoldHighlightDark = Color(0xFFFFE9A8)
+private val GoldDark = PseudoSheenColors(base = Color(0xFFD4AF37), highlight = Color(0xFFFFE9A8))
+
+// Cool greys, kept at 4.5:1 or more on every post header, sweep included.
+private val SilverLight = PseudoSheenColors(base = Color(0xFF303C48), highlight = Color(0xFF4A5A6A))
+private val SilverDark = PseudoSheenColors(base = Color(0xFFB4C0CC), highlight = Color(0xFFFFFFFF))

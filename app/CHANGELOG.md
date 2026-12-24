@@ -16,6 +16,10 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.77.5` — `internal` (dev) — 2026-12-24
+
+- Une petite surprise temporaire.
+
 ## `0.77.4` — `internal` (dev), puis `open` (bêta) — 2026-12-24
 
 Candidate à la bêta suivante, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1` à `0.77.3`.

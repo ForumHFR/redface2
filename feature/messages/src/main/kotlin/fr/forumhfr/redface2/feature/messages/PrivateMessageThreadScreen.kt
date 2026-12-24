@@ -78,7 +78,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
-import fr.forumhfr.redface2.core.domain.author.isRf2Creator
 import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
@@ -126,6 +125,7 @@ import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
 import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.rememberPseudoSheen
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
 import fr.forumhfr.redface2.core.ui.zoom.pinchZoomTransform
@@ -1988,10 +1988,9 @@ internal fun MessageCard(
     val moderationPostStateDescription =
         stringResource(R.string.messages_post_moderation_state_description)
     val citedCount = message.citedCount ?: 0
-    // #221 — canonical creator detection (case / format-char / NBSP insensitive) runs once per
-    // author, not on every recomposition of this hot list row. Creators and staff need a pseudo
-    // slot (gold leaf or neutral Text + role pill); everyone else keeps the neutral fallback.
-    val isCreator = remember(message.author) { isRf2Creator(message.author) }
+    // #221 — gold/silver pseudos and staff need a pseudo slot (sheen leaf or neutral Text + role
+    // pill); everyone else keeps the neutral fallback.
+    val sheen = rememberPseudoSheen(message.author)
     val authorRole = remember(message.author, message.isModerationPost, staffByPseudo) {
         resolveAuthorRolePill(
             author = message.author,
@@ -2063,7 +2062,7 @@ internal fun MessageCard(
                     onAuthorClickLabel = openProfileLabel,
                     supportingContentColorOverride = supportingContentColorOverride,
                     actions = actions.forHeader(postActions),
-                    pseudo = if (isCreator || authorRole != null) {
+                    pseudo = if (sheen != null || authorRole != null) {
                         {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2083,10 +2082,11 @@ internal fun MessageCard(
                                         Modifier.weight(weight = 1f, fill = false)
                                     }
                                     ).semantics { heading() }
-                                if (isCreator) {
+                                if (sheen != null) {
                                     CreatorPseudoText(
                                         author = message.author,
                                         modifier = pseudoModifier,
+                                        sheen = sheen,
                                         colorOverride = supportingContentColorOverride,
                                     )
                                 } else {

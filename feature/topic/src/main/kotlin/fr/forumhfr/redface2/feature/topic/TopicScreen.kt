@@ -101,7 +101,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fr.forumhfr.redface2.core.domain.author.isRf2Creator
 import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
@@ -159,6 +158,7 @@ import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
 import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.rememberPseudoSheen
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -3814,14 +3814,13 @@ private fun TopicPostIdentityHeader(
                         Modifier.weight(weight = 1f, fill = false)
                     }
                     ).semantics { heading() }
-                // #221 — the RF2 creator's pseudo gets the gold sheen easter egg. remember() keyed on
-                // the author so canonicalizePseudo (NFC + char walk) runs once per author, not on every
-                // recomposition of this hot list row — same off-the-render-path stance as #509.
-                val isCreator = remember(post.author) { isRf2Creator(post.author) }
-                if (isCreator) {
+                // #221 — gold sheen easter egg for the RF2 creator, silver for the DEV topic regulars.
+                val sheen = rememberPseudoSheen(post.author)
+                if (sheen != null) {
                     CreatorPseudoText(
                         author = post.author,
                         modifier = pseudoModifier,
+                        sheen = sheen,
                         colorOverride = supportingContentColorOverride,
                     )
                 } else {
