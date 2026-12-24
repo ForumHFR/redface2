@@ -92,7 +92,7 @@ fun ChristmasSweaterBand() {
                 val soft = Path()
                 val stitch = Stitch.toPx()
                 val columns = (size.width / stitch).toInt()
-                for (column in 0..columns step 2) {
+                for (column in 0 until columns step 2) {
                     white.addStitch(column, 0, stitch)
                     white.addStitch(column, LAST_ROW, stitch)
                 }

@@ -52,6 +52,17 @@ class ChristmasSnowfallTest {
     }
 
     @Test
+    fun `going back to a view already seen stops the fall`() {
+        mount(sweater = true)
+        show("topic")
+        assertSnowing(true)
+
+        show("flags")
+
+        assertSnowing(false)
+    }
+
+    @Test
     fun `flakes let touches through`() {
         mount(sweater = true)
 

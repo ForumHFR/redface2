@@ -68,9 +68,9 @@ private fun Snowfall(viewKey: String?, color: Color) {
     var falling by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewKey) {
-        if (viewKey == null) {
+        if (viewKey == null || viewKey in seen) {
             falling = false
-        } else if (viewKey !in seen) {
+        } else {
             seen = seen + viewKey
             // A new view opened mid-fall prolongs the same flakes instead of restarting them.
             if (!falling) elapsed = 0L

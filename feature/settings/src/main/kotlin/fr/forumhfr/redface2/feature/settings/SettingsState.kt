@@ -99,6 +99,9 @@ data class SettingsState(
     val themeModeError: Boolean = false,
     val themeModeTouchedLocally: Boolean = false,
     val themeColorPreferences: ThemeColorPreferences = ThemeColorPreferences(),
+    // #1800 — false in the ViewModel until the stored bundle is read: every change writes the whole
+    // bundle, so an earlier tap would replace the user's colours with the defaults.
+    val themeColorsLoaded: Boolean = true,
     val isUpdatingThemeColors: Boolean = false,
     val themeColorsError: Boolean = false,
     val themeColorsTouchedLocally: Boolean = false,
@@ -361,7 +364,7 @@ data class SettingsState(
         get() = !isUpdatingThemeMode
 
     val canChangeThemeColors: Boolean
-        get() = !isUpdatingThemeColors
+        get() = themeColorsLoaded && !isUpdatingThemeColors
 
     val customAccentPreviewRgb: Int?
         get() = parseThemeAccentHexOrNull(customAccentHexInput)

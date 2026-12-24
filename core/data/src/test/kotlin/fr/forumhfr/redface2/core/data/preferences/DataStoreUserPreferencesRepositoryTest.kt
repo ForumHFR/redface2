@@ -1025,6 +1025,24 @@ class DataStoreUserPreferencesRepositoryTest {
         }
     }
 
+    private fun newRepository() = DataStoreUserPreferencesRepository(
+        dataStore = dataStore,
+        themeBootstrapStore = themeBootstrapStore,
+        startScreenBootstrapStore = startScreenBootstrapStore,
+        navBarLabelsBootstrapStore = navBarLabelsBootstrapStore,
+        ioDispatcher = dispatcher,
+        externalScope = externalScope,
+    )
+
+    @Test
+    fun `the sweater worn in 0771 is kept, its stored false is not a choice`() = runTest(dispatcher) {
+        dataStore.edit { it[booleanPreferencesKey("christmas_sweater")] = false }
+        assertNull(newRepository().observeThemeColorPreferences().first().christmasSweater)
+
+        dataStore.edit { it[booleanPreferencesKey("christmas_sweater")] = true }
+        assertEquals(true, newRepository().observeThemeColorPreferences().first().christmasSweater)
+    }
+
     @Test
     fun `changing another colour does not record a sweater choice, and a refusal is kept`() = runTest(dispatcher) {
         repository.setThemeColorPreferences(ThemeColorPreferences(dynamicColorEnabled = true))

@@ -20,10 +20,12 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 Pull moche de Noël retouché (retour de XaTriX) :
 - Il s'active tout seul les 24, 25 et 26 décembre, et se coupe dans Réglages › Affichage › Couleurs. Un choix fait à la main est gardé. Le réglage est proposé du 21 décembre au 6 janvier inclus, et disparaît le reste de l'année.
-- Des flocons tombent pendant 5 secondes à la première ouverture de chaque vue (Drapeaux, sujet, Forum…), une fois par lancement. Ils laissent passer les appuis, et ne tombent ni sur les éditeurs, ni sur les images en plein écran, ni si les animations sont coupées dans Android.
+- Des flocons tombent pendant 5 secondes à la première ouverture de chaque vue (Drapeaux, sujet, Forum…), une fois par lancement, et s'arrêtent si on revient sur une vue déjà vue. Ils laissent passer les appuis, et ne tombent ni sur les éditeurs, ni sur les images en plein écran, ni si les animations sont coupées dans Android.
 - Les sapins et les flocons ont leur propre bande tricotée sous la barre : les boutons des Drapeaux ne les coupent plus. Même bande dans les sujets, les MP, les profils et les réglages.
-- En thème sombre, les bandes de catégories, les en-têtes de message et l'onglet actif sont rouge foncé et non plus marron. Les boutons flottants ont le même rouge que la barre.
+- En thème sombre, les bandes de catégories, les en-têtes de message et l'onglet actif sont rouge foncé et non plus marron. Les boutons de page et de réponse ont le même rouge que la barre.
 - « Dernier message lu » est lisible en thème sombre.
+
+Réglages › Couleurs : un appui avant la lecture des réglages enregistrés ne peut plus remettre les couleurs par défaut (#1800).
 
 ## `0.77.1` — `internal` (dev) — 2026-12-24
 
