@@ -43,7 +43,9 @@ Promotion bêta du lot développé en dev de `0.76.1` à `0.76.15`, depuis la pr
 - **Réglages** ([#554](https://github.com/ForumHFR/redface2/issues/554)) : au retour d'une rubrique, la liste reprend sa position.
 - **Documentation** : six entrées du guide des limitations connues corrigées ([#1755](https://github.com/ForumHFR/redface2/pull/1755)).
 - Limites connues :
-  - Depuis un drapeau, si un message placé plus haut dans la page a été supprimé depuis la dernière visite, les nouveaux messages peuvent rester en bas de l'écran.
+  - Depuis un drapeau, si le dernier message lu ou un message placé plus haut dans la page a été supprimé depuis la dernière visite, les nouveaux messages peuvent rester en bas de l'écran.
+  - Dans un sujet, un message ajouté à la citation multiple après un toucher sur « ❝N », pendant qu'une citation de sélection se prépare encore, n'est pas repris dans la réponse et sort de la citation multiple après l'envoi.
+  - Avec l'éditeur à cartes de citation (réglage expérimental), citer un message qui montre une balise `[quotemsg]` dans un bloc `[code]` ou `[fixed]` peut envoyer une fermeture `[/quotemsg]` en trop.
   - Dans un sujet, « Citer » sur une sélection peut prendre quelques secondes avant que la citation apparaisse (2,4 à 3,5 s mesurées sur émulateur), sans indicateur au début.
   - Sujets, utilisateur masqué : un message affiché puis ajouté à la citation multiple en sort au passage à la page suivante, si cette page le reprend en tête (HFR répète le dernier message d'une page au début de la suivante).
   - Sujets : masquer un utilisateur (ou le démasquer puis le remasquer) ne retire pas de la citation multiple un de ses messages choisi sur une autre page que celle affichée ; il n'en sort qu'au retour sur sa page.
