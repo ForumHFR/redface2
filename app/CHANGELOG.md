@@ -16,6 +16,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.77.2` — `internal` (dev) — 2026-12-24
+
+Pull moche de Noël retouché (retour de XaTriX) :
+- Les sapins et les flocons ont leur propre bande tricotée sous la barre : les boutons des Drapeaux ne les coupent plus. Même bande dans les sujets, les MP, les profils et les réglages.
+- En thème sombre, les bandes de catégories, les en-têtes de message et l'onglet actif sont rouge foncé et non plus marron. Les boutons flottants ont le même rouge que la barre.
+- « Dernier message lu » est lisible en thème sombre.
+
 ## `0.77.1` — `internal` (dev) — 2026-12-24
 
 Pull moche de Noël, désactivé par défaut (Réglages › Affichage › Couleurs, proposé du 1er décembre au 6 janvier inclus) :

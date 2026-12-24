@@ -1,10 +1,10 @@
 package fr.forumhfr.redface2.core.ui.theme
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -14,8 +14,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -51,7 +49,7 @@ class ChristmasSweaterRoborazziTest {
     fun sweaterOnALightTheme() {
         mount(sweater, darkTheme = false, today = InSeason)
 
-        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_HEM_TAG).assertExists()
+        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_BAND_TAG).assertExists()
         composeTestRule.onNodeWithTag(SAMPLE_TAG).captureRoboImage("src/test/screenshots/christmas_sweater_light.png")
     }
 
@@ -66,14 +64,14 @@ class ChristmasSweaterRoborazziTest {
     fun nothingIsDecoratedOnceTheSeasonIsOver() {
         mount(sweater, darkTheme = false, today = LocalDate.of(2027, 1, 7))
 
-        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_HEM_TAG).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_BAND_TAG).assertDoesNotExist()
     }
 
     @Test
     fun nothingIsDecoratedWithoutTheOptIn() {
         mount(ThemeColorPreferences(), darkTheme = false, today = InSeason)
 
-        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_HEM_TAG).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_BAND_TAG).assertDoesNotExist()
     }
 
     private fun mount(preferences: ThemeColorPreferences, darkTheme: Boolean, today: LocalDate) {
@@ -105,12 +103,17 @@ class ChristmasSweaterRoborazziTest {
                         actions = { RedfaceVectorIcon(resId = R.drawable.ic_search) },
                     )
                 }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(80.dp)
-                        .topBarBackground(SolidColor(Color.Transparent)),
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                    Text("Hardware", Modifier.padding(12.dp))
+                }
+                Text(
+                    "Dernier message lu",
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.background(MaterialTheme.colorScheme.primary).padding(8.dp),
                 )
+                Surface(color = MaterialTheme.colorScheme.primaryContainer) {
+                    Text("Répondre", Modifier.padding(16.dp))
+                }
                 RedfaceFace(Modifier.size(96.dp))
                 Text("Accent", color = MaterialTheme.colorScheme.primary)
             }

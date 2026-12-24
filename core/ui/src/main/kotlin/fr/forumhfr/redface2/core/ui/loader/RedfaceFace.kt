@@ -27,7 +27,7 @@ fun RedfaceFace(
 ) {
     Image(
         painter = painterResource(
-            if (LocalChristmasSweater.current) R.drawable.ic_redface_christmas else R.drawable.ic_redface,
+            if (LocalChristmasSweater.current != null) R.drawable.ic_redface_christmas else R.drawable.ic_redface,
         ),
         contentDescription = null,
         modifier = modifier.graphicsLayer { rotationZ = rotationDegrees },
