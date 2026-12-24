@@ -85,7 +85,7 @@ class TopicEgoHighlightRenderTest {
         assertShellColor(MODERATION_BODY_LIGHT)
         assertIdentityBandColor(MODERATION_HEADER_LIGHT)
         assertIdentityBandContentColor(Color.White)
-        assertTextColor(post.date.asTopicDate(), Color.White)
+        assertTextColor("01/01/70 01:00", Color.White)
         assertTextColor("· édité", Color.White)
         assertTextColor("⋯", Color.White)
         assertStateCount(MODERATION_STATE, 1)
@@ -99,7 +99,7 @@ class TopicEgoHighlightRenderTest {
 
         assertIdentityBandColor(RedfaceLightColorScheme.primary)
         assertIdentityBandContentColor(RedfaceLightColorScheme.onPrimary)
-        assertTextColor(post.date.asTopicDate(), RedfaceLightColorScheme.onPrimary)
+        assertTextColor("01/01/70 01:00", RedfaceLightColorScheme.onPrimary)
         assertTextColor("⋯", RedfaceLightColorScheme.onPrimary)
     }
 
@@ -113,7 +113,7 @@ class TopicEgoHighlightRenderTest {
         assertShellColor(MODERATION_BODY_LIGHT)
         assertIdentityBandColor(MODERATION_HEADER_LIGHT)
         assertIdentityBandContentColor(Color.White)
-        assertTextColor(post.date.asTopicDate(), Color.White)
+        assertTextColor("01/01/70 01:00", Color.White)
         assertStateCount(MODERATION_STATE, 1)
     }
 

@@ -152,7 +152,7 @@ class PrivateMessageThreadChromeRoborazziTest {
     private fun message(numreponse: Int, author: String, body: String): Post = Post(
         numreponse = numreponse,
         author = author,
-        date = Instant.parse("2026-08-25T06:00:00Z").plusSeconds(numreponse.toLong()),
+        date = Instant.parse("2025-08-25T06:00:00Z").plusSeconds(numreponse.toLong()),
         content = PostContent(
             blocks = listOf(
                 PostBlock.Paragraph(inlines = listOf(PostInline.Text(body))),

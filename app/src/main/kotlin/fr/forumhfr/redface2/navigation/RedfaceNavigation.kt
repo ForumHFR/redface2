@@ -76,7 +76,7 @@ import androidx.core.net.toUri
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,8 +91,10 @@ import androidx.navigation3.ui.NavDisplay
 import fr.forumhfr.redface2.BuildConfig
 import fr.forumhfr.redface2.R
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
@@ -241,7 +243,7 @@ data class PrivateMessageReplyRoute(
      * owner's draft row, enqueued before this route is pushed.
      */
     val quotedNumreponse: Int? = null,
-    /** Legacy, see [quotedNumreponse]; present together with it or not at all. */
+    /** Legacy HFR reference, including zero for a recap; paired with [quotedNumreponse]. */
     val quoteRef: Int? = null,
     /** #868-#870, ED-88 — true for a « Citer N » launch: its durable quote delivery empties the basket. */
     val consumesQuoteBasket: Boolean = false,
@@ -254,7 +256,7 @@ data class PrivateMessageReplyRoute(
             "Private-message quote cannot open the recipient manager"
         }
         quotedNumreponse?.let { require(it > 0) { "Private-message quote target must be positive" } }
-        quoteRef?.let { require(it >= 1) { "Private-message quote ref must be 1-based" } }
+        quoteRef?.let { require(it >= 0) { "Private-message quote ref must be non-negative" } }
     }
 }
 
@@ -380,13 +382,43 @@ data class TopicRoute(
      * #750 — `true` when [page] is untrusted: HFR email-notification links always say `page=1`
      * while the real target travels as `numreponse`. Forwarded to `TopicRequest.resolveScrollToPage`
      * so the ViewModel resolves the actual page (server-side redirect probe, #277 mechanism) before
-     * the first load. Inbound legacy or pretty links set it when they combine an anchor with page 1;
-     * defaulted so older serialised back stacks deserialise without the field.
+     * the first load. Inbound links with an anchor on page 1 and favourite resumes that need to
+     * relocate a post use it. The default keeps older serialised back stacks readable.
      */
     val resolveScrollToPage: Boolean = false,
     /** #293 — open this post's moderation alert on entry; default preserves older saved stacks. */
     val moderationAlertFor: Int? = null,
+    /** #394 — the flag action permits a nearby landing if the last-read post was deleted. */
+    val resumeFlagReading: Boolean = false,
 ) : RedfaceNavKey
+
+internal fun flagTopicRoute(flag: Flag, page: Int, resumeReading: Boolean): TopicRoute {
+    if (flag.isPositionStale) {
+        val target = flag.favoriteResumePostId.takeIf { resumeReading }
+        val opensLastPage = !resumeReading && page == flag.totalPages.coerceAtLeast(1)
+        val resumePage = flag.lastReadPage.takeIf { target != null } ?: 1
+        return TopicRoute(
+            cat = flag.cat,
+            post = flag.topicId,
+            page = if (resumeReading) resumePage else page,
+            scrollTo = target,
+            forceRefresh = target != null || opensLastPage,
+            resolveScrollToPage = target != null,
+            resumeFlagReading = target != null,
+        )
+    }
+    return TopicRoute(
+        cat = flag.cat,
+        post = flag.topicId,
+        page = page,
+        // A clamped resume keeps the original anchor. An explicit page keeps it only on lastReadPage.
+        scrollTo = flag.lastPostReadId
+            ?.takeIf { (resumeReading || page == flag.lastReadPage) && it in 1L..Int.MAX_VALUE.toLong() }
+            ?.toInt(),
+        forceRefresh = true,
+        resumeFlagReading = resumeReading,
+    )
+}
 
 @Serializable
 data class PostEditorRoute(
@@ -1599,8 +1631,13 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                 onToggle = { scope, selection ->
                                     multiQuoteBasket = multiQuoteBasket.toggled(scope, selection)
                                 },
-                                onRemove = { scope, numreponses ->
-                                    multiQuoteBasket = multiQuoteBasket.withoutSelections(scope, numreponses)
+                                onTogglePrivateMessage = { scope, selection, blockedAuthorsAddedAt ->
+                                    multiQuoteBasket = multiQuoteBasket.toggled(scope, selection, blockedAuthorsAddedAt)
+                                },
+                                onPrunePrivateMessage = { scope, numreponses, blockedAuthorsAddedAt ->
+                                    multiQuoteBasket = multiQuoteBasket.withoutSelections(
+                                        scope, numreponses, blockedAuthorsAddedAt,
+                                    )
                                 },
                                 onClear = { multiQuoteBasket = null },
                                 onConsume = { scope -> multiQuoteBasket = multiQuoteBasket.consumedBy(scope) },
@@ -2052,13 +2089,14 @@ private data class PrivateMessageSubmitNavState(
  * does. The basket is no longer cleared at editor OPEN — it survives a back/cancel so the
  * selection re-arms the « Citer N » FAB. ED-88 (#1616) — a basket-consuming session empties it as
  * soon as its citations are DURABLE in the draft (sealed C/Q transaction), and at the latest on its
- * SUBMIT SUCCESS ; a failed or dormant delivery leaves it armed (a « Citer » simple / plain reply
- * never empties a selection it never shipped).
+ * SUBMIT SUCCESS for a topic editor with quote cards. The MP reply requires a sealed delivery that
+ * covers the current basket; a failed or dormant delivery leaves it armed.
  */
 private data class MultiQuoteNavState(
     val basket: MultiQuoteBasket?,
     val onToggle: (scope: QuoteScope, selection: QuoteSelection) -> Unit,
-    val onRemove: (scope: QuoteScope, numreponses: Set<Int>) -> Unit,
+    val onTogglePrivateMessage: (QuoteScope.PrivateMessage, QuoteSelection, Map<String, Long>) -> Unit,
+    val onPrunePrivateMessage: (QuoteScope.PrivateMessage, Set<Int>, Map<String, Long>) -> Unit,
     val onClear: () -> Unit,
     val onConsume: (scope: QuoteScope) -> Unit,
     val pendingEditorQuotes: EditorQuotesHandoff? = null,
@@ -2078,6 +2116,7 @@ internal data class EditorQuotesHandoff(
     val scope: QuoteScope,
     val quotes: List<QuoteSelection>,
     val consumesBasket: Boolean,
+    val consumesInlineBasket: Boolean = consumesBasket && quotes.isEmpty(),
 )
 
 /** Returns this handoff only when it belongs to the editor's exact [scope]. */
@@ -2165,10 +2204,13 @@ private fun ResetNavBarScrollOffTopic(topRoute: NavKey?, onReset: () -> Unit) {
  * numreponses to card snapshots captured at selection time so the quote cards never re-parse a
  * post. #1074 types both the owning [scope] and every selection's locator; uniqueness is the
  * `(scope, numreponse)` pair because HFR only guarantees `numreponse` inside one category.
+ * [appliedBlockedAuthors] maps canonical pseudos to their block timestamps in the last blacklist
+ * applied to the MP basket. It follows the selections across reader compositions.
  */
 internal data class MultiQuoteBasket(
     val scope: QuoteScope,
     val selections: List<QuoteSelection>,
+    val appliedBlockedAuthors: Map<String, Long> = emptyMap(),
 ) {
     fun matches(scope: QuoteScope): Boolean = this.scope == scope
 }
@@ -2178,11 +2220,16 @@ internal data class MultiQuoteBasket(
  * scope, so re-tapping a selected post removes it whatever snapshot/locator the caller rebuilt.
  * Selecting in a DIFFERENT scope replaces the basket (one quoting act at a time); removing the last
  * entry clears it to null so the « Citer N » affordance disappears instead of advertising an empty
- * selection.
+ * selection. Seed a new MP basket with the blacklist under which its first selection was visible.
+ * Further toggles preserve the applied snapshot so pending author purges can still run.
  */
-internal fun MultiQuoteBasket?.toggled(scope: QuoteScope, selection: QuoteSelection): MultiQuoteBasket? {
+internal fun MultiQuoteBasket?.toggled(
+    scope: QuoteScope,
+    selection: QuoteSelection,
+    blockedAuthorsOnSelection: Map<String, Long> = emptyMap(),
+): MultiQuoteBasket? {
     val current = this?.takeIf { it.matches(scope) }
-        ?: return MultiQuoteBasket(scope, listOf(selection))
+        ?: return MultiQuoteBasket(scope, listOf(selection), blockedAuthorsOnSelection)
     val next = if (current.selections.any { it.numreponse == selection.numreponse }) {
         current.selections.filterNot { it.numreponse == selection.numreponse }
     } else {
@@ -2200,20 +2247,27 @@ internal fun MultiQuoteBasket?.toggled(scope: QuoteScope, selection: QuoteSelect
 internal fun MultiQuoteBasket?.isConsumedBy(scope: QuoteScope?, consumesBasket: Boolean): Boolean =
     consumesBasket && scope != null && this?.matches(scope) == true
 
+/** A durable delivery can clear only the selections it actually includes. */
+internal fun MultiQuoteBasket?.isConsumedBy(delivery: PendingInlineQuoteRequest, consumesBasket: Boolean): Boolean =
+    consumesBasket && this != null && delivery.covers(scope, selections)
+
 /** Apply a possibly buffered delivery to the basket at collection time, scoped to its sender. */
 internal fun MultiQuoteBasket?.consumedBy(scope: QuoteScope): MultiQuoteBasket? =
     takeUnless { it.isConsumedBy(scope, consumesBasket = true) }
 
-/** Removes selected ids from one exact scope; a different active basket is left untouched. */
+/** Applies a scoped purge and, for an MP update, remembers its blacklist with the surviving selections. */
 internal fun MultiQuoteBasket?.withoutSelections(
     scope: QuoteScope,
     numreponses: Set<Int>,
+    appliedBlockedAuthors: Map<String, Long>? = null,
 ): MultiQuoteBasket? {
     val current = this?.takeIf { it.matches(scope) } ?: return this
     val remaining = current.selections.filterNot { selection ->
         selection.numreponse in numreponses
     }
-    return remaining.takeIf { it.isNotEmpty() }?.let { current.copy(selections = it) }
+    return remaining.takeIf { it.isNotEmpty() }?.let {
+        current.copy(selections = it, appliedBlockedAuthors = appliedBlockedAuthors ?: current.appliedBlockedAuthors)
+    }
 }
 
 /**
@@ -2396,33 +2450,12 @@ private fun RedfaceNavHost(
                     isCurrentRoute = currentBackStack.value.lastOrNull() == FlagsListRoute,
                     fromTabSwitch = flagsTabArrivalPending,
                     onTabSwitchConsumed = onFlagsTabArrivalConsumed,
-                    // #676 v2 — [page] is chosen by the caller: row tap + sheet « Ouvrir » resume at
-                    // lastReadPage, « 1er non-lu » jumps to lastReadPage+1, « dernière page » to totalPages.
-                    onOpenFlag = { flag, page ->
+                    onOpenFlag = { flag, page, resumeReading ->
                         // #762 — seed the title cache from the row so the topic's top bar shows
                         // the real title during the very first load (the cache was otherwise only
                         // fed by onTitleLoaded AFTER a page parse, i.e. from the second page on).
                         topicTitleNavState.onTitleLoaded(flag.cat, flag.topicId, flag.title)
-                        backStack.add(
-                            TopicRoute(
-                                cat = flag.cat,
-                                post = flag.topicId,
-                                page = page,
-                                // REST `last_post_read_id` is the LAST post the user read. Anchoring the
-                                // reader there only makes sense when RESUMING at the last-read page; for
-                                // « 1er non-lu » / « dernière page » we want the top of that other page,
-                                // so the anchor is dropped unless page == lastReadPage. HFR numreponse
-                                // fits in Int (largest observed ~10M), so the toInt() narrowing is safe.
-                                scrollTo = flag.lastPostReadId
-                                    ?.takeIf { it in 1L..Int.MAX_VALUE.toLong() }
-                                    ?.toInt()
-                                    ?.takeIf { page == flag.lastReadPage },
-                                // #231 — a flag open means « catch up on new posts » → refresh
-                                // past the 60s snappy-cache TTL (the cached page is still shown
-                                // instantly first). Avoids landing on a stale followed topic.
-                                forceRefresh = true,
-                            ),
-                        )
+                        backStack.add(flagTopicRoute(flag, page, resumeReading))
                     },
                     // #15 — long-press sheet « Poster un message » : open the reply editor. HFR appends
                     // the reply at the END of the topic, so open on the last page (Codex), not the
@@ -2601,6 +2634,7 @@ private fun RedfaceNavHost(
             }
             entry<PrivateMessageThreadRoute> { route ->
                 val privateMessageQuoteScope = QuoteScope.PrivateMessage(route.threadId)
+                val basket = multiQuoteNavState.basket?.takeIf { it.matches(privateMessageQuoteScope) }
                 PrivateMessageThreadScreen(
                     request = PrivateMessageThreadRequest(
                         threadId = route.threadId,
@@ -2637,20 +2671,18 @@ private fun RedfaceNavHost(
                             ),
                         )
                     },
-                    multiQuoteSelections = multiQuoteNavState.basket
-                        ?.takeIf { it.matches(privateMessageQuoteScope) }
-                        ?.selections
-                        .orEmpty(),
-                    onToggleMultiQuote = { selection ->
-                        multiQuoteNavState.onToggle(privateMessageQuoteScope, selection)
+                    multiQuoteSelections = basket?.selections.orEmpty(),
+                    appliedBlockedAuthors = basket?.appliedBlockedAuthors.orEmpty(),
+                    onToggleMultiQuote = { selection, blockedAuthors ->
+                        multiQuoteNavState.onTogglePrivateMessage(privateMessageQuoteScope, selection, blockedAuthors)
                     },
                     onMultiQuote = { threadId, page ->
                         backStack.add(PrivateMessageReplyRoute(threadId = threadId, page = page,
                             consumesQuoteBasket = true))
                     },
                     onClearMultiQuote = multiQuoteNavState.onClear,
-                    onRemoveMultiQuotes = { numreponses ->
-                        multiQuoteNavState.onRemove(privateMessageQuoteScope, numreponses)
+                    onPruneMultiQuotes = { numreponses, blockedAuthors ->
+                        multiQuoteNavState.onPrunePrivateMessage(privateMessageQuoteScope, numreponses, blockedAuthors)
                     },
                     // #618 — owner-only « Gérer les destinataires » entry from the Participants sheet:
                     // open the reply composer with its recipient-manager sheet auto-opened.
@@ -2695,7 +2727,6 @@ private fun RedfaceNavHost(
             }
             entry<PrivateMessageReplyRoute> { route ->
                 val submitAccount = rememberSubmitAccount(privateMessageSubmitNavState.account)
-                val privateMessageQuoteScope = QuoteScope.PrivateMessage(route.threadId)
                 PrivateMessageReplyScreen(
                     onOpenEditorSettings = { openEditorSettings(backStack) },
                     request = PrivateMessageReplyRequest(
@@ -2713,23 +2744,15 @@ private fun RedfaceNavHost(
                                 threadId, page, PostSubmitOperation.Publish, submitAccount,
                             )
                         }
-                        // ED-88 — safety net : the durable delivery below normally emptied it.
-                        if (multiQuoteNavState.basket
-                                .isConsumedBy(privateMessageQuoteScope, route.consumesQuoteBasket)
-                        ) {
-                            multiQuoteNavState.onClear()
-                        }
                         // One guarded pop only: the conversation route/key and its ViewModel stay.
                         if (backStack.size > 1) {
                             backStack.removeAt(backStack.lastIndex)
                         }
                     },
-                    // ED-88 (#1616) — « Citer N » emptied its basket once the citations are durable
-                    // in the reply draft ; a failed or dormant delivery never signals.
-                    onQuotesDelivered = {
-                        if (multiQuoteNavState.basket
-                                .isConsumedBy(privateMessageQuoteScope, route.consumesQuoteBasket)
-                        ) {
+                    // ED-88 (#1616) — « Citer N » clears the current basket once a durable
+                    // delivery covers all of its selections.
+                    onQuotesDelivered = { delivery ->
+                        if (multiQuoteNavState.basket.isConsumedBy(delivery, route.consumesQuoteBasket)) {
                             multiQuoteNavState.onClear()
                         }
                     },
@@ -3011,6 +3034,7 @@ private fun RedfaceNavHost(
                         titleHint = topicTitleNavState.titles[TopicTitleKey(route.cat, route.post)],
                         resolveScrollToPage = route.resolveScrollToPage,
                         moderationAlertFor = route.moderationAlertFor,
+                        resumeFlagReading = route.resumeFlagReading,
                     ),
                     onTitleLoaded = { title ->
                         topicTitleNavState.onTitleLoaded(route.cat, route.post, title)
@@ -3068,7 +3092,7 @@ private fun RedfaceNavHost(
                     // the shared #405 row, so the editor auto-applies it (resumeSharedDraft = true,
                     // same composition act). The sheet requires a decision on its restore offer
                     // before escalation, so the shared row contains the decided body.
-                    onEscalateToFullEditor = { subcat, page, quotes, consumesBasket ->
+                    onEscalateToFullEditor = { subcat, page, quotes, consumesBasket, consumesInlineBasket ->
                         // #1553: pending inline coordinates stay in the shared durable row. This
                         // handoff contains cards only, even after a failed quote GET in the sheet.
                         // #868-#870 — the escalated editor inherits the sheet session's basket
@@ -3082,6 +3106,7 @@ private fun RedfaceNavHost(
                                 scope = topicQuoteScope,
                                 quotes = quotes,
                                 consumesBasket = consumesBasket,
+                                consumesInlineBasket = consumesInlineBasket,
                             ),
                         )
                         backStack.add(
@@ -3297,13 +3322,10 @@ private fun RedfaceNavHost(
                             backStack.removeAt(backStack.lastIndex)
                         }
                     },
-                    // ED-88 (#1616) — the basket is emptied as soon as its citations are durable
-                    // in the draft (sealed C/Q transaction), same guards as the submit above. A
-                    // failed or dormant delivery never signals : the basket stays armed.
-                    onQuotesDelivered = {
-                        if (multiQuoteNavState.basket.isConsumedBy(
-                                editorQuoteScope, editorQuotesHandoff?.consumesBasket == true,
-                            )
+                    onQuotesDelivered = { delivery ->
+                        val basket = multiQuoteNavState.basket?.takeIf { it.scope == editorQuoteScope }
+                        if (editorQuotesHandoff?.consumesInlineBasket == true && basket != null &&
+                            delivery.covers(basket.scope, basket.selections)
                         ) {
                             multiQuoteNavState.onClear()
                         }

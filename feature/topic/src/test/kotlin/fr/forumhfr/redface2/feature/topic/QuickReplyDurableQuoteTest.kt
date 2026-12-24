@@ -21,6 +21,7 @@ import fr.forumhfr.redface2.core.domain.editor.UnreadableInlineQuoteRequestExcep
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.write.ReplyRepository
 import fr.forumhfr.redface2.core.domain.write.TopicReplyQuoteMaterializer
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
@@ -106,6 +107,22 @@ class QuickReplyDurableQuoteTest {
     }
 
     @Test
+    fun `a malformed full quote is inserted once and its request is consumed`() = runTest {
+        val prefill = "[quotemsg=101,1,5]abc [quotemsg=7,1,2] def[/quotemsg]"
+        val scenario = Scenario().apply { quotePrefill = prefill }
+        scenario.enqueue()
+        assertEquals(scenario.request, scenario.pending)
+
+        val sheet = scenario.open()
+        runCurrent()
+
+        val expected = "$prefill[/quotemsg]\n"
+        assertEquals(expected, sheet.state.value.text.text)
+        assertEquals(expected, scenario.body)
+        assertNull(scenario.pending)
+    }
+
+    @Test
     fun `delivery commits body and request removal before autosave then ignores an old delivered marker`() = runTest {
         val scenario = Scenario()
         scenario.enqueue()
@@ -138,9 +155,9 @@ class QuickReplyDurableQuoteTest {
         scenario.offline = true
         val sheet = scenario.open()
         sheet.onTextChanged(TextFieldValue("keep this body"))
-        advanceUntilIdle()
+        runCurrent()
         sheet.onQuoteReloadRequested()
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(sheet.state.value.canIgnorePendingQuote)
         scenario.store.saveFailure = IOException("disk")
         sheet.onPendingQuoteIgnored()
@@ -153,6 +170,9 @@ class QuickReplyDurableQuoteTest {
         assertNull(scenario.pending)
         assertEquals("keep this body", scenario.body)
         assertTrue(sheet.state.value.canSubmit)
+        val writesAfterIgnore = scenario.store.writes
+        advanceUntilIdle()
+        assertEquals(writesAfterIgnore, scenario.store.writes)
         sheet.onTextChanged(TextFieldValue("keep this body continued"))
         advanceUntilIdle()
         assertTrue(scenario.store.loadOffers("tester", scenario.key).isEmpty())
@@ -370,7 +390,7 @@ class QuickReplyDurableQuoteTest {
         scenario.enqueue()
         scenario.quoteGate = CompletableDeferred()
         val sheet = scenario.open()
-        val manual = "[quotemsg=101]manual quote[/quotemsg]\nmy text"
+        val manual = "[quotemsg=101]quote[/quotemsg]\nmy text"
         sheet.onTextChanged(TextFieldValue(manual))
         scenario.quoteGate?.complete(Unit)
         runCurrent()
@@ -1176,7 +1196,7 @@ class QuickReplyDurableQuoteTest {
     }
 
     @Test
-    fun `ED88 Ignore of one deleted quote out of two keeps the entire basket through close`() = runTest {
+    fun `ED88 Ignore of a partial delivery saves the edited body even if the sheet dies before autosave`() = runTest {
         val scenario = Scenario(quoteNumbers = listOf(101, 202)).apply { offline = true }
         scenario.enqueue()
         val sheet = scenario.open()
@@ -1193,28 +1213,36 @@ class QuickReplyDurableQuoteTest {
         assertTrue(sheet.state.value.canIgnorePendingQuote)
 
         val edited = "[quotemsg=202]quote[/quotemsg]\n\nmy text"
+        val beforeIgnore = scenario.store.entries[scenario.key]
+        val writesBeforeIgnore = scenario.store.writes
         sheet.onTextChanged(TextFieldValue(edited))
-        scenario.store.saveFailure = null
         sheet.quotesDelivered.test {
             sheet.onPendingQuoteIgnored()
-            advanceUntilIdle()
+            runCurrent()
+            assertEquals(beforeIgnore, scenario.store.entries[scenario.key])
+            assertTrue(sheet.state.value.canIgnorePendingQuote)
+            expectNoEvents()
+
+            scenario.store.saveFailure = null
+            sheet.onPendingQuoteIgnored()
+            runCurrent()
             assertNull(scenario.pending)
             assertTrue(sheet.state.value.pendingQuotes.isEmpty())
             assertEquals(edited, sheet.state.value.text.text)
             assertEquals(edited, scenario.body)
-            assertTrue(scenario.store.saved[scenario.key]?.bodyProvenance?.deliveries.isNullOrEmpty())
+            assertEquals(writesBeforeIgnore + 1, scenario.store.writes)
             expectNoEvents() // One surviving quote cannot consume any of the basket.
-            sheet.effects.test {
-                sheet.onDismissed()
-                advanceUntilIdle()
-                assertTrue(awaitItem() is QuickReplyEffect.CloseCommitted)
-                assertFalse(sheet.state.value.unsavedCloseVisible)
-                expectNoEvents()
-            }
-            expectNoEvents()
         }
+        sheet.viewModelScope.cancel() // No virtual time has passed since the edit.
+        val fetches = scenario.fetches.toList()
+        val reopened = scenario.open()
+        runCurrent()
+
+        assertEquals(edited, reopened.state.value.text.text)
         assertEquals(edited, scenario.body)
         assertNull(scenario.pending)
+        assertTrue(scenario.store.saved[scenario.key]?.bodyProvenance?.deliveries.isNullOrEmpty())
+        assertEquals(fetches, scenario.fetches)
         assertEquals(0, scenario.posts)
     }
 
@@ -1399,7 +1427,7 @@ class QuickReplyDurableQuoteTest {
         val fetch = CompletableDeferred<Unit>().also { scenario.quoteGate = it }
         val sheet = scenario.open()
         runCurrent()
-        val manual = "[quotemsg=101]manual quote[/quotemsg]\nmy text"
+        val manual = "[quotemsg=101]quote[/quotemsg]\nmy text"
         sheet.onTextChanged(TextFieldValue(manual))
         scenario.store.saveFailure = IOException("disk")
         fetch.complete(Unit)
@@ -1425,17 +1453,170 @@ class QuickReplyDurableQuoteTest {
         assertEquals(listOf(101), scenario.fetches)
     }
 
+    @Test
+    fun `restoring into an empty sheet keeps both copies of a quote after close and reopen`() = runTest {
+        val scenario = Scenario(quoteNumbers = listOf(202), quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        val quote = "[quotemsg=101]text[/quotemsg]"
+        val draft = "$quote\nFirst reply\n\n$quote\nSecond reply"
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, Draft(draft), 0) is StoreWriteResult.Written)
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+        assertEquals("", sheet.state.value.text.text)
+        assertEquals(draft, sheet.state.value.restorableDraft)
+
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+        sheet.effects.test {
+            sheet.onDismissed()
+            runCurrent()
+            assertTrue(awaitItem() is QuickReplyEffect.CloseCommitted)
+        }
+        val reopened = scenario.open()
+        runCurrent()
+
+        val expected = "$draft\n\n[quotemsg=202]part[/quotemsg]\n"
+        assertEquals(expected, reopened.state.value.text.text)
+        assertEquals(expected, scenario.body)
+        assertNull(reopened.state.value.restorableDraft)
+    }
+
+    @Test
+    fun `restoring over live text removes only matching copies across both sources`() = runTest {
+        val scenario = Scenario(quoteNumbers = listOf(202), quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        val quote = "[quotemsg=101]text[/quotemsg]"
+        val draft = "$quote\nFirst reply\n\n$quote\nSecond reply"
+        val live = "$quote\nLive reply"
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, Draft(draft), 0) is StoreWriteResult.Written)
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+        sheet.onTextChanged(TextFieldValue(live))
+
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+
+        val expected = "$live\n\nFirst reply\n\n$quote\nSecond reply\n\n[quotemsg=202]part[/quotemsg]\n"
+        assertEquals(expected, scenario.body)
+    }
+
+    @Test
+    fun `an excerpt after an unclosed quote survives recreation before autosave`() = runTest {
+        val scenario = Scenario(quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        val draft = "[quotemsg=100]unfinished quote"
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, Draft(draft), 0) is StoreWriteResult.Written)
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+        assertEquals(draft, sheet.state.value.restorableDraft)
+
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+        val expected = "$draft\n\n[quotemsg=101]part[/quotemsg]\n"
+        assertEquals(expected, sheet.state.value.text.text)
+        sheet.viewModelScope.cancel() // No close flush and no advance to the autosave deadline.
+        val recreated = scenario.open()
+        runCurrent()
+
+        assertEquals(expected, recreated.state.value.text.text)
+        assertEquals(expected, scenario.body)
+        assertNull(scenario.pending)
+        assertEquals(listOf(101), scenario.fetches)
+    }
+
+    @Test
+    fun `restored full quote and selected excerpt coexist in either order and retry never inserts twice`() = runTest {
+        val full = "[quotemsg=101]quote[/quotemsg]"
+        val part = "[quotemsg=101]part[/quotemsg]"
+        for ((existing, requested) in listOf(part to QuoteBody.Full, full to QuoteBody.Excerpt("part"))) {
+            val scenario = Scenario(quoteBodies = listOf(requested))
+            scenario.store.saveIfVersion("tester", scenario.key, Draft("typed\n\n$existing"), 0)
+            scenario.enqueue()
+            val gate = CompletableDeferred<Unit>().also { scenario.quoteGate = it }
+            val sheet = scenario.open()
+            runCurrent()
+            sheet.onDraftRestoreRequested()
+            runCurrent()
+            scenario.store.saveFailure = IOException("disk")
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(scenario.request, scenario.pending)
+            scenario.store.saveFailure = null
+            sheet.onQuoteReloadRequested()
+            runCurrent()
+
+            val text = sheet.state.value.text.text
+            assertEquals(1, Regex(Regex.escape(full)).findAll(text).count())
+            assertEquals(1, Regex(Regex.escape(part)).findAll(text).count())
+            assertEquals(listOf(101), scenario.fetches)
+            assertNull(scenario.pending)
+            val added = if (requested == QuoteBody.Full) full else part
+            assertTrue(text.indexOf(existing) < text.indexOf(added))
+            assertTrue(text.contains("typed"))
+        }
+    }
+
+    @Test
+    fun `restoring after a conflict deduplicates quotes after an unclosed opening`() = runTest {
+        val scenario = Scenario()
+        val full = "[quotemsg=101]quote[/quotemsg]"
+        val part = "[quotemsg=101]part[/quotemsg]"
+        val unfinished = "[quotemsg=100]unfinished"
+        scenario.quoteGate = CompletableDeferred()
+        scenario.enqueue()
+        val sheet = scenario.open()
+        val revision = checkNotNull(scenario.store.entries[scenario.key]).version
+        val stored = Draft("$unfinished\n\n$full\n\n$part\n\nstored text", pendingInlineQuoteRequest = scenario.request)
+        assertTrue(scenario.store.saveIfVersion("tester", scenario.key, stored, revision) is StoreWriteResult.Written)
+        sheet.onTextChanged(TextFieldValue("live text"))
+        scenario.quoteGate?.complete(Unit)
+        runCurrent()
+        assertTrue(sheet.state.value.quoteStorageUnavailable)
+        sheet.onQuoteReloadRequested()
+        runCurrent()
+        assertTrue(sheet.state.value.restorableDraft.orEmpty().contains(full))
+        sheet.onDraftRestoreRequested()
+        runCurrent()
+
+        val expected = "live text\n\n$full\n\n$unfinished\n\n\n\n$part\n\nstored text"
+        assertEquals(expected, sheet.state.value.text.text)
+        assertEquals(expected, scenario.body)
+    }
+
+    @Test
+    fun `invalid excerpt shell keeps the request pending and retry rewrites the correct shell`() = runTest {
+        val scenario = Scenario(quoteBodies = listOf(QuoteBody.Excerpt("part")))
+        scenario.quotePrefill = "[quotemsg=202]wrong post[/quotemsg]"
+        scenario.enqueue()
+        val sheet = scenario.open()
+        runCurrent()
+
+        assertEquals("", sheet.state.value.text.text)
+        assertEquals(EditorErrors.selectedQuoteFetchFailed, sheet.state.value.submitError)
+        assertEquals(scenario.request, scenario.pending)
+
+        scenario.quotePrefill = "[quotemsg=101,opaque,7]full[/quotemsg]"
+        sheet.onQuoteReloadRequested()
+        runCurrent()
+        assertEquals("[quotemsg=101,opaque,7]part[/quotemsg]\n", scenario.body)
+        assertNull(scenario.pending)
+    }
+
     private inner class Scenario(
         val store: VersionedEditorDraftStore = VersionedEditorDraftStore(),
         quoteNumbers: List<Int> = listOf(101),
+        quoteBodies: List<QuoteBody> = List(quoteNumbers.size) { QuoteBody.Full },
     ) {
         val key = EditorDraftKey.reply(23, 35421)
-        val request = PendingInlineQuoteRequest(23, 35421, quoteNumbers.map { PendingInlineQuoteRequest.Quote(it, 1) })
+        val request = PendingInlineQuoteRequest(23, 35421, quoteNumbers.zip(quoteBodies) { number, body ->
+            PendingInlineQuoteRequest.Quote(number, 1, body = body)
+        })
         val body get() = store.saved[key]?.body
         val pending get() = store.saved[key]?.pendingInlineQuoteRequest
         val fetches = mutableListOf<Int>()
         var quoteGate: CompletableDeferred<Unit>? = null
         var offline = false
+        var quotePrefill: String? = null
         var posts = 0
         var formFetches = 0
         private val repository = object : ReplyRepository {
@@ -1447,8 +1628,9 @@ class QuickReplyDurableQuoteTest {
                     quoteGate?.await()
                     if (offline) throw IOException("offline")
                 }
+                val prefill = number?.let { quotePrefill ?: "[quotemsg=$it]quote[/quotemsg]" }.orEmpty()
                 return ReplyForm(hashCheck = "hash", sujet = "topic", hiddenFields = emptyMap(),
-                    isAnonymous = false, initialContent = number?.let { "[quotemsg=$it]quote[/quotemsg]" }.orEmpty())
+                    isAnonymous = false, initialContent = prefill)
             }
             override suspend fun submitReply(
                 context: ReplyContext, form: ReplyForm, bbcodeContent: String, options: ReplyFormOptions,

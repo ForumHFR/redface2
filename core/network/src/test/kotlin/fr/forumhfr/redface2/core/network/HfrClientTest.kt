@@ -4,15 +4,20 @@ import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.profile.ProfileSessionChangedException
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
+import fr.forumhfr.redface2.core.model.search.SearchTextScope
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import fr.forumhfr.redface2.core.network.cookie.CookieStore
 import fr.forumhfr.redface2.core.network.cookie.PersistentCookieJar
 import fr.forumhfr.redface2.core.network.di.NetworkModule
 import fr.forumhfr.redface2.core.network.stats.testClientListeners
-import fr.forumhfr.redface2.core.model.FlagType
-import fr.forumhfr.redface2.core.model.search.SearchTextScope
-import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -43,6 +48,7 @@ class HfrClientTest {
 
     private lateinit var server: MockWebServer
     private lateinit var client: HfrClient
+    private lateinit var anonymousClient: OkHttpClient
     private lateinit var cookies: PersistentCookieJar
     private lateinit var storedCookies: MutableStateFlow<List<Cookie>>
 
@@ -56,11 +62,15 @@ class HfrClientTest {
             override suspend fun clear() { storedCookies.value = emptyList() }
         }
         cookies = PersistentCookieJar(store, Dispatchers.Unconfined)
+        val listeners = testClientListeners()
+        // Give the base client a cookie jar so the provider must explicitly strip it.
+        val anonymousBase = taggedClient("anonymous").newBuilder().cookieJar(cookies).build()
+        anonymousClient = NetworkModule.provideAnonymousClient(anonymousBase, listeners)
         client = HfrClient(
             authenticated = NetworkModule.provideAuthenticatedClient(
-                taggedClient("authenticated"), cookies, testClientListeners(),
+                taggedClient("authenticated"), cookies, listeners,
             ),
-            anonymous = taggedClient("anonymous"),
+            anonymous = anonymousClient,
             mutation = taggedClient("mutation").newBuilder()
                 .retryOnConnectionFailure(false)
                 .build(),
@@ -185,24 +195,36 @@ class HfrClientTest {
         val url = requireNotNull(request.requestUrl)
         assertEquals("/forum1.php", url.encodedPath)
         assertEquals("anonymous", request.headers["X-RF2-Client"])
-        assertEquals("1", url.queryParameter("recherches"))
-        assertEquals("", url.queryParameter("cat"))
-        assertEquals("0", url.queryParameter("orderSearch"))
-        assertEquals("hfr.inc", url.queryParameter("config"))
-        assertEquals("", url.queryParameter("pseud"))
-        assertEquals("kotlin coroutines", url.queryParameter("search"))
-        assertEquals("3", url.queryParameter("titre"))
-        assertEquals("22", url.queryParameter("jour"))
-        assertEquals("5", url.queryParameter("mois"))
-        assertEquals("2026", url.queryParameter("annee"))
-        assertEquals("20", url.queryParameter("resSearch"))
-        assertEquals("2", url.queryParameter("daterange"))
-        assertEquals("0", url.queryParameter("subcat"))
-        assertEquals("1", url.queryParameter("searchtype"))
-        assertEquals("0", url.queryParameter("trash"))
-        assertEquals("0", url.queryParameter("trash_post"))
-        assertEquals("0", url.queryParameter("moderation"))
-        assertNull("page=1 should use HFR's implicit first page", url.queryParameter("page"))
+        assertEquals(
+            "recherches=1&cat=&orderSearch=0&config=hfr.inc&pseud=&search=kotlin%20coroutines&titre=3" +
+                "&jour=22&mois=5&annee=2026&resSearch=20&daterange=2&subcat=0&searchtype=1" +
+                "&trash=0&trash_post=0&moderation=0",
+            url.encodedQuery,
+        )
+    }
+
+    @Test
+    fun `searchTopics encodes the date and range for searches starting on a day and on a single day`() = runTest {
+        val date = LocalDate.of(2025, 1, 9)
+        val filters = listOf(SearchDateFilter.From(date) to "1", SearchDateFilter.On(date) to "0")
+        for ((filter, expectedRange) in filters) {
+            server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>ok</body></html>"))
+
+            client.searchTopics(
+                query = "android",
+                cat = 10,
+                page = 1,
+                date = LocalDate.of(2026, 5, 22),
+                textScope = SearchTextScope.PostsOnly,
+                dateFilter = filter,
+            )
+
+            val url = requireNotNull(server.takeRequest().requestUrl)
+            assertEquals(expectedRange, url.queryParameter("daterange"))
+            assertEquals("9", url.queryParameter("jour"))
+            assertEquals("1", url.queryParameter("mois"))
+            assertEquals("2025", url.queryParameter("annee"))
+        }
     }
 
     @Test
@@ -473,7 +495,7 @@ class HfrClientTest {
             ref = 3,
         )
 
-        val html = client.addFlag(context)
+        val html = withContext(FlagMutationAccount("alice")) { client.addFlag(context) }
 
         assertTrue(html.contains("Favori positionné"))
         val request = server.takeRequest()
@@ -492,23 +514,84 @@ class HfrClientTest {
     fun `addFlag emits an empty subcat when the topic has none`() = runTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>ok</body></html>"))
 
-        client.addFlag(
-            FlagAddContext(cat = 5, subcat = null, topicId = 1000, page = 1, numreponse = 4242, ref = 1),
-        )
+        withContext(FlagMutationAccount("alice")) {
+            client.addFlag(
+                FlagAddContext(cat = 5, subcat = null, topicId = 1000, page = 1, numreponse = 4242, ref = 1),
+            )
+        }
 
         val url = requireNotNull(server.takeRequest().requestUrl)
         assertEquals("", url.queryParameter("subcat"))
     }
 
     @Test
-    fun `addFlag raises SessionExpired when HFR serves the login form`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login.php"))
-        server.enqueue(MockResponse().setResponseCode(200).setBody("<html>login</html>"))
+    fun `addFlag surfaces a 302 to the login page without following it`() =
+        assertAddFlagLoginRedirect(302, "/login.php")
+
+    @Test
+    fun `addFlag surfaces a 303 to the login page without following it`() =
+        assertAddFlagLoginRedirect(303, "/login.php")
+
+    @Test
+    fun `addFlag surfaces a 302 to login validation without following it`() =
+        assertAddFlagLoginRedirect(302, "/login_validation.php")
+
+    private fun assertAddFlagLoginRedirect(status: Int, location: String) = runTest {
+        server.enqueue(MockResponse().setResponseCode(status).addHeader("Location", location))
+        server.enqueue(MockResponse().setResponseCode(200))
         val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
 
-        val error = runCatching { client.addFlag(context) }.exceptionOrNull()
+        val error = runCatching {
+            withContext(FlagMutationAccount("alice")) { client.addFlag(context) }
+        }.exceptionOrNull()
 
         assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `addFlag never follows an HTTP redirect to the topic`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/forum2.php?cat=23&post=35395"))
+        server.enqueue(MockResponse().setResponseCode(404))
+        val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
+
+        assertTrue(runCatching { withContext(FlagMutationAccount("alice")) { client.addFlag(context) } }.isFailure)
+        assertEquals(1, server.requestCount)
+        assertEquals("/user/addflag.php", server.takeRequest().requestUrl?.encodedPath)
+    }
+
+    @Test
+    fun `owned flag add is stopped when the cookie changes before sending`() = runTest {
+        val url = server.url("/")
+        val ownerCookie = Cookie.Builder().name("md_user").hostOnlyDomain(url.host)
+        cookies.saveFromResponse(url, listOf(ownerCookie.value("Alice").build()))
+        val bob = ownerCookie.value("Bob").build()
+        val base = taggedClient("mutation").newBuilder()
+            .addInterceptor { chain ->
+                // Switch after HfrClient has built the request, before OkHttp selects cookies.
+                cookies.saveFromResponse(url, listOf(bob))
+                chain.proceed(chain.request())
+            }
+            .build()
+        val guarded = HfrClient(
+            authenticated = taggedClient("authenticated"),
+            anonymous = taggedClient("anonymous"),
+            mutation = NetworkModule.provideMutationClient(base, cookies, testClientListeners()),
+            baseUrl = url,
+            ioDispatcher = Dispatchers.IO,
+        )
+        val context = FlagAddContext(cat = 23, subcat = 550, topicId = 35395, page = 1, numreponse = 1, ref = 1)
+        server.enqueue(MockResponse().setBody("<html>ok</html>"))
+
+        val error = runCatching {
+            withContext(FlagMutationAccount("alice")) { guarded.addFlag(context) }
+        }.exceptionOrNull()
+        assertEquals(0, server.requestCount)
+        assertEquals("HFR account changed before a flag mutation", error?.message)
+
+        val result = withContext(FlagMutationAccount("bob")) { guarded.addFlag(context) }
+        assertEquals("<html>ok</html>", result)
+        assertEquals("md_user=Bob", server.takeRequest().getHeader("Cookie"))
     }
 
     @Test
@@ -523,7 +606,9 @@ class HfrClientTest {
                 MockResponse().setResponseCode(200).setBody("<html><body>Drapeau effacé avec succès</body></html>"),
             )
 
-            val html = client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = type, page = 7)
+            val html = withContext(FlagMutationAccount("alice")) {
+                client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = type, page = 7)
+            }
 
             assertTrue(html.contains("Drapeau effacé avec succès"))
             val request = server.takeRequest()
@@ -546,7 +631,9 @@ class HfrClientTest {
     fun `removeFlag emits an empty subcat when the flag has none`() = runTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>ok</body></html>"))
 
-        client.removeFlag(cat = 5, subcat = null, topicId = 1000, type = FlagType.FAVORITE, page = 1)
+        withContext(FlagMutationAccount("alice")) {
+            client.removeFlag(cat = 5, subcat = null, topicId = 1000, type = FlagType.FAVORITE, page = 1)
+        }
 
         val url = requireNotNull(server.takeRequest().requestUrl)
         // A null subcat serialises as `subcat=` (empty) rather than being dropped, mirroring
@@ -560,7 +647,9 @@ class HfrClientTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("<html>login</html>"))
 
         val error = runCatching {
-            client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = FlagType.CYAN, page = 1)
+            withContext(FlagMutationAccount("alice")) {
+                client.removeFlag(cat = 23, subcat = 550, topicId = 35395, type = FlagType.CYAN, page = 1)
+            }
         }.exceptionOrNull()
 
         assertTrue("expected SessionExpiredException, got $error", error is SessionExpiredException)
@@ -581,14 +670,29 @@ class HfrClientTest {
         server.enqueue(MockResponse().setBody("<html>ok</html>"))
 
         val error = runCatching {
-            withContext(FlagRemovalAccount("alice")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
+            withContext(FlagMutationAccount("alice")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
         }.exceptionOrNull()
-        assertEquals("HFR account changed before removing a flag", error?.message)
+        assertEquals("HFR account changed before a flag mutation", error?.message)
         assertEquals(0, server.requestCount)
 
-        val result = withContext(FlagRemovalAccount("bob")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
+        val result = withContext(FlagMutationAccount("bob")) { guarded.removeFlag(23, null, 35395, FlagType.CYAN, 1) }
         assertEquals("<html>ok</html>", result)
         assertEquals("md_user=Bob", server.takeRequest().getHeader("Cookie"))
+    }
+
+    @Test
+    fun `the mutation client rejects untagged flag writes even with a valid cookie`() {
+        val url = server.url("/")
+        cookies.saveFromResponse(url, listOf(Cookie.Builder().name("md_user").value("Alice").hostOnlyDomain(url.host)
+            .build()))
+        val guarded = NetworkModule.provideMutationClient(taggedClient("mutation"), cookies, testClientListeners())
+        listOf("/user/addflag.php", "/user/delflag.php").forEach { path ->
+            server.enqueue(MockResponse().setBody("ok"))
+            val request = Request.Builder().url(server.url(path)).build()
+            val error = runCatching { guarded.newCall(request).execute().close() }.exceptionOrNull()
+            assertEquals("HFR account changed before a flag mutation", error?.message)
+            assertEquals(0, server.requestCount)
+        }
     }
 
     @Test
@@ -660,6 +764,131 @@ class HfrClientTest {
         val typed = error as? HfrServerException
             ?: throw AssertionError("expected HfrServerException, got $error")
         assertEquals(503, typed.code)
+    }
+
+    @Test
+    fun `getPostSource uses the exact anonymous URL without sending installed session cookies`() = runTest {
+        installSessionCookies()
+        assertEquals(3, cookies.loadForRequest(server.url("/")).size)
+        val html = sharedParserFixture("viewbbcode_rich.html")
+        server.enqueue(MockResponse().addHeader("Content-Type", "text/html; charset=utf-8").setBody(html))
+
+        assertEquals(html, client.getPostSource(cat = 23, numreponse = 2_808_603))
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/viewbbcode.php?config=hfr.inc&cat=23&numreponse=2808603", request.path)
+        assertEquals("anonymous", request.getHeader("X-RF2-Client"))
+        assertNull(request.getHeader("Cookie"))
+    }
+
+    @Test
+    fun `getPostSource preserves HTTP 404`() = runTest {
+        val html = sharedParserFixture("viewbbcode_invalid_category.html")
+        server.enqueue(MockResponse().setResponseCode(404).setBody(html))
+
+        val error = runCatching { client.getPostSource(cat = 99_999, numreponse = 2_808_600) }.exceptionOrNull()
+
+        assertEquals(404, (error as HfrServerException).code)
+    }
+
+    @Test
+    fun `getPostSource rejects redirects without requesting their target`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login.php"))
+        server.enqueue(MockResponse().setBody("login"))
+
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertEquals(1, server.requestCount)
+        assertEquals(302, (error as HfrServerException).code)
+    }
+
+    @Test
+    fun `getPostSource returns 408 after one GET`() = runTest {
+        assertPostSourceDoesNotRetry(MockResponse().setResponseCode(408), 408)
+    }
+
+    @Test
+    fun `getPostSource returns 503 after one GET even with Retry-After zero`() = runTest {
+        assertPostSourceDoesNotRetry(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"), 503)
+    }
+
+    @Test
+    fun `getPostSource tries only one connection when the first DNS route fails`() = runTest {
+        server.enqueue(MockResponse().setBody("reachable by the second route"))
+        val reachable = InetAddress.getByName(server.hostName)
+        val unreachable = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
+        val attempts = mutableListOf<InetSocketAddress>()
+        val routed = anonymousClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .dns { listOf(unreachable, reachable) }
+            .fastFallback(false)
+            .eventListener(object : EventListener() {
+                override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                    attempts += inetSocketAddress
+                }
+            })
+            .build()
+        val routedClient = HfrClient(
+            routed, routed, routed, server.url("/").newBuilder().host("hfr.test").build(), Dispatchers.Unconfined,
+        )
+
+        val error = runCatching { routedClient.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertEquals(listOf(InetSocketAddress(unreachable, server.port)), attempts)
+        assertEquals(0, server.requestCount)
+        assertTrue("expected a connection failure, got $error", error is IOException)
+    }
+
+    private suspend fun assertPostSourceDoesNotRetry(response: MockResponse, code: Int) {
+        server.enqueue(response)
+        server.enqueue(MockResponse().setBody("late success"))
+
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertEquals(1, server.requestCount)
+        assertEquals("GET", server.takeRequest().method)
+        assertEquals(code, (error as HfrServerException).code)
+    }
+
+    @Test
+    fun `getPostSource bounds even a chunked body without Content-Length`() = runTest {
+        val maxBody = "a".repeat(256 * 1024)
+        server.enqueue(MockResponse().setChunkedBody(maxBody, 8_192))
+        server.enqueue(MockResponse().setChunkedBody(maxBody + "b", 8_192))
+
+        assertEquals(maxBody, client.getPostSource(cat = 23, numreponse = 2_808_603))
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+        assertEquals(IOException::class.java, error?.javaClass)
+        assertEquals("HFR post source page is too large", error?.message)
+    }
+
+    @Test
+    fun `getPostSource times out while the caller remains active`() = runTest {
+        server.enqueue(MockResponse().setBody("late page").setHeadersDelay(6, TimeUnit.SECONDS))
+
+        val error = runCatching { client.getPostSource(cat = 23, numreponse = 2_808_603) }.exceptionOrNull()
+
+        assertTrue("expected a call timeout, got $error", error is InterruptedIOException)
+    }
+
+    @Test
+    fun `cancelling getPostSource during the body read cancels the OkHttp call`() = runTest {
+        val listener = CallLifecycleListener()
+        val cancellableClient = cancellableClient(listener)
+        server.enqueue(MockResponse().setBody("ab").throttleBody(1, 30, TimeUnit.SECONDS))
+
+        val inFlight = async(Dispatchers.IO) {
+            cancellableClient.getPostSource(cat = 23, numreponse = 2_808_603)
+        }
+        try {
+            assertTrue(listener.responseBodyStarted.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+            inFlight.assertCancelledAtCallLevel(listener)
+        } finally {
+            listener.cancelCall()
+            inFlight.cancel()
+        }
     }
 
     @Test
@@ -1069,7 +1298,7 @@ class HfrClientTest {
 
     private fun cancellableClient(listener: EventListener): HfrClient = HfrClient(
         authenticated = taggedClient("authenticated", listener),
-        anonymous = taggedClient("anonymous", listener),
+        anonymous = anonymousClient.newBuilder().eventListener(listener).build(),
         mutation = taggedClient("mutation", listener).newBuilder()
             .retryOnConnectionFailure(false)
             .build(),
@@ -1085,12 +1314,13 @@ class HfrClientTest {
 
         assertTrue(
             "coroutine cancellation did not invoke Call.cancel() before the test deadline",
-            listener.canceled.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+            listener.canceled.await(CALL_CANCELLATION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS),
         )
         assertTrue(
             "the canceled OkHttp call did not reach its terminal callFailed event",
             listener.terminalFailure.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
         )
+        assertTrue("OkHttp timed out instead of being canceled", listener.failure !is InterruptedIOException)
         assertTrue(
             "the coroutine did not complete promptly after the OkHttp call failed",
             coroutineCompleted.await(CALL_EVENT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
@@ -1135,6 +1365,8 @@ class HfrClientTest {
         val responseBodyStarted = CountDownLatch(1)
         val canceled = CountDownLatch(1)
         val terminalFailure = CountDownLatch(1)
+        var failure: IOException? = null
+            private set
 
         override fun callStart(call: Call) {
             activeCall = call
@@ -1157,6 +1389,7 @@ class HfrClientTest {
         }
 
         override fun callFailed(call: Call, ioe: IOException) {
+            failure = ioe
             terminalFailure.countDown()
         }
 
@@ -1166,6 +1399,7 @@ class HfrClientTest {
     }
 
     private companion object {
+        private const val CALL_CANCELLATION_TIMEOUT_MILLIS = 750L
         private const val CALL_EVENT_TIMEOUT_SECONDS = 5L
     }
 }

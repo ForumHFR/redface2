@@ -9,15 +9,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -29,7 +29,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -41,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -73,7 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,16 +85,19 @@ import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
 import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.model.postContentExcerpt
 import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.feedback.showAcknowledgement
+import fr.forumhfr.redface2.core.ui.icon.RedfaceIconDefaults
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
@@ -103,6 +106,8 @@ import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
 import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
+import fr.forumhfr.redface2.core.ui.post.PostActionRow
+import fr.forumhfr.redface2.core.ui.post.PostActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
@@ -113,8 +118,9 @@ import fr.forumhfr.redface2.core.ui.post.PostMediaDiskCachePolicy
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
-import fr.forumhfr.redface2.core.ui.post.readingContentColors
+import fr.forumhfr.redface2.core.ui.post.quoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
+import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
@@ -160,10 +166,11 @@ fun PrivateMessageThreadScreen(
     // #1074 — scope-filtered basket state is owned by :app; this feature only renders and mutates
     // the current conversation's selections. Complete locators stay inside each QuoteSelection.
     multiQuoteSelections: List<QuoteSelection> = emptyList(),
-    onToggleMultiQuote: (QuoteSelection) -> Unit = {},
+    appliedBlockedAuthors: Map<String, Long> = emptyMap(),
+    onToggleMultiQuote: (QuoteSelection, Map<String, Long>) -> Unit = { _, _ -> },
     onMultiQuote: (threadId: Int, page: Int) -> Unit = { _, _ -> },
     onClearMultiQuote: () -> Unit = {},
-    onRemoveMultiQuotes: (Set<Int>) -> Unit = {},
+    onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit = { _, _ -> },
     // #618 — owner-only entry to the recipient editor, from the « Participants » sheet. Navigates to
     // the reply composer with the recipient-manager sheet auto-opened (member changes ship as a reply).
     onManageRecipients: (threadId: Int, page: Int) -> Unit = { _, _ -> },
@@ -263,26 +270,24 @@ fun PrivateMessageThreadScreen(
             onEdit = { message -> onEdit(request.threadId, state.page, message.numreponse) },
             onEditAcknowledgementPresented = viewModel::editAcknowledgementPresented,
             onReply = { onReply(request.threadId, state.page) },
-            onQuote = { message ->
-                message.quoteRef?.let { ref ->
-                    val page = state.page
-                    viewModel.enqueueQuotes(listOf(PendingInlineQuoteRequest.Quote(message.numreponse, page, ref))) {
-                        onQuote(request.threadId, page, PrivateMessageQuote(message.numreponse, ref))
-                    }
-                }
+            onQuote = { selection ->
+                viewModel.enqueueQuote(selection) { page, quote -> onQuote(request.threadId, page, quote) }
             },
-            onToggleMultiQuote = onToggleMultiQuote,
-            onMultiQuote = {
-                val page = state.page
-                val quotes = multiQuoteSelections.map { selection ->
+            onToggleMultiQuote = { selection ->
+                val content = mode as? PrivateMessageThreadUiState.Mode.Content
+                onToggleMultiQuote(selection, content?.blockedAuthorsAddedAt.orEmpty())
+            },
+            onMultiQuote = { page, selections ->
+                val quotes = selections.map { selection ->
                     val locator = selection.locator
-                    PendingInlineQuoteRequest.Quote(locator.numreponse, locator.page,
-                        requireNotNull(locator.ref), selection.truncate)
+                    PendingInlineQuoteRequest.Quote(
+                        locator.numreponse, locator.page, requireNotNull(locator.ref), selection.body,
+                    )
                 }
                 viewModel.enqueueQuotes(quotes) { onMultiQuote(request.threadId, page) }
             },
             onClearMultiQuote = onClearMultiQuote,
-            onRemoveMultiQuotes = onRemoveMultiQuotes,
+            onPruneMultiQuotes = onPruneMultiQuotes,
             onRetry = viewModel::retry,
             onRefresh = viewModel::refresh,
             onSelectPage = viewModel::selectPage,
@@ -306,6 +311,7 @@ fun PrivateMessageThreadScreen(
         ),
         presentation = PrivateMessageThreadPresentation(
             multiQuoteSelections = multiQuoteSelections,
+            appliedBlockedAuthors = appliedBlockedAuthors,
         ),
         topBarActions = topBarActions,
     )
@@ -350,11 +356,12 @@ internal fun PrivateMessageThreadUiState.Mode.networkLoadedThreadOrNull() =
         ?.thread
 
 /**
- * Host-owned transient presentation inputs for [PrivateMessageThreadContent]. The multi-quote
- * selection snapshot shares the screen composition's lifetime; user actions remain in callbacks.
+ * Host-owned basket snapshot for [PrivateMessageThreadContent], including the last blacklist
+ * applied to these selections. Both survive a reader composition replacement.
  */
 internal data class PrivateMessageThreadPresentation(
     val multiQuoteSelections: List<QuoteSelection> = emptyList(),
+    val appliedBlockedAuthors: Map<String, Long> = emptyMap(),
 )
 
 /** Landing value + its compare-and-clear callback travel as one screen-owned protocol. */
@@ -542,13 +549,13 @@ internal data class PrivateMessageThreadCallbacks(
     /** Exact page landing applied; the ViewModel performs the compare-and-clear. */
     val onPageLandingConsumed: (PrivateMessagePageLanding) -> Unit = {},
     /** Null only in isolated hosts; production supplies it and the list applies reply/ref gates. */
-    val onQuote: ((Post) -> Unit)? = null,
+    val onQuote: ((QuoteSelection) -> Unit)? = null,
     val onEdit: ((Post) -> Unit)? = null,
     val onEditAcknowledgementPresented: (Long) -> Unit = {},
     val onToggleMultiQuote: (QuoteSelection) -> Unit = {},
-    val onMultiQuote: () -> Unit = {},
+    val onMultiQuote: (page: Int, selections: List<QuoteSelection>) -> Unit = { _, _ -> },
     val onClearMultiQuote: () -> Unit = {},
-    val onRemoveMultiQuotes: (Set<Int>) -> Unit = {},
+    val onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit = { _, _ -> },
     // #1042 — defaulted (unlike its siblings) so the pre-#1042 characterization mounts compile
     // unchanged; a host that does not navigate keeps the tap a no-op, like the topic screen default.
     val onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
@@ -596,19 +603,18 @@ internal fun PrivateMessageThreadContent(
     val content = mode as? PrivateMessageThreadUiState.Mode.Content
     val motion = rememberThreadSwipeTransition(alignment to content?.blockedQuoteAuthors)
     var isScrollbarDragging by remember(alignment) { mutableStateOf(false) }
-    // #1051/#1117 — private message whose feature-owned menu is open, plus whether a blocked body
-    // was explicitly revealed at the originating target. Kept local like the image menu: ephemeral
-    // UI state contains no route/private-data persistence across process death.
-    var messageMenuTarget by remember { mutableStateOf<MessageMenuTarget?>(null) }
+    // Keep an open menu on its originating page, even when the next page repeats the same message.
+    val messageMenuTarget = remember(content?.thread?.page) { mutableStateOf<Int?>(null) }
+    val activeReveals = remember(alignment) { mutableStateOf<PrivateMessagePageReveals?>(null) }
     // #831/#1051 — post image whose contextual menu is open (null = closed). Deliberately not
     // rememberSaveable: losing an ephemeral menu across process death is acceptable.
     var imageMenuTarget by remember { mutableStateOf<PostImageTarget?>(null) }
-    // One stable handler instance is threaded through MessageCard to LocalPostImageActions;
-    // remembered so providing it never invalidates the cards. Opening either menu closes the other.
-    val postImageActions = remember(callbacks.onOpenImageViewer) {
+    // Keep the handler passed to MessageCard stable on the same page. Opening either menu
+    // closes the other.
+    val postImageActions = remember(callbacks.onOpenImageViewer, messageMenuTarget) {
         PostImageActions(
             onLongPress = {
-                messageMenuTarget = null
+                messageMenuTarget.value = null
                 imageMenuTarget = it
             },
             onOpenViewer = { target ->
@@ -616,10 +622,10 @@ internal fun PrivateMessageThreadContent(
             },
         )
     }
-    val openMessageMenu = remember<(Post, Boolean) -> Unit> {
-        { message, contentRevealed ->
+    val openMessageMenu = remember<(Int) -> Unit>(messageMenuTarget) {
+        { numreponse ->
             imageMenuTarget = null
-            messageMenuTarget = MessageMenuTarget(message.numreponse, contentRevealed)
+            messageMenuTarget.value = numreponse
         }
     }
     val zoomAnimationScope = rememberCoroutineScope()
@@ -699,6 +705,7 @@ internal fun PrivateMessageThreadContent(
                 } else {
                     0
                 },
+                quotesReplaceReply = state.postActions.quotesReplaceReply,
                 pageChrome = threadPageFabChrome(
                     showPageFabs = state.showPageFabs,
                     content = content,
@@ -707,7 +714,7 @@ internal fun PrivateMessageThreadContent(
                 ),
                 callbacks = ThreadBottomActionCallbacks(
                     onReply = callbacks.onReply,
-                    onMultiQuote = callbacks.onMultiQuote,
+                    onMultiQuote = { submitVisibleMultiQuotes(state, presentation, activeReveals.value, callbacks) },
                     onClearMultiQuote = callbacks.onClearMultiQuote,
                 ),
             )
@@ -771,8 +778,11 @@ internal fun PrivateMessageThreadContent(
                         session = readerSession,
                         runtime = PrivateMessageReaderRuntime(zoomState, pageInteraction, motion),
                         presentation = PrivateMessageReaderPresentation(
-                            multiQuoteSelections = multiQuoteSelections,
+                            quoteBasket = presentation,
+                            activeReveals = activeReveals,
+                            messageMenuTarget = messageMenuTarget.value,
                             onOpenMessageMenu = openMessageMenu,
+                            onCloseMessageMenu = { messageMenuTarget.value = null },
                             onImageLongPress = postImageActions.onLongPress,
                             onOpenImageViewer = postImageActions.onOpenViewer,
                         ),
@@ -801,24 +811,6 @@ internal fun PrivateMessageThreadContent(
         onManageRecipients = callbacks.onManageRecipients,
     )
 
-    ThreadMessageMenuHost(
-        mode = mode,
-        connectedPseudo = state.connectedPseudo,
-        target = messageMenuTarget,
-        editActionsAvailable = state.editActionsAvailable,
-        onEdit = callbacks.onEdit?.let { edit ->
-            { message ->
-                pageInteraction.alignedDepartureAnchor()?.let(callbacks.onAnchorSettled)
-                edit(message)
-            }
-        },
-        onOpenProfile = callbacks.onOpenProfile,
-        multiQuoteSelections = multiQuoteSelections,
-        onToggleMultiQuote = callbacks.onToggleMultiQuote,
-        onSetAuthorBlocked = callbacks.onSetAuthorBlocked,
-        onClear = { messageMenuTarget = null },
-    )
-
     ThreadImageMenuHost(
         mode = mode,
         target = imageMenuTarget,
@@ -842,17 +834,25 @@ internal data class PrivateMessageReaderSession(
 
 /** Reader-only presentation inputs owned locally by [PrivateMessageThreadContent]. */
 private data class PrivateMessageReaderPresentation(
-    val multiQuoteSelections: List<QuoteSelection>,
-    val onOpenMessageMenu: (message: Post, contentRevealed: Boolean) -> Unit,
+    val quoteBasket: PrivateMessageThreadPresentation,
+    val activeReveals: MutableState<PrivateMessagePageReveals?>,
+    val messageMenuTarget: Int?,
+    val onOpenMessageMenu: (numreponse: Int) -> Unit,
+    val onCloseMessageMenu: () -> Unit,
     val onImageLongPress: (PostImageTarget) -> Unit,
     val onOpenImageViewer: (PostImageTarget) -> Unit,
 )
 
-/** Ephemeral menu target; explicit reveal prevents a hidden body from escaping through copy. */
-private data class MessageMenuTarget(
-    val numreponse: Int,
-    val contentRevealed: Boolean,
-)
+private class PrivateMessagePageReveals(val page: Int) {
+    var numreponses by mutableStateOf(emptySet<Int>())
+}
+
+private class PrivateMessagePageVisibility(
+    val content: PrivateMessageThreadUiState.Mode.Content,
+    revealedNumreponses: Set<Int>,
+) {
+    val collapsedNumreponses = content.hiddenNumreponses - revealedNumreponses
+}
 
 /** Chrome selection plus departure-anchor capture also reused by the committed swipe path. */
 private data class PrivateMessagePageInteraction(
@@ -1035,14 +1035,29 @@ private fun PrivateMessageThreadReader(
                 if (canPersist) latestCallbacks.onAnchorSettled(currentAnchor())
             }
     }
-    // Temporary reveals must never allow a hidden message to survive in the quote basket.
-    // Only the active reader owns this effect, even when both lists are composed.
+    // #1760 — the active reader shares its page-local reveals between the list, menu and basket.
+    val page = mode.thread.page
+    val hiddenNumreponses = mode.hiddenNumreponses
+    val reveals = remember(page) { PrivateMessagePageReveals(page) }
+    DisposableEffect(reveals) {
+        presentation.activeReveals.value = reveals
+        onDispose { presentation.activeReveals.value = null }
+    }
+    LaunchedEffect(page, hiddenNumreponses) {
+        // Forget reveals on unblock so a later block restores the placeholder.
+        reveals.numreponses = reveals.numreponses.intersect(hiddenNumreponses)
+    }
+    val revealedNumreponses = reveals.numreponses
+    val visibility = remember(mode, revealedNumreponses) {
+        PrivateMessagePageVisibility(mode, revealedNumreponses)
+    }
+    // Only the active reader owns this effect, even when a preview list is also composed.
     PruneHiddenMultiQuotesEffect(
-        hiddenNumreponses = mode.hiddenNumreponses,
-        blockedQuoteAuthors = mode.blockedQuoteAuthors,
-        selections = presentation.multiQuoteSelections,
-        onRemoveMultiQuotes = callbacks.onRemoveMultiQuotes,
+        visibility = visibility,
+        basket = presentation.quoteBasket,
+        onPruneMultiQuotes = callbacks.onPruneMultiQuotes,
     )
+    ThreadMessageMenuHost(state, visibility, presentation, callbacks, pageInteraction)
     // #335/#351/#1040 — PullToRefreshBox cannot disable its gesture. The low-level modifier prevents
     // nested-scroll pull consumption and indicator arming while zoomed; gating only
     // callbacks.onRefresh would be too late.
@@ -1071,7 +1086,7 @@ private fun PrivateMessageThreadReader(
                 state = state,
                 mode = mode,
                 listState = session.listState,
-                multiQuoteSelections = presentation.multiQuoteSelections,
+                multiQuoteSelections = presentation.quoteBasket.multiQuoteSelections,
                 quoteCallbacks = MessageQuoteCallbacks(
                     onQuote = callbacks.onQuote,
                     onToggleMultiQuote = callbacks.onToggleMultiQuote,
@@ -1083,10 +1098,13 @@ private fun PrivateMessageThreadReader(
                 },
                 onOpenProfile = callbacks.onOpenProfile,
                 onOpenMessageMenu = presentation.onOpenMessageMenu,
+                onEdit = callbacks.editWithDepartureAnchor(pageInteraction),
                 onImageLongPress = presentation.onImageLongPress,
                 onOpenImageViewer = presentation.onOpenImageViewer,
                 zoomState = zoomState,
                 onDoubleTapRefresh = onDoubleTapRefresh,
+                collapsedNumreponses = visibility.collapsedNumreponses,
+                onRevealHiddenMessage = { reveals.numreponses = reveals.numreponses + it },
             )
         }
         PullToRefreshDefaults.Indicator(
@@ -1176,47 +1194,43 @@ private fun ThreadZoomResetChip(
  * asking the repository a second time.
  */
 @Composable
-@Suppress("LongParameterList") // Host seam: mode/session/target plus three independent callbacks.
 private fun ThreadMessageMenuHost(
-    mode: PrivateMessageThreadUiState.Mode,
-    connectedPseudo: String?,
-    target: MessageMenuTarget?,
-    editActionsAvailable: Boolean,
-    onEdit: ((Post) -> Unit)?,
-    onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit,
-    multiQuoteSelections: List<QuoteSelection>,
-    onToggleMultiQuote: (QuoteSelection) -> Unit,
-    onSetAuthorBlocked: (author: String, blocked: Boolean) -> Unit,
-    onClear: () -> Unit,
+    state: PrivateMessageThreadUiState,
+    visibility: PrivateMessagePageVisibility,
+    presentation: PrivateMessageReaderPresentation,
+    callbacks: PrivateMessageThreadCallbacks,
+    pageInteraction: PrivateMessagePageInteraction,
 ) {
+    val target = presentation.messageMenuTarget ?: return
+    val mode = visibility.content
+    val connectedPseudo = state.connectedPseudo
     // Resolve every action and metadata line against the displayed page, including a refresh
     // that changes edit permission while the sheet is open.
-    val message = (mode as? PrivateMessageThreadUiState.Mode.Content)?.thread?.messages
-        ?.firstOrNull { it.numreponse == target?.numreponse }
+    val message = mode.thread.messages.firstOrNull { it.numreponse == target }
 
     LaunchedEffect(mode, target) {
-        if (message == null) onClear()
+        if (message == null) presentation.onCloseMessageMenu()
     }
 
-    if (mode is PrivateMessageThreadUiState.Mode.Content && target != null && message != null) {
+    if (message != null) {
         val authorCanonical = remember(message.author) { canonicalizePseudo(message.author) }
         val connectedCanonical = remember(connectedPseudo) {
             connectedPseudo?.let(::canonicalizePseudo)
         }
         val authorBlocked = authorCanonical in mode.blockedQuoteAuthors
-        val contentVisible = message.numreponse !in mode.hiddenNumreponses || target.contentRevealed
+        val contentVisible = message.numreponse !in visibility.collapsedNumreponses
         val quoteSelection = message.toPrivateMessageQuoteSelectionOrNull(mode.thread.page)
         MessageMenuSheet(
             message = message,
             connectedPseudo = connectedPseudo,
             authorBlocked = authorBlocked,
             contentVisible = contentVisible,
-            onDismiss = onClear,
-            onEdit = onEdit?.takeIf {
-                canEditPrivateMessage(message, connectedPseudo, editActionsAvailable, mode.thread)
-            }?.let { edit -> { edit(message) } },
+            onDismiss = presentation.onCloseMessageMenu,
+            onEdit = callbacks.editWithDepartureAnchor(pageInteraction)
+                ?.takeIf { contentVisible && state.canEditMessage(mode, message) }
+                ?.let { edit -> { edit(message) } },
             onOpenProfile = message.profileId?.let { profileId ->
-                { onOpenProfile(profileId, message.author, message.avatarUrl) }
+                { callbacks.onOpenProfile(profileId, message.author, message.avatarUrl) }
             },
             // Same self-block gate as the topic, based on the live session pseudo rather than
             // Post.isOwnPost (HFR can omit ownership tools for affichoutils=0 profiles).
@@ -1225,16 +1239,14 @@ private fun ThreadMessageMenuHost(
             ) {
                 null
             } else {
-                { onSetAuthorBlocked(message.author, !authorBlocked) }
+                { callbacks.onSetAuthorBlocked(message.author, !authorBlocked) }
             },
-            multiQuoteSelected = multiQuoteSelections.any { selection ->
+            multiQuoteSelected = presentation.quoteBasket.multiQuoteSelections.any { selection ->
                 selection.numreponse == message.numreponse
             },
-            // A blocked-but-explicitly-revealed message remains outside the basket until its
-            // author is unblocked; otherwise changing page would silently re-hide a selected MP.
             onToggleMultiQuote = quoteSelection
-                ?.takeIf { mode.thread.canReply && !authorBlocked }
-                ?.let { selection -> { onToggleMultiQuote(selection) } },
+                ?.takeIf { mode.thread.canReply && contentVisible }
+                ?.let { selection -> { callbacks.onToggleMultiQuote(selection) } },
         )
     }
 }
@@ -1449,11 +1461,12 @@ private data class ThreadBottomActionCallbacks(
     val onClearMultiQuote: () -> Unit,
 )
 
-/** Bottom cluster: basket first, feature-owned page slots, then the stable reply affordance. */
+/** Bottom cluster: feature-owned page slots, then one write slot (reply, or the armed basket). */
 @Composable
 private fun ThreadBottomActions(
     canReply: Boolean,
     multiQuoteCount: Int,
+    quotesReplaceReply: Boolean,
     pageChrome: ThreadPageFabChrome,
     callbacks: ThreadBottomActionCallbacks,
 ) {
@@ -1465,11 +1478,13 @@ private fun ThreadBottomActions(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (multiQuoteCount > 0) {
+        // Leftmost: showing it moves none of the others.
+        if (!quotesReplaceReply && multiQuoteCount > 0) {
             MessageMultiQuoteFab(
                 count = multiQuoteCount,
                 onClick = callbacks.onMultiQuote,
                 onClear = callbacks.onClearMultiQuote,
+                replacesReply = false,
             )
         }
         if (pageChrome.show) {
@@ -1494,8 +1509,18 @@ private fun ThreadBottomActions(
                 )
             }
         }
-        ThreadFabSlot(visible = canReply) {
-            ThreadReplyFab(onReply = callbacks.onReply)
+        // Topic parity: by default an armed basket takes the reply button's place.
+        val quotesInReplySlot = quotesReplaceReply && multiQuoteCount > 0
+        ThreadFabSlot(visible = canReply || quotesInReplySlot) {
+            if (quotesInReplySlot) {
+                MessageMultiQuoteFab(
+                    count = multiQuoteCount,
+                    onClick = callbacks.onMultiQuote,
+                    onClear = callbacks.onClearMultiQuote,
+                )
+            } else {
+                ThreadReplyFab(onReply = callbacks.onReply)
+            }
         }
     }
 }
@@ -1517,11 +1542,16 @@ private fun ThreadFabSlot(visible: Boolean, content: @Composable () -> Unit) {
 /**
  * #1074 — visible « Citer N » entry to the MP editor. A long press mirrors the topic affordance and
  * clears the complete scoped basket without navigating; the semantics exposes both gestures.
+ * [replacesReply] gives it the label and the metrics of the reply FAB, so the page FABs stay put.
  */
 @Composable
-internal fun MessageMultiQuoteFab(count: Int, onClick: () -> Unit, onClear: () -> Unit) {
+internal fun MessageMultiQuoteFab(
+    count: Int,
+    onClick: () -> Unit,
+    onClear: () -> Unit,
+    replacesReply: Boolean = true,
+) {
     val label = pluralStringResource(R.plurals.messages_multi_quote_count, count, count)
-    val shortLabel = stringResource(R.string.messages_multi_quote_short, count)
     val clearLabel = stringResource(R.string.messages_multi_quote_clear)
     Surface(
         modifier = Modifier
@@ -1537,13 +1567,24 @@ internal fun MessageMultiQuoteFab(count: Int, onClick: () -> Unit, onClear: () -
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         shadowElevation = 6.dp,
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .sizeIn(minHeight = 56.dp)
-                .padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
+                // The M3 extended FAB is never narrower than 80.dp.
+                .sizeIn(minWidth = if (replacesReply) 80.dp else 56.dp, minHeight = 56.dp)
+                .padding(start = 16.dp, end = if (replacesReply) 20.dp else 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = shortLabel, style = MaterialTheme.typography.labelLarge)
+            // The pencil's exact width: a wider count spills into the gaps instead of moving the cluster.
+            Text(
+                text = "❝$count",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.width(RedfaceIconDefaults.Size).wrapContentWidth(unbounded = true),
+            )
+            if (replacesReply) {
+                Text(text = stringResource(R.string.messages_reply), style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -1583,14 +1624,15 @@ private fun Modifier.privateMessageDoubleTapRefresh(
 
 /** Quote callbacks travel together so the hot list cannot grow a third independent capability. */
 internal data class MessageQuoteCallbacks(
-    val onQuote: ((Post) -> Unit)?,
+    val onQuote: ((QuoteSelection) -> Unit)?,
     val onToggleMultiQuote: (QuoteSelection) -> Unit,
 )
 
-/** Both footer actions are either derived from one MP quote gate or absent together. */
+/** Both quote actions are either derived from one MP quote gate or absent together. */
 internal data class MessageQuoteAffordances(
     val onQuote: () -> Unit,
     val onToggleMultiQuote: () -> Unit,
+    val onQuoteSelection: ((QuoteBody.Excerpt) -> Unit)? = null,
 )
 
 @Composable
@@ -1603,23 +1645,22 @@ internal fun ThreadMessages(
     quoteCallbacks: MessageQuoteCallbacks,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)?,
     onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
-    onOpenMessageMenu: (message: Post, contentRevealed: Boolean) -> Unit = { _, _ -> },
+    onOpenMessageMenu: (numreponse: Int) -> Unit = {},
     onImageLongPress: (PostImageTarget) -> Unit = {},
     onOpenImageViewer: (PostImageTarget) -> Unit = {},
     zoomState: PinchZoomState? = null,
     onDoubleTapRefresh: () -> Unit = {},
+    collapsedNumreponses: Set<Int> = mode.hiddenNumreponses,
+    onRevealHiddenMessage: (Int) -> Unit = {},
+    onEdit: ((Post) -> Unit)? = null,
+    actionsInteractive: Boolean = true,
 ) {
     val page = mode.thread.page
     val messages = mode.thread.messages
-    val hiddenNumreponses = mode.hiddenNumreponses
     val fullWidthPosts = state.fullWidthPosts
     val egoQuoteEnabled = state.egoQuoteEnabled
     val egoPostEnabled = state.egoPostEnabled
     val connectedPseudo = state.connectedPseudo
-    // #509/#1050 — reveal is deliberately page-local and non-saveable. In-place pagination keeps
-    // this composition alive, so keying on the landed page is what re-collapses every placeholder.
-    var revealedHiddenMessages by remember(page) { mutableStateOf(emptySet<Int>()) }
-    // #1074 — :feature:messages observes the live blacklist while :app owns the scoped basket.
     // #1050 — the MP mirror of the topic list's #874 derivation: canonicalize the live session
     // pseudo ONCE for the rendered page, then match the page's message authors once while building
     // the set below. Lazy cards only consume the resulting pseudo/set. `Post.isOwnPost` is
@@ -1692,36 +1733,26 @@ internal fun ThreadMessages(
             items = messages,
             key = { _, message -> message.numreponse },
         ) { index, message ->
-            if (isHiddenMessage(message, hiddenNumreponses, revealedHiddenMessages)) {
+            if (message.numreponse in collapsedNumreponses) {
                 HiddenPostCard(
                     author = message.author,
-                    onReveal = {
-                        revealedHiddenMessages = revealedHiddenMessages + message.numreponse
-                    },
+                    onReveal = { onRevealHiddenMessage(message.numreponse) },
                     // Removing the card-wide long press must not strand a blocked author without
                     // access to the unblock menu newly exposed here. The placeholder still exposes
                     // no quote affordance or body access: reveal and menu are its only explicit
                     // targets, and the menu knows that the content remains hidden.
                     trailing = {
                         MessageMenuTrigger(
-                            onOpenMenu = { onOpenMessageMenu(message, false) },
+                            onOpenMenu = { onOpenMessageMenu(message.numreponse) },
                         )
                     },
                     modifier = Modifier.threadIslandPadding(fullWidthPosts),
                 )
             } else {
                 val nextMessage = messages.getOrNull(index + 1)
-                val hasFollowingVisibleMessage = nextMessage != null && !isHiddenMessage(
-                    nextMessage,
-                    hiddenNumreponses,
-                    revealedHiddenMessages,
-                )
-                // #1074/#1102 — derive simple quote and direct basket toggle ONCE, under the same
-                // writable + unblocked + positive-ref + quote-callback gate. Keeping both callbacks
-                // in one nullable value makes a future #1110 relaxation a one-site change.
+                val hasFollowingVisibleMessage = nextMessage != null && nextMessage.numreponse !in collapsedNumreponses
                 val quoteAffordances = messageQuoteAffordances(
                     canReply = mode.thread.canReply,
-                    authorBlocked = message.numreponse in hiddenNumreponses,
                     message = message,
                     page = page,
                     callbacks = quoteCallbacks,
@@ -1744,17 +1775,17 @@ internal fun ThreadMessages(
                         egoPostHighlighted = message.numreponse in egoPostNumreponses,
                     ),
                     postHeaderEmphasis = state.postHeaderEmphasis,
+                    postActions = state.postActions,
+                    actionsInteractive = actionsInteractive,
+                    onEdit = onEdit?.takeIf { state.canEditMessage(mode, message) }?.let { edit ->
+                        { edit(message) }
+                    },
                     // #1042 — same gate as the topic card (#208): a message whose page row carried no
                     // profile link ([Post.profileId] null) keeps its identity line inert.
                     onOpenProfile = message.profileId?.let { profileId ->
                         { onOpenProfile(profileId, message.author, message.avatarUrl) }
                     },
-                    onOpenMenu = {
-                        onOpenMessageMenu(
-                            message,
-                            message.numreponse in revealedHiddenMessages,
-                        )
-                    },
+                    onOpenMenu = { onOpenMessageMenu(message.numreponse) },
                     onImageLongPress = onImageLongPress,
                     onOpenImageViewer = onOpenImageViewer,
                     onGoToCitedPost = onGoToCitedPost,
@@ -1765,10 +1796,23 @@ internal fun ThreadMessages(
     }
 }
 
-/** Fail-closed MP quote gate shared structurally by « Citer » and the direct basket toggle. */
+private fun PrivateMessageThreadCallbacks.editWithDepartureAnchor(
+    pageInteraction: PrivateMessagePageInteraction,
+): ((Post) -> Unit)? = onEdit?.let { edit ->
+    { message ->
+        pageInteraction.alignedDepartureAnchor()?.let(onAnchorSettled)
+        edit(message)
+    }
+}
+
+private fun PrivateMessageThreadUiState.canEditMessage(
+    mode: PrivateMessageThreadUiState.Mode.Content,
+    message: Post,
+): Boolean = canEditPrivateMessage(message, connectedPseudo, editActionsAvailable, mode.thread)
+
+/** Shared MP quote gate for the card actions and text selection. */
 private fun messageQuoteAffordances(
     canReply: Boolean,
-    authorBlocked: Boolean,
     message: Post,
     page: Int,
     callbacks: MessageQuoteCallbacks,
@@ -1777,19 +1821,19 @@ private fun messageQuoteAffordances(
     val quote = callbacks.onQuote
     return when {
         !canReply -> null
-        authorBlocked -> null
         selection == null -> null
         quote == null -> null
         else -> MessageQuoteAffordances(
-            onQuote = { quote(message) },
+            onQuote = { quote(selection) },
             onToggleMultiQuote = { callbacks.onToggleMultiQuote(selection) },
+            onQuoteSelection = { body -> quote(selection.copy(body = body)) },
         )
     }
 }
 
-/** Builds the complete locator only when the measured MP contract can be represented. */
+/** Preserves HFR's explicit reference on the displayed page, including zero for the recap. */
 internal fun Post.toPrivateMessageQuoteSelectionOrNull(page: Int): QuoteSelection? {
-    val ref = quoteRef?.takeIf { it >= 1 } ?: return null
+    val ref = quoteRef?.takeIf { it >= 0 } ?: return null
     return QuoteSelection(
         locator = QuoteLocator(page = page, numreponse = numreponse, ref = ref),
         author = author,
@@ -1797,40 +1841,77 @@ internal fun Post.toPrivateMessageQuoteSelectionOrNull(page: Int): QuoteSelectio
     )
 }
 
-/** Selected messages hidden by the current blacklist, including snapshots made on older pages. */
+/** Finds collapsed selections on this page and selections by newly blocked authors across pages. */
 internal fun hiddenMultiQuoteNumreponses(
     selections: List<QuoteSelection>,
-    hiddenNumreponses: Set<Int>,
-    blockedQuoteAuthors: Set<String>,
+    page: Int,
+    collapsedNumreponses: Set<Int>,
+    newlyBlockedAuthors: Set<String>,
 ): Set<Int> = selections
     .asSequence()
     .filter { selection ->
-        selection.numreponse in hiddenNumreponses ||
-            canonicalizePseudo(selection.author) in blockedQuoteAuthors
+        // A collapsed recap can share a numreponse with a selection from the previous page.
+        (selection.locator.page == page && selection.numreponse in collapsedNumreponses) ||
+            canonicalizePseudo(selection.author) in newlyBlockedAuthors
     }
     .mapTo(mutableSetOf()) { selection -> selection.numreponse }
 
-/** Prunes selections after any live blacklist change, including changes made outside this screen. */
 @Composable
 private fun PruneHiddenMultiQuotesEffect(
-    hiddenNumreponses: Set<Int>,
-    blockedQuoteAuthors: Set<String>,
-    selections: List<QuoteSelection>,
-    onRemoveMultiQuotes: (Set<Int>) -> Unit,
+    visibility: PrivateMessagePageVisibility,
+    basket: PrivateMessageThreadPresentation,
+    onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit,
 ) {
-    LaunchedEffect(hiddenNumreponses, blockedQuoteAuthors, selections) {
-        val hiddenSelections = hiddenMultiQuoteNumreponses(
-            selections = selections,
-            hiddenNumreponses = hiddenNumreponses,
-            blockedQuoteAuthors = blockedQuoteAuthors,
-        )
-        if (hiddenSelections.isNotEmpty()) onRemoveMultiQuotes(hiddenSelections)
+    val content = visibility.content
+    LaunchedEffect(content.thread.page, visibility.collapsedNumreponses, content.blockedAuthorsAddedAt, basket) {
+        basket.pruneHiddenMultiQuotes(visibility, onPruneMultiQuotes)
     }
 }
 
-/** The message stays in the keyed list; this helper selects only which card represents it. */
-internal fun isHiddenMessage(message: Post, hidden: Set<Int>, revealed: Set<Int>): Boolean =
-    message.numreponse in hidden && message.numreponse !in revealed
+private fun PrivateMessageThreadPresentation.pruneHiddenMultiQuotes(
+    visibility: PrivateMessagePageVisibility,
+    onPruneMultiQuotes: (Set<Int>, Map<String, Long>) -> Unit,
+): Set<Int> {
+    val blockedAuthors = visibility.content.blockedAuthorsAddedAt
+    if (multiQuoteSelections.isEmpty() || blockedAuthors == null) return emptySet()
+    val newlyBlockedAuthors = blockedAuthors.keys.filterTo(mutableSetOf()) { author ->
+        blockedAuthors[author] != appliedBlockedAuthors[author]
+    }
+    val hiddenSelections = hiddenMultiQuoteNumreponses(
+        selections = multiQuoteSelections,
+        page = visibility.content.thread.page,
+        collapsedNumreponses = visibility.collapsedNumreponses,
+        newlyBlockedAuthors = newlyBlockedAuthors,
+    )
+    if (hiddenSelections.isNotEmpty() || blockedAuthors != appliedBlockedAuthors) {
+        onPruneMultiQuotes(hiddenSelections, blockedAuthors)
+    }
+    return hiddenSelections
+}
+
+/** Recheck visibility before the FAB can send a stale selection to the durable editor queue. */
+private fun submitVisibleMultiQuotes(
+    state: PrivateMessageThreadUiState,
+    basket: PrivateMessageThreadPresentation,
+    activeReveals: PrivateMessagePageReveals?,
+    callbacks: PrivateMessageThreadCallbacks,
+) {
+    val live = callbacks.liveState?.invoke() ?: state
+    val content = live.mode as? PrivateMessageThreadUiState.Mode.Content ?: return
+    val page = content.thread.page
+    val pageReveals = activeReveals?.takeIf { it.page == page && content.thread.canReply }
+    if (pageReveals == null || content.blockedAuthorsAddedAt == null ||
+        live.sessionGeneration != state.sessionGeneration
+    ) return
+
+    // Prune before navigation can dispose the effect, so delivery is checked against the filtered basket.
+    val hiddenSelections = basket.pruneHiddenMultiQuotes(
+        visibility = PrivateMessagePageVisibility(content, pageReveals.numreponses),
+        onPruneMultiQuotes = callbacks.onPruneMultiQuotes,
+    )
+    val visibleSelections = basket.multiQuoteSelections.filterNot { it.numreponse in hiddenSelections }
+    if (visibleSelections.isNotEmpty()) callbacks.onMultiQuote(page, visibleSelections)
+}
 
 /**
  * #1042 — the MP thread's thin feature adapter over the shared [ReadingPostCard], the same pattern
@@ -1856,9 +1937,8 @@ internal fun isHiddenMessage(message: Post, hidden: Set<Int>, revealed: Set<Int>
  * hosts that omit it keep every content image inert (editor previews and signatures stay unchanged).
  * [onGoToCitedPost] wires parsed quote-header targets to the thread ViewModel's page/account-scoped
  * landing. A null host keeps the shared quote header inert.
- * [quoteAffordances] supplies the footer « Citer » and direct basket-toggle actions as one nullable
- * capability. The list passes both only for a writable thread and a message carrying a positive
- * server-provided `quoteRef`; hidden messages never mount this card.
+ * [quoteAffordances] supplies the direct quote, basket toggle and text-selection quote. The list
+ * passes it for visible messages carrying a non-negative server-provided `quoteRef` in a writable thread.
  * [multiQuoteSelected] reuses the shared selected border/semantics without adding a dynamic badge.
  * [presentation] is the shared render-only state bundle. The list derives its values from reader
  * preferences, the session pseudo (#1050 Ego markers) and message position, while this adapter
@@ -1878,6 +1958,8 @@ internal fun MessageCard(
     staffByPseudo: Map<String, AuthorRole> = emptyMap(),
     presentation: ReadingPostCardPresentation = ReadingPostCardPresentation(),
     postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    postActions: PostActionPreferences = PostActionPreferences(),
+    actionsInteractive: Boolean = true,
     multiQuoteSelected: Boolean = false,
     /** #1391 — MP list-owned reset signal; direct hosts keep the stable default. */
     selectionEpoch: Int = 0,
@@ -1887,6 +1969,7 @@ internal fun MessageCard(
     onOpenImageViewer: ((PostImageTarget) -> Unit)? = null,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
     quoteAffordances: MessageQuoteAffordances? = null,
+    onEdit: (() -> Unit)? = null,
 ) {
     // #287/#1042 — structural spacing from the active density preset, like the shared card's body.
     val m = LocalDisplayMetrics.current
@@ -1913,8 +1996,16 @@ internal fun MessageCard(
             staffByPseudo = staffByPseudo,
         )
     }
+    val actions = PostActions(
+        onQuote = quoteAffordances?.onQuote,
+        onToggleMultiQuote = quoteAffordances?.onToggleMultiQuote,
+        onEdit = onEdit,
+        multiQuoteSelected = multiQuoteSelected,
+        interactive = actionsInteractive,
+    )
     ReadingPostCard(
         post = message,
+        leadingSelectionActions = quoteSelectionActions(quoteAffordances?.onQuoteSelection),
         presentation = presentation.copy(selected = multiQuoteSelected),
         selectionEpoch = selectionEpoch,
         // #1096 — the singleton Coil loader has no caller identity. Mark the whole MP
@@ -1939,7 +2030,7 @@ internal fun MessageCard(
                 else -> null
             }
             PostIdentityBand(
-                modifier = Modifier.semantics {
+                modifier = Modifier.testTag(MESSAGE_IDENTITY_BAND_TAG).semantics {
                     when {
                         presentation.egoPostHighlighted -> {
                             stateDescription = egoPostStateDescription
@@ -1958,7 +2049,7 @@ internal fun MessageCard(
                 PostIdentityHeader(
                     author = message.author,
                     avatarUrl = message.avatarUrl,
-                    dateText = message.date.asMessageDate(),
+                    date = rememberPostHeaderDate(message.date),
                     modifier = Modifier.padding(
                         horizontal = m.cardBodyHorizontal,
                         vertical = m.cardHeaderVertical,
@@ -1968,6 +2059,7 @@ internal fun MessageCard(
                     onAuthorClick = onOpenProfile,
                     onAuthorClickLabel = openProfileLabel,
                     supportingContentColorOverride = supportingContentColorOverride,
+                    actions = actions.forHeader(postActions),
                     pseudo = if (isCreator || authorRole != null) {
                         {
                             Row(
@@ -2020,18 +2112,8 @@ internal fun MessageCard(
                             )
                         }
                     },
-                    // #483/#1051 — same compact data-driven marker as the topic; null emits no slot.
-                    dateTrailing = if (message.editedAt != null) {
-                        {
-                            val editedLabel = stringResource(R.string.messages_message_edited_inline)
-                            Text(
-                                text = "· $editedLabel",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = supportingContentColorOverride
-                                    ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.semantics { contentDescription = editedLabel },
-                            )
-                        }
+                    editedLabel = if (message.editedAt != null) {
+                        stringResource(R.string.messages_message_edited_inline)
                     } else {
                         null
                     },
@@ -2049,72 +2131,22 @@ internal fun MessageCard(
         } else {
             null
         },
-        footer = quoteAffordances?.let { actions ->
+        footer = actions.takeIf { postActions.placement.showsBottom && !it.isEmpty }?.let {
             {
-                MessageQuoteActions(
-                    actions = actions,
-                    multiQuoteSelected = multiQuoteSelected,
-                    horizontalPadding = m.cardBodyHorizontal,
+                PostActionRow(
+                    actions = it,
+                    format = postActions.format,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = m.cardBodyHorizontal)
+                        .testTag(MESSAGE_POST_ACTIONS_ROW_TAG),
                 )
             }
         },
     )
 }
 
-/** #1074/#1102 — direct MP quote actions, aligned with the topic card's per-post actions row. */
-@Composable
-private fun MessageQuoteActions(
-    actions: MessageQuoteAffordances,
-    multiQuoteSelected: Boolean,
-    horizontalPadding: Dp,
-) {
-    val readingColors = readingContentColors()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(horizontal = horizontalPadding),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        val toggleDescription = stringResource(
-            if (multiQuoteSelected) {
-                R.string.messages_multi_quote_remove
-            } else {
-                R.string.messages_multi_quote_add
-            },
-        )
-        TextButton(
-            onClick = actions.onToggleMultiQuote,
-            colors = if (multiQuoteSelected) {
-                ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor)
-            } else {
-                ButtonDefaults.textButtonColors(
-                    contentColor = readingColors.onBodyVariant,
-                )
-            },
-            modifier = Modifier.semantics {
-                contentDescription = toggleDescription
-                selected = multiQuoteSelected
-            },
-        ) {
-            Text(
-                text = stringResource(
-                    if (multiQuoteSelected) {
-                        R.string.messages_multi_quote_remove_short
-                    } else {
-                        R.string.messages_multi_quote_add_short
-                    },
-                ),
-            )
-        }
-        TextButton(
-            onClick = actions.onQuote,
-            colors = ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor),
-        ) {
-            Text(text = stringResource(R.string.messages_quote))
-        }
-    }
-}
+internal const val MESSAGE_IDENTITY_BAND_TAG = "message_identity_band"
+internal const val MESSAGE_POST_ACTIONS_ROW_TAG = "message_post_actions_row"
 
 /** Topic-parity menu glyph reused by visible and hidden MP cards. */
 @Composable

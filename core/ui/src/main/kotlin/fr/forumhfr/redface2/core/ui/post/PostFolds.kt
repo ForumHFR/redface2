@@ -47,13 +47,23 @@ fun PostFoldSession(owner: Any, content: @Composable () -> Unit) {
 
 @Composable
 internal fun postFold(block: PostBlock, kind: String): Pair<Boolean, () -> Unit> {
+    // Foundation keeps cached selected excerpts when a selected child leaves composition.
+    val selection = LocalPostSelectionState.current
     val folds = LocalPostFolds.current
     if (folds == null) {
         // Standalone renderers (e.g. the editor) retain their original item-local behaviour.
         var open by rememberSaveable(block) { mutableStateOf(false) }
-        return open to { open = !open }
+        return open to {
+            selection?.clear()
+            open = !open
+        }
     }
     val path = "${LocalFoldPath.current}/$kind"
     val readOnly = LocalReadOnlyFolds.current
-    return folds.isOpen(path) to { if (!readOnly) folds.toggle(path) }
+    return folds.isOpen(path) to {
+        if (!readOnly) {
+            selection?.clear()
+            folds.toggle(path)
+        }
+    }
 }

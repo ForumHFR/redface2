@@ -44,7 +44,7 @@ class FlagsRoutePickerTest {
     fun `the route picker travels to DT and keeps the first result of a late scan below the bar`() {
         val vm = routeViewModel()
         compose.setContent {
-            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _, _ -> }, onLoginRequested = {}, viewModel = vm) }
         }
 
         compose.onNode(hasContentDescription("Onglet : Mes sujets") and !hasText("Cyan")).performClick()
@@ -74,7 +74,7 @@ class FlagsRoutePickerTest {
         compose.setContent {
             RedfaceTheme {
                 FlagsRoute(
-                    onOpenFlag = { _, _ -> },
+                    onOpenFlag = { _, _, _ -> },
                     onOpenMultiMp = { threadId, _, _ ->
                         verify(exactly = 1) { vm.onFlagOpened() }
                         assertEquals(22, threadId)
@@ -107,7 +107,7 @@ class FlagsRoutePickerTest {
         val origin = FlagTopicReturn.Origin("alice", FlagTab.Cyan)
         every { vm.consumeTopicReturnRecall(origin) } answers { topicReturn.value = null }
         compose.setContent {
-            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _, _ -> }, onLoginRequested = {}, viewModel = vm) }
         }
 
         compose.runOnIdle { topicReturn.value = origin }

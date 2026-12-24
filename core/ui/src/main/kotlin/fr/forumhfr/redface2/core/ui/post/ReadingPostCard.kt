@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
@@ -39,6 +40,8 @@ import fr.forumhfr.redface2.core.ui.theme.egoHighlightColors
  * keeps the corresponding renderer affordance inert. Selection is deliberately always enabled: changing
  * `PostRenderer.selectable` at runtime would insert or remove its `SelectionContainer`, recreate
  * the body subtree and discard nested `rememberSaveable` state (#946).
+ * [leadingSelectionActions] lets the host supply eligible actions in order before Share and Web
+ * search for the post body.
  *
  * [mediaDiskCachePolicy] is host context, not a property that the global Coil loader can infer.
  * Public-topic callers keep the default; private-message callers disable disk reads and writes for
@@ -59,6 +62,7 @@ fun ReadingPostCard(
     onImageLongPress: ((PostImageTarget) -> Unit)? = null,
     onOpenImageViewer: ((PostImageTarget) -> Unit)? = null,
     badges: (@Composable () -> Unit)? = null,
+    leadingSelectionActions: List<PostSelectionAction> = emptyList(),
     footer: (@Composable () -> Unit)? = null,
 ) {
     // #287 — structural spacing from the active density preset (Comfort = the historical rhythm).
@@ -113,6 +117,7 @@ fun ReadingPostCard(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = if (hasFooter) 0.dp else m.cardBodyMinHeight)
                             .padding(
                                 start = m.cardBodyHorizontal,
                                 top = m.cardBodyTop,
@@ -140,6 +145,7 @@ fun ReadingPostCard(
                                 selectable = true,
                                 selectionEpoch = selectionEpoch,
                                 onGoToCitedPost = onGoToCitedPost,
+                                leadingSelectionActions = leadingSelectionActions,
                             )
                         }
                         post.signature?.let { signature ->

@@ -96,7 +96,7 @@ internal class PrivateMessageReplyChromeAdapter(
         if (state.discardEnabled && source().canDecideDraftOffer(id)) actions.discardOffer(id)
     }
     fun resumeQuote() { if (source().hasDormantQuote) actions.resumeQuote() }
-    fun ignoreQuote() { if (source().canIgnorePendingQuote) actions.ignoreQuote() }
+    fun ignoreQuote(quote: PendingReplyQuote) { actions.ignoreQuote(quote) }
     fun restoreDraft() {
         if (state.restoreEnabled && source().canDecideDraftOffer()) { actions.restoreDraft(); closeDraftOffer() }
     }

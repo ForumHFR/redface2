@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.topic
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -98,6 +99,7 @@ data class TopicUiState(
     val fullWidthPosts: Boolean = false,
     /** Vivid/subtle identity-band colour preference, render-only like [fullWidthPosts]. */
     val postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    val postActions: PostActionPreferences = PostActionPreferences(),
     /**
      * #806 — mirrors `UserPreferencesRepository.observeWritingSurfacePreset()`. Feeds
      * [writingSurfaceFor] AT TAP TIME on the three write entry points (reply FAB, « Citer »,
@@ -143,6 +145,7 @@ data class TopicUiState(
      * scroll or losing an interrupted one.
      */
     val landing: Landing = Landing.None,
+    val entryReadMarker: EntryReadMarker? = null,
     /** Last readable page while a switch has no destination content, including retry. */
     val returnPage: Int? = null,
     /**
@@ -185,17 +188,37 @@ data class TopicUiState(
     /** #335 — compatibility/readability projection used only by the pull-to-refresh spinner. */
     val isRefreshing: Boolean get() = refreshKind == TopicRefreshKind.Manual
 
+    /** The flag entry's marker belongs to one landing on one effective topic page. */
+    data class EntryReadMarker(
+        val cat: Int,
+        val topicId: Int,
+        val page: Int,
+        val landingId: Long,
+        val lastReadId: Int,
+        val targetId: Int,
+    ) {
+        val exact: Boolean get() = targetId == lastReadId
+        val beforePost: Boolean get() = targetId > lastReadId
+
+        internal fun matches(topic: Topic): Boolean =
+            cat == topic.cat && topicId == topic.post && page == topic.page
+    }
+
     /** #1300 — observable handshake for one page landing, scoped by a monotonic id and its page. */
     sealed interface Landing {
         /** No ViewModel-owned landing has to be restored by a remounted screen. */
         data object None : Landing
 
-        /** Landing [id] for [page] was emitted or is waiting for a terminal page representation. */
+        /** Landing [id] for [page] was emitted or is waiting for a suitable page representation. */
         data class Pending(
             val id: Long,
             val page: Int,
             /** Only a pager step can land on the rows captured by the swipe. */
             val pageStep: Boolean = false,
+            /** This landing may cover the entry list while it waits for rows or acknowledgement. */
+            val flagRead: Boolean = false,
+            /** A flag effect is available for this id, including after a collector remounts. */
+            val flagEffectReady: Boolean = false,
         ) : Landing
 
         /** The screen applied landing [id] for [page], including an explicit no-scroll decision. */
@@ -578,13 +601,9 @@ sealed interface TopicEffect {
      * page, so the screen can blindly trust `numreponse` and resolve the index from
      * the current `Topic.posts` list.
      *
-     * [lastRead] (#1137) — `true` when this landing is the ENTRY of a flag tap : `numreponse` is
-     * the reader's last-read post, rendered with the « Dernier message lu » marker, and the screen
-     * may align on that marker when the post overflows the viewport. Decided by the PRODUCER, never
-     * re-derived from the request on the screen side : the request keeps `forceRefresh`/`scrollTo`
-     * across in-VM navigations (#953/F4), so a same-page cited jump or a search hit targeting the
-     * very same `numreponse` would otherwise be mistaken for a last-read landing — those land
-     * top-of-post (`false`, the default).
+     * [lastRead] (#1137/#394) enables alignment on a separator below the target if it overflows
+     * the viewport. The flag entry producer sets it for an exact match or a predecessor. A
+     * successor has its resume separator above the post and uses the default top alignment.
      */
     data class ScrollToPost(val numreponse: Int, val lastRead: Boolean = false) : TopicEffect
 
@@ -729,7 +748,7 @@ sealed interface TopicEffect {
 sealed interface RemoveTopicFlagState {
     data object Idle : RemoveTopicFlagState
     data object Resolving : RemoveTopicFlagState
-    data class Confirming(val flag: Flag) : RemoveTopicFlagState
+    data class Confirming(val flag: Flag, val account: String) : RemoveTopicFlagState
     data class Removing(val flag: Flag) : RemoveTopicFlagState
 }
 
@@ -755,9 +774,9 @@ sealed interface ClosePollState {
  * favourite, never which post position carries it; [Ready.topicHasFavorite] deliberately models
  * that topic-level fact and nothing more.
  *
- * [ConfirmingMove] is reachable only from `Ready(true)`, so `addflag.php` cannot replace an existing
- * position without the explicit confirmation used by the #809/#887 removal precedent. A failed
- * lookup becomes [Unavailable], not `Ready(false)`: the UI fails closed instead of guessing.
+ * [ConfirmingMove] can follow the menu lookup or the fresh check at write time. Either path
+ * requires explicit confirmation before replacing an existing favourite. A failed menu lookup
+ * becomes [Unavailable].
  */
 sealed interface FavoriteAtPostState {
     data object Unknown : FavoriteAtPostState

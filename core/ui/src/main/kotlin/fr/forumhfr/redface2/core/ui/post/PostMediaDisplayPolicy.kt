@@ -319,10 +319,27 @@ internal fun imageDisplaySizePx(
 /**
  * #175 — provisional placeholder sizes used while a perso smiley's intrinsic size is still being
  * measured (cold cache), to minimise reflow when the real size lands. Builtins are never measured:
- * they use their known ~16×16 HFR icon size directly. Perso falls back to the dominant 70×50 corpus
+ * they use [builtinSmileySize] directly. Perso falls back to the dominant 70×50 corpus
  * size until measurement completes.
  */
 internal val builtinPreseedSize = PixelSize(16, 16)
+
+/**
+ * Built-in sprites larger than 16×16, at the native size HFR serves (measured on 2026-12-23). Fitting
+ * them into the common box shrank them: `:??:` is 15×22 and rendered 11 px wide.
+ */
+private val largeBuiltinSizes = mapOf(
+    ":??:" to PixelSize(15, 22),
+    ":ange:" to PixelSize(21, 21),
+    ":bounce:" to PixelSize(31, 31),
+    ":hello:" to PixelSize(25, 29),
+    ":jap:" to PixelSize(20, 20),
+    ":non:" to PixelSize(22, 19),
+    ":sleep:" to PixelSize(20, 24),
+)
+
+/** Built-ins are never measured: their size is known from [code]. */
+internal fun builtinSmileySize(code: String): PixelSize = largeBuiltinSizes[code] ?: builtinPreseedSize
 internal val persoColdFallbackSize = PixelSize(70, 50)
 
 /**
@@ -348,7 +365,7 @@ internal const val INLINE_IMAGE_PLACEHOLDER_MIN_HEIGHT_SP = 16
 
 /**
  * #175 — the no-upscale + cap policy for perso smileys. Content images use [imageDisplaySizePx]
- * with their density ceiling; builtins always use [builtinPreseedSize].
+ * with their density ceiling; builtins always use [builtinSmileySize].
  *
  * Given a smiley's intrinsic native size [nativePx] (raw bitmap px from Coil, treated as logical/CSS
  * px), returns the display size to feed the placeholder (as `.sp`):

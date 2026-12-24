@@ -23,10 +23,23 @@ import fr.forumhfr.redface2.core.model.persoSmileyUrl
  * The parser intentionally lives in `:core:parser` per ADR-011 and the contract
  * documented in `docs/specs/architecture.md` (`fun parsePostContentFromBbcode(...)`).
  */
-class BbcodeContentParser {
+class BbcodeContentParser private constructor(private val trace: BbcodeSourceTrace?) {
+
+    constructor() : this(null)
 
     fun parse(bbcode: String): PostContent {
-        val tokens = if (bbcode.isEmpty()) emptyList() else protectRawBullets(Tokenizer(bbcode).tokenize())
+        val tokens = protectRawBullets(Tokenizer(bbcode).tokenize())
+        return parseTokens(tokens)
+    }
+
+    internal fun parseWithSource(bbcode: String): BbcodeSourceTrace {
+        val tokens = protectRawBullets(Tokenizer(bbcode).tokenize())
+        return BbcodeSourceTrace(bbcode, tokens).also { sourceTrace ->
+            BbcodeContentParser(sourceTrace).parseTokens(tokens)
+        }
+    }
+
+    private fun parseTokens(tokens: List<Token>): PostContent {
         val blocks = parseBlocks(tokens, 0, tokens.size, depth = 0).blocks
         return if (blocks.isEmpty()) EMPTY_AST else PostContent(blocks = blocks)
     }
@@ -132,7 +145,9 @@ class BbcodeContentParser {
         } else {
             parseBlocks(tokens, i + 1, close, depth = depth + 1).blocks
         }
-        out += buildNestableBlock(tagName, token, inner)
+        val block = buildNestableBlock(tagName, token, inner)
+        out += block
+        trace?.recordBlock(i, close, block)
         return close + 1
     }
 
@@ -163,12 +178,14 @@ class BbcodeContentParser {
         out: MutableList<PostBlock>,
     ): Int {
         val text = flattenRawText(tokens, i + 1, close)
-        out += when (tagName) {
+        val block = when (tagName) {
             "fixed" -> PostBlock.Fixed(text = text)
             "code" -> PostBlock.CodeBlock(text = text, language = token.params.takeIf { it.isNotBlank() })
             "cpp" -> PostBlock.CodeBlock(text = text, language = "cpp")
             else -> error("Unsupported raw-text tag $tagName")
         }
+        out += block
+        trace?.recordBlock(i, close, block)
         return close + 1
     }
 
@@ -187,7 +204,9 @@ class BbcodeContentParser {
             // HFR inserts images via the toolbar as block-level — render the same way so
             // the preview matches what users see on the web.
             flushParagraph()
-            out += PostBlock.Image(url = url, description = null)
+            val image = PostBlock.Image(url = url, description = null)
+            out += image
+            trace?.recordBlock(i, close, image)
         } else {
             paragraph += PostInline.Text(flattenRawText(tokens, i, close + 1))
         }
@@ -213,10 +232,13 @@ class BbcodeContentParser {
     private fun parseInline(tokens: List<Token>, from: Int, to: Int, depth: Int): InlineSlice {
         val open = tokens[from] as Token.Open
         // Only the standalone marker opens an item, without a closing tag (quote-form fixture).
-        if (open.raw == "[*]") {
-            return InlineSlice(PostInline.Text("• "), consumed = 1, startsWithBullet = true)
+        val inline = if (open.raw == "[*]") {
+            InlineSlice(PostInline.Text("• "), consumed = 1, startsWithBullet = true)
+        } else {
+            parseFormattedInline(tokens, from, to, depth, open)
         }
-        return parseFormattedInline(tokens, from, to, depth, open)
+        trace?.recordInline(from, inline.consumed, inline.node)
+        return inline
     }
 
     private fun parseFormattedInline(

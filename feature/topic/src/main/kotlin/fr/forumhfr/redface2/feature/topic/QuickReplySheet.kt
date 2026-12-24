@@ -51,9 +51,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionState
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.editor.EditorError
 import fr.forumhfr.redface2.core.ui.editor.EditorSubmissionSummary
@@ -90,7 +92,7 @@ internal fun QuickReplySheet(
     initialQuotes: List<QuoteSelection> = emptyList(),
     legacyQuoteRequestDropped: Boolean = false,
     // ED-88 (#1616) — the inline citations of this opening are durable in the draft row.
-    onQuotesDelivered: () -> Unit = {},
+    onQuotesDelivered: (PendingInlineQuoteRequest) -> Unit = {},
 ) {
     val viewModel = hiltViewModel<QuickReplyViewModel, QuickReplyViewModel.Factory>(
         creationCallback = { factory -> factory.create(request) },
@@ -117,7 +119,7 @@ internal fun QuickReplySheet(
         // Attachment advances the opening id only for a new sheet; both flows filter stale signals.
         // Collect delivery before navigation: restoration retains its delivery before its close.
         launch(start = CoroutineStart.UNDISPATCHED) {
-            viewModel.quotesDelivered.collect { currentOnQuotesDelivered() }
+            viewModel.quotesDelivered.collect { currentOnQuotesDelivered(it.request) }
         }
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -368,7 +370,10 @@ internal fun QuickReplyStatus(state: QuickReplyUiState, callbacks: QuickReplyQuo
     val quoteNeedsReload = state.pendingQuotes.isNotEmpty() && state.restorableDraft == null && !state.hasDormantQuote
     if (!state.isLoadingDraft && (state.quoteStorageUnavailable || quoteNeedsReload)) {
         TextButton(onClick = callbacks.onReload, enabled = !state.isPreparingQuotes && !state.isDiscardingDraft) {
-            Text(stringResource(fr.forumhfr.redface2.core.ui.R.string.editor_action_reload))
+            val retry = if (state.pendingQuotes.any { it.body is QuoteBody.Excerpt }) {
+                fr.forumhfr.redface2.core.ui.R.string.editor_action_retry_quote
+            } else fr.forumhfr.redface2.core.ui.R.string.editor_action_reload
+            Text(stringResource(retry))
         }
     }
     if (state.canIgnorePendingQuote) {

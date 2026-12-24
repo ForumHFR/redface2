@@ -46,6 +46,7 @@ data class FlagTopicEntity(
     @ColumnInfo(defaultValue = "0")
     val isFavorite: Boolean = false,
     val hasUnread: Boolean,
+    /** On a stale row, a negative page encodes where the new favourite was placed. */
     val lastReadPage: Int,
     /**
      * `numreponse` of the **last post the user read** (REST `last_post_read_id`).
@@ -53,6 +54,8 @@ data class FlagTopicEntity(
      * production values fit in `Int`. May be null when REST omits the field on a
      * given row. Narrowing to `Int` happens at the navigation boundary, not at
      * persistence.
+     * On a row marked stale (`fetchedAt` at the epoch), a negative value encodes the
+     * new favourite's post ID. A positive value on such a row is an obsolete REST anchor.
      */
     val lastPostReadId: Long?,
     /**

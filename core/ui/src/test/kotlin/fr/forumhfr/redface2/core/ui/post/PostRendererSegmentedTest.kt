@@ -1,6 +1,8 @@
 package fr.forumhfr.redface2.core.ui.post
 
 import android.content.Context
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
@@ -25,11 +27,13 @@ import coil3.annotation.DelicateCoilApi
 import coil3.intercept.Interceptor
 import coil3.request.ImageResult
 import coil3.test.FakeImageLoaderEngine
+import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.parser.TopicPageParser
+import fr.forumhfr.redface2.core.parser.BbcodeContentParser
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageMaxWidth
 import java.util.concurrent.CopyOnWriteArrayList
@@ -54,6 +58,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PostRendererSegmentedTest {
+
+    private val previewParser = BbcodePreviewParser(BbcodeContentParser()::parse)
 
     private val ledger = MediaAttemptLedger()
 
@@ -178,6 +184,37 @@ class PostRendererSegmentedTest {
         assertEquals(8f, (b.top - a.bottom).value, 0.51f)
         assertEquals(8f, (a.top - before.bottom).value, 0.51f)
         assertEquals(8f, (after.top - b.bottom).value, 0.51f)
+    }
+
+    @Test
+    fun `prose around promoted media keeps source link bounds and one selected block path`() {
+        val target = "https://example.test/guide"
+        val content = paragraph(
+            PostInline.Link(target, listOf(text("before"), br)),
+            img(imgA, "Photo"),
+            PostInline.Link(target, listOf(br, text("after"))),
+            PostInline.Link(target, listOf(text("guide"))),
+        )
+        val selection = SelectionState()
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                SelectionContainer(state = selection) {
+                    PostRenderer(content)
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag(BLOCK_IMAGE_TEST_TAG).assertExists()
+
+        composeTestRule.runOnIdle { selection.selectAll() }
+        composeTestRule.runOnIdle {
+            val selected = selection.selectedTexts
+            assertEquals(listOf("before", "afterguide"), selected.map { it.text })
+            assertEquals(List(2) { PostSelectionBlock("/0") }, selected.map { it.postSelectionBlock() })
+            assertEquals(
+                SelectedPostBbcode.Success("before\nafter[url=$target]guide[/url]"),
+                selectedPostBbcode(selected, previewParser),
+            )
+        }
     }
 
     @Test

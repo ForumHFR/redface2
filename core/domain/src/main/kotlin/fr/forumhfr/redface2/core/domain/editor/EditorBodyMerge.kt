@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.domain.editor
 
+import fr.forumhfr.redface2.core.domain.write.QuotedNumreponses
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 
 /** Durable provenance of C. Contains private content; never put it in a Bundle or diagnostics. */
@@ -89,23 +90,20 @@ fun mergeEditorBody(
         val delivered = provenance.deliveries.flatMap { delivery ->
             editorQuoteBlocks(delivery.body, outerOnly = true).map { delivery.scope to it.identity }
         }
-        val present = editorQuoteBlocks(offered).map { it.identity }.toSet()
+        val matchesOfferedQuote = quoteOverlapMatcher(offered)
         val retained = mutableListOf<String>()
         var cursor = 0
         var followsQuote = false
         val typing = buildString {
-            editorQuoteBlocks(current, outerOnly = true).forEach { block ->
-                val exact = delivered.indexOfFirst { (deliveredScope, identity) ->
-                    deliveredScope == currentScope && identity == block.identity
-                }
-                val source = delivered.getOrNull(exact) ?: delivered.firstOrNull { (deliveredScope, identity) ->
+            deliveryQuoteBlocks(current, allowUnclosedParent = true).forEach { block ->
+                // Match by number only to recognize a delivery the user edited in place.
+                val wasDelivered = delivered.any { (deliveredScope, identity) ->
                     deliveredScope == currentScope && identity.first == block.identity.first
                 }
-                if (source != null) {
+                if (wasDelivered) {
                     val between = current.substring(cursor, block.range.first)
                     if (between.isNotBlank()) append(if (followsQuote) removeEditorSeparator(between) else between)
-                    val intact = source.second == block.identity
-                    if (!intact || scope != currentScope || block.identity !in present) {
+                    if (scope != currentScope || !matchesOfferedQuote(block.identity)) {
                         retained += current.substring(block.range)
                     }
                     cursor = block.range.last + 1
@@ -150,24 +148,72 @@ private fun joinEditorParts(first: String, second: String): String = when {
 /** ED-52: compare intact blocks by number and content inside an already validated owning scope. */
 data class FilteredEditorQuotes(val body: String, val duplicates: Int)
 
-fun filterEditorQuotes(delivered: String, current: String): FilteredEditorQuotes {
-    val present = editorQuoteBlocks(current).map { it.identity }.toMutableSet()
+/** A nested quote contributes to its outer block's identity. Only outer blocks count as deliveries. */
+fun filterEditorQuotes(
+    delivered: String, current: String, allowUnclosedParent: Boolean = false,
+): FilteredEditorQuotes {
+    val present = deliveryQuoteBlocks(current, allowUnclosedParent).map { it.identity }.toMutableSet()
+    return filterQuoteBlocks(delivered) { !present.add(it) }
+}
+
+/** Append an offered draft, matching each existing quote with at most one copy in the offer. */
+fun appendRestoredDraft(current: String, offered: String): String {
+    if (current.isBlank() || current == offered) return offered
+
+    val fresh = filterQuoteBlocks(offered, allowUnclosedParent = true, isDuplicate = quoteOverlapMatcher(current)).body
+    return if (fresh.isBlank()) current else joinEditorParts(current.trimEnd(), fresh)
+}
+
+/** Each complete source quote can match at most one copy in the other body. */
+private fun quoteOverlapMatcher(source: String): (Pair<Int, String>) -> Boolean {
+    val occurrences = deliveryQuoteBlocks(source, allowUnclosedParent = true)
+        .groupingBy { it.identity }.eachCount().toMutableMap()
+    return { identity ->
+        val remaining = occurrences[identity] ?: 0
+        if (remaining > 0) occurrences[identity] = remaining - 1
+        remaining > 0
+    }
+}
+
+private fun filterQuoteBlocks(
+    body: String, allowUnclosedParent: Boolean = false, isDuplicate: (Pair<Int, String>) -> Boolean,
+): FilteredEditorQuotes {
     var duplicates = 0
     var cursor = 0
     val filtered = buildString {
-        editorQuoteBlocks(delivered, outerOnly = true).forEach { block ->
-            append(delivered.substring(cursor, block.range.first))
-            if (present.add(block.identity)) append(delivered.substring(block.range)) else duplicates++
+        deliveryQuoteBlocks(body, allowUnclosedParent).forEach { block ->
+            append(body.substring(cursor, block.range.first))
+            if (isDuplicate(block.identity)) duplicates++ else append(body.substring(block.range))
             cursor = block.range.last + 1
         }
-        append(delivered.substring(cursor))
+        append(body.substring(cursor))
     }
-    return FilteredEditorQuotes(if (duplicates == 0) delivered else filtered.trim(), duplicates)
+    return FilteredEditorQuotes(if (duplicates == 0) body else filtered.trim(), duplicates)
+}
+
+/** Checks live content against the materialization of this exact request, supplied by the caller. */
+fun PendingInlineQuoteRequest.isDeliveredIn(
+    current: String, delivered: String, allowUnclosedParent: Boolean = false,
+): Boolean {
+    val expected = editorQuoteBlocks(delivered, outerOnly = true).map { it.identity }
+    val requestedPosts = quotes.map { it.numreponse }.toSet()
+    val present = deliveryQuoteBlocks(current, allowUnclosedParent).map { it.identity }.toSet()
+    return expected.map { it.first }.toSet() == requestedPosts && present.containsAll(expected)
+}
+
+private fun deliveryQuoteBlocks(text: String, allowUnclosedParent: Boolean): List<EditorQuoteBlock> {
+    if (!allowUnclosedParent) return editorQuoteBlocks(text, outerOnly = true)
+    // Blocks are emitted at their closing tag. In reverse order a closed parent precedes its children.
+    return buildList<EditorQuoteBlock> {
+        editorQuoteBlocks(text).asReversed().forEach { block ->
+            if (lastOrNull()?.range?.contains(block.range.first) != true) add(block)
+        }
+    }.asReversed()
 }
 
 /** Same content comparison as inline delivery: number AND content, within a known scope. */
 data class EditorQuoteBlock(val range: IntRange, val identity: Pair<Int, String>)
-private val quoteTag = Regex("""\[quotemsg=\s*(\d+)\s*(?:,[^\]]*)?]|\[/quotemsg]""", RegexOption.IGNORE_CASE)
+private val quoteTag = Regex(QuotedNumreponses.QUOTEMSG_OPEN_TAG.pattern + """|\[/quotemsg]""", RegexOption.IGNORE_CASE)
 
 fun editorQuoteBlocks(text: String, outerOnly: Boolean = false): List<EditorQuoteBlock> = buildList {
     val stack = mutableListOf<MatchResult>()

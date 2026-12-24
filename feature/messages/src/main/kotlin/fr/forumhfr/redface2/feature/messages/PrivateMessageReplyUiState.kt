@@ -1,13 +1,21 @@
 package fr.forumhfr.redface2.feature.messages
 
-import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.DraftOffer
 import fr.forumhfr.redface2.core.domain.editor.ArmToken
+import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.DraftOffer
 import fr.forumhfr.redface2.core.domain.editor.EditorSubmissionState
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.editor.EditorShortcut
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.ui.editor.EditorError
 import fr.forumhfr.redface2.core.ui.editor.UploadProgress
+
+/** Identity of the pending quote request presented by the reply editor. */
+sealed interface PendingReplyQuote {
+    data class Readable(val request: PendingInlineQuoteRequest) : PendingReplyQuote
+    data class Unreadable(val version: Long?) : PendingReplyQuote
+}
 
 /**
  * MVI state of the private-message reply editor (#301). Mirrors the post editor's shape (body +
@@ -29,14 +37,14 @@ data class PrivateMessageReplyUiState(
     val conversationTitle: String = "",
     /** True when the form GET failed (network / session / parse / anonymous) → show retry. */
     val formError: Boolean = false,
-    /** ED-132 — a durable quote request (Q) is still owed to this reply; Send stays off until it lands. */
-    val quotePending: Boolean = false,
+    /** ED-132 — Send stays off while this durable request is owed to the reply. */
+    val pendingQuote: PendingReplyQuote? = null,
     /** The served quote is being written to the draft row; Restore waits for that write (ED-89). */
     val quoteCommitPending: Boolean = false,
-    /** Q exists but cannot be decoded: only "ignore the quote" can release the reply. */
-    val unreadableQuoteRequest: Boolean = false,
     /** Consecutive failed form reloads with Q pending, capped at 2: the second one offers Ignore. */
     val quoteFetchFailures: Int = 0,
+    /** A recovery action owns the draft reread until the resulting request is reflected here. */
+    val quoteRecoveryPending: Boolean = false,
     /** Draft storage is not restored or was invalidated: Q's presence is unknown, Send stays off. */
     val quoteStorageUnavailable: Boolean = false,
     /** Text-only mirror; selection and undo history stay in the ViewModel. */
@@ -120,10 +128,18 @@ data class PrivateMessageReplyUiState(
     fun canDecideDraftOffer(id: String? = draftOffers.firstOrNull()?.id): Boolean =
         draftDecisionsEnabled && (draftOfferToResolveId == null || draftOfferToResolveId == id)
 
-    val hasDormantQuote: Boolean get() = quotePending && submission is EditorSubmissionState.Uncertain
-    val canIgnorePendingQuote: Boolean
-        get() = (unreadableQuoteRequest || quoteRecoveryAllowed) && !isLoadingForm
-    private val quoteRecoveryAllowed: Boolean get() = hasDormantQuote || quotePending && quoteFetchFailures >= 2
+    val quotePending: Boolean get() = pendingQuote != null
+    val excerptPending: Boolean get() = (pendingQuote as? PendingReplyQuote.Readable)
+        ?.request?.quotes.orEmpty().any { it.body is QuoteBody.Excerpt }
+    val hasDormantQuote: Boolean
+        get() = pendingQuote is PendingReplyQuote.Readable && submission is EditorSubmissionState.Uncertain
+    val quoteToIgnore: PendingReplyQuote?
+        get() {
+            if (isLoadingForm || quoteRecoveryPending) return null
+            return pendingQuote.takeIf {
+                it is PendingReplyQuote.Unreadable || hasDormantQuote || quoteFetchFailures >= 2
+            }
+        }
     val armToken: ArmToken? get() = (submission as? EditorSubmissionState.Armed)?.token
 
     val canSubmit: Boolean

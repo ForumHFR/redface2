@@ -1,11 +1,13 @@
 package fr.forumhfr.redface2.feature.topic
 
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,13 +26,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.ui.R as UiR
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.PostRenderer
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -124,7 +129,48 @@ class TopicSelectionReleaseTest {
         }
     }
 
-    private fun setTwoPosts(epoch: androidx.compose.runtime.MutableIntState, uriHandler: UriHandler? = null) {
+    @Test
+    fun `quote header navigates once when the first tap resets selection`() {
+        val epoch = mutableIntStateOf(0)
+        val citedTargets = mutableListOf<Pair<Int, Int>>()
+        val quote = PostBlock.Quote(author = "Bob", numreponse = 99, page = 2, content = paragraph("Quoted text"))
+        setTwoPosts(
+            epoch = epoch,
+            secondPost = PostContent(blocks = listOf(quote)),
+            onGoToCitedPost = { page, numreponse -> citedTargets += page to numreponse },
+        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val header = compose.onNodeWithText(context.getString(UiR.string.post_quote_author, "Bob"))
+        val selectionOwner = compose.onNodeWithTag(SECOND_POST_SELECTION_OWNER_TAG)
+
+        compose.onNodeWithText(FIRST_POST_TEXT).performTouchInput { longClick() }
+        val originalOwnerId = selectionOwner.fetchSemanticsNode().id
+        header.performTouchInput { click() }
+
+        compose.runOnIdle {
+            assertEquals(1, epoch.intValue)
+            assertEquals("the first tap must navigate immediately", listOf(2 to 99), citedTargets)
+        }
+        assertNotEquals(
+            "selection owner must be recreated between taps",
+            originalOwnerId,
+            selectionOwner.fetchSemanticsNode().id,
+        )
+
+        header.performTouchInput {
+            advanceEventTime(doubleTapTimeoutMillis / 2)
+            click()
+        }
+
+        compose.runOnIdle { assertEquals(listOf(2 to 99), citedTargets) }
+    }
+
+    private fun setTwoPosts(
+        epoch: MutableIntState,
+        uriHandler: UriHandler? = null,
+        secondPost: PostContent = linkedParagraph(),
+        onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
+    ) {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 val viewConfiguration = LocalViewConfiguration.current
@@ -149,9 +195,11 @@ class TopicSelectionReleaseTest {
                         )
                         Column {
                             PostRenderer(
-                                content = linkedParagraph(),
+                                content = secondPost,
+                                modifier = Modifier.testTag(SECOND_POST_SELECTION_OWNER_TAG),
                                 selectable = true,
                                 selectionEpoch = epoch.intValue,
+                                onGoToCitedPost = onGoToCitedPost,
                             )
                             Spacer(
                                 Modifier
@@ -194,5 +242,6 @@ class TopicSelectionReleaseTest {
         const val LINK_TEXT = "Lien du second post"
         const val LINK_URL = "https://example.org/selection"
         const val SECOND_POST_BACKGROUND_TAG = "second-post-background"
+        const val SECOND_POST_SELECTION_OWNER_TAG = "second-post-selection-owner"
     }
 }

@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
 import fr.forumhfr.redface2.core.model.search.SearchCategoryScope
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchRequest
 import fr.forumhfr.redface2.core.model.search.SearchResultPage
 import fr.forumhfr.redface2.core.network.HfrClient
@@ -32,8 +33,7 @@ import kotlinx.coroutines.withContext
  *
  * Diagnostics never carry the [SearchRequest.query] verbatim — a search term can be free
  * user text, including content lifted from a message draft. We log only the length, the
- * cat presence flag, and the page index. The author filter ([SearchRequest.pseudo]) is a
- * public username, but it rides the same URL as the query — same presence-flag treatment.
+ * cat and author presence flags, text scope, date filter mode, and page index.
  *
  * On `IOException`, the catch site strips the URL (which contains `search=<query>`) from
  * the message before re-throwing, so the wrapped exception never leaks into a diagnostic
@@ -55,12 +55,17 @@ class DefaultSearchRepository @Inject constructor(
     @Suppress("ThrowsCount")
     override suspend fun search(request: SearchRequest): SearchResultPage {
         val catId = (request.category as? SearchCategoryScope.Category)?.id
+        val dateRange = when (request.dateFilter) {
+            SearchDateFilter.All -> "ALL"
+            is SearchDateFilter.From -> "FROM"
+            is SearchDateFilter.On -> "ON"
+        }
         diagnostics.record(
             DiagnosticsLog.Level.INFO,
             LOG_TAG,
             "GET forum1 search hasCat=${catId != null} scope=${request.textScope} " +
                 "queryLength=${request.query.length} hasPseudo=${!request.pseudo.isNullOrBlank()} " +
-                "page=${request.page}",
+                "page=${request.page} dateRange=$dateRange",
         )
         return withContext(ioDispatcher) {
             // HFR's form serialises today's date even when `daterange=2` makes it
@@ -82,6 +87,7 @@ class DefaultSearchRepository @Inject constructor(
                     date = today,
                     textScope = request.textScope,
                     pseudo = request.pseudo,
+                    dateFilter = request.dateFilter,
                 )
             } catch (error: SessionExpiredException) {
                 // `SessionExpiredException` extends `IOException` (so it's caught by the

@@ -1,15 +1,29 @@
 package fr.forumhfr.redface2.feature.topic
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.model.Topic
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,6 +112,80 @@ class TopicSearchPagerTest {
         compose.onNodeWithContentDescription("Page suivante").performClick()
 
         assertEquals(listOf(41), opened)
+    }
+
+    @Test
+    fun `an armed basket takes the place of the reply button`() {
+        val writable = occurrence.copy(topic = occurrence.topic.copy(canReply = true))
+        var basket by mutableStateOf(listOf(12, 14))
+        val tapped = mutableListOf<String>()
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                TopicBottomActionsHost(
+                    state = state.copy(mode = writable, isAuthenticated = true),
+                    loaded = writable,
+                    bottomActionsVisible = true,
+                    multiQuoteSelection = basket,
+                    onOpenPage = {},
+                    onReply = { _, _ -> tapped += "reply" },
+                    onMultiQuote = { _, _ -> tapped += "quotes" },
+                    onClearMultiQuote = { basket = emptyList() },
+                )
+            }
+        }
+
+        val quotes = compose.onNodeWithContentDescription("Citer 2 messages sélectionnés")
+        compose.onNodeWithContentDescription("Répondre").assertDoesNotExist()
+        quotes.performClick()
+        quotes.performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("Répondre").performClick()
+
+        assertEquals(listOf("quotes", "reply"), tapped)
+    }
+
+    // Real fonts: the write button is as wide as its label.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `arming the basket never moves the page buttons`() {
+        val writable = occurrence.copy(topic = occurrence.topic.copy(canReply = true))
+        var basket by mutableStateOf(emptyList<Int>())
+        var replaces by mutableStateOf(true)
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                // Right-anchored like the reader's FAB slot, so a width change shows as a shift.
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+                    TopicBottomActionsHost(
+                        state = state.copy(
+                            mode = writable,
+                            isAuthenticated = true,
+                            postActions = PostActionPreferences(quotesReplaceReply = replaces),
+                        ),
+                        loaded = writable,
+                        bottomActionsVisible = true,
+                        multiQuoteSelection = basket,
+                        onOpenPage = {},
+                        onReply = { _, _ -> },
+                        onMultiQuote = { _, _ -> },
+                        onClearMultiQuote = {},
+                    )
+                }
+            }
+        }
+        fun pages() = listOf("Page précédente", "Page suivante").map {
+            compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot()
+        }
+        for (mode in listOf(true, false)) {
+            compose.runOnIdle { replaces = mode; basket = emptyList() }
+            val before = pages()
+            compose.runOnIdle { basket = listOf(12) }
+            assertEquals("replaces=$mode", before, pages())
+            val quotes = compose.onNodeWithContentDescription("Citer 1 message sélectionné")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            val expectedSide = if (mode) quotes.left >= before.last().right else quotes.right <= before.first().left
+            assertTrue("replaces=$mode", expectedSide)
+            compose.onAllNodesWithContentDescription("Répondre").assertCountEquals(if (mode) 0 else 1)
+        }
     }
 
     @Test

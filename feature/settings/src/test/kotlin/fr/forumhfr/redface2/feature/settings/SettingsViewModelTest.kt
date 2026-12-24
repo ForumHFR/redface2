@@ -9,6 +9,9 @@ import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -971,6 +974,42 @@ class SettingsViewModelTest {
         val expected = ThemeColorPreferences(postHeaderEmphasis = PostHeaderEmphasis.VIVID)
         assertEquals(expected, viewModel.state.value.themeColorPreferences)
         assertEquals(expected, repository.lastThemeColorPreferencesSet)
+    }
+
+    @Test
+    fun `post action preferences roll back optimistic placement and format after failed writes`() = runTest {
+        val viewModel = newViewModel()
+        val expected = PostActionPreferences(
+            PostActionPlacement.BOTH,
+            PostActionFormat.ICONS,
+            quotesReplaceReply = false,
+        )
+        assertEquals(PostActionPreferences(), viewModel.state.value.postActions)
+
+        viewModel.submit(SettingsIntent.PostActionPlacementChanged(PostActionPlacement.BOTH))
+        viewModel.submit(SettingsIntent.PostActionFormatChanged(PostActionFormat.ICONS))
+        viewModel.submit(SettingsIntent.QuotesReplaceReplyChanged(false))
+        assertEquals(expected, repository.observePostActions().first())
+        assertEquals(expected, viewModel.state.value.postActions)
+
+        repository.failOnPostActionsSet = true
+        val placementWrite = CompletableDeferred<Unit>()
+        repository.postActionsWriteGate = placementWrite
+        viewModel.submit(SettingsIntent.PostActionPlacementChanged(PostActionPlacement.TOP))
+        assertEquals(expected.copy(placement = PostActionPlacement.TOP), viewModel.state.value.postActions)
+        placementWrite.complete(Unit)
+        assertEquals(expected, viewModel.state.value.postActions)
+        assertTrue(viewModel.state.value.postActionsError)
+
+        val formatWrite = CompletableDeferred<Unit>()
+        repository.postActionsWriteGate = formatWrite
+        viewModel.submit(SettingsIntent.PostActionFormatChanged(PostActionFormat.TEXT))
+        assertEquals(expected.copy(format = PostActionFormat.TEXT), viewModel.state.value.postActions)
+        formatWrite.complete(Unit)
+        assertEquals(expected, viewModel.state.value.postActions)
+        assertFalse(viewModel.state.value.isUpdatingPostActions)
+        assertTrue(viewModel.state.value.postActionsError)
+        assertEquals(expected, repository.observePostActions().first())
     }
 
     @Test
@@ -2955,6 +2994,30 @@ class SettingsViewModelTest {
 
         fun emitFullWidthPosts(value: Boolean) {
             fullWidthPosts.value = value
+        }
+
+        private val postActions = MutableStateFlow(PostActionPreferences())
+        var failOnPostActionsSet = false
+        var postActionsWriteGate: CompletableDeferred<Unit>? = null
+
+        override fun observePostActions(): Flow<PostActionPreferences> = postActions
+
+        override suspend fun setPostActionPlacement(placement: PostActionPlacement) {
+            postActionsWriteGate?.await()
+            check(!failOnPostActionsSet) { "boom" }
+            postActions.value = postActions.value.copy(placement = placement)
+        }
+
+        override suspend fun setPostActionFormat(format: PostActionFormat) {
+            postActionsWriteGate?.await()
+            check(!failOnPostActionsSet) { "boom" }
+            postActions.value = postActions.value.copy(format = format)
+        }
+
+        override suspend fun setQuotesReplaceReply(enabled: Boolean) {
+            postActionsWriteGate?.await()
+            check(!failOnPostActionsSet) { "boom" }
+            postActions.value = postActions.value.copy(quotesReplaceReply = enabled)
         }
 
         private val egoQuoteEnabled = MutableStateFlow(true)

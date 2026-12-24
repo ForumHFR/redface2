@@ -11,15 +11,16 @@ internal fun filterInlineQuoteDelivery(
     bodyCategory: Int,
     delivered: String,
     body: String,
+    allowUnclosedParent: Boolean = false,
 ): PostEditorQuoteDelivery {
     require(category > 0 && bodyCategory > 0)
     if (category != bodyCategory) return PostEditorQuoteDelivery(delivered, 0)
-    val filtered = filterEditorQuotes(delivered, body)
+    val filtered = filterEditorQuotes(delivered, body, allowUnclosedParent)
     return PostEditorQuoteDelivery(filtered.body, filtered.duplicates)
 }
 
 /** Card content is the captured excerpt, not the locator's page/ref or the author's spelling. */
 internal fun distinctQuoteCards(category: Int, quotes: List<QuoteSelection>): List<QuoteSelection> {
     require(category > 0)
-    return quotes.distinctBy { Triple(it.numreponse, it.excerpt, it.truncate) }
+    return quotes.distinctBy { Triple(it.numreponse, it.excerpt, it.body) }
 }

@@ -27,6 +27,12 @@ class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock
         attempts.getOrPut(pseudo.lowercase() to type) { Attempt() }.automaticAt = clock.nowNanos()
     }
 
+    /** An invalidated favourites inventory needs a fresh automatic admission on the next landing. */
+    @Synchronized
+    fun invalidateFavoriteWindow(pseudo: String) {
+        attempts[pseudo.lowercase() to FlagType.FAVORITE]?.automaticAt = null
+    }
+
     @Synchronized
     fun recordCompletion(pseudo: String, type: FlagType, successful: Boolean) {
         val attempt = attempts.getOrPut(pseudo.lowercase() to type) { Attempt() }

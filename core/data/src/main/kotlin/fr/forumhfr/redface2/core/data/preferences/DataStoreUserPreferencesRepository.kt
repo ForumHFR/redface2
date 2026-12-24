@@ -28,6 +28,9 @@ import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -673,6 +676,40 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             dataStore.edit { prefs ->
                 prefs[KEY_TOPIC_FULL_WIDTH_POSTS] = enabled
             }
+        }
+    }
+
+    override fun observePostActions(): Flow<PostActionPreferences> =
+        dataStore.data
+            .map { prefs ->
+                PostActionPreferences(
+                    placement = PostActionPlacement.entries.firstOrNull {
+                        it.name == prefs[POST_ACTION_PLACEMENT_KEY]
+                    } ?: PostActionPlacement.BOTTOM,
+                    format = PostActionFormat.entries.firstOrNull {
+                        it.name == prefs[POST_ACTION_FORMAT_KEY]
+                    } ?: PostActionFormat.TEXT,
+                    quotesReplaceReply = prefs[QUOTES_REPLACE_REPLY_KEY] ?: true,
+                )
+            }
+            .distinctUntilChanged()
+            .catch { emit(PostActionPreferences()) }
+
+    override suspend fun setPostActionPlacement(placement: PostActionPlacement) {
+        persist {
+            dataStore.edit { it[POST_ACTION_PLACEMENT_KEY] = placement.name }
+        }
+    }
+
+    override suspend fun setPostActionFormat(format: PostActionFormat) {
+        persist {
+            dataStore.edit { it[POST_ACTION_FORMAT_KEY] = format.name }
+        }
+    }
+
+    override suspend fun setQuotesReplaceReply(enabled: Boolean) {
+        persist {
+            dataStore.edit { it[QUOTES_REPLACE_REPLY_KEY] = enabled }
         }
     }
 

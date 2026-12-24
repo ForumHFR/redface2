@@ -11,6 +11,9 @@ import fr.forumhfr.redface2.core.domain.flags.FlagRefreshClock
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -139,6 +142,7 @@ class TopicRepositoryImplTest {
         repository.observeTopicPage(cat = 1, post = 999_395, page = 1).test {
             val emission = awaitItem()
             assertFalse("#877 — a direct network page is settled", emission.provisional)
+            assertTrue(emission.fromNetwork)
             val fresh = emission.topic
             assertEquals(1, fresh.cat)
             assertEquals(999_395, fresh.post)
@@ -175,6 +179,7 @@ class TopicRepositoryImplTest {
             // #877 — the TTL-skip cache page IS the settled page (no refresh follows) : it must
             // NOT be provisional, or the pill would show « Chargement… » with nothing coming.
             assertFalse("TTL-skip emission must be settled", cached.provisional)
+            assertFalse(cached.fromNetwork)
         }
         assertEquals("fresh cache hit must not trigger a refresh", 1, server.requestCount)
     }
@@ -224,7 +229,9 @@ class TopicRepositoryImplTest {
             // #877 — the instant cache emission is provisional (a refresh follows) ; the forced
             // refresh emission settles the page.
             assertTrue("cached emission must be provisional", awaitItem().provisional)
-            assertFalse("refresh emission must be settled", awaitItem().provisional)
+            val refreshed = awaitItem()
+            assertFalse("refresh emission must be settled", refreshed.provisional)
+            assertTrue(refreshed.fromNetwork)
             awaitComplete()
         }
         assertEquals(
@@ -280,6 +287,7 @@ class TopicRepositoryImplTest {
             assertTrue("first emission is provisional (refresh attempted)", cached.provisional)
             val terminal = awaitItem()
             assertFalse("failed refresh must settle the cache page", terminal.provisional)
+            assertFalse(terminal.fromNetwork)
             assertEquals(cached.topic, terminal.topic)
             awaitComplete()
         }
@@ -881,6 +889,15 @@ class TopicRepositoryImplTest {
         override fun observeTopicFullWidthPosts(): Flow<Boolean> = MutableStateFlow(false)
 
         override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
+
+        override fun observePostActions(): Flow<PostActionPreferences> =
+            MutableStateFlow(PostActionPreferences())
+
+        override suspend fun setPostActionPlacement(placement: PostActionPlacement) = Unit
+
+        override suspend fun setPostActionFormat(format: PostActionFormat) = Unit
+
+        override suspend fun setQuotesReplaceReply(enabled: Boolean) = Unit
 
         override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(true)
 

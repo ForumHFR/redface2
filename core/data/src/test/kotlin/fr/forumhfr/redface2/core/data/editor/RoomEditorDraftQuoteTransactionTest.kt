@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.database.RedfaceDatabase
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
+import fr.forumhfr.redface2.core.domain.editor.EditorBodyProvenance
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftSession
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.AttemptOutcome
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.AttemptStatus
@@ -14,6 +15,7 @@ import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore.StoreWriteResult
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.UnreadableInlineQuoteRequestException
 import fr.forumhfr.redface2.core.model.AuthState
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
@@ -72,6 +74,43 @@ class RoomEditorDraftQuoteTransactionTest {
             offered.copy(pendingInlineQuoteRequest = request.merge(second)), store.loadEntry("alice", key)?.draft,
         )
         assertEquals(1234L, database.editorDraftDao().get("alice|$key")?.updatedAt)
+    }
+
+    @Test
+    fun `v1 Room row merges an excerpt and seals its rewritten body with scoped provenance`() = runTest {
+        val dao = database.editorDraftDao()
+        val draft = Draft("user text", subject = "subject", recipients = "recipient")
+        assertEquals(StoreWriteResult.Written(1), store.saveIfVersion("alice", key, draft, 0))
+        val row = checkNotNull(dao.get("alice|$key"))
+        val v1 = """{"version":1,"scope":{"type":"topic","cat":23,"post":35421},""" +
+            """"quotes":[{"numreponse":101,"page":1,"ref":null,"truncate":true}]}"""
+        dao.upsert(row.copy(pendingInlineQuoteRequest = v1))
+
+        val legacy = checkNotNull(newStore().loadEntry("alice", key))
+        assertEquals(QuoteBody.Beginning, legacy.draft.pendingInlineQuoteRequest?.quotes?.single()?.body)
+        val excerpt = request.quotes.single().copy(body = QuoteBody.Excerpt("[spoiler]é 🐈[/spoiler]"))
+        val newRequest = PendingInlineQuoteRequest(request.scope, listOf(excerpt))
+        assertEquals(StoreWriteResult.Written(2), store.enqueueInlineQuoteRequest("alice", key, newRequest, 1))
+
+        val reopened = checkNotNull(newStore().loadEntry("alice", key))
+        val pending = checkNotNull(reopened.draft.pendingInlineQuoteRequest)
+        assertEquals(listOf(QuoteBody.Beginning, excerpt.body), pending.quotes.map { it.body })
+        assertEquals(draft.body, reopened.draft.body)
+        assertEquals(draft.subject, reopened.draft.subject)
+        assertEquals(draft.recipients, reopened.draft.recipients)
+        assertTrue(checkNotNull(dao.get("alice|$key")?.pendingInlineQuoteRequest).contains("\"version\":2"))
+
+        val quotes = "[quotemsg=101]start [...][/quotemsg]\n\n[quotemsg=101][spoiler]é 🐈[/spoiler][/quotemsg]"
+        val body = "${draft.body}\n\n$quotes"
+        val session = EditorDraftSession(newStore(), key)
+        session.load()
+        assertEquals(StoreWriteResult.Written(3), session.consumeInlineQuoteRequest(
+            pending, reopened.draft.copy(body = body), deliveredBody = quotes,
+        ))
+        val sealed = checkNotNull(newStore().loadEntry("alice", key))
+        assertNull(sealed.draft.pendingInlineQuoteRequest)
+        assertEquals(body, sealed.draft.body)
+        assertEquals(EditorBodyProvenance().delivered(request.scope, quotes, body), sealed.draft.bodyProvenance)
     }
 
     @Test
@@ -266,7 +305,7 @@ class RoomEditorDraftQuoteTransactionTest {
         val dao = database.editorDraftDao()
         val valid = checkNotNull(dao.get("alice|$key"))
         val invalid = listOf(
-            "not json", checkNotNull(valid.pendingInlineQuoteRequest).replace("\"version\":1", "\"version\":9"),
+            "not json", checkNotNull(valid.pendingInlineQuoteRequest).replace("\"version\":2", "\"version\":9"),
         )
         for (raw in invalid) {
             val corrupt = valid.copy(pendingInlineQuoteRequest = raw)

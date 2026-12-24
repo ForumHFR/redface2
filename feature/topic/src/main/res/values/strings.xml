@@ -33,6 +33,7 @@
     <!-- #600 → vague 3 (#604) — pilule du séparateur traversant « dernier lu » (mockup Lecture A),
          affiché sous le dernier message lu à l'ouverture depuis un drapeau. -->
     <string name="topic_last_read_marker">Dernier message lu</string>
+    <string name="topic_resume_marker">Reprise de lecture</string>
     <string name="topic_page_boundary_next">Continuer vers la page %1$d</string>
     <!-- #285 — top app bar : back affordance (content description) + fallback title shown while
          the topic page has not loaded yet (or errored), so the bar never reads blank. -->
@@ -67,8 +68,6 @@
     <!-- #436 — libellés courts du bouton « + » en pied de carte (parité web quote+/quote-). Le
          glyphe et le mot basculent avec l'appartenance au panier ; le contentDescription long
          réutilise topic_post_menu_multi_quote_add/remove pour TalkBack. -->
-    <string name="topic_post_multiquote_add_short">+ Citer</string>
-    <string name="topic_post_multiquote_remove_short">✓ Cité</string>
     <string name="topic_post_menu_action">Options du post</string>
     <string name="topic_post_menu_number">Post n°%1$d</string>
     <string name="topic_post_menu_copy_text">Copier le texte</string>
@@ -166,11 +165,9 @@
     <string name="topic_zoom_reset_chip">1×</string>
     <string name="topic_zoom_reset">Revenir au zoom normal</string>
     <string name="topic_page_indicator">page %1$d / %2$d</string>
-    <string name="topic_post_quote">Citer</string>
     <!-- #823 — appui long sur « Citer » : ouvre directement l'éditeur plein écran, sans passer
          par le preset de surface d'écriture (#806). onLongClickLabel TalkBack. -->
     <string name="topic_post_quote_full_editor">Citer dans l\'éditeur plein écran</string>
-    <string name="topic_post_edit">Modifier</string>
     <string name="topic_edit_first_post">Modifier le premier message</string>
     <string name="topic_post_submit_confirmed">Message publié</string>
     <string name="topic_post_edit_confirmed">Message modifié</string>

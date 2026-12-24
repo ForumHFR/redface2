@@ -122,6 +122,10 @@ object EditorErrors {
         R.string.editor_summary_refused, R.string.messages_reply_error_refused, EditorErrorAction.Details,
     )
 
+    val selectedQuoteFetchFailed = quoteFetchFailed.copy(
+        detail = EditorText(R.string.editor_error_selected_quote_fetch),
+    )
+
     fun quoteFetchFailed(inline: Boolean, quickReply: Boolean = false): EditorError = quoteFetchFailed.copy(
         detail = EditorText(when {
             !inline -> R.string.editor_detail_quote_cards

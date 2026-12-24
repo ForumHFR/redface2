@@ -124,8 +124,8 @@ fun groupFlagRowsByCategory(
 
 /**
  * Filters [sections] for the « masquer les catégories sans message non lu » preference (#179
- * follow-up). A section is KEPT when it has at least one unread flag; empty sections are always
- * dropped.
+ * follow-up). Keeps sections with unread flags or flags pending a reading-position refresh.
+ * Empty sections are always dropped.
  *
  * [keepFullyRead] is the « +lus » override (#317, generalised to every real type by #825): when
  * the user explicitly opted to show already-read topics (unreadOnly off — an explicit choice on
@@ -143,6 +143,6 @@ fun filterCategoriesWithUnread(
     when {
         section.topics.isEmpty() -> false
         keepFullyRead -> true
-        else -> section.topics.any { it.hasUnread }
+        else -> section.topics.any { it.hasUnread || it.flag.isPositionStale }
     }
 }

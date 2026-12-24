@@ -4,6 +4,7 @@ import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.model.search.SearchCategoryScope
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchRequest
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.network.HfrClient
@@ -15,6 +16,7 @@ import io.mockk.slot
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -129,9 +131,9 @@ class DefaultSearchRepositoryTest {
     }
 
     @Test
-    fun `date passed to HfrClient comes from the injected Clock`() = runTest {
+    fun `all dates uses today's date from the injected Clock`() = runTest {
         val hfrClient = mockk<HfrClient>()
-        val dateSlot = slot<java.time.LocalDate>()
+        val dateSlot = slot<LocalDate>()
         coEvery {
             hfrClient.searchTopics(
                 query = any(),
@@ -139,6 +141,7 @@ class DefaultSearchRepositoryTest {
                 page = any(),
                 date = capture(dateSlot),
                 textScope = any(),
+                dateFilter = SearchDateFilter.All,
             )
         } returns NO_RESULTS_HTML
 
@@ -147,7 +150,32 @@ class DefaultSearchRepositoryTest {
         val repo = buildRepository(hfrClient = hfrClient, clock = pinned)
         repo.search(SearchRequest(query = "x"))
 
-        assertEquals(java.time.LocalDate.of(2026, 5, 22), dateSlot.captured)
+        assertEquals(LocalDate.of(2026, 5, 22), dateSlot.captured)
+    }
+
+    @Test
+    fun `date filters are forwarded to HfrClient`() = runTest {
+        val hfrClient = mockk<HfrClient>()
+        val captured = mutableListOf<SearchDateFilter>()
+        coEvery {
+            hfrClient.searchTopics(
+                query = any(),
+                cat = any(),
+                page = any(),
+                date = any(),
+                textScope = any(),
+                dateFilter = capture(captured),
+            )
+        } returns NO_RESULTS_HTML
+
+        val repo = buildRepository(hfrClient = hfrClient)
+        val filters = listOf(
+            SearchDateFilter.From(LocalDate.of(2025, 1, 1)),
+            SearchDateFilter.On(LocalDate.of(2024, 2, 29)),
+        )
+        filters.forEach { repo.search(SearchRequest(query = "android", dateFilter = it)) }
+
+        assertEquals(filters, captured)
     }
 
     @Test

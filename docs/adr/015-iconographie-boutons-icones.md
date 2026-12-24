@@ -88,6 +88,14 @@ Drawables de la famille : `ic_arrow_back`, `ic_chevron_left`, `ic_chevron_right`
   pictogrammes pleins, pas des boutons-icônes simples ; elles peuvent toujours passer par
   `RedfaceVectorIcon` pour la taille/a11y.
 
+### Actions directes des messages (#480, #1753)
+
+Le 21 décembre 2026, XaTriX a retenu une exception pour les boutons « Citer », « + Citer » et
+« Modifier ». Ils utilisent les Material Symbols Outlined dessinés par remplissage sur la grille 960, teintés par
+`RedfaceVectorIcon` en 24 dp. Les ressources sont `ic_ms_chat`, `ic_ms_chat_add_on`,
+`ic_ms_mark_chat_read` pour la citation multiple sélectionnée, et `ic_ms_rate_review`.
+Un appui sur la coche retire la citation du panier. L’éditeur conserve `ic_editor_quote`.
+
 ## Alternatives considérées
 
 - **Whitelister `androidx.compose.material.icons.*` dans `ForbiddenImport`** : donnerait

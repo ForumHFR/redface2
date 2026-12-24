@@ -23,7 +23,7 @@ class PostEditorQuotePolicyTest {
     @Test fun `ED52 nested blocks compare intact and incomplete blocks are retained`() {
         val nested = "[quotemsg=202]$quote\nRéponse[/quotemsg]"
         assertEquals(PostEditorQuoteDelivery("", 1), filterInlineQuoteDelivery(23, 23, nested, nested))
-        assertEquals(PostEditorQuoteDelivery("", 1), filterInlineQuoteDelivery(23, 23, quote, nested))
+        assertEquals(PostEditorQuoteDelivery(quote, 0), filterInlineQuoteDelivery(23, 23, quote, nested))
         assertEquals(PostEditorQuoteDelivery(quote, 0), filterInlineQuoteDelivery(23, 23, quote, quote.dropLast(1)))
         val changedMetadata = "[QUOTEMSG=101,99,7]Même texte[/QUOTEMSG]"
         assertEquals(1, filterInlineQuoteDelivery(23, 23, changedMetadata, quote).duplicates)

@@ -26,6 +26,9 @@ import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -48,6 +51,7 @@ import fr.forumhfr.redface2.core.model.editor.EditorShortcut
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
 import fr.forumhfr.redface2.core.model.FlagType
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +60,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.flow
@@ -1373,6 +1378,99 @@ class DataStoreUserPreferencesRepositoryTest {
         repository.observeTopicFullWidthPosts().test {
             assertFalse(awaitItem())
             cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `post action preferences persist independently`() = runTest(dispatcher) {
+        repository.observePostActions().test {
+            assertEquals(PostActionPreferences(), awaitItem())
+            repository.setPostActionPlacement(PostActionPlacement.BOTH)
+            assertEquals(PostActionPreferences(placement = PostActionPlacement.BOTH), awaitItem())
+            repository.setPostActionFormat(PostActionFormat.ICONS)
+            assertEquals(PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS), awaitItem())
+            repository.setQuotesReplaceReply(false)
+            assertEquals(
+                PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS, quotesReplaceReply = false),
+                awaitItem(),
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+        val preferences = dataStore.data.first()
+        assertEquals("BOTH", preferences[stringPreferencesKey("post_action_placement")])
+        assertEquals("ICONS", preferences[stringPreferencesKey("post_action_format")])
+    }
+
+    @Test
+    fun `legacy post action defaults migrate on disk and survive another open`() = runTest(dispatcher) {
+        assertPostActionMigration(legacy = null, expected = PostActionPreferences())
+        assertPostActionMigration(legacy = false, expected = PostActionPreferences())
+        assertPostActionMigration(
+            legacy = true,
+            expected = PostActionPreferences(PostActionPlacement.TOP, PostActionFormat.ICONS),
+        )
+    }
+
+    @Test
+    fun `migration preserves each new value in a partially migrated file`() = runTest(dispatcher) {
+        assertPostActionMigration(
+            legacy = true,
+            placement = PostActionPlacement.BOTH,
+            expected = PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS),
+        )
+        assertPostActionMigration(
+            legacy = true,
+            format = PostActionFormat.TEXT,
+            expected = PostActionPreferences(PostActionPlacement.TOP, PostActionFormat.TEXT),
+        )
+    }
+
+    private suspend fun assertPostActionMigration(
+        legacy: Boolean?,
+        expected: PostActionPreferences,
+        placement: PostActionPlacement? = null,
+        format: PostActionFormat? = null,
+    ) {
+        val file = tempFolder.newFolder().resolve("post_actions.preferences_pb")
+        val legacyKey = booleanPreferencesKey("quote_actions_in_header")
+        val placementKey = stringPreferencesKey("post_action_placement")
+        val formatKey = stringPreferencesKey("post_action_format")
+        withPostActionStore(file, migrate = false) { store ->
+            store.edit {
+                it[booleanPreferencesKey("unrelated_setting")] = true
+                legacy?.let { value -> it[legacyKey] = value }
+                placement?.let { value -> it[placementKey] = value.name }
+                format?.let { value -> it[formatKey] = value.name }
+            }
+        }
+        repeat(2) {
+            withPostActionStore(file, migrate = true) { store ->
+                assertEquals(expected, repositoryWith(store).observePostActions().first())
+                val preferences = store.data.first()
+                assertFalse(legacyKey in preferences)
+                assertEquals(expected.placement.name, preferences[placementKey])
+                assertEquals(expected.format.name, preferences[formatKey])
+                assertEquals(true, preferences[booleanPreferencesKey("unrelated_setting")])
+                assertFalse(PostActionPreferencesMigration.shouldMigrate(preferences))
+            }
+        }
+    }
+
+    private suspend fun withPostActionStore(
+        file: File,
+        migrate: Boolean,
+        block: suspend (DataStore<Preferences>) -> Unit,
+    ) {
+        val job = Job()
+        val store = PreferenceDataStoreFactory.create(
+            migrations = if (migrate) listOf(PostActionPreferencesMigration) else emptyList(),
+            scope = CoroutineScope(dispatcher + job),
+            produceFile = { file },
+        )
+        try {
+            block(store)
+        } finally {
+            job.cancelAndJoin()
         }
     }
 

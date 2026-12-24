@@ -71,11 +71,13 @@ internal fun SettingsColorPreview(
     modifier: Modifier = Modifier,
 ) {
     RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences) {
+        val previewDescription = stringResource(R.string.settings_colors_preview_description)
         Surface(
             modifier = modifier
                 .fillMaxWidth()
+                .testTag(SETTINGS_COLOR_PREVIEW_TAG)
                 .semantics {
-                    contentDescription = SETTINGS_COLOR_PREVIEW_TAG
+                    contentDescription = previewDescription
                 },
             color = MaterialTheme.colorScheme.background,
             shape = MaterialTheme.shapes.medium,
@@ -130,21 +132,16 @@ private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis) {
         color = headerColors.containerColor,
         contentColor = headerColors.contentColor,
     ) {
+        val pseudo = stringResource(R.string.settings_colors_preview_pseudo)
+        val date = stringResource(R.string.settings_colors_preview_date)
+        val padding = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().then(padding),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.settings_colors_preview_pseudo),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = stringResource(R.string.settings_colors_preview_date),
-                style = MaterialTheme.typography.labelMedium,
-            )
+            Text(text = pseudo, style = MaterialTheme.typography.titleSmall)
+            Text(text = date, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

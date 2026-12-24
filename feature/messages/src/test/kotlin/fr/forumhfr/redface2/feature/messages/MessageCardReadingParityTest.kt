@@ -468,6 +468,7 @@ class MessageCardReadingParityTest {
             cardBodyTop = 10.dp,
             cardBodyBottom = 8.dp,
             cardHeaderVertical = 6.dp,
+            cardBodyMinHeight = 0.dp,
             listRowVertical = 10.dp,
             postSpacing = 8.dp,
         )

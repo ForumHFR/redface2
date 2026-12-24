@@ -30,8 +30,10 @@ import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageThread
 import fr.forumhfr.redface2.core.model.mpstorage.MpStorageFlagEntry
+import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -80,23 +82,38 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
+    private var preparingReplyQuotes = false
+
+    internal fun enqueueQuote(selection: QuoteSelection, onReady: (Int, PrivateMessageQuote) -> Unit) {
+        val (page, numreponse, ref) = selection.locator
+        if (ref == null) return
+        val quote = PendingInlineQuoteRequest.Quote(numreponse, page, ref, selection.body)
+        enqueueQuotes(listOf(quote)) { onReady(page, PrivateMessageQuote(numreponse, ref)) }
+    }
+
     /**
      * ED-132 — persist Q before navigation; opening or recreating the reply never enqueues a route
-     * snapshot. A failed write keeps the reader on the thread and says so, like the topic handoff.
+     * snapshot. Ignore further quote actions while preparing the reply. A failed write keeps the
+     * reader on the thread and says so, like the topic handoff.
      */
     fun enqueueQuotes(quotes: List<PendingInlineQuoteRequest.Quote>, onReady: () -> Unit) {
-        if (quotes.isEmpty()) return
+        if (quotes.isEmpty() || preparingReplyQuotes) return
+        preparingReplyQuotes = true
         viewModelScope.launch {
-            val written = try {
-                persistQuoteRequest(PendingInlineQuoteRequest.privateMessage(request.threadId, quotes))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IllegalArgumentException) {
-                false
-            } catch (_: java.io.IOException) {
-                false
+            try {
+                val written = try {
+                    persistQuoteRequest(PendingInlineQuoteRequest.privateMessage(request.threadId, quotes))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IllegalArgumentException) {
+                    false
+                } catch (_: java.io.IOException) {
+                    false
+                }
+                if (written) onReady() else _effects.send(PrivateMessageThreadEffect.QuotePreparationFailed)
+            } finally {
+                preparingReplyQuotes = false
             }
-            if (written) onReady() else _effects.send(PrivateMessageThreadEffect.QuotePreparationFailed)
         }
     }
 
@@ -134,9 +151,9 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     private var authenticatedPseudo: String? = null
     // #509/#1050 — unlike the global render preferences, the blacklist snapshot is session-owned.
     // Its collector is restarted after login/account switch so the new session obtains a fresh
-    // repository snapshot instead of reusing the previous session's last in-memory set.
+    // repository snapshot instead of reusing the previous session's in-memory entries.
     private var blacklistJob: Job? = null
-    private var blockedCanonicals: Set<String> = emptySet()
+    private var blockedAuthorsAddedAt: Map<String, Long>? = null
     // #221 — global, public and render-only: it survives private-session resets and account changes.
     private var staffByPseudo: Map<String, AuthorRole> = emptyMap()
 
@@ -231,7 +248,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                             // derives both markers from this session-bound value (never from the
                             // cached Post.isOwnPost bit), so an A → B switch re-resolves them.
                             _state.update { it.copy(connectedPseudo = authState.pseudo) }
-                            observeBlockedCanonicals()
+                            observeBlacklist()
                             loadInitial()
                         }
                     }
@@ -249,6 +266,9 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             .onEach { preferences ->
                 _state.update { it.copy(postHeaderEmphasis = preferences.postHeaderEmphasis) }
             }
+            .launchIn(viewModelScope)
+        userPreferencesRepository.observePostActions()
+            .onEach { preferences -> _state.update { it.copy(postActions = preferences) } }
             .launchIn(viewModelScope)
         // #1050 — the two #874 Ego preferences are deliberately independent flows (a message can
         // keep its EgoPost background while an auto-quote inside keeps its own EgoQuote marker).
@@ -555,7 +575,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
 
     /**
      * Purges everything owned by the previous session: the in-flight jobs, the cached roster form
-     * and the whole UI state — only the five render-only preferences survive the reset (they are
+     * and the whole UI state — only the render-only preferences survive the reset (they are
      * not session data); the blacklist collector and its cached snapshot do not. This is the single
      * purge path for the three session exits of the architecture contract (anonymous, logout,
      * session change): the anonymous/logout callers keep
@@ -569,6 +589,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         val fullWidthPosts = _state.value.fullWidthPosts
         val showSignatures = _state.value.showSignatures
         val postHeaderEmphasis = _state.value.postHeaderEmphasis
+        val postActions = _state.value.postActions
         val egoQuoteEnabled = _state.value.egoQuoteEnabled
         val egoPostEnabled = _state.value.egoPostEnabled
         val showPageFabs = _state.value.showPageFabs
@@ -586,7 +607,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         rosterJob?.cancel()
         blacklistJob?.cancel()
         blacklistJob = null
-        blockedCanonicals = emptySet()
+        blockedAuthorsAddedAt = null
         cachedRosterForm = null
         // The render-only preferences survive the reset (they are not session data); the session
         // pseudo does NOT — falling back to initial()'s null connectedPseudo purges it on every
@@ -599,6 +620,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                 fullWidthPosts = fullWidthPosts,
                 showSignatures = showSignatures,
                 postHeaderEmphasis = postHeaderEmphasis,
+                postActions = postActions,
                 egoQuoteEnabled = egoQuoteEnabled,
                 egoPostEnabled = egoPostEnabled,
                 showPageFabs = showPageFabs,
@@ -706,15 +728,14 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     /**
      * #509/#1050 — session-bound, load-independent blacklist collector. It is never a child of
      * [loadJob], so block/unblock updates the page already on screen without a refetch. Every
-     * authenticated session gets a fresh subscription (the repository contract emits its current
-     * set immediately); [clearPrivateState] cancels it and drops the cached snapshot on logout or a
-     * direct account switch.
+     * authenticated session gets the current entries, including the timestamps the quote basket
+     * uses to detect reblocks. [clearPrivateState] drops the snapshot and cancels the subscription.
      */
-    private fun observeBlockedCanonicals() {
+    private fun observeBlacklist() {
         blacklistJob?.cancel()
-        blacklistJob = blacklistRepository.observeBlockedCanonicals()
-            .onEach { blocked ->
-                blockedCanonicals = blocked
+        blacklistJob = blacklistRepository.observeEntries()
+            .onEach { entries ->
+                blockedAuthorsAddedAt = entries.associate { it.canonical to it.addedAt }
                 _state.update { current ->
                     val content = current.mode as? PrivateMessageThreadUiState.Mode.Content
                         ?: return@update current
@@ -761,8 +782,8 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
         PrivateMessageThreadUiState.Mode.Content(
             thread = thread,
             source = source,
-            hiddenNumreponses = hiddenMessageIds(thread.messages, blockedCanonicals),
-            blockedQuoteAuthors = blockedCanonicals,
+            hiddenNumreponses = hiddenMessageIds(thread.messages, blockedAuthorsAddedAt.orEmpty().keys),
+            blockedAuthorsAddedAt = blockedAuthorsAddedAt,
             staffByPseudo = staffByPseudo,
         )
 

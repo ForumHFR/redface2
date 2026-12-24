@@ -21,7 +21,15 @@
     <string name="search_scope_titles_and_posts">Titres + messages</string>
     <string name="search_scope_titles_only">Titres seuls</string>
     <string name="search_scope_posts_only">Messages seuls</string>
-    <string name="search_future_filters_hint">Filtres date et pagination arrivent dans la suite de la recherche.</string>
+    <string name="search_date_label">Date</string>
+    <string name="search_date_all">Toutes dates</string>
+    <string name="search_date_from">À partir du…</string>
+    <string name="search_date_on">Le…</string>
+    <string name="search_date_from_value">À partir du %1$s</string>
+    <string name="search_date_on_value">Le %1$s</string>
+    <string name="search_date_option_description">Date de publication : %1$s</string>
+    <string name="search_date_cancel">Annuler</string>
+    <string name="search_date_confirm">Valider</string>
     <string name="search_pivot_label">Catégories HFR avec résultats</string>
     <string name="search_pivot_hint">HFR affiche les topics d’une catégorie à la fois. Choisir une catégorie relance la même recherche dans ce périmètre.</string>
     <string name="search_result_location">dans %1$s</string>

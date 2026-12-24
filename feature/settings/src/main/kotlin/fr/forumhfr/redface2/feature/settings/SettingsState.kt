@@ -8,6 +8,9 @@ import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -166,6 +169,9 @@ data class SettingsState(
     val isUpdatingFullWidthPosts: Boolean = false,
     val fullWidthPostsError: Boolean = false,
     val fullWidthPostsTouchedLocally: Boolean = false,
+    val postActions: PostActionPreferences = PostActionPreferences(),
+    val isUpdatingPostActions: Boolean = false,
+    val postActionsError: Boolean = false,
     // #874 — independent EgoQuote / EgoPost topic highlights. Both default TRUE; each follows the
     // same optimistic-flip and in-flight hydration guard as the neighbouring reading preferences.
     val egoQuoteEnabled: Boolean = true,
@@ -595,6 +601,10 @@ sealed interface SettingsIntent {
 
     /** #884 — afficher les posts en pleine largeur (bord à bord, sans encart). */
     data class FullWidthPostsChanged(val enabled: Boolean) : SettingsIntent
+
+    data class PostActionPlacementChanged(val placement: PostActionPlacement) : SettingsIntent
+    data class PostActionFormatChanged(val format: PostActionFormat) : SettingsIntent
+    data class QuotesReplaceReplyChanged(val enabled: Boolean) : SettingsIntent
 
     /** #874 — highlight quotes that reproduce a post authored by the connected user. */
     data class EgoQuoteChanged(val enabled: Boolean) : SettingsIntent

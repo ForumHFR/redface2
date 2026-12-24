@@ -7,9 +7,52 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditorBodyMergeTest {
+    @Test
+    fun `only complete outer blocks with the same body deduplicate and seal a delivery`() {
+        val full = "[quotemsg=101,2,7]full[/quotemsg]"
+        val excerpt = "[quotemsg=101,3,7]part[/quotemsg]"
+        val nested = "[quotemsg=202]$excerpt[/quotemsg]"
+        val request = PendingInlineQuoteRequest(23, 42, listOf(PendingInlineQuoteRequest.Quote(101, 2)))
+        assertFalse(request.isDeliveredIn(nested, nested))
+        for ((first, second) in listOf(full to excerpt, excerpt to full)) {
+            assertEquals(second, filterEditorQuotes(second, first).body)
+            assertFalse(request.isDeliveredIn(first, second))
+            assertTrue(request.isDeliveredIn("$first\n$second", second))
+        }
+        assertEquals("", filterEditorQuotes(excerpt, excerpt.replace(",3,7", ",4,8")).body)
+        assertEquals(excerpt, filterEditorQuotes(excerpt, nested).body)
+        assertFalse(request.isDeliveredIn(nested, excerpt))
+        assertFalse(request.isDeliveredIn(excerpt.substringBefore("[/quotemsg]"), excerpt))
+    }
+
+    @Test
+    fun `an unclosed parent can be ignored without matching quotes inside closed descendants`() {
+        val excerpt = "[quotemsg=101]part[/quotemsg]"
+        val request = PendingInlineQuoteRequest(23, 42, listOf(PendingInlineQuoteRequest.Quote(101, 2)))
+        val nested = "[quotemsg=303][quotemsg=202]$excerpt[/quotemsg]"
+        val delivered = "$nested\n\n$excerpt"
+
+        assertFalse(request.isDeliveredIn(delivered, excerpt))
+        assertFalse(request.isDeliveredIn(nested, excerpt, allowUnclosedParent = true))
+        assertTrue(request.isDeliveredIn(delivered, excerpt, allowUnclosedParent = true))
+        assertEquals(FilteredEditorQuotes(excerpt, 0), filterEditorQuotes(excerpt, nested, allowUnclosedParent = true))
+        assertEquals(FilteredEditorQuotes("", 1), filterEditorQuotes(excerpt, delivered, allowUnclosedParent = true))
+    }
+
     private val scope = QuoteScope.Topic(23, 35421)
     private val q1 = "[quotemsg=101]one[/quotemsg]"
     private val q2 = "[quotemsg=202]two[/quotemsg]"
+
+    @Test
+    fun `append matches quotes after an unclosed opening without removing nested quotes`() {
+        val unfinished = "[quotemsg=100]unfinished"
+        val nested = "[quotemsg=303]$q1[/quotemsg]"
+        val live = "$q1\n\nlive"
+        val offered = "$unfinished\n\n$q1\n\n$nested"
+
+        assertEquals("$live\n\n$unfinished\n\n\n\n$nested", appendRestoredDraft(live, offered))
+        assertEquals(offered, appendRestoredDraft(offered, q1))
+    }
 
     @Test fun `delivery filter preserves whole batch separators for the durable quote-only fingerprint`() {
         val batch = "\n$q1\n\n$q2\n"
@@ -23,6 +66,32 @@ class EditorBodyMergeTest {
         val body = "$q1\n\ntext typed during GET"
         val state = EditorBodyProvenance().delivered(scope, q1)
         assertEquals("D\n\n$q1\n\ntext typed during GET", mergeEditorBody("D", body, provenance = state).body)
+    }
+
+    @Test
+    fun `restore matches a delivered quote under an unclosed opening but not inside a closed quote`() {
+        val unfinished = "[quotemsg=100]unfinished"
+        val nested = "[quotemsg=303]$q1[/quotemsg]"
+        val offered = "$unfinished\n\n$q1\n\n$nested"
+        val state = EditorBodyProvenance().delivered(scope, q1)
+
+        assertEquals("$offered\n\ntyped", mergeEditorBody(offered, "$q1\n\ntyped", provenance = state).body)
+        val nestedOnly = "$unfinished\n\n$nested"
+        assertEquals("$nestedOnly\n\n$q1", mergeEditorBody(nestedOnly, q1, provenance = state).body)
+    }
+
+    @Test
+    fun `restore pairs occurrences across sources and preserves extra live copies`() {
+        val live = "$q1\n\n$q1\n\n$q2\n\n$q1\n\ntyped"
+        val state = EditorBodyProvenance().delivered(scope, "$q1\n\n$q2")
+        val offered = "D\n\n$q1\n\n$q1"
+
+        assertEquals("D\n\n$live", mergeEditorBody("D", live, provenance = state).body)
+        val merge = mergeEditorBody(offered, live, provenance = state)
+        val prefix = "$offered\n\n$q2\n\n$q1"
+        assertEquals("$prefix\n\ntyped", merge.body)
+        assertEquals(offered.length, merge.provenance.draftEnd)
+        assertEquals(prefix.length, merge.provenance.quotesEnd)
     }
 
     @Test
@@ -57,11 +126,11 @@ class EditorBodyMergeTest {
     }
 
     @Test
-    fun `MP uses the same merge and a modified block is retained even when D contains it`() {
+    fun `MP keeps a single copy when D already contains the same edited block`() {
         val mp = QuoteScope.PrivateMessage(42)
         val state = EditorBodyProvenance().delivered(mp, q1)
         val modified = q1.replace("one", "edited")
-        assertEquals("draft\n$modified\n\n$modified", mergeEditorBody("draft\n$modified", modified,
+        assertEquals("draft\n$modified", mergeEditorBody("draft\n$modified", modified,
             provenance = state).body)
         assertEquals("D\n\n$q1\n\ntyped", mergeEditorBody("D", "$q1\n\ntyped", provenance = state).body)
     }

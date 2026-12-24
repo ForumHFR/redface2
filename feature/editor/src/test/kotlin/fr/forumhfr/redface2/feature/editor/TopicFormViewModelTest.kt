@@ -33,6 +33,9 @@ import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.ProxyConfig
@@ -4653,6 +4656,15 @@ class TopicFormViewModelTest {
         override fun observeTopicFullWidthPosts(): Flow<Boolean> = MutableStateFlow(false)
 
         override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
+
+        override fun observePostActions(): Flow<PostActionPreferences> =
+            MutableStateFlow(PostActionPreferences())
+
+        override suspend fun setPostActionPlacement(placement: PostActionPlacement) = Unit
+
+        override suspend fun setPostActionFormat(format: PostActionFormat) = Unit
+
+        override suspend fun setQuotesReplaceReply(enabled: Boolean) = Unit
 
         override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(true)
 

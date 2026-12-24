@@ -14,21 +14,21 @@ import org.junit.Test
 class PrivateMessageMultiQuoteTest {
 
     @Test
-    fun `selection keeps page numreponse ref author and excerpt`() {
-        val message = message(numreponse = 202, author = "Alice", quoteRef = 7)
+    fun `recap selection keeps the displayed page zero ref and message details`() {
+        val message = message(numreponse = 202, author = "Alice", quoteRef = 0)
 
-        val selection = message.toPrivateMessageQuoteSelectionOrNull(page = 4)
+        val selection = message.toPrivateMessageQuoteSelectionOrNull(page = 2)
 
-        assertEquals(QuoteLocator(page = 4, numreponse = 202, ref = 7), selection?.locator)
+        assertEquals(QuoteLocator(page = 2, numreponse = 202, ref = 0), selection?.locator)
         assertEquals("Alice", selection?.author)
         assertEquals("Corps du message", selection?.excerpt)
     }
 
     @Test
-    fun `selection fails closed without a positive ref`() {
+    fun `selection fails closed with a missing or negative ref`() {
         assertNull(message(numreponse = 202, author = "Alice", quoteRef = null)
             .toPrivateMessageQuoteSelectionOrNull(page = 4))
-        assertNull(message(numreponse = 202, author = "Alice", quoteRef = 0)
+        assertNull(message(numreponse = 202, author = "Alice", quoteRef = -1)
             .toPrivateMessageQuoteSelectionOrNull(page = 4))
     }
 
@@ -44,8 +44,28 @@ class PrivateMessageMultiQuoteTest {
             setOf(101, 303),
             hiddenMultiQuoteNumreponses(
                 selections = selections,
-                hiddenNumreponses = emptySet(),
-                blockedQuoteAuthors = setOf("alice"),
+                page = 4,
+                collapsedNumreponses = emptySet(),
+                newlyBlockedAuthors = setOf("alice"),
+            ),
+        )
+    }
+
+    @Test
+    fun `only collapsed selections from the current page are removed when the blacklist is unchanged`() {
+        val selections = listOf(
+            selection(numreponse = 101, page = 1, author = "Alice"),
+            selection(numreponse = 202, page = 2, author = "Alice"),
+            selection(numreponse = 203, page = 2, author = "Alice"),
+        )
+
+        assertEquals(
+            setOf(202),
+            hiddenMultiQuoteNumreponses(
+                selections = selections,
+                page = 2,
+                collapsedNumreponses = setOf(101, 202),
+                newlyBlockedAuthors = emptySet(),
             ),
         )
     }

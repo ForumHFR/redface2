@@ -7,7 +7,13 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import fr.forumhfr.redface2.core.domain.auth.AuthRepository
+import fr.forumhfr.redface2.core.domain.coroutines.ApplicationScope
+import fr.forumhfr.redface2.core.domain.coroutines.awaitDetached
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
+import fr.forumhfr.redface2.core.domain.flags.FavoriteMoveConfirmationRequired
+import fr.forumhfr.redface2.core.domain.flags.FavoritePositionResolver
+import fr.forumhfr.redface2.core.domain.flags.FavoriteUnreadConfirmationRequired
+import fr.forumhfr.redface2.core.domain.flags.FlagRepository
 import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
@@ -18,21 +24,28 @@ import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
 import fr.forumhfr.redface2.core.domain.stats.recordSafely
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Category
+import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -40,13 +53,22 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class CategoryFavoriteDependencies @Inject constructor(
+    internal val positions: FavoritePositionResolver,
+    internal val flags: FlagRepository,
+    @param:ApplicationScope internal val externalScope: CoroutineScope,
+)
 
 /**
  * ViewModel for the per-category screen. Uses [CategoryRequest] (assisted-injected by
@@ -78,6 +100,7 @@ class CategoryViewModel @AssistedInject constructor(
     private val forumRepository: ForumRepository,
     authRepository: AuthRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val favorites: CategoryFavoriteDependencies,
     private val networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
 ) : ViewModel() {
 
@@ -102,6 +125,13 @@ class CategoryViewModel @AssistedInject constructor(
     // empty field is a valid state.
     private val search: MutableStateFlow<SearchSlice> = MutableStateFlow(SearchSlice(query = "", active = false))
     private val isRefreshing: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    private val listRefreshMutex = Mutex()
+
+    private val _favoriteAction = MutableStateFlow<CategoryFavoriteAction>(CategoryFavoriteAction.Idle)
+    internal val favoriteAction = _favoriteAction.asStateFlow()
+    private val _favoriteFeedback = Channel<CategoryFavoriteFeedback>(Channel.BUFFERED)
+    internal val favoriteFeedback = _favoriteFeedback.receiveAsFlow()
+    private var favoriteUnreadProtection: FavoriteUnreadProtection? = null
 
     // Null until each shared repository cache is hydrated; observed for anonymous sessions too.
     private val menusCollapsed = MutableStateFlow<Boolean?>(null)
@@ -248,7 +278,13 @@ class CategoryViewModel @AssistedInject constructor(
             canCreateTopic = authenticated,
             flagFilter = filter.flagFilter,
             flagFilterTopics = filter.flagFilterTopics,
-        ).also { state -> recordDisplayedList(state, core.listing.key) }
+        ).also { state ->
+            favoriteUnreadProtection?.let { protection ->
+                protection.observe(state.topics)
+                protection.observe(state.flagFilterTopics)
+            }
+            recordDisplayedList(state, core.listing.key)
+        }
     }.onCompletion {
         displayedList = null
         clearManualRefresh()
@@ -334,6 +370,11 @@ class CategoryViewModel @AssistedInject constructor(
                 }
             }
             .launchIn(viewModelScope)
+
+        authState.onEach { auth ->
+            val confirmation = _favoriteAction.value as? CategoryFavoriteAction.Confirming
+            if (confirmation != null && confirmation.session != auth) cancelFavoriteConfirmation()
+        }.launchIn(viewModelScope)
 
         // #1132 — hydrate the flag filter from the persisted preference, resolved against the FIRST
         // real auth state (not the `null` placeholder). Authenticated → the stored value; anonymous →
@@ -558,6 +599,178 @@ class CategoryViewModel @AssistedInject constructor(
         CategoryFlagFilter.FAVORITES -> FlagFilterBucket.FAVORITES
     }
 
+    fun requestFavoriteOnLastPost(topic: TopicSummary) {
+        val session = authState.value as? AuthState.Authenticated
+        if (session == null || _favoriteAction.value != CategoryFavoriteAction.Idle) return
+        val displayed = activeTopic(topic) ?: return
+        val origin = listKey()
+            .takeIf { it.filter == CategoryFlagFilter.ALL && (it.subcat != null || it.page != 1) }
+            ?.let { FlagAddContext.ListingOrigin(subcat = it.subcat, page = it.page) }
+        favoriteUnreadProtection = FavoriteUnreadProtection(displayed, origin)
+        runFavoriteAction {
+            // #986 — the row may predate a favourite placed from another filter or the reader.
+            val existing = runCatching { favorites.flags.resolveFavorite(topic.cat, topic.topicId).getOrThrow() }
+            (existing.exceptionOrNull() as? CancellationException)?.let { throw it }
+            if (authState.value != session) return@runFavoriteAction
+            val current = activeTopic(topic)
+            if (current == null) {
+                _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+                return@runFavoriteAction
+            }
+            val move = existing.getOrNull() == true || current.flagType == FlagType.FAVORITE
+            when {
+                existing.isFailure -> _favoriteFeedback.send(CategoryFavoriteFeedback.FavoriteStateUnavailable)
+                move -> _favoriteAction.value =
+                    CategoryFavoriteAction.Confirming(current, session, move = true, marksUnreadRead = false)
+                else -> addFavoriteOnLastPost(current, session, allowMove = false, unreadConfirmed = false)
+            }
+        }
+    }
+
+    fun cancelFavoriteConfirmation() {
+        if (_favoriteAction.value is CategoryFavoriteAction.Confirming) {
+            finishFavoriteAction()
+        }
+    }
+
+    internal fun confirmFavorite(confirmation: CategoryFavoriteAction.Confirming) {
+        if (_favoriteAction.value != confirmation) return
+        val topic = activeTopic(confirmation.topic)
+        when {
+            authState.value != confirmation.session -> cancelFavoriteConfirmation()
+            topic == null -> runFavoriteAction { _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed) }
+            else -> runFavoriteAction {
+                addFavoriteOnLastPost(
+                    topic,
+                    confirmation.session,
+                    allowMove = confirmation.move,
+                    unreadConfirmed = confirmation.marksUnreadRead,
+                )
+            }
+        }
+    }
+
+    private fun activeTopic(topic: TopicSummary): TopicSummary? {
+        val (_, content) = displayedList?.takeIf { it.first == listKey() } ?: return null
+        return content.topics.findTopic(topic)
+    }
+
+    private fun FlagAddContext.isBeyondListing(topic: TopicSummary): Boolean {
+        val targetIndex = postIndex
+        return targetIndex == null || targetIndex > topic.replyCount + 1L
+    }
+
+    private fun finishFavoriteAction() {
+        favoriteUnreadProtection = null
+        _favoriteAction.value = CategoryFavoriteAction.Idle
+    }
+
+    private fun runFavoriteAction(action: suspend () -> Unit) {
+        // Claim the action before launching, including while checking the existing favourite.
+        _favoriteAction.value = CategoryFavoriteAction.Adding
+        viewModelScope.launch {
+            try {
+                action()
+            } finally {
+                if (_favoriteAction.value == CategoryFavoriteAction.Adding) {
+                    finishFavoriteAction()
+                }
+            }
+        }
+    }
+
+    private suspend fun addFavoriteOnLastPost(
+        topic: TopicSummary,
+        session: AuthState.Authenticated,
+        allowMove: Boolean,
+        unreadConfirmed: Boolean,
+    ) {
+        val position = runCatching { favorites.positions.resolveLastPost(topic).getOrThrow() }
+        (position.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (authState.value != session) return
+        val context = position.getOrNull()
+        if (context == null) {
+            _favoriteFeedback.send(CategoryFavoriteFeedback.LastPostUnavailable)
+            return
+        }
+
+        currentCoroutineContext().ensureActive()
+        addFavoriteAtResolvedPosition(topic, session, context, allowMove, unreadConfirmed)
+    }
+
+    private suspend fun addFavoriteAtResolvedPosition(
+        topic: TopicSummary,
+        session: AuthState.Authenticated,
+        context: FlagAddContext,
+        allowMove: Boolean,
+        unreadConfirmed: Boolean,
+    ) {
+        val protection = favoriteUnreadProtection
+        // While the row is visible, the write-time check can resolve stale unread evidence.
+        // If it disappeared, keep the existing guard because there is nowhere to ask for consent.
+        val hidden = activeTopic(topic) == null
+        val needsConsent = protection?.needsConsentForHiddenRow(context.isBeyondListing(topic)) == true
+        if (!unreadConfirmed && hidden && needsConsent) {
+            _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+            return
+        }
+        writeFavorite(
+            topic, session, context.copy(listingOrigin = protection?.listingOrigin), allowMove, unreadConfirmed,
+        )
+    }
+
+    private suspend fun confirmFavoriteOrFail(
+        topic: TopicSummary?,
+        session: AuthState.Authenticated,
+        move: Boolean,
+        marksUnreadRead: Boolean,
+    ) {
+        if (topic == null) {
+            _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+        } else {
+            _favoriteAction.value = CategoryFavoriteAction.Confirming(topic, session, move, marksUnreadRead)
+        }
+    }
+
+    private suspend fun writeFavorite(
+        topic: TopicSummary,
+        session: AuthState.Authenticated,
+        context: FlagAddContext,
+        allowMove: Boolean,
+        unreadConfirmed: Boolean,
+    ) {
+        val flags = favorites.flags
+        val expectedAccount = session.pseudo.lowercase()
+        val result = runCatching {
+            // #1144 — keep the mutation and its cache reconciliation alive after navigation.
+            favorites.externalScope.awaitDetached {
+                flags.addFlag(context, expectedAccount, allowMove, allowMarkUnread = unreadConfirmed)
+            }.getOrThrow()
+        }
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (authState.value == session) {
+            when (val failure = result.exceptionOrNull()) {
+                is FavoriteUnreadConfirmationRequired -> confirmFavoriteOrFail(
+                    activeTopic(topic),
+                    session,
+                    move = failure.move,
+                    marksUnreadRead = true,
+                )
+                is FavoriteMoveConfirmationRequired -> confirmFavoriteOrFail(
+                    activeTopic(topic),
+                    session,
+                    move = true,
+                    marksUnreadRead = unreadConfirmed,
+                )
+                null -> {
+                    _favoriteFeedback.send(CategoryFavoriteFeedback.Added)
+                    refreshActiveTopicList()
+                }
+                else -> _favoriteFeedback.send(CategoryFavoriteFeedback.AddFailed)
+            }
+        }
+    }
+
     /**
      * Triggers a network refresh of the subcategories AND the current topic list.
      * Toggles [isRefreshing] for the duration so the PullToRefresh indicator stays
@@ -570,26 +783,25 @@ class CategoryViewModel @AssistedInject constructor(
             isRefreshing.value = true
             try {
                 forumRepository.refreshSubcategories(request.cat)
-                if (flagFilter.value == CategoryFlagFilter.ALL) {
-                    val key = listKey()
-                    manualRefreshKey = key
-                    manualRefreshPage = null
-                    forumRepository.refreshTopicList(cat = request.cat, subcat = key.subcat, page = key.page)
-                } else {
-                    // #455 — re-fetch through [flagFilterJob] (NOT inline) so a concurrent
-                    // selectFlagFilter / subcat change can cancel it: an inline fetch had no
-                    // handle and could clobber flagFilterTopics out of order (review #455).
-                    // join() keeps [isRefreshing] bracketing the round-trip.
-                    flagFilterJob?.cancel()
-                    manualRefreshKey = listKey()
-                    manualRefreshPage = null
-                    val job = viewModelScope.launch { fetchFlagFilter(keepContent = true) }
-                    flagFilterJob = job
-                    job.join()
-                }
+                refreshActiveTopicList()
             } finally {
                 isRefreshing.value = false
             }
+        }
+    }
+
+    private suspend fun refreshActiveTopicList() = listRefreshMutex.withLock {
+        val key = listKey()
+        manualRefreshKey = key
+        manualRefreshPage = null
+        if (key.filter == CategoryFlagFilter.ALL) {
+            forumRepository.refreshTopicList(cat = request.cat, subcat = key.subcat, page = key.page)
+        } else {
+            // #455 — retain the job handle so selection changes can cancel a stale bucket fetch.
+            flagFilterJob?.cancel()
+            val job = viewModelScope.launch { fetchFlagFilter(keepContent = true) }
+            flagFilterJob = job
+            job.join()
         }
     }
 
@@ -634,6 +846,23 @@ class CategoryViewModel @AssistedInject constructor(
 
     private data class ListKey(val subcat: Int?, val page: Int, val filter: CategoryFlagFilter)
 
+    private class FavoriteUnreadProtection(
+        private val topic: TopicSummary,
+        val listingOrigin: FlagAddContext.ListingOrigin?,
+    ) {
+        private var wasFollowed = topic.isFollowed()
+        private var sawUnread = topic.isFollowedAndUnread()
+
+        fun needsConsentForHiddenRow(targetBeyondListing: Boolean): Boolean =
+            sawUnread || (wasFollowed && targetBeyondListing)
+
+        fun observe(topics: TopicsUiState) {
+            val current = (topics as? TopicsUiState.Content)?.page?.topics?.findTopic(topic) ?: return
+            wasFollowed = wasFollowed || current.isFollowed()
+            sawUnread = sawUnread || current.isFollowedAndUnread()
+        }
+    }
+
     private data class TopicListing(val key: ListKey?, val topics: TopicsUiState)
 
     private data class CoreCategoryState(
@@ -670,6 +899,13 @@ class CategoryViewModel @AssistedInject constructor(
         const val STOP_TIMEOUT_MS: Long = 5_000L
     }
 }
+
+private fun List<TopicSummary>.findTopic(topic: TopicSummary): TopicSummary? =
+    firstOrNull { it.cat == topic.cat && it.topicId == topic.topicId }
+
+private fun TopicSummary.isFollowed(): Boolean = flagType != null || (lastPostReadId ?: 0L) > 0L
+
+private fun TopicSummary.isFollowedAndUnread(): Boolean = isFollowed() && hasUnread == true
 
 /**
  * Route arguments for [CategoryViewModel]. Plain data class so route values pass through

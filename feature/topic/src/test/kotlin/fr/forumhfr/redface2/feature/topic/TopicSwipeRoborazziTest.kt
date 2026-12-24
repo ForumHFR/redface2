@@ -13,10 +13,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -176,6 +179,8 @@ class TopicSwipeRoborazziTest {
                 TopicPostList(
                     state, list, null, emptyList(),
                     onQuoteRequested = { actions += "quote" },
+                    onQuoteFullEditorRequested = { actions += "long quote" },
+                    onToggleMultiQuote = { actions += "basket" },
                     onEdit = { _, _, _ -> actions += "edit" },
                     onOpenMenu = { actions += "menu" },
                 )
@@ -186,11 +191,22 @@ class TopicSwipeRoborazziTest {
             }
         }
         compose.onNodeWithContentDescription("Répondre").performClick()
-        compose.onAllNodesWithText("Citer")[0].performClick()
+        if (guest) {
+            tapProjectedAction("Citer")
+            tapProjectedAction("+ Citer")
+            tapProjectedAction("Modifier")
+        } else {
+            val quote = compose.onAllNodesWithText("Citer")[0].assertIsDisplayed()
+            quote.performClick()
+            quote.performTouchInput { longClick() }
+            compose.onAllNodesWithContentDescription("Ajouter à la citation multiple")[0]
+                .assertIsDisplayed()
+                .performClick()
+            compose.onAllNodesWithText("Modifier")[0].performClick()
+        }
         compose.onAllNodesWithContentDescription("Options du post")[0].performClick()
-        assertEquals(if (guest) listOf("menu") else listOf("reply", "quote", "menu"), actions)
-        compose.onAllNodesWithText("Modifier")[0].performClick()
-        assertEquals(if (guest) "menu" else "edit", actions.last())
+        val expected = if (guest) listOf("menu") else listOf("reply", "quote", "long quote", "basket", "edit", "menu")
+        assertEquals(expected, actions)
     }
 
     @Test
@@ -375,8 +391,8 @@ class TopicSwipeRoborazziTest {
         assertTrue("The Room observation must retain the pane", cover.sameAs(provisional))
         compose.onNodeWithContentDescription("Répondre").performClick()
         if (target == 1) {
-            compose.onAllNodesWithText("Modifier")[0].performClick()
-            compose.onAllNodesWithText("Citer")[0].performClick()
+            tapProjectedAction("Modifier")
+            tapProjectedAction("Citer")
         } else if (repository.results == false) {
             compose.onNodeWithText("Voter blanc").performClick()
         }
@@ -389,6 +405,12 @@ class TopicSwipeRoborazziTest {
         assertTrue("The authenticated page must retain the pane", cover.sameAs(live))
         compose.onNodeWithContentDescription("Répondre").performClick()
         assertEquals(1, writes())
+    }
+
+    private fun tapProjectedAction(label: String) {
+        compose.onAllNodesWithText(label, useUnmergedTree = true)[0]
+            .assertIsDisplayed()
+            .performTouchInput { click() }
     }
 
     private class Pages : TopicRepository {

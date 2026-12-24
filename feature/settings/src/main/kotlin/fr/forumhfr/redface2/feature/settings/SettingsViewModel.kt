@@ -15,6 +15,7 @@ import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
@@ -60,6 +61,7 @@ class SettingsViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(SettingsState())
     val state: StateFlow<SettingsState> = _state.asStateFlow()
+    private var savedPostActions = PostActionPreferences()
     private val _effects = Channel<SettingsEffect>(Channel.BUFFERED)
     val effects: Flow<SettingsEffect> = _effects.receiveAsFlow()
 
@@ -173,6 +175,7 @@ class SettingsViewModel @Inject constructor(
             isLocked = { it.isUpdatingFullWidthPosts },
             apply = { state, value -> state.copy(fullWidthPosts = value) },
         )
+        observePostActions()
         observePreference(
             flow = userPreferencesRepository.observeTopicEgoQuoteEnabled(),
             isLocked = { it.isUpdatingEgoQuote },
@@ -412,6 +415,18 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.CustomAccentHexChanged -> updateCustomAccentHex(intent.text)
             SettingsIntent.CustomAccentHexCommitted -> commitCustomAccentHex()
             is SettingsIntent.PostHeaderEmphasisChanged -> updatePostHeaderEmphasis(intent.emphasis)
+            is SettingsIntent.PostActionPlacementChanged ->
+                updatePostActions(change = { it.copy(placement = intent.placement) }) {
+                    userPreferencesRepository.setPostActionPlacement(intent.placement)
+                }
+            is SettingsIntent.PostActionFormatChanged ->
+                updatePostActions(change = { it.copy(format = intent.format) }) {
+                    userPreferencesRepository.setPostActionFormat(intent.format)
+                }
+            is SettingsIntent.QuotesReplaceReplyChanged ->
+                updatePostActions(change = { it.copy(quotesReplaceReply = intent.enabled) }) {
+                    userPreferencesRepository.setQuotesReplaceReply(intent.enabled)
+                }
             is SettingsIntent.LightSurfaceToneChanged -> updateLightSurfaceTone(intent.tone)
             is SettingsIntent.DarkSurfaceToneChanged -> updateDarkSurfaceTone(intent.tone)
             is SettingsIntent.DynamicColorEnabledChanged -> updateDynamicColor(intent.enabled)
@@ -1462,6 +1477,39 @@ class SettingsViewModel @Inject constructor(
             },
             persist = userPreferencesRepository::setTopicFullWidthPosts,
         )
+    }
+
+    private fun observePostActions() {
+        viewModelScope.launch {
+            userPreferencesRepository.observePostActions().collect { preferences ->
+                savedPostActions = preferences
+                _state.update { state ->
+                    if (state.isUpdatingPostActions) state else state.copy(postActions = preferences)
+                }
+            }
+        }
+    }
+
+    private fun updatePostActions(
+        change: (PostActionPreferences) -> PostActionPreferences,
+        persist: suspend () -> Unit,
+    ) {
+        val current = _state.value
+        val desired = change(current.postActions)
+        if (current.isUpdatingPostActions || current.postActions == desired) return
+        _state.update { it.copy(postActions = desired, isUpdatingPostActions = true, postActionsError = false) }
+        viewModelScope.launch {
+            val result = runCatching { persist() }
+            // Keep the other field from the latest observed pair, including emissions during the write.
+            if (result.isSuccess) savedPostActions = change(savedPostActions)
+            _state.update {
+                it.copy(
+                    postActions = savedPostActions,
+                    isUpdatingPostActions = false,
+                    postActionsError = result.isFailure,
+                )
+            }
+        }
     }
 
     private fun updateEgoQuote(desired: Boolean) {

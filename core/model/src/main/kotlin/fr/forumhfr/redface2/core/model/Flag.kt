@@ -94,6 +94,10 @@ data class Flag(
      * synthetic [type] is display-only and must never be used for a `delflag` mutation.
      */
     val resolvedFromServer: Boolean = true,
+    /** A favourite move invalidated the reading position pending an authorized refresh. */
+    val isPositionStale: Boolean = false,
+    /** Post selected by the favourite move when its absolute reading position is unknown. */
+    val favoriteResumePostId: Int? = null,
 )
 
 /**

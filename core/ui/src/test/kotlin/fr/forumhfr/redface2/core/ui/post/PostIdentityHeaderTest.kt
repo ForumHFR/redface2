@@ -1,8 +1,15 @@
 package fr.forumhfr.redface2.core.ui.post
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.heading
@@ -12,19 +19,27 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * #351 — contract of [PostIdentityHeader]: the author/date always render; the default pseudo is a
@@ -53,7 +68,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "MonPseudo",
                     avatarUrl = null,
-                    dateText = "12/06/2026 10:00:00",
+                    date = PostHeaderDate("12/06/2026 10:00:00"),
                 )
             }
         }
@@ -65,13 +80,109 @@ class PostIdentityHeaderTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `two icons keep the row and the edit marker shrinks to an icon at 360 dp`() {
+        setIconHeader(width = 360.dp, horizontalPadding = 20.dp, onEdit = null)
+
+        assertIconsOnMenuRow("Ajouter à la citation multiple", "Citer")
+        composeTestRule.onNodeWithText("01/08 12:15:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("· édité").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("édité").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `three icons keep the row and the date shrinks to the day`() {
+        setIconHeader(width = 360.dp, horizontalPadding = 20.dp)
+
+        assertIconsOnMenuRow("Modifier", "Ajouter à la citation multiple", "Citer")
+        composeTestRule.onNodeWithText("01/08").assertIsDisplayed()
+        // What left the screen stays available to accessibility services.
+        composeTestRule.onNodeWithContentDescription("01/08/2026 12:15:00, édité").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a wide header keeps the complete date line`() {
+        setIconHeader(width = 600.dp)
+
+        assertIconsOnMenuRow("Modifier", "Ajouter à la citation multiple", "Citer")
+        composeTestRule.onNodeWithText("01/08 12:15:00").assertIsDisplayed()
+        composeTestRule.onNodeWithText("· édité").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("01/08/2026 12:15:00").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `large fonts shorten the date without moving the icons`() {
+        setIconHeader(width = 360.dp, horizontalPadding = 20.dp, onEdit = null, fontScale = 2f)
+
+        assertIconsOnMenuRow("Ajouter à la citation multiple", "Citer")
+        composeTestRule.onNodeWithText("NuageBleu").assertIsDisplayed()
+        composeTestRule.onNodeWithText("01/08").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `icons get their own row only when the pseudo would vanish`() {
+        setIconHeader(width = 280.dp)
+
+        val quote = composeTestRule.onNodeWithContentDescription("Citer").getUnclippedBoundsInRoot()
+        val menu = composeTestRule.onNodeWithTag("menu").getUnclippedBoundsInRoot()
+        assertTrue(quote.top >= menu.bottom)
+        composeTestRule.onNodeWithText("01/08 12:15:00").assertIsDisplayed()
+    }
+
+    private fun setIconHeader(
+        width: Dp,
+        horizontalPadding: Dp = 0.dp,
+        fontScale: Float = 1f,
+        onEdit: (() -> Unit)? = {},
+    ) {
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    PostIdentityHeader(
+                        author = "NuageBleu",
+                        avatarUrl = null,
+                        date = PostHeaderDate("01/08 12:15:00", "01/08 12:15", "01/08", "01/08/2026 12:15:00"),
+                        modifier = Modifier.width(width).padding(horizontal = horizontalPadding),
+                        onAvatarClick = {},
+                        actions = PostHeaderActions(
+                            PostActions(onQuote = {}, onEdit = onEdit, onToggleMultiQuote = {}),
+                            PostActionFormat.ICONS,
+                        ),
+                        trailing = { Box(Modifier.size(48.dp).testTag("menu")) },
+                        editedLabel = "édité",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun assertIconsOnMenuRow(vararg labels: String) {
+        val menu = composeTestRule.onNodeWithTag("menu").getUnclippedBoundsInRoot()
+        labels.forEach { label ->
+            val icon = composeTestRule.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
+            assertEquals(menu.top, icon.top)
+            assertEquals(48.dp, icon.right - icon.left)
+            assertEquals(48.dp, icon.bottom - icon.top)
+        }
+    }
+
+    @Test
     fun `supporting colour override reaches the date at full opacity`() {
         composeTestRule.setContent {
             RedfaceTheme {
                 PostIdentityHeader(
                     author = "Modération",
                     avatarUrl = null,
-                    dateText = "date modération",
+                    date = PostHeaderDate("date modération"),
                     supportingContentColorOverride = Color.White,
                 )
             }
@@ -94,7 +205,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "RawAuthor",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                     pseudo = { Text("CustomPseudo") },
                 )
             }
@@ -112,7 +223,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "author",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                     trailing = { Text("trailing") },
                     subline = { Text("subline") },
                 )
@@ -130,7 +241,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "author",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                 )
             }
         }
@@ -146,7 +257,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "MonPseudo",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                 )
             }
         }
@@ -173,7 +284,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "RawAuthor",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                     pseudo = {
                         Text(
                             text = "CustomPseudo",
@@ -209,7 +320,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "RawAuthor",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                     pseudo = { Text("CustomPseudo") },
                 )
             }
@@ -237,7 +348,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "Tappable",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                     onAuthorClick = { clicks++ },
                 )
             }
@@ -255,7 +366,7 @@ class PostIdentityHeaderTest {
                 PostIdentityHeader(
                     author = "Author",
                     avatarUrl = null,
-                    dateText = "date",
+                    date = PostHeaderDate("date"),
                     onAvatarClick = { clicks++ },
                     onAvatarClickLabel = "open profile",
                 )

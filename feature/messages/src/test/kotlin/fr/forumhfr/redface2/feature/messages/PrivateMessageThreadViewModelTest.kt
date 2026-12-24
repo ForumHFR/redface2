@@ -2,6 +2,9 @@ package fr.forumhfr.redface2.feature.messages
 
 import androidx.lifecycle.SavedStateHandle
 
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
@@ -27,6 +30,10 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.write.PrivateMessageWriteRepository
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
+import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
+import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -49,10 +56,12 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -126,6 +135,7 @@ class PrivateMessageThreadViewModelTest {
             egoQuoteEnabled: Flow<Boolean> = MutableStateFlow(true),
             egoPostEnabled: Flow<Boolean> = MutableStateFlow(true),
             showPageFabs: Flow<Boolean> = MutableStateFlow(true),
+            postActions: Flow<PostActionPreferences> = MutableStateFlow(PostActionPreferences()),
         ): UserPreferencesRepository = mockk {
             every { observeTopicFullWidthPosts() } returns fullWidthPosts
             every { observeTopicSignatures() } returns showSignatures
@@ -133,26 +143,64 @@ class PrivateMessageThreadViewModelTest {
             every { observeTopicEgoQuoteEnabled() } returns egoQuoteEnabled
             every { observeTopicEgoPostEnabled() } returns egoPostEnabled
             every { observeTopicPageFabs() } returns showPageFabs
+            every { observePostActions() } returns postActions
         }
     }
 
     @Test
-    fun `MP quote navigation waits for a durable private request with ordered page and ref coordinates`() = runTest {
+    fun `MP recap excerpt joins a full quote and waits for durable storage before navigating`() = runTest {
         val drafts = VersionedEditorDraftStore()
         val vm = threadViewModel(loadedRepository(), draftStore = drafts)
-        val returned = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val full = PendingInlineQuoteRequest.Quote(numreponse = 202, page = 2, ref = 0)
+        vm.enqueueQuotes(listOf(full)) {}
+        val returned = CompletableDeferred<Unit>()
         drafts.saveReturnGate = returned
-        var navigated = false
-        val quotes = listOf(PendingInlineQuoteRequest.Quote(202, 4, 8),
-            PendingInlineQuoteRequest.Quote(101, 2, 7))
-        vm.enqueueQuotes(quotes) { navigated = true }
+        val body = QuoteBody.Excerpt("part")
+        val selection = QuoteSelection(QuoteLocator(full.page, full.numreponse, full.ref), "Alice", "", body)
+        val navigation = mutableListOf<Pair<Int, PrivateMessageQuote>>()
+
+        vm.enqueueQuote(selection.copy(locator = selection.locator.copy(ref = null))) { page, quote ->
+            navigation += page to quote
+        }
+        assertEquals(listOf(full), drafts.saved[EditorDraftKey.mpReply(42)]?.pendingInlineQuoteRequest?.quotes)
+
+        vm.enqueueQuote(selection) { page, quote -> navigation += page to quote }
         val stored = checkNotNull(drafts.saved[EditorDraftKey.mpReply(42)])
         assertTrue(stored.isPrivate)
-        assertEquals(quotes, stored.pendingInlineQuoteRequest?.quotes)
-        assertFalse(navigated)
+        assertEquals(listOf(full, full.copy(body = body)), stored.pendingInlineQuoteRequest?.quotes)
+        assertTrue(navigation.isEmpty())
         returned.complete(Unit)
         testScheduler.runCurrent()
-        assertTrue(navigated)
+        val (page, quote) = navigation.single()
+        assertEquals(2, page)
+        assertEquals(202, quote.numreponse)
+        assertEquals(0, quote.ref)
+    }
+
+    @Test
+    fun `MP full quote is ignored while an excerpt quote is in flight`() = runTest {
+        val returned = CompletableDeferred<Unit>()
+        val drafts = VersionedEditorDraftStore().apply { saveReturnGate = returned }
+        val vm = threadViewModel(loadedRepository(), draftStore = drafts)
+        val body = QuoteBody.Excerpt("part")
+        val selection = QuoteSelection(QuoteLocator(4, 202, 8), "Alice", "", body)
+        val navigation = mutableListOf<Pair<Int, PrivateMessageQuote>>()
+
+        vm.enqueueQuote(selection) { page, quote -> navigation += page to quote }
+        assertEquals(1, drafts.writes)
+        assertTrue(navigation.isEmpty())
+
+        vm.enqueueQuote(selection.copy(body = QuoteBody.Full)) { page, quote -> navigation += page to quote }
+        testScheduler.runCurrent()
+        returned.complete(Unit)
+        testScheduler.runCurrent()
+
+        assertEquals(1, drafts.writes)
+        assertEquals(
+            listOf(PendingInlineQuoteRequest.Quote(202, 4, 8, body)),
+            drafts.saved[EditorDraftKey.mpReply(42)]?.pendingInlineQuoteRequest?.quotes,
+        )
+        assertEquals(listOf(4 to PrivateMessageQuote(202, 8)), navigation)
     }
 
     @Test
@@ -313,27 +361,35 @@ class PrivateMessageThreadViewModelTest {
         val fullWidthPosts = MutableStateFlow(false)
         val showSignatures = MutableStateFlow(false)
         val themeColorPreferences = MutableStateFlow(ThemeColorPreferences())
+        val postActions = MutableStateFlow(PostActionPreferences())
         val viewModel = threadViewModel(
             repository = repository,
             userPreferencesRepository = userPreferences(
                 fullWidthPosts = fullWidthPosts,
                 showSignatures = showSignatures,
                 themeColorPreferences = themeColorPreferences,
+                postActions = postActions,
             ),
         )
 
         assertFalse(viewModel.state.value.fullWidthPosts)
         assertFalse(viewModel.state.value.showSignatures)
         assertEquals(PostHeaderEmphasis.SUBTLE, viewModel.state.value.postHeaderEmphasis)
+        assertEquals(PostActionPreferences(), viewModel.state.value.postActions)
 
         fullWidthPosts.value = true
         showSignatures.value = true
         themeColorPreferences.value = ThemeColorPreferences(postHeaderEmphasis = PostHeaderEmphasis.VIVID)
+        postActions.value = PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS)
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value.fullWidthPosts)
         assertTrue(viewModel.state.value.showSignatures)
         assertEquals(PostHeaderEmphasis.VIVID, viewModel.state.value.postHeaderEmphasis)
+        assertEquals(
+            PostActionPreferences(PostActionPlacement.BOTH, PostActionFormat.ICONS),
+            viewModel.state.value.postActions,
+        )
         coVerify(exactly = 1) {
             repository.getPrivateMessageThread(threadId = 42, page = 1, fallbackCorrespondent = null)
         }
@@ -406,19 +462,30 @@ class PrivateMessageThreadViewModelTest {
         assertEquals(emptySet<Int>(), initial.hiddenNumreponses)
         assertEquals(emptySet<String>(), initial.blockedQuoteAuthors)
 
-        blacklist.emit(setOf(canonicalizePseudo(" Alice ")))
+        val alice = BlacklistEntry(canonical = "alice", display = "Alice", addedAt = 1L)
+        blacklist.emit(listOf(alice))
         advanceUntilIdle()
 
         val blocked = viewModel.state.value.mode as PrivateMessageThreadUiState.Mode.Content
         assertEquals(setOf(7), blocked.hiddenNumreponses)
         assertEquals(setOf("alice"), blocked.blockedQuoteAuthors)
+        assertEquals(mapOf("alice" to 1L), blocked.blockedAuthorsAddedAt)
         assertEquals(
             "filtering must not remove or reorder messages",
             listOf(7, 8),
             blocked.thread.messages.map { it.numreponse },
         )
 
-        blacklist.emit(emptySet())
+        // A reader can see just the final snapshot when both writes happened outside it.
+        blacklist.emit(listOf(alice.copy(addedAt = 2L)))
+        advanceUntilIdle()
+
+        val reblocked = viewModel.state.value.mode as PrivateMessageThreadUiState.Mode.Content
+        assertEquals(mapOf("alice" to 2L), reblocked.blockedAuthorsAddedAt)
+        assertEquals(blocked.hiddenNumreponses, reblocked.hiddenNumreponses)
+        assertEquals(blocked.blockedQuoteAuthors, reblocked.blockedQuoteAuthors)
+
+        blacklist.emit(emptyList())
         advanceUntilIdle()
 
         val unblocked = viewModel.state.value.mode as PrivateMessageThreadUiState.Mode.Content
@@ -535,7 +602,7 @@ class PrivateMessageThreadViewModelTest {
         val write = mockk<PrivateMessageWriteRepository>()
         coEvery { write.fetchReplyForm(any(), any()) } returns replyForm(newdest = "bob, carol")
         val egoQuote = MutableStateFlow(false)
-        val blacklist = FakeBlacklistRepository(setOf("alice"))
+        val blacklist = FakeBlacklistRepository(listOf(BlacklistEntry("alice", "Alice", 1L)))
         val viewModel = threadViewModel(
             repository = repository,
             authRepository = authRepository,
@@ -2500,31 +2567,38 @@ class PrivateMessageThreadViewModelTest {
     }
 
     private class FakeBlacklistRepository(
-        initial: Set<String> = emptySet(),
+        initial: List<BlacklistEntry> = emptyList(),
     ) : BlacklistRepository {
-        private val canonicals = MutableStateFlow(initial)
+        private val entries = MutableStateFlow(initial)
+        private var nextAddedAt = (initial.maxOfOrNull { it.addedAt } ?: 0L) + 1L
         var subscriptions: Int = 0
             private set
 
-        override fun observeEntries(): Flow<List<BlacklistEntry>> =
-            error("entry management is not used by the thread VM")
+        override fun observeEntries(): Flow<List<BlacklistEntry>> = entries.onStart { subscriptions += 1 }
 
-        override fun observeBlockedCanonicals(): Flow<Set<String>> = canonicals
-            .onStart { subscriptions += 1 }
+        override fun observeBlockedCanonicals(): Flow<Set<String>> = observeEntries()
+            .map { blocked -> blocked.mapTo(mutableSetOf()) { it.canonical } }
+            .distinctUntilChanged()
 
-        override suspend fun isBlocked(pseudo: String): Boolean =
-            canonicalizePseudo(pseudo) in canonicals.value
+        override suspend fun isBlocked(pseudo: String): Boolean {
+            val canonical = canonicalizePseudo(pseudo)
+            return entries.value.any { it.canonical == canonical }
+        }
 
         override suspend fun block(pseudo: String) {
-            canonicals.value = canonicals.value + canonicalizePseudo(pseudo)
+            val canonical = canonicalizePseudo(pseudo)
+            if (canonical.isNotEmpty() && !isBlocked(pseudo)) {
+                entries.value += BlacklistEntry(canonical, pseudo.trim(), nextAddedAt++)
+            }
         }
 
         override suspend fun unblock(pseudo: String) {
-            canonicals.value = canonicals.value - canonicalizePseudo(pseudo)
+            val canonical = canonicalizePseudo(pseudo)
+            entries.value = entries.value.filterNot { it.canonical == canonical }
         }
 
-        suspend fun emit(blocked: Set<String>) {
-            canonicals.emit(blocked)
+        suspend fun emit(blocked: List<BlacklistEntry>) {
+            entries.emit(blocked)
         }
     }
 

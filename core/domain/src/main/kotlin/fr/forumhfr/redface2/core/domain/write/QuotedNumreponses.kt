@@ -20,7 +20,7 @@ object QuotedNumreponses {
      * missing `[/quotemsg]` is not the extractor's concern — the post was still cited.
      */
     internal val QUOTEMSG_OPEN_TAG: Regex =
-        Regex("""\[quotemsg=\s*(\d+)\s*(?:,[^\]]*)?]""", RegexOption.IGNORE_CASE)
+        Regex("""\[quotemsg=\s*(\d+)\s*(?:,[^\[\]]*)?]""", RegexOption.IGNORE_CASE)
 
     /** Cited `numreponse`s found in [bbcode], first-appearance order, deduplicated. */
     fun fromBbcode(bbcode: String): List<Int> =

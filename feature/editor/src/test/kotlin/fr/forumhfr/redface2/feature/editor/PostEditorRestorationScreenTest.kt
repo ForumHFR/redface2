@@ -71,6 +71,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.editor.BbcodePreviewParser
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftKey
 import fr.forumhfr.redface2.core.domain.editor.EditorDraftStore
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.editor.VersionedEditorDraftStore
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.write.EditPostRepository
@@ -84,12 +85,15 @@ import fr.forumhfr.redface2.core.model.editor.EditorImageInsert
 import fr.forumhfr.redface2.core.model.editor.EditorShortcut
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.write.EditPostContext
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.R as UiR
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -527,6 +531,37 @@ class PostEditorRestorationScreenTest {
     @Test fun rotationKeepsPostRestoreSheetOverTheBody() = checkCoveredPost(PostEditorChromeSurface.Restore)
     @Test fun rotationKeepsPostOptionsOverTheBody() = checkCoveredPost(PostEditorChromeSurface.Options)
     @Test fun rotationKeepsPostPreviewOverTheBody() = checkCoveredPost(null)
+
+    @Test
+    fun `Retry in the pending excerpt panel fetches again and seals the rewritten quote`() {
+        val key = EditorDraftKey.reply(23, 35421)
+        val pending = PendingInlineQuoteRequest(23, 35421, listOf(
+            PendingInlineQuoteRequest.Quote(101, 2, body = QuoteBody.Excerpt("part")),
+        ))
+        store.preload(key, EditorDraftStore.Draft("", pendingInlineQuoteRequest = pending))
+        val invalid = ReplyForm("hash", "topic", emptyMap(), false, "[quotemsg=202]wrong[/quotemsg]")
+        val valid = invalid.copy(initialContent = "[quotemsg=101,4,7]full[/quotemsg]")
+        coEvery { replies.fetchReplyForm(match { it.quotedNumreponse == 101 }) } returnsMany listOf(invalid, valid)
+
+        val owner = host().get()
+        val model = editor(owner)
+        showEditor(owner, model, request)
+        compose.onNodeWithContentDescription("1 citation, ouvrir le panneau citations").performClick()
+        compose.onNodeWithText("Recharger").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("", model.bodyFieldState.text.toString())
+            assertEquals(pending, store.saved[key]?.pendingInlineQuoteRequest)
+        }
+        compose.onNodeWithText("Réessayer").performClick()
+        compose.runOnIdle {
+            val expected = "[quotemsg=101,4,7]part[/quotemsg]\n"
+            assertEquals(expected, model.bodyFieldState.text.toString())
+            assertEquals(expected, store.saved[key]?.body)
+            assertNull(store.saved[key]?.pendingInlineQuoteRequest)
+        }
+        coVerify(exactly = 2) { replies.fetchReplyForm(match<ReplyContext> { it.quotedNumreponse == 101 }) }
+        coVerify(exactly = 0) { replies.submitReply(any(), any(), any(), any()) }
+    }
 
     @Test fun quotePanelRecreationAndReturnKeepOpenKeyboard() = checkQuotePanelRecreation(imeOpen = true)
     @Test fun quotePanelRecreationAndReturnKeepClosedKeyboard() = checkQuotePanelRecreation(imeOpen = false)

@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.core.domain.write
 
 import fr.forumhfr.redface2.core.model.write.PrivateMessageQuote
 import fr.forumhfr.redface2.core.model.write.PrivateMessageReplyContext
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyForm
@@ -42,19 +43,19 @@ class PrivateMessageReplyQuoteMaterializerTest {
     }
 
     @Test
-    fun `multi quote fetches sequentially with every locator and rides the first form`() = runBlocking {
+    fun `multi quote fetches every locator in order including a recap and keeps the first form`() = runBlocking {
         val repository = RecordingPrivateMessageWriteRepository()
         val materializer = PrivateMessageReplyQuoteMaterializer(repository)
         val selections = listOf(
             selection(numreponse = 303, page = 8, ref = 2),
-            selection(numreponse = 101, page = 3, ref = 9),
+            selection(numreponse = 101, page = 3, ref = 0),
             selection(numreponse = 202, page = 5, ref = 4),
         )
 
         val result = materializer.fetchFormWithQuotes(replyContext, selections, true)
 
         assertEquals(
-            listOf(303 to (8 to 2), 101 to (3 to 9), 202 to (5 to 4)),
+            listOf(303 to (8 to 2), 101 to (3 to 0), 202 to (5 to 4)),
             repository.fetchedContexts.map { fetched ->
                 val quote = requireNotNull(fetched.quote)
                 quote.numreponse to (fetched.page to quote.ref)
@@ -65,7 +66,7 @@ class PrivateMessageReplyQuoteMaterializerTest {
         assertEquals(mapOf("first" to "303"), result.form.hiddenFields)
         assertEquals(
             "[quotemsg=303,2,1]trois[/quotemsg]\n\n" +
-                "[quotemsg=101,9,1]un[/quotemsg]\n\n" +
+                "[quotemsg=101,0,1]un[/quotemsg]\n\n" +
                 "[quotemsg=202,4,1]deux[/quotemsg]\n",
             result.form.initialContent,
         )
@@ -107,6 +108,27 @@ class PrivateMessageReplyQuoteMaterializerTest {
             }
         }
         assertEquals(emptyList<PrivateMessageReplyContext>(), repository.fetchedContexts)
+    }
+
+    @Test
+    fun `recap excerpt keeps the first MP form and its submission coordinates`() = runBlocking {
+        val repository = RecordingPrivateMessageWriteRepository()
+        val selections = listOf(
+            selection(numreponse = 303, page = 8, ref = 0).copy(body = QuoteBody.Excerpt("part")),
+            selection(101, 3, 9),
+        )
+        val result = PrivateMessageReplyQuoteMaterializer(repository)
+            .fetchFormWithQuotes(replyContext, selections, true)
+
+        assertEquals(
+            "[quotemsg=303,0,1]part[/quotemsg]\n\n[quotemsg=101,9,1]un[/quotemsg]\n", result.form.initialContent,
+        )
+        assertEquals(replyContext.copy(page = 8, quote = PrivateMessageQuote(303, 0)), result.submitContext)
+        assertEquals(
+            replyContext.copy(page = 3, quote = PrivateMessageQuote(101, 9)), repository.fetchedContexts.last(),
+        )
+        assertEquals("hash-303", result.form.hashCheck)
+        assertEquals(mapOf("first" to "303"), result.form.hiddenFields)
     }
 
     private fun selection(numreponse: Int, page: Int, ref: Int?): QuoteSelection = QuoteSelection(

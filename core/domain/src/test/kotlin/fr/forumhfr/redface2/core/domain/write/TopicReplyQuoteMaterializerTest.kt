@@ -1,5 +1,10 @@
 package fr.forumhfr.redface2.core.domain.write
 
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.domain.editor.isDeliveredIn
+import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.model.write.QuoteLocator
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.model.write.ReplyFormOptions
@@ -7,6 +12,7 @@ import fr.forumhfr.redface2.core.model.write.ReplySubmitResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -35,7 +41,7 @@ class TopicReplyQuoteMaterializerTest {
 
         val form = materializer.fetchFormWithQuotes(
             quoteContext(quotedNumreponse = 101, quoteRef = 7),
-            extraQuoteNumreponses = listOf(303, 202),
+            selections = listOf(selection(101), selection(303), selection(202)),
         )
 
         assertEquals(
@@ -49,6 +55,23 @@ class TopicReplyQuoteMaterializerTest {
     }
 
     @Test
+    fun `a malformed full quote in the middle stays separate from its neighbors`() = runBlocking {
+        val malformed = "[quotemsg=202,1,5]abc [quotemsg=7,1,2] def[/quotemsg]"
+        val repository = RecordingReplyRepository(prefills = mapOf(202 to malformed))
+        val materializer = TopicReplyQuoteMaterializer(repository)
+        val selections = listOf(selection(101), selection(202), selection(303))
+        val request = PendingInlineQuoteRequest(23, 35421, selections.map {
+            PendingInlineQuoteRequest.Quote(it.numreponse, it.locator.page)
+        })
+
+        val form = materializer.fetchFormWithQuotes(quoteContext(quotedNumreponse = 101), selections)
+
+        val expected = "[quotemsg=101]un[/quotemsg]\n\n$malformed[/quotemsg]\n\n[quotemsg=303]un[/quotemsg]\n\n"
+        assertEquals(expected, form.initialContent)
+        assertTrue(request.isDeliveredIn(form.initialContent, form.initialContent))
+    }
+
+    @Test
     fun `a blank extra prefill fails the whole fetch`() {
         val repository = RecordingReplyRepository(blankFor = setOf(202))
         val materializer = TopicReplyQuoteMaterializer(repository)
@@ -57,7 +80,7 @@ class TopicReplyQuoteMaterializerTest {
             runBlocking {
                 materializer.fetchFormWithQuotes(
                     quoteContext(quotedNumreponse = 101),
-                    extraQuoteNumreponses = listOf(202),
+                    selections = listOf(selection(101), selection(202)),
                 )
             }
         }
@@ -86,12 +109,33 @@ class TopicReplyQuoteMaterializerTest {
 
         val form = materializer.fetchFormWithQuotes(
             ReplyContext(cat = 23, subcat = 401, topicId = 35421, page = 3),
-            extraQuoteNumreponses = listOf(202),
+            selections = listOf(selection(202)),
         )
 
         assertEquals("", form.initialContent)
         assertEquals(1, repository.fetchedNumreponses.size)
     }
+
+    @Test
+    fun `mixed batch materializes each requested body and keeps the first form`() = runBlocking {
+        val serverBody = "long body ".repeat(40)
+        val repository = RecordingReplyRepository(serverBody = serverBody)
+        val materializer = TopicReplyQuoteMaterializer(repository)
+
+        val form = materializer.fetchFormWithQuotes(
+            quoteContext(quotedNumreponse = 101, quoteRef = 7),
+            listOf(selection(101), selection(202, QuoteBody.Beginning), selection(101, QuoteBody.Excerpt("part"))),
+        )
+
+        val full = "[quotemsg=101]$serverBody[/quotemsg]"
+        val beginning = truncateQuote("[quotemsg=202]$serverBody[/quotemsg]")
+        assertEquals("$full\n\n$beginning\n\n[quotemsg=101]part[/quotemsg]\n\n", form.initialContent)
+        assertEquals("hash-101", form.hashCheck)
+        assertEquals(listOf(101 to 7, 202 to null, 101 to null), repository.fetchedNumreponses)
+    }
+
+    private fun selection(numreponse: Int, body: QuoteBody = QuoteBody.Full) =
+        QuoteSelection(QuoteLocator(3, numreponse, null), "Alice", "", body)
 
     private fun quoteContext(quotedNumreponse: Int, quoteRef: Int? = null): ReplyContext = ReplyContext(
         cat = 23,
@@ -105,6 +149,8 @@ class TopicReplyQuoteMaterializerTest {
 
 private class RecordingReplyRepository(
     private val blankFor: Set<Int> = emptySet(),
+    private val serverBody: String = "un",
+    private val prefills: Map<Int, String> = emptyMap(),
 ) : ReplyRepository {
     val fetchedNumreponses = mutableListOf<Pair<Int?, Int?>>()
 
@@ -114,7 +160,7 @@ private class RecordingReplyRepository(
         val prefill = when {
             numreponse == null -> ""
             numreponse in blankFor -> "   "
-            else -> "[quotemsg=$numreponse]un[/quotemsg]"
+            else -> prefills[numreponse] ?: "[quotemsg=$numreponse]$serverBody[/quotemsg]"
         }
         return ReplyForm(
             hashCheck = "hash-${numreponse ?: 0}",

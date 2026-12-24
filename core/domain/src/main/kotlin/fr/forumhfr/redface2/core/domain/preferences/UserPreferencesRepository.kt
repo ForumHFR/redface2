@@ -402,6 +402,15 @@ interface UserPreferencesRepository {
     /** Persists [observeTopicFullWidthPosts]. Default `false` until the first call. */
     suspend fun setTopicFullWidthPosts(enabled: Boolean)
 
+    /** Direct action placement and format for both reading surfaces. */
+    fun observePostActions(): Flow<PostActionPreferences>
+
+    suspend fun setPostActionPlacement(placement: PostActionPlacement)
+
+    suspend fun setPostActionFormat(format: PostActionFormat)
+
+    suspend fun setQuotesReplaceReply(enabled: Boolean)
+
     /**
      * #874 — whether top-level quotes authored by the connected user receive the EgoQuote
      * highlight in topic posts. Default `true`; users can disable this independently from

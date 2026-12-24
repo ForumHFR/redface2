@@ -35,6 +35,7 @@ La documentation HTML est issue de la rétro-ingénierie du code de [Redface v1]
 | Liste topics (rewrite SEO) | GET | `/hfr/{cat_slug}/{subcat_slug}/liste_sujet-{page}.htm` | non |
 | Lecture d'un topic | GET | `/forum2.php?config=hfr.inc&cat={cat}&post={post}&page={page}` | non |
 | Posts citants d'un post (#783) | GET | `/forum2.php?config=hfr.inc&cat={cat}&post={post}&numreponse={numreponse}&quote_only=1` | non |
+| Source BBCode d'un post public (#1751) | GET | `/viewbbcode.php?config=hfr.inc&cat={cat}&numreponse={numreponse}` | non |
 | Drapeaux (accueil Redface 2) — REST | GET | `/webservices/rest_api.php?uri=forums/hardwarefr/topics/{participated,read,favorites}/&page={page}&results_per_page={n}` | **oui** |
 | Drapeaux par catégorie — REST | GET | `/webservices/rest_api.php?uri=forums/hardwarefr/categories/{cat}/topics/{participated,read,favorites}/&page={page}&results_per_page={n}` | **oui** |
 | Login | POST | `/login_validation.php?config=hfr.inc&redirect=&url=` | — |
@@ -70,6 +71,25 @@ La documentation HTML est issue de la rétro-ingénierie du code de [Redface v1]
 > **Note sur l'URL "Liste des MPs"** : l'endpoint canonique est `forum1.php?config=hfr.inc&cat=prive&...`, **pas** `message.php?config=hfr.inc` (qui ouvre le composer d'un MP isolé). Vérifié dans le legacy v1 (`HFREndpoints.PRIVATE_MESSAGES_URL`, prouvé en prod ~10 ans) et reproduit dans `:core:network HfrClient.getPrivateMessageListPage()` de Phase 1B.1. Toute la chaîne de query params (`subcat=`, `sondage=0`, `owntopic=0`, etc.) est conservée à l'identique du legacy par défensif — HFR pourrait accepter une URL plus courte mais ce n'est pas testé.
 
 > **Note sur `quote_only=1` — liste des posts citants (#783, capturé live 2026-08-30)** : l'endpoint `forum2.php?config=hfr.inc&cat={cat}&post={post}&numreponse={numreponse}&quote_only=1` renvoie une **page topic filtrée** ne contenant que les posts qui **citent** le `numreponse` cible, dans le **DOM `messagetable` standard** (mêmes sélecteurs que la lecture normale — parsé par `HfrParser.parseCitingPosts`). Accessible **anonymement** (aucun cookie requis ; c'est le canal de lecture du badge « cité N fois », un sujet = une source canonique). **Caveat — pas de bijection avec `citedCount`** : la liste renvoyée n'égale pas forcément le compteur serveur affiché (« Message cité N fois »). Le compteur agrège des **occurrences** (un même post peut citer la cible plusieurs fois ; une citation par un post depuis supprimé compte encore), là où la liste expose des **posts distincts** ; HFR **déduplique** côté serveur (observé mais **non contractuel** — d'où la garde `distinctBy { numreponse }` du repo, gate Fable R2). Il n'y a **pas de pagination** de ce filtre : `page=2` **répète** la première page au lieu d'avancer. Le titre de la feuille reste donc le `citedCount` serveur (autorité de comptage) et le corps liste exactement les rows distinctes renvoyées, sans jamais présenter leur nombre comme un second compteur.
+
+### Source BBCode — `viewbbcode.php` (#1751)
+
+Le GET de `viewbbcode.php` utilise `cat` et `numreponse`, unique par catégorie. Redface 2 interroge
+cet endpoint anonymement, sans suivre les redirections, avec un délai de 3 s et un plafond de 256 Kio
+pour le corps décompressé. Le contrat a été observé le **20/12/2026** sur l’origine HFR et confirmé
+via Cloudflare pour les messages publics et le cas absent. Cloudflare ajoute un script avant `</body>`.
+
+| Réponse observée | Signal HTML | Résultat dans Redface 2 |
+|---|---|---|
+| 200, message public | Un seul `<textarea>` dans la page « BBCode du message » | Source BBCode |
+| 200, message absent | Corps vide hors bannière et script éventuels | Introuvable |
+| 200, `cat=prive` en anonyme | « Vous n'avez pas les droits nécessaires » | Accès refusé |
+| 404, catégorie invalide ou paramètres absents | « Désolé, cette catégorie n'existe pas ! » | Introuvable |
+
+Le parseur déséchappe les entités HTML une seule fois (`&amp;`, `&lt;`, `&gt;`, `&#034;`), convertit
+les CRLF en LF et préserve les blancs. La page source ne fournit ni identifiant de post, ni catégorie,
+ni auteur. Une structure HTML étrangère ou ambiguë est rejetée. Les autres statuts non-2xx restent des
+erreurs HTTP typées.
 
 ### Alerte modération — `modo.php` (#293)
 
@@ -246,9 +266,19 @@ Côté code : `HfrClient.removeFlag(cat, subcat, topicId, type, page)` construit
 
 `/user/addflag.php?config=hfr.inc&cat={cat}&post={topicId}&numreponse={position}&page={page}&ref={index}&p=1&sondage=0&owntopic={N}&subcat={subcat}` (GET authentifié, lien « Mettre un favori sur cette position » de chaque post en vue topic).
 
-**`addflag.php` ne pose QUE des favoris.** Testé en live avec `owntopic=0/1/2/3` : les quatre renvoient « Favori positionné avec succès » **et** le recoupement REST confirme que le topic atterrit dans le bucket `favorites/` (jamais `read/`). **`owntopic` est donc ignoré par addflag** — il ne sert pas à choisir le type. Effet de bord observé : poser un favori fait aussi entrer le topic dans `participated/` (cyan), retiré par le même `delflag`.
+**`addflag.php` pose uniquement des favoris.** Les essais du 28/05/2026 avec `owntopic=0/1/2/3` ont tous renvoyé « Favori positionné avec succès » et placé le sujet dans le bucket `favorites/`. HFR ignore `owntopic`. Effet de bord observé lors de ces essais : poser un favori fait aussi entrer le sujet dans `participated/` (cyan), retiré par le même `delflag` (non remesuré le 18/12/2026).
 
 Conséquence : **les drapeaux CYAN (participé) et RED (lu) sont automatiques** — posés par HFR au 1er post (cyan) ou à la lecture (red), **pas via une URL**. Il n'existe aucun moyen de les (re)poser par requête.
+
+Mesure du **18/12/2026** (#297), sur un compte réglé à 40 messages par page, toutes les requêtes servies par un même frontal de HFR :
+
+- HFR enregistre exactement le message indiqué par `numreponse` dans `last_post_read_id` et son rang dans le sujet entier dans `last_position`. Les messages suivants restent non lus. En posant le favori sur le dernier message, le sujet apparaît lu jusqu'au prochain message.
+- Des valeurs volontairement erronées de `page` et `ref` ont donné le même message, le même rang et la même page dans le REST et dans `forum1f.php`. HFR calcule la position à partir de `numreponse`. L'app transmet la page et le rang observés dans le HTML anonyme pour l'action depuis le listing.
+- Le succès renvoie HTTP 200 avec « Favori positionné avec succès », sans en-tête `Location`. La réponse contient un `meta refresh` vers la liste de la sous-catégorie. La pose se termine à la lecture de cette réponse.
+
+Depuis le listing, l’app vérifie via le REST si un favori existe déjà et demande une confirmation avant de le déplacer. Elle lit au plus deux pages anonymes du sujet, avec deux redirections de même origine au maximum par page. Le rang global du dernier message trouvé doit atteindre le nombre de messages indiqué dans le listing.
+
+Juste avant la pose, l’app compare la cible au dernier message lu et à son rang dans l’état REST frais. Si le sujet manque dans les favoris et la première page de la catégorie, elle vérifie aussi la page du listing d’origine, dans sa sous-catégorie le cas échéant. Une réponse valide qui ne permet pas d’exclure des non-lus jusqu’au `numreponse` ciblé impose une confirmation, y compris si le sujet reste absent. Un sujet identifié par le REST comme jamais suivi peut recevoir le favori directement.
 
 ### API REST : lecture seule pour les drapeaux (vérifié live 2026-05-28)
 
@@ -572,6 +602,35 @@ HFR préremplit ensuite `content_form` :
 
 Le premier paramètre est le `numreponse` cité. Le troisième paramètre observé correspond à l'ID utilisateur de l'auteur cité. Le second paramètre (`768` dans la capture du post `2784595`, `640` dans une capture antérieure page 16) est une position/index HFR à traiter comme **opaque** tant que son calcul exact n'a pas été confirmé. Pour le MVP, Redface 2 doit récupérer le formulaire quote côté HFR et réutiliser le `content_form` prérempli, au lieu de reconstruire `[quotemsg=...]` localement.
 
+Pour « Citer » depuis une sélection (#381), le client récupère le même formulaire en sujet et
+en MP (avec la page et le `ref` de la source en MP). Il remplace seulement le corps BBCode du
+bloc externe `[quotemsg]` complet et non vide dont le premier paramètre correspond au
+`numreponse` demandé. Quand le message cite un autre message au milieu de son texte, HFR retire
+cette citation imbriquée et coupe le bloc externe en plusieurs blocs consécutifs à en-tête
+strictement identique (capture : post 2808603 du sujet DEV) : ces blocs forment une seule
+citation, et l’extrait les remplace par un bloc unique. « Citer le début » les tronque de même.
+Les balises serveur et leurs blancs extérieurs sont conservés. Une coquille vide, mal fermée,
+portant un autre numéro, mêlant des en-têtes différents ou du texte entre les blocs, ou contenant
+une balise `quotemsg` mal formée (comme `[/ quotemsg]`) fait échouer la préparation avec réessai. En MP, l’envoi reprend le formulaire et le contexte de la première citation du lot.
+En sujet, une citation insérée dans le texte laisse l’envoi partir d’un contexte de réponse simple.
+Lors d’un envoi avec des cartes, le formulaire et le contexte de la première carte sont utilisés.
+
+En sujet, le clic sur « Citer » peut d’abord déclencher le [GET anonyme de la source BBCode](#source-bbcode--viewbbcodephp-1751).
+La sélection doit avoir des bornes UTF‑16 univoques dans les segments affichés. L’application
+apparie le corps dans l’ordre et exclut la signature, les outils du message et les données de
+navigation de l’en-tête des citations. Elle conserve les balises d’origine de la plage prouvée, les
+smileys entiers et les images visibles entièrement couvertes. Une image en bloc exige deux bornes
+qui l’encadrent. Un lien titré en partie sélectionné perd son enveloppe et une URL nue raccourcie
+par HFR est reprise en entier si tout le libellé est sélectionné. Le texte de `[fixed]` et `[code]`
+est repris avec son indentation dans son cadre. L’extrait repasse dans le parseur sous une coquille
+de citation et sa taille est limitée à 16 384 octets UTF‑8.
+
+Le GET de préparation a un budget de 2 s. Source indisponible, divergence, construction non
+prouvée dans la plage ou contrôle en échec déclenchent le repli sur l’extrait issu du rendu s’il
+passe ses contrôles. Une construction hors de la plage peut être ignorée si le parcours reste
+apparié. Un changement de page, de compte ou de visibilité peut interrompre cette préparation
+avant l’écriture dans le brouillon. Seul l’extrait final est conservé dans la demande durable.
+
 #### Succès et erreurs reply
 
 Réponse succès observée après POST `bddpost.php?config=hfr.inc` :
@@ -764,7 +823,7 @@ Le `numreponse` d'un post est unique **au sein d'une catégorie** (`cat=X`). Deu
 Contrat live capturé le 2026-05-22 (cf. `core/parser/src/test/resources/fixtures/search_*.html` + `.source.txt`) :
 
 - Le form `/search.php?config=hfr.inc` est en **POST**. Sa soumission renvoie une page d'attente avec `<meta http-equiv="Refresh" content="1; url=/forum1.php?recherches=1&...">` qui redirige vers le GET canonique. **Skipper la page d'attente** et hit directement `/forum1.php?recherches=1&...` est la voie utilisée par `HfrClient.searchTopics(...)`.
-- Paramètres exhaustifs envoyés (l'ordre n'est pas significatif côté HFR mais reste stable pour la testabilité) : `recherches=1`, `cat=` (toutes) ou `cat=<id>*hfr.inc` (explicite), `orderSearch=<0|1>`, `config=hfr.inc`, `pseud=`, `search=<query>`, `titre=<0|1|3>`, `jour=<j>`, `mois=<m>`, `annee=<a>`, `resSearch=20`, `daterange=2`, `subcat=0`, `searchtype=1`, `trash=0`, `trash_post=0`, `moderation=0`.
+- Paramètres exhaustifs envoyés (l'ordre n'est pas significatif côté HFR mais reste stable pour la testabilité) : `recherches=1`, `cat=` (toutes) ou `cat=<id>*hfr.inc` (explicite), `orderSearch=<0|1>`, `config=hfr.inc`, `pseud=`, `search=<query>`, `titre=<0|1|3>`, `jour=<j>`, `mois=<m>`, `annee=<a>`, `resSearch=20`, `daterange=<0|1|2>`, `subcat=0`, `searchtype=1`, `trash=0`, `trash_post=0`, `moderation=0`.
 - Champ `titre` :
   - `1` = titres seuls ;
   - `3` = titres + contenu des messages, défaut mobile Redface 2 ;
@@ -772,7 +831,9 @@ Contrat live capturé le 2026-05-22 (cf. `core/parser/src/test/resources/fixture
 - Champ `orderSearch` :
   - `1` = tri par date du dernier message du topic, utilisé pour `titre=1` ;
   - `0` = tri par date du message correspondant, utilisé pour `titre=0` et `titre=3`.
-- `jour/mois/annee` sont **requis** par le form HFR même quand `daterange=2` les rend fonctionnellement ignorés. Côté repo, on les calcule depuis un `java.time.Clock` injectable pour que les tests soient reproductibles.
+- `daterange=0` limite la recherche aux messages publiés le jour indiqué par `jour/mois/annee`.
+- `daterange=1` retient les messages publiés à partir de ce jour, inclus (cf. `search_daterange_since_2025.source.txt`).
+- `daterange=2` recherche à toutes les dates par défaut. Le formulaire envoie quand même `jour/mois/annee`. Le dépôt les calcule à partir de la date du jour avec un `java.time.Clock` injectable.
 - Le résultat se décline en **4 shapes structurellement distinctes** :
   1. `no-results` : page minimaliste `<div class="hop">` + texte « Désolé, aucune réponse n'a été trouvée ! ». Mapping → `SearchResultPage(topics=[], pivotCategories=[])`.
   2. `pivot single` : bannière « Le moteur de recherche a trouvé des résultats dans les catégories suivantes » + `<select name="cat">` dans `<div class="search">` avec **1 option** `value="<id>*hfr.inc"` marquée `selected` + listing standard `forum1.php`. Déclenché quand `cat=` et une seule catégorie matche.
@@ -784,7 +845,7 @@ Contrat live capturé le 2026-05-22 (cf. `core/parser/src/test/resources/fixture
   - les lignes de titre ou certains résultats mixtes n'ont pas ce second lien : `page`, `numreponse` et extrait restent `null`.
 - Le footer de `forum1.php` contient un `<select name="cat" onchange=...>` (le « Goto category » présent sur tous les listings) avec des valeurs entières (`<option value="10">`). **Ne pas confondre** avec le pivot recherche, dont les valeurs sont au format `<id>*hfr.inc` et qui vit uniquement dans `<div class="search">`.
 - HFR upper-case la query echo dans le HTML retourné (`<input value="KOTLIN" name="search">`). Le match SQL est insensible à la casse — on n'a pas à se soucier de la casse côté UI.
-- Confidentialité : la query utilisateur apparaît en clair dans l'URL des résultats. Le repo logue uniquement la longueur (`queryLength=N`) et la présence d'une `cat`, et rebrande les `IOException` qui contiendraient l'URL complète avant propagation.
+- Le terme recherché apparaît en clair dans l’URL. Les diagnostics consignent sa longueur, la présence d’une catégorie et d’un pseudo, la portée du texte, le mode de date et la page. Le dépôt retire l’URL des `IOException` avant de les propager.
 
 ### POST `/transsearch.php` — recherche intra-topic
 
@@ -1316,17 +1377,19 @@ erreur ; aucun envoi live n'a été tenté.
 | Citation | `message.php` suivi depuis le lien « citer » | **message cité** | `[quotemsg=…]` |
 
 **Le premier « message » d'une page N > 1 est une « Reprise du message précédent », servie avec
-`ref=0` — mesuré, plus supposé.** La capture `thread_multipage` du 2026-08-25
+`ref=0`.** La capture `thread_multipage` du 2026-08-25
 ([#1107](https://github.com/ForumHFR/redface2/issues/1107)) a lu, dans une seule session
 authentifiée, trois pages adjacentes de la même conversation `cat=prive` : sur N comme sur N+1, la
 première ancre est bien le récapitulatif du dernier message de la page précédente — jeux d'ancres
-réelles disjoints entre les trois pages — et son lien « citer » porte `ref=0`. Ce n'est donc pas un
-rang **manquant** mais un rang **nul déclaré par HFR** ; le message réel existe sur la page N−1 —
-l'égalité d'ancres entre pages le mesure — **vraisemblablement** avec son vrai rang, que la sonde
-n'y extrait pas. Le fail-closed MP (`ref >= 1`) masque « Citer » sur ce récapitulatif, en 1:1 comme en
-DT — trou de couverture suivi par [#1110](https://github.com/ForumHFR/redface2/issues/1110). La même
-capture a mesuré le **rabattement serveur** : une demande de page au-delà de la dernière est servie
-comme la dernière, l'URL effective en fait foi.
+réelles disjoints entre les trois pages — et son lien « citer » porte `ref=0`.
+Pour [#1110](https://github.com/ForumHFR/redface2/issues/1110), le lecteur MP accepte les références
+explicites `ref >= 0` servies par HFR. La citation simple, le panier et la citation d'une sélection
+envoient le `numrep` et le `ref=0` du récapitulatif avec la page affichée. Les actions de citation
+restent masquées si la référence manque ou si elle est négative. Le formulaire prérempli pour ce
+GET avec `ref=0` reste à vérifier sur appareil, en 1:1 et en DT.
+
+La même capture a mesuré le **rabattement serveur** : une demande de page au-delà de la dernière
+est servie comme la dernière, l'URL effective en fait foi.
 
 Conséquence pour le lot 4 de #1040 : la citation MP/DT ne demande **aucun** nouveau parser ni champ
 supplémentaire — `ReplyFormParser` transporte déjà tous les champs cachés verbatim et le
@@ -1504,7 +1567,7 @@ Si la meta description HTML `Pages : N` est absente ou malformée, utiliser `UNK
 
 ### `postsPerPage` configurable
 
-Le nombre de posts par page est un **réglage utilisateur HFR** (`editprofil.php?page=3`), pas une constante. Ne **jamais** hardcoder 40 dans le code. Le parser lit la valeur depuis la page de paramètres à la connexion et la stocke dans `UserSettings.postsPerPage`.
+Le nombre de posts par page du lecteur authentifié est un **réglage utilisateur HFR** (`editprofil.php?page=3`). Le parser lit la valeur depuis la page de paramètres à la connexion et la stocke dans `UserSettings.postsPerPage`. Pour estimer la dernière page du HTML anonyme, l'action #297 utilise les 40 messages par page observés le 18/12/2026 et vérifie le résultat dans le pager HTML.
 
 ---
 
@@ -1608,7 +1671,7 @@ Pour un corps qui commence par un objet JSON, la lecture de l’enveloppe s’ar
 
   Indépendant de `is_read` : un sujet drapeau cyan peut être lu (`is_read = true`, `hasUnread = false`) ou non lu — les deux axes coexistent dans `TopicSummary`.
 
-- `last_post_read_id` ≠ « premier non lu » : `last_post_read_id` est l'**id du dernier post lu** par l'utilisateur dans ce topic. Le legacy HTML `forum1f.php` exposait au contraire un `#t{numreponse}` pointant le **premier post non lu**. Redface 2 (Phase 1D-1) consomme `last_post_read_id` tel quel via `Flag.lastPostReadId` et l'utilise comme ancre de scroll en deep link — re-ancrer le lecteur sur le dernier post lu est suffisamment proche de l'UX « où je m'étais arrêté » sans inférer un premier-non-lu que le payload REST n'expose pas.
+- `last_post_read_id` est l'identifiant du **dernier message lu**. D'après la mesure du **18/12/2026** (#297), après une pose par `addflag.php`, le fragment `#t{numreponse}` du lien de favori dans `forum1f.php` désigne le message sur lequel le favori vient d'être posé. Si le sujet est lu, la ligne observée n'affiche aucun lien de drapeau. Le comportement après déplacement par lecture et celui des autres types de drapeau restent à vérifier. Redface 2 utilise `Flag.lastPostReadId` comme ancre de reprise.
 - `tns3` filename avatar : nom du fichier, le préfixe d'URL est à reconstituer côté UI.
 
 ---

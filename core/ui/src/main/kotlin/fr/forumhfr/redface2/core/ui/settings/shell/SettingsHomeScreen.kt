@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,18 +25,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.ui.R
 
@@ -80,47 +76,22 @@ fun SettingsHomeScreen(
     onSearchClick: () -> Unit,
     onCategoryClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     accountSlot: (@Composable () -> Unit)? = null,
 ) {
-    val listState = rememberLazyListState()
-    // « Contenu sous la barre » (edge-to-edge) : la barre est SUPERPOSÉE à la liste (Box, pas Column),
-    // donc le contenu glisse derrière elle. Elle s'élève (teinte surfaceContainer) dès que la liste a
-    // défilé — canScrollBackward passe true au 1er pixel sous la barre.
-    val barElevated by remember { derivedStateOf { listState.canScrollBackward } }
-    // Hauteur réelle de la barre (status bar + pill + paddings), mesurée au runtime et reportée en
-    // contentPadding haut : le 1er item démarre VISIBLE juste sous la barre, puis passe DERRIÈRE elle.
-    var barHeightPx by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
+    val barElevated by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (barElevated) 1f else 0f,
+        label = "searchBarScrim",
+    )
 
-    Box(
+    SubcomposeLayout(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = with(density) { barHeightPx.toDp() }),
-        ) {
-            groups.forEachIndexed { index, group ->
-                item(key = "header_${group.id}") {
-                    SettingsSectionHeader(title = group.title, first = index == 0)
-                }
-                items(group.categories, key = { it.id }) { category ->
-                    SettingsCategoryRow(
-                        category = category,
-                        onClick = { onCategoryClick(category.id) },
-                    )
-                }
-            }
-        }
-        // Barre superposée en haut. Le slot compte (menu app-wide) remplace l'avatar placeholder quand
-        // le host le fournit. onSizeChanged alimente le contentPadding de la liste ci-dessus.
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { barHeightPx = it.height },
-        ) {
+    ) { constraints ->
+        val overlayConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val bar = subcompose("searchBar") {
             if (accountSlot != null) {
                 RedfaceSearchAppBar(
                     placeholder = searchPlaceholder,
@@ -141,22 +112,47 @@ fun SettingsHomeScreen(
                     elevated = barElevated,
                 )
             }
+        }.single().measure(overlayConstraints)
+
+        // The first list measure can clamp a restored position at the end. Use the current bar
+        // height in that very measure, including any change in insets since the state was saved.
+        val topPadding = bar.height.toDp()
+        val list = subcompose("categories") {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = topPadding),
+            ) {
+                groups.forEachIndexed { index, group ->
+                    item(key = "header_${group.id}") {
+                        SettingsSectionHeader(title = group.title, first = index == 0)
+                    }
+                    items(group.categories, key = { it.id }) { category ->
+                        SettingsCategoryRow(
+                            category = category,
+                            onClick = { onCategoryClick(category.id) },
+                        )
+                    }
+                }
+            }
+        }.single().measure(constraints)
+
+        val scrim = subcompose("scrim") {
+            val scrimTop = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = scrimAlpha)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .background(Brush.verticalGradient(listOf(scrimTop, Color.Transparent))),
+            )
+        }.single().measure(overlayConstraints)
+
+        layout(list.width, list.height) {
+            // Full-height list behind the bar, with the scrim starting at the bar's lower edge.
+            list.placeRelative(0, 0)
+            bar.placeRelative(0, 0)
+            scrim.placeRelative(0, bar.height)
         }
-        // Scrim : juste sous la barre, un court dégradé surfaceContainer → transparent qui fond le
-        // contenu émergeant de dessous la barre (pas de coupure nette). N'apparaît qu'à l'élévation.
-        val scrimAlpha by animateFloatAsState(
-            targetValue = if (barElevated) 1f else 0f,
-            label = "searchBarScrim",
-        )
-        val scrimTop = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = scrimAlpha)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .offset { IntOffset(0, barHeightPx) }
-                .height(24.dp)
-                .background(Brush.verticalGradient(listOf(scrimTop, Color.Transparent))),
-        )
     }
 }
 

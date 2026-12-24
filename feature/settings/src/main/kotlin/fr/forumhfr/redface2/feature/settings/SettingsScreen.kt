@@ -35,7 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -483,6 +483,18 @@ internal fun buildSettingsCatalogue(
                     "100",
                     stringResource(R.string.settings_theme_title),
                     stringResource(R.string.settings_nav_colors),
+                    stringResource(R.string.settings_post_actions_search_buttons),
+                    stringResource(R.string.settings_post_actions_search_actions),
+                    stringResource(R.string.settings_post_actions_placement),
+                    stringResource(R.string.settings_post_actions_format),
+                    stringResource(R.string.settings_post_actions_description),
+                    stringResource(R.string.settings_post_actions_top),
+                    stringResource(R.string.settings_post_actions_bottom),
+                    stringResource(R.string.settings_post_actions_both),
+                    stringResource(R.string.settings_post_actions_text),
+                    stringResource(R.string.settings_post_actions_icons),
+                    stringResource(R.string.settings_quotes_replace_reply_title),
+                    stringResource(R.string.settings_quotes_replace_reply_description),
                     stringResource(R.string.settings_colors_accent_title),
                     stringResource(R.string.settings_colors_custom_label),
                     stringResource(R.string.settings_colors_system_title),

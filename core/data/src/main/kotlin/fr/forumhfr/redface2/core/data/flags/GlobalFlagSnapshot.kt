@@ -68,7 +68,9 @@ private fun mergeGlobalFlagRow(
 }
 
 private fun FlagTopicEntity.reconcileGlobalAbsence(batch: FlagRefreshBatch): FlagTopicEntity {
-    if (type == FlagType.FAVORITE || !hasUnread || batch.globalResponse?.covers(cat) != true) return this
+    // An omitted topic cannot supply a replacement for a locally invalidated position.
+    val coveredUnread = hasUnread && batch.globalResponse?.covers(cat) == true
+    if (type == FlagType.FAVORITE || fetchedAt == STALE_FLAG_POSITION || !coveredUnread) return this
     // The last known post is at replyCount + 1. Its numreponse is unavailable in this response.
     return copy(
         hasUnread = false,

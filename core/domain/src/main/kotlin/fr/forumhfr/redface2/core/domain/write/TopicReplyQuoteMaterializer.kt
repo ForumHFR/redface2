@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.core.domain.write
 
+import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.model.write.ReplyContext
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import javax.inject.Inject
@@ -30,71 +32,30 @@ class TopicReplyQuoteMaterializer @Inject constructor(
     private val replyRepository: ReplyRepository,
 ) {
 
-    /**
-     * Fetch the reply form for [context], appending one `[quotemsg]` prefill per entry of
-     * [extraQuoteNumreponses] (selection order preserved). With no extras — or a non-quote
-     * context — this is a plain [ReplyRepository.fetchReplyForm].
-     */
-    suspend fun fetchFormWithQuotes(
-        context: ReplyContext,
-        extraQuoteNumreponses: List<Int>,
-        truncate: Boolean = false,
-    ): ReplyForm {
+    /** Fetch the first submission form, materializing each requested body in selection order. */
+    suspend fun fetchFormWithQuotes(context: ReplyContext, selections: List<QuoteSelection>): ReplyForm {
         val form = replyRepository.fetchReplyForm(context)
-        return when {
-            !context.isQuote -> form
-
-            // #583 — the SINGLE-quote path gets the same blank-prefill guard the multi-quote loop
-            // always had : HFR resolves the prefill by `numrep` alone (contract proven live
-            // 2026-07-12 — page/p are ignored), so a 200-OK form with a BLANK prefill means the
-            // quote was NOT materialised (unresolved numrep, session edge, markup change). Failing
-            // the fetch keeps the caller's retryable error path — posting the reply SILENTLY
-            // without its quote block was the reported symptom.
-            extraQuoteNumreponses.isEmpty() -> {
-                check(form.initialContent.isNotBlank()) { "quote prefill came back blank" }
-                if (truncate) {
-                    form.copy(initialContent = truncateQuote(form.initialContent.trimEnd()))
-                } else {
-                    form
-                }
-            }
-
-            else -> form.copy(initialContent = mergedPrefills(form, context, extraQuoteNumreponses, truncate))
-        }
+        val numreponse = context.quotedNumreponse ?: return form
+        val first = selections.firstOrNull()
+        require(first == null || first.numreponse == numreponse) { "Quote context and selection differ" }
+        val prefill = materializeQuoteBody(form.initialContent, numreponse, first?.body ?: QuoteBody.Full)
+        val content = if (selections.size <= 1) prefill else batchContent(context, selections, prefill)
+        return form.copy(initialContent = content)
     }
 
-    private suspend fun mergedPrefills(
-        form: ReplyForm,
+    private suspend fun batchContent(
         context: ReplyContext,
-        extraQuoteNumreponses: List<Int>,
-        truncate: Boolean,
-    ): String {
-        val prefills = buildList {
-            add(checkedPrefill(form.initialContent, truncate))
-            extraQuoteNumreponses.forEach { numreponse ->
-                // TOPIC-ONLY contract: extra quotes resolve by numrep alone. Do not copy this
-                // nulling to cat=prive, where ref omission has not been observed.
-                add(
-                    checkedPrefill(
-                        replyRepository
-                            .fetchReplyForm(context.copy(quotedNumreponse = numreponse, quoteRef = null))
-                            .initialContent,
-                        truncate,
-                    ),
-                )
-            }
+        selections: List<QuoteSelection>,
+        prefill: String,
+    ): String = buildList {
+        add(if (selections.first().body is QuoteBody.Excerpt) prefill else prefill.trimEnd())
+        selections.drop(1).forEach { selection ->
+            // Topic quotes resolve by numrep alone. Private messages keep their page and ref.
+            val extra = replyRepository.fetchReplyForm(
+                context.copy(quotedNumreponse = selection.numreponse, quoteRef = null),
+            )
+            val body = materializeQuoteBody(extra.initialContent, selection.numreponse, selection.body)
+            add(if (selection.body is QuoteBody.Excerpt) body else body.trimEnd())
         }
-        return prefills.joinToString(separator = "\n\n", postfix = "\n\n")
-    }
-
-    private fun checkedPrefill(prefill: String, truncate: Boolean): String {
-        val trimmed = prefill.trimEnd().also {
-            // Codex review — a 200-OK form whose prefill came back BLANK would silently
-            // drop a quote the user explicitly selected (the exact failure mode the
-            // sequential design refuses). Fail the whole fetch instead; callers keep
-            // their retryable error path.
-            check(it.isNotBlank()) { "multi-quote prefill came back blank" }
-        }
-        return if (truncate) truncateQuote(trimmed) else trimmed
-    }
+    }.joinToString("\n\n", postfix = "\n\n")
 }

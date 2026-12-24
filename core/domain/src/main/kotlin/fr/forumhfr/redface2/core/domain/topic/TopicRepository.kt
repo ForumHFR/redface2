@@ -93,4 +93,6 @@ data class TopicPageEmission(
     val provisional: Boolean,
     /** Remains true if an offline fallback settles a prefetched guest row without revalidation. */
     val anonymousCache: Boolean = false,
+    /** True for a page fetched by this foreground observation, including a server redirect. */
+    val fromNetwork: Boolean = false,
 )

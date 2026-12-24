@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.domain.editor
 
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
@@ -10,7 +11,7 @@ import org.junit.Test
 class PendingInlineQuoteRequestTest {
     @Test
     fun `first occurrence wins and constructor detaches from the input list`() {
-        val first = PendingInlineQuoteRequest.Quote(101, 2, 0, truncate = true)
+        val first = PendingInlineQuoteRequest.Quote(101, 2, 0, body = QuoteBody.Beginning)
         val input = mutableListOf(first, PendingInlineQuoteRequest.Quote(202, 3), first.copy(page = 4))
         val request = PendingInlineQuoteRequest(23, 35421, input)
         input.clear()
@@ -29,6 +30,17 @@ class PendingInlineQuoteRequestTest {
         for (other in listOf(otherCategory, otherTopic)) {
             assertNotEquals(first, other)
             assertThrows(IllegalArgumentException::class.java) { first.merge(other) }
+        }
+    }
+
+    @Test
+    fun `full and excerpt of the same post merge in both orders and exact requests keep their first locator`() {
+        val full = PendingInlineQuoteRequest.Quote(101, 2, 4)
+        val excerpt = full.copy(body = QuoteBody.Excerpt("part"))
+        for ((first, second) in listOf(full to excerpt, excerpt to full)) {
+            val a = PendingInlineQuoteRequest(23, 35421, listOf(first))
+            val b = PendingInlineQuoteRequest(23, 35421, listOf(second, first.copy(page = 3)))
+            assertEquals(listOf(first, second), a.merge(b).quotes)
         }
     }
 

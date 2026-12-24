@@ -22,11 +22,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.ui.editor.LocalEditorPreviewState
 import fr.forumhfr.redface2.core.ui.editor.EditorBackAction
@@ -66,7 +67,7 @@ fun PostEditorScreen(
     ),
     onOpenEditorSettings: () -> Unit = {},
     // ED-88 (#1616) — the inline citations of this editor are durable in its draft row.
-    onQuotesDelivered: () -> Unit = {},
+    onQuotesDelivered: (PendingInlineQuoteRequest) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val currentOnQuotesDelivered by rememberUpdatedState(onQuotesDelivered)
@@ -98,7 +99,7 @@ fun PostEditorScreen(
         // Drain a buffered C/Q delivery before a buffered CloseCommitted can remove this screen.
         // Both collectors then share this main context; the VM signals delivery before navigation.
         launch(start = CoroutineStart.UNDISPATCHED) {
-            viewModel.quotesDelivered.collect { currentOnQuotesDelivered() }
+            viewModel.quotesDelivered.collect { currentOnQuotesDelivered(it) }
         }
         viewModel.effects.collect { effect ->
             when (effect) {

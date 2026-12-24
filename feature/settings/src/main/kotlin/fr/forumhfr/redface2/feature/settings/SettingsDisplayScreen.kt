@@ -18,7 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
@@ -165,6 +165,8 @@ fun SettingsDisplayScreen(
                 PreferencePersistError(R.string.settings_display_font_scale_persist_failed)
             }
 
+            PostActionsSettings(state, viewModel::submit)
+
             PostImageMaxWidthSetting(
                 selected = state.postImageMaxWidth,
                 enabled = state.canChangePostImageMaxWidth,
@@ -278,7 +280,7 @@ private fun NavBarLabelsSetting(
 }
 
 @Composable
-private fun DisplayToggleRow(
+internal fun DisplayToggleRow(
     title: String,
     description: String,
     checked: Boolean,

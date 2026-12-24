@@ -5,8 +5,10 @@ import fr.forumhfr.redface2.core.data.forum.RestTopic
 import fr.forumhfr.redface2.core.data.forum.decodeHtmlEntities
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.write.FlagAddContext
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlinx.serialization.SerializationException
 
 /**
  * Maps REST drapeaux payloads from the per-cat endpoint
@@ -41,9 +43,8 @@ import kotlin.math.max
  * - `replyCount = max(posts.count - 1, 0)` and `totalPages = ceil(posts.count /
  *   posts_results_per_page)` mirror the existing forum mapper semantics so a topic
  *   summary surfaced from a flag list and from a category list look identical.
- * - `cat` is taken from [fallbackCat] when present (per-cat REST endpoint) ; otherwise
- *   it is parsed from `links.category.href`. When neither is available, the row is
- *   skipped — the UI cannot route a tap on a flag without a known cat.
+ * - `cat` is parsed from `links.category.href`, with [fallbackCat] used for a missing category.
+ *   A row without a known category or whose category conflicts with [fallbackCat] is skipped.
  *
  * The mapper is pure ; tests live in `core/data/src/test/.../RestFlagMappersTest.kt`
  * and consume the captured fixture.
@@ -82,6 +83,23 @@ internal object RestFlagMappers {
         toFlag(dto, type, fallbackCat)
     }
 
+    fun favoriteTopicState(topic: RestTopic): FavoriteTopicState {
+        val hasNoFlag = topic.flagOwntopic == null || topic.flagOwntopic == 0
+        val hasReadNothing = topic.lastPostReadId == 0L && topic.lastPosition == 0
+        // HFR omits flag_owntopic for never-read topics and returns zero for both positions.
+        val isNeverFollowed = hasNoFlag && topic.isRead == false && hasReadNothing
+        if (topic.flagOwntopic == null && !isNeverFollowed) {
+            throw SerializationException("Missing authenticated flag state for target in favourite position lookup")
+        }
+        return FavoriteTopicState(
+            isFavorite = topic.flagOwntopic == FLAG_OWNTOPIC_FAVORITE,
+            hasUnread = topic.isRead?.let { !it },
+            lastPostReadId = topic.lastPostReadId,
+            lastPosition = topic.lastPosition,
+            isNeverFollowed = isNeverFollowed,
+        )
+    }
+
     /**
      * #251 — supplement for flagged STICKY topics that the per-cat REST flag buckets DROP (observed
      * in categories with no subcategory, e.g. cat 32 « IA » : the sticky « Règles » topic carries a
@@ -114,9 +132,8 @@ internal object RestFlagMappers {
         type: FlagType,
         fallbackCat: Int?,
     ): Flag? {
-        val cat = fallbackCat
-            ?: dto.links.category?.href?.let(::extractCatId)
-            ?: return null
+        val cat = dto.links.category?.href?.let(::extractCatId) ?: fallbackCat
+        if (cat == null || (fallbackCat != null && cat != fallbackCat)) return null
         val subcat = dto.links.subcategory?.href?.let(::extractSubcatId)
         val postsHref = dto.links.posts?.href
         val postsCount = dto.links.posts?.count ?: 0
@@ -178,5 +195,21 @@ internal object RestFlagMappers {
             val key = pair.substring(0, eq)
             if (key == name) pair.substring(eq + 1) else null
         }
+    }
+}
+
+/** Follow state of the target in the fresh REST lookup. A missing row leaves its state unknown. */
+internal data class FavoriteTopicState(
+    val isFavorite: Boolean = false,
+    val hasUnread: Boolean? = null,
+    val lastPostReadId: Long? = null,
+    val lastPosition: Int? = null,
+    val isNeverFollowed: Boolean = false,
+) {
+    fun mayMarkUnread(context: FlagAddContext): Boolean {
+        if (isNeverFollowed) return false
+        val targetRank = context.postIndex
+        val withinReadRank = targetRank != null && targetRank <= (lastPosition ?: 0)
+        return hasUnread != false || context.numreponse > (lastPostReadId ?: 0L) || !withinReadRank
     }
 }

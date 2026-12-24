@@ -37,6 +37,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** #595 — interactive contract of Settings > Affichage > Couleurs. */
@@ -135,6 +136,16 @@ class SettingsColorsScreenTest {
         composeTestRule.onNodeWithText("Vif").performScrollTo().performClick()
 
         assertEquals(listOf(SettingsIntent.PostHeaderEmphasisChanged(PostHeaderEmphasis.VIVID)), intents)
+    }
+
+    @Test
+    fun `post action settings are absent from Colours`() {
+        mountWithReducer()
+
+        val context = RuntimeEnvironment.getApplication()
+        composeTestRule.onNodeWithText(context.getString(R.string.settings_post_actions_placement)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(context.getString(R.string.settings_post_actions_format)).assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("Citer depuis l’en-tête du message").assertDoesNotExist()
     }
 
     @Test

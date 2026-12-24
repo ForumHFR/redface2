@@ -59,7 +59,7 @@ class CitingPostsSheetRoborazziTest {
 
     @Test
     fun positiveCitationBadgeIsClickable() {
-        val post = citingPost(42, "Auteur", "Texte du post", "2026-08-30T12:00:00Z")
+        val post = citingPost(42, "Auteur", "Texte du post", "2025-08-30T12:00:00Z")
         var clicked: Post? = null
         compose.setContent {
             RedfaceTheme(dynamicColor = false) {
@@ -90,7 +90,7 @@ class CitingPostsSheetRoborazziTest {
                             42,
                             "Auteur",
                             "Un post cité plusieurs fois dans le sujet.",
-                            "2026-08-30T12:00:00Z",
+                            "2025-08-30T12:00:00Z",
                         ),
                         citedCount = 3,
                         onQuote = null,

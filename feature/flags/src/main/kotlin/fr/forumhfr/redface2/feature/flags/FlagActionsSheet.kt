@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.model.Flag
+import fr.forumhfr.redface2.core.model.boundedLastReadPage
 import fr.forumhfr.redface2.core.model.pageToOpen
 import fr.forumhfr.redface2.core.model.pagesToRead
 import fr.forumhfr.redface2.core.ui.FlagMarker
@@ -92,7 +93,7 @@ fun FlagActionsSheet(
             onConfirm = { page ->
                 showPageDialog = false
                 // onOpen closes the sheet (host clears sheetFlag) then navigates — no double-modal.
-                actions.onOpen(page)
+                actions.onOpen(page, false)
             },
             onDismiss = { showPageDialog = false },
         )
@@ -187,9 +188,6 @@ private class SheetActionItem(
     val destructive: Boolean = false,
 )
 
-/** Resume page: where the user last read (never below 1). Pure → unit-tested. */
-internal fun flagLastReadPage(lastReadPage: Int): Int = lastReadPage.coerceAtLeast(1)
-
 /** Last page of the topic (never below 1). Pure → unit-tested. */
 internal fun flagLastPage(totalPages: Int): Int = totalPages.coerceAtLeast(1)
 
@@ -222,14 +220,17 @@ private fun quickActions(
         SheetActionItem(
             iconRes = CoreUiR.drawable.ic_ms_forum,
             label = stringResource(R.string.flags_sheet_quick_open),
-            onClick = { actions.onOpen(flagLastReadPage(flag.lastReadPage)) },
+            onClick = { actions.onOpen(flag.boundedLastReadPage(), true) },
             iconTint = variant,
             enabled = canOpenTopic,
         ),
         SheetActionItem(
             iconRes = CoreUiR.drawable.ic_ms_arrow_downward,
             label = stringResource(R.string.flags_sheet_quick_first_unread),
-            onClick = { actions.onOpen(flagFirstUnreadPage(flag)) },
+            onClick = {
+                val page = flagFirstUnreadPage(flag)
+                actions.onOpen(page, page == flag.boundedLastReadPage())
+            },
             iconTint = variant,
             // Codex (#676) : désactivé quand il n'y a rien de non lu. NB depuis #638 : l'action peut
             // désormais rendre la MÊME page que « Ouvrir » — c'est le cas quand la lecture s'est
@@ -283,7 +284,7 @@ private fun menuActions(
                 SheetActionItem(
                     iconRes = CoreUiR.drawable.ic_ms_last_page,
                     label = stringResource(R.string.flags_sheet_action_last_page),
-                    onClick = { actions.onOpen(flagLastPage(flag.totalPages)) },
+                    onClick = { actions.onOpen(flagLastPage(flag.totalPages), false) },
                     iconTint = variant,
                 ),
             )
@@ -490,16 +491,18 @@ private fun FlagMetadataBlock(flag: Flag, categoryName: String) {
                 ),
             )
         }
-        val pages = flag.pagesToRead()
-        val position = stringResource(R.string.flags_sheet_meta_position_value, flag.lastReadPage, flag.totalPages)
-        MetaRow(
-            stringResource(R.string.flags_sheet_meta_position),
-            if (flag.hasUnread && pages > 0) {
-                "$position · " + stringResource(R.string.flags_sheet_meta_pages_to_read, pages)
-            } else {
-                position
-            },
-        )
+        if (!flag.isPositionStale) {
+            val pages = flag.pagesToRead()
+            val position = stringResource(R.string.flags_sheet_meta_position_value, flag.lastReadPage, flag.totalPages)
+            MetaRow(
+                stringResource(R.string.flags_sheet_meta_position),
+                if (flag.hasUnread && pages > 0) {
+                    "$position · " + stringResource(R.string.flags_sheet_meta_pages_to_read, pages)
+                } else {
+                    position
+                },
+            )
+        }
         MetaRow(stringResource(R.string.flags_sheet_meta_replies), flag.replyCount.toString())
     }
 }

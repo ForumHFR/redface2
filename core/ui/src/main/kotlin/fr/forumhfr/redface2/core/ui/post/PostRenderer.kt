@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ColorScheme
@@ -30,14 +32,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +59,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -292,6 +298,8 @@ internal fun isEgoQuote(author: String?, quoteDepth: Int, egoCanonical: String?)
 }
 
 @Composable
+// LongParameterList: content and layout, selection ownership, and independent host actions.
+@Suppress("LongParameterList")
 fun PostRenderer(
     content: PostContent,
     modifier: Modifier = Modifier,
@@ -301,13 +309,15 @@ fun PostRenderer(
     // `selectable = true` through ReadingPostCard, which keeps the capability structurally
     // constant over the card's lifetime (#946).
     selectable: Boolean = false,
-    // #1391 — Topic increments this epoch after a plain list tap. Re-keying only the selection
-    // host drops its private selection while movable content below keeps spoiler/media state.
+    // #1391 — The reading list increments this epoch on a plain tap after a selection gesture.
+    // Re-keying the selection host drops its selection while movable content keeps spoiler/media state.
     selectionEpoch: Int = 0,
     // #699 — invoked with the cited post's `(page, numreponse)` when the reader taps a sourced
     // quote's header. Null (default) keeps the header inert — only the topic reading surface wires
     // it (the editor preview, MP threads and signatures have nowhere meaningful to navigate).
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
+    // Ordered actions with distinct keys before Share and Web search, only for selectable content.
+    leadingSelectionActions: List<PostSelectionAction> = emptyList(),
     // #813/#960 — media failure/retry state is NOT a parameter anymore: the per-URL
     // MediaAttemptLedger (ambient, process-wide) carries it, and the hosting screen retries
     // through the scoped public seam `retryFailedPostMedia(urls)` instead of the pre-#960
@@ -315,11 +325,28 @@ fun PostRenderer(
 ) {
     if (selectable) {
         // #281 — allow selecting / copying a post's text. The SelectionContainer is wrapped at this
-        // ENTRY POINT only, never inside the recursive PostBlocksRenderer (Quote/Spoiler): a nested
-        // SelectionContainer silently breaks selection. Links (LinkAnnotation.Url) stay tappable
-        // inside a SelectionContainer; inline media carry a U+FFFC placeholder that can pollute a
-        // copied selection spanning them (known, acceptable limitation).
-        ResettableSelectionContainer(selectionEpoch = selectionEpoch, modifier = modifier) {
+        // ENTRY POINT only, so recursive quotes and spoilers share the same selection owner.
+        // Links (LinkAnnotation.Url) stay tappable.
+        // Inline media contribute their alternate text to the selection, including native Copy.
+        ResettableSelectionContainer(
+            selectionEpoch = selectionEpoch,
+            modifier = modifier,
+            leadingSelectionActions = leadingSelectionActions,
+        ) {
+            val selection = LocalPostSelectionState.current
+            // Clear during apply when a render input changes. Foundation does not refresh its
+            // cached selection when a selected Text disappears. Keep the body and its fold state.
+            DisposableEffect(
+                selection,
+                content,
+                LocalBlockedQuoteAuthors.current,
+                LocalFoldLongQuotes.current,
+                LocalPostFolds.current,
+                LocalFoldPath.current,
+                stringResource(R.string.post_inline_image_alt),
+            ) {
+                onDispose { selection?.clear() }
+            }
             PostBlocksRenderer(blocks = content.blocks, quoteDepth = 0, onGoToCitedPost = onGoToCitedPost)
         }
     } else {
@@ -332,6 +359,8 @@ fun PostRenderer(
     }
 }
 
+internal val LocalPostSelectionState = staticCompositionLocalOf<SelectionState?> { null }
+
 /**
  * Recreates the selection owner when [selectionEpoch] changes without recreating its content.
  * [movableContentOf] gives the post body its own composition identity, so nested remember state
@@ -341,12 +370,27 @@ fun PostRenderer(
 internal fun ResettableSelectionContainer(
     selectionEpoch: Int,
     modifier: Modifier = Modifier,
+    leadingSelectionActions: List<PostSelectionAction> = emptyList(),
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    val validatedActions = remember(leadingSelectionActions) {
+        leadingSelectionActions.also(::requireUniquePostSelectionKeys)
+    }
+    val currentLeadingActions = rememberUpdatedState(validatedActions)
     val movableContent = remember { movableContentOf<@Composable () -> Unit> { it() } }
     key(selectionEpoch) {
-        SelectionContainer(modifier = modifier) {
-            movableContent(content)
+        // Keep the selected post excerpts out of saved instance state.
+        val state = remember { SelectionState() }
+        WithPostSelectionToolbar(modifier) { selectionModifier ->
+            SelectionContainer(
+                state = state,
+                modifier = selectionModifier.postSelectionActions(state, context, currentLeadingActions),
+            ) {
+                CompositionLocalProvider(LocalPostSelectionState provides state) {
+                    movableContent(content)
+                }
+            }
         }
     }
 }
@@ -362,29 +406,45 @@ private fun PostBlocksRenderer(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val parentPath = LocalFoldPath.current
+        val frames = LocalPostSelectionFrames.current
         blocks.forEachIndexed { index, block ->
+            val path = "$parentPath/$index"
             when (block) {
-                is PostBlock.Paragraph -> ParagraphBlock(block.inlines)
-                is PostBlock.Quote -> CompositionLocalProvider(
-                    LocalFoldPath provides "${LocalFoldPath.current}/q$index",
-                ) {
+                is PostBlock.Paragraph -> ParagraphBlock(block.inlines, PostSelectionBlock(path, frames))
+                is PostBlock.Quote -> WithPostSelectionFrame("$parentPath/q$index", PostSelectionTag.Quote) {
                     QuoteBlock(block, quoteDepth, onGoToCitedPost)
                 }
-                is PostBlock.Spoiler -> CompositionLocalProvider(
-                    LocalFoldPath provides "${LocalFoldPath.current}/s$index",
-                ) {
+                is PostBlock.Spoiler -> WithPostSelectionFrame("$parentPath/s$index", PostSelectionTag.Spoiler) {
                     SpoilerBlock(block, quoteDepth, onGoToCitedPost)
                 }
-                is PostBlock.Image -> ImageBlock(block)
-                is PostBlock.Fixed -> FixedBlock(block)
-                is PostBlock.CodeBlock -> CodeBlockBlock(block)
+                is PostBlock.Image -> BlockImage(
+                    url = block.url,
+                    description = block.description,
+                    selectionBlock = PostSelectionBlock(path, frames),
+                )
+                is PostBlock.Fixed -> FixedBlock(
+                    block, PostSelectionBlock(path, frames + PostSelectionFrame(path, PostSelectionTag.Fixed)),
+                )
+                is PostBlock.CodeBlock -> CodeBlockBlock(
+                    block, PostSelectionBlock(path, frames + PostSelectionFrame(path, PostSelectionTag.Code)),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ParagraphBlock(inlines: List<PostInline>) {
+private fun WithPostSelectionFrame(path: String, tag: PostSelectionTag, content: @Composable () -> Unit) {
+    CompositionLocalProvider(
+        LocalFoldPath provides path,
+        LocalPostSelectionFrames provides (LocalPostSelectionFrames.current + PostSelectionFrame(path, tag)),
+        content = content,
+    )
+}
+
+@Composable
+private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelectionBlock) {
     val readingColors = readingContentColors()
     val linkStyles = remember(readingColors.linkColor) {
         TextLinkStyles(
@@ -403,10 +463,12 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
     // (same rule as CreatorHighlight). isDark keys the remember so a live theme switch rebuilds
     // the spans; it never changes during media measurements, so the #175 invariance holds.
     val isDark = MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE
-    // The AnnotatedString is INVARIANT — it carries only the U+FFFC markers + IDs (via MediaCounter),
-    // never a size — so it is never rebuilt when a measurement lands (#175 stability pivot).
-    val annotated = remember(inlines, linkStyles, imageAlt, ignoreColors, isDark) {
-        buildInlineText(inlines, linkStyles, imageAlt, ignoreColors, isDark)
+    // The AnnotatedString is INVARIANT: inline media carry alternate text and IDs (via MediaCounter),
+    // so it is never rebuilt when a measurement lands (#175 stability pivot).
+    val (annotated, inlineOffsets) = remember(inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock) {
+        val offsets = IntArray(inlines.size)
+        val text = buildInlineText(inlines, linkStyles, imageAlt, ignoreColors, isDark, offsets)
+        text.withPostSelectionBlock(selectionBlock) to offsets
     }
     val hasMedia = remember(inlines) { hasInlineMedia(inlines) }
 
@@ -490,8 +552,14 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
         segments.forEach { segment ->
             when (segment) {
                 is ParagraphSegment.InlineSegment -> {
-                    val segmentAnnotated = remember(segment.inlines, linkStyles, imageAlt, ignoreColors, isDark) {
+                    val sourceStart = inlineOffsets[segment.sourceStart] + segment.trimmedPrefixLength
+                    val segmentAnnotated = remember(
+                        segment.inlines, linkStyles, imageAlt, ignoreColors, isDark, selectionBlock,
+                        annotated, sourceStart,
+                    ) {
                         buildInlineText(segment.inlines, linkStyles, imageAlt, ignoreColors, isDark)
+                            .withPostSelectionBlock(selectionBlock, annotated.postBodyOffset(sourceStart))
+                            .withSourceLinks(annotated, sourceStart)
                     }
                     if (segmentAnnotated.text.isNotBlank() || hasInlineMedia(segment.inlines)) {
                         ParagraphProse(
@@ -509,6 +577,7 @@ private fun ParagraphBlock(inlines: List<PostInline>) {
                             url = runImage.image.url,
                             description = runImage.image.description,
                             linkUrl = runImage.linkUrl,
+                            selectionBlock = selectionBlock,
                         )
                     }
                 }
@@ -647,7 +716,7 @@ private fun QuoteBlock(
 private fun QuoteHeader(
     block: PostBlock.Quote,
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
-) {
+) = DisableSelection {
     val readingColors = readingContentColors()
     val page = block.page
     val numreponse = block.numreponse
@@ -659,7 +728,8 @@ private fun QuoteHeader(
             text = text,
             style = MaterialTheme.typography.labelMedium,
             color = readingColors.linkColor,
-            modifier = Modifier.clickable(
+            modifier = Modifier.postControlClickable(
+                tapState = rememberPostControlTapState(),
                 onClickLabel = stringResource(R.string.post_quote_go_to),
             ) { onGoToCitedPost(page, numreponse) },
         )
@@ -698,7 +768,8 @@ private fun FoldableQuoteBlock(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable(
+        modifier = Modifier.postControlClickable(
+            tapState = rememberPostControlTapState(),
             onClickLabel = stringResource(
                 if (expanded) R.string.post_quote_collapse_label else R.string.post_quote_expand_label,
             ),
@@ -706,21 +777,24 @@ private fun FoldableQuoteBlock(
         ),
     ) { containerColor ->
         Row(
+            modifier = Modifier.postControlLabelHitTarget(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // #699 — the header keeps its own go-to-cited-post tap INSIDE the frame's fold toggle:
             // its clickable consumes the tap, the rest of the frame still folds/unfolds.
             QuoteHeader(block, onGoToCitedPost)
-            Text(
-                text = if (expanded) {
-                    stringResource(R.string.post_quote_collapse)
-                } else {
-                    stringResource(R.string.post_quote_expand)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.linkColor,
-            )
+            DisableSelection {
+                Text(
+                    text = if (expanded) {
+                        stringResource(R.string.post_quote_collapse)
+                    } else {
+                        stringResource(R.string.post_quote_expand)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.linkColor,
+                )
+            }
         }
         if (expanded) {
             PostBlocksRenderer(
@@ -793,11 +867,14 @@ private fun LongQuotePreview(
                 }
             },
     ) {
-        PostBlocksRenderer(
-            blocks = block.content.blocks,
-            quoteDepth = quoteDepth + 1,
-            onGoToCitedPost = onGoToCitedPost,
-        )
+        // The layout clips the preview, but its Text nodes still hold their full contents.
+        DisableSelection {
+            PostBlocksRenderer(
+                blocks = block.content.blocks,
+                quoteDepth = quoteDepth + 1,
+                onGoToCitedPost = onGoToCitedPost,
+            )
+        }
     }
 }
 
@@ -933,30 +1010,33 @@ private fun CollapsedQuoteBlock(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable(onClick = toggle),
+        modifier = Modifier.postControlClickable(rememberPostControlTapState(), onClick = toggle),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (revealed) {
-                    stringResource(R.string.post_quote_collapsed_revealed)
-                } else {
-                    stringResource(R.string.post_quote_collapsed)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = readingColors.onBodyVariant,
-            )
-            Text(
-                text = if (revealed) {
-                    stringResource(R.string.post_quote_hide)
-                } else {
-                    stringResource(R.string.post_quote_show)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.linkColor,
-            )
+        DisableSelection {
+            Row(
+                modifier = Modifier.postControlLabelHitTarget(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (revealed) {
+                        stringResource(R.string.post_quote_collapsed_revealed)
+                    } else {
+                        stringResource(R.string.post_quote_collapsed)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = readingColors.onBodyVariant,
+                )
+                Text(
+                    text = if (revealed) {
+                        stringResource(R.string.post_quote_hide)
+                    } else {
+                        stringResource(R.string.post_quote_show)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.linkColor,
+                )
+            }
         }
         if (revealed) {
             // #252 — same "Citation"/"Citation de X" header rule as the expanded QuoteBlock.
@@ -993,27 +1073,30 @@ private fun BlockedQuoteBlock(
         author = block.author,
         quoteDepth = quoteDepth,
         isBareQuote = isBareQuote(block),
-        modifier = Modifier.clickable(onClick = toggle),
+        modifier = Modifier.postControlClickable(rememberPostControlTapState(), onClick = toggle),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                // isBlockedQuoteAuthor never matches a null author, so the fallback is defensive.
-                text = stringResource(R.string.post_quote_blocked_author, block.author.orEmpty()),
-                style = MaterialTheme.typography.bodySmall,
-                color = readingColors.onBodyVariant,
-            )
-            Text(
-                text = if (revealed) {
-                    stringResource(R.string.post_quote_hide)
-                } else {
-                    stringResource(R.string.post_quote_show)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.linkColor,
-            )
+        DisableSelection {
+            Row(
+                modifier = Modifier.postControlLabelHitTarget(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    // isBlockedQuoteAuthor never matches a null author, so the fallback is defensive.
+                    text = stringResource(R.string.post_quote_blocked_author, block.author.orEmpty()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = readingColors.onBodyVariant,
+                )
+                Text(
+                    text = if (revealed) {
+                        stringResource(R.string.post_quote_hide)
+                    } else {
+                        stringResource(R.string.post_quote_show)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.linkColor,
+                )
+            }
         }
         if (revealed) {
             // #252/#699 — same header rule as the expanded QuoteBlock (and same jump affordance).
@@ -1044,7 +1127,7 @@ private fun SpoilerBlock(
         modifier = Modifier
             .testTag(POST_RENDERER_SPOILER_CONTAINER_TAG)
             .semantics { this[PostRendererContainerColorKey] = containerColor }
-            .clickable(onClick = toggle),
+            .postControlClickable(rememberPostControlTapState(), onClick = toggle),
     ) {
         Column(
             modifier = Modifier
@@ -1052,25 +1135,28 @@ private fun SpoilerBlock(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = block.label ?: stringResource(R.string.post_spoiler_default_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = readingColors.onBodyVariant,
-                )
-                Text(
-                    text = if (revealed) {
-                        stringResource(R.string.post_spoiler_hide)
-                    } else {
-                        stringResource(R.string.post_spoiler_show)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = readingColors.linkColor,
-                )
+            DisableSelection {
+                Row(
+                    modifier = Modifier.postControlLabelHitTarget(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = block.label ?: stringResource(R.string.post_spoiler_default_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = readingColors.onBodyVariant,
+                    )
+                    Text(
+                        text = if (revealed) {
+                            stringResource(R.string.post_spoiler_hide)
+                        } else {
+                            stringResource(R.string.post_spoiler_show)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = readingColors.linkColor,
+                    )
+                }
             }
             if (revealed) {
                 PostBlocksRenderer(
@@ -1085,9 +1171,6 @@ private fun SpoilerBlock(
 
 internal fun spoilerContainerColor(scheme: ColorScheme): Color =
     if (scheme.surface == Color.Black) scheme.surfaceBright else scheme.surfaceContainerLow
-
-@Composable
-private fun ImageBlock(block: PostBlock.Image) = BlockImage(url = block.url, description = block.description)
 
 /**
  * Centred, bounded block image on its own line. The home of a standalone `PostBlock.Image`, and
@@ -1118,12 +1201,17 @@ private fun ImageBlock(block: PostBlock.Image) = BlockImage(url = block.url, des
 // contractual branches of ONE render seam — splitting them would scatter the contract.
 @Suppress("CyclomaticComplexMethod")
 @Composable
-private fun BlockImage(url: String, description: String?, linkUrl: String? = null) {
+private fun BlockImage(
+    url: String,
+    description: String?,
+    selectionBlock: PostSelectionBlock,
+    linkUrl: String? = null,
+) {
     // E2 — old persisted ASTs may still contain a cc PostBlock.Image. Route it through the
     // inline #256 fast-path before any block geometry, probe or animation gate is composed.
     if (isCcImageUrl(url)) {
         val image = PostInline.InlineImage(url, description)
-        ParagraphBlock(listOf(if (linkUrl != null) PostInline.Link(linkUrl, listOf(image)) else image))
+        ParagraphBlock(listOf(if (linkUrl != null) PostInline.Link(linkUrl, listOf(image)) else image), selectionBlock)
         return
     }
     val uriHandler = LocalUriHandler.current
@@ -1367,24 +1455,29 @@ internal fun ImageBlockError(description: String?) {
                 tint = readingColors.onBodyVariant,
                 modifier = Modifier.size(24.dp),
             )
-            Text(
-                text = description?.takeIf(String::isNotBlank)?.let {
-                    stringResource(R.string.post_image_error_with_alt, it)
-                } ?: stringResource(R.string.post_image_error),
-                style = MaterialTheme.typography.labelSmall,
-                color = readingColors.onBodyVariant,
-            )
+            DisableSelection {
+                Text(
+                    text = description?.takeIf(String::isNotBlank)?.let {
+                        stringResource(R.string.post_image_error_with_alt, it)
+                    } ?: stringResource(R.string.post_image_error),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = readingColors.onBodyVariant,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun FixedBlock(block: PostBlock.Fixed) {
+private fun FixedBlock(block: PostBlock.Fixed, selectionBlock: PostSelectionBlock) {
     val readingColors = readingContentColors()
+    val annotated = remember(block.text, selectionBlock) {
+        AnnotatedString(block.text).withPostSelectionBlock(selectionBlock)
+    }
     // [fixed] = column-aligned ASCII art/tables → keep no-wrap + horizontal scroll (#244).
     MonospaceContainer(scrollHorizontally = true) {
         Text(
-            text = block.text,
+            text = annotated,
             style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             color = readingColors.onBody,
             softWrap = false,
@@ -1393,22 +1486,27 @@ private fun FixedBlock(block: PostBlock.Fixed) {
 }
 
 @Composable
-private fun CodeBlockBlock(block: PostBlock.CodeBlock) {
+private fun CodeBlockBlock(block: PostBlock.CodeBlock, selectionBlock: PostSelectionBlock) {
     val readingColors = readingContentColors()
+    val annotated = remember(block.text, selectionBlock) {
+        AnnotatedString(block.text).withPostSelectionBlock(selectionBlock)
+    }
     // [code] = often prose / long pasted lines → WRAP within the card width so it stays readable on
     // mobile (#244, dogfood). No horizontal scroll. A left line-number gutter (like HFR's web render)
     // makes the wrap unambiguous: one number per LOGICAL line, wrapped continuations stay unnumbered.
     MonospaceContainer(scrollHorizontally = false) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             block.language?.let { lang ->
-                Text(
-                    text = lang,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = readingColors.onBodyVariant,
-                )
+                DisableSelection {
+                    Text(
+                        text = lang,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = readingColors.onBodyVariant,
+                    )
+                }
             }
             CodeWithLineNumbers(
-                code = block.text,
+                code = annotated,
                 codeStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 codeColor = readingColors.onBody,
                 gutterColor = readingColors.onBodyVariant,
@@ -1437,7 +1535,7 @@ private val CodeGutterGap = 8.dp
  */
 @Composable
 private fun CodeWithLineNumbers(
-    code: String,
+    code: AnnotatedString,
     codeStyle: TextStyle,
     codeColor: Color,
     gutterColor: Color,
@@ -1554,6 +1652,7 @@ private fun MonospaceContainer(scrollHorizontally: Boolean, content: @Composable
     }
 }
 
+@Suppress("LongParameterList") // The optional offset table is populated by the same text walk.
 internal fun buildInlineText(
     inlines: List<PostInline>,
     linkStyles: TextLinkStyles,
@@ -1566,9 +1665,13 @@ internal fun buildInlineText(
     // legibility on a dark surface via [ensureReadableColor] (and symmetrically on light).
     // Default false: existing callers/tests keep the light-theme behaviour.
     isDark: Boolean = false,
+    sourceInlineOffsets: IntArray? = null,
 ): AnnotatedString = buildAnnotatedString {
-    val media = MediaCounter()
-    appendInlines(inlines, linkStyles, media, imageAlt, ignoreColors, isDark)
+    val media = MediaCounter(trackSourceLinks = sourceInlineOffsets != null)
+    inlines.forEachIndexed { index, inline ->
+        sourceInlineOffsets?.set(index, length)
+        appendInline(inline, linkStyles, media, imageAlt, ignoreColors, isDark)
+    }
 }
 
 @Suppress("LongParameterList") // Recursive walker — every param is the same threaded context.
@@ -1629,27 +1732,42 @@ private fun AnnotatedString.Builder.appendInline(
         // imageInlineContent), while text, smileys and cc-images (#256) stay under lazily-opened
         // link ranges (never an empty one). A link without content image keeps today's single
         // range — text links and the #256 fast-path are structurally untouched.
-        is PostInline.Link -> if (containsContentImage(inline.children)) {
-            val run = LinkRunState(inline.url, linkStyles)
-            appendLinkedInlinesSplit(
-                inline.children, run, emptyList(), linkStyles, media, imageAlt, ignoreColors, isDark,
-            )
-            run.closeIfOpen(this)
-        } else {
-            withLink(LinkAnnotation.Url(inline.url, linkStyles)) {
-                appendInlines(inline.children, linkStyles, media, imageAlt, ignoreColors, isDark)
+        is PostInline.Link -> withSourceLink(inline, media) {
+            if (containsContentImage(inline.children)) {
+                val run = LinkRunState(inline.url, linkStyles)
+                appendLinkedInlinesSplit(
+                    inline.children, run, emptyList(), linkStyles, media, imageAlt, ignoreColors, isDark,
+                )
+                run.closeIfOpen(this)
+            } else {
+                withLink(LinkAnnotation.Url(inline.url, linkStyles)) {
+                    appendInlines(inline.children, linkStyles, media, imageAlt, ignoreColors, isDark)
+                }
             }
         }
 
-        is PostInline.InlineImage -> appendInlineContent(media.nextImage(), inline.description ?: imageAlt)
+        is PostInline.InlineImage -> appendPostInlineImage(media.nextImage(), inline.description ?: imageAlt)
         is PostInline.Smiley -> {
             val token = inline.kind.token()
-            if (inline.imageUrl == null) {
-                append(token)
-            } else {
-                appendInlineContent(media.nextSmiley(), token)
-            }
+            appendPostSmiley(id = inline.imageUrl?.let { media.nextSmiley() }, token = token)
         }
+    }
+}
+
+private inline fun AnnotatedString.Builder.withSourceLink(
+    link: PostInline.Link,
+    media: MediaCounter,
+    appendLabel: () -> Unit,
+) {
+    val ordinal = media.nextSourceLink()
+    val start = length
+    appendLabel()
+    if (ordinal != null && start < length) {
+        // The excerpt writer preserves text, line breaks and smiley tokens verbatim.
+        val verbatimLabel = link.children.all {
+            it is PostInline.Text || it is PostInline.LineBreak || it is PostInline.Smiley
+        }
+        addPostSelectionLink(PostSelectionLink(ordinal, start, length, verbatimLabel, link.url))
     }
 }
 
@@ -1986,8 +2104,8 @@ internal fun smileyDisplayBox(
     measured: Map<String, IntSize?>,
     maxWidthSp: Int,
 ): InlineMediaBox {
-    val base = when (smiley.kind) {
-        is SmileyKind.Builtin -> builtinPreseedSize
+    val base = when (val kind = smiley.kind) {
+        is SmileyKind.Builtin -> builtinSmileySize(kind.code)
         is SmileyKind.Perso -> {
             val size = smiley.imageUrl?.let { measured[it] }
             if (size != null) intrinsicSmileyDisplaySize(PixelSize(size.width, size.height)) else persoColdFallbackSize
@@ -2388,12 +2506,15 @@ internal fun smileyInlineContent(
             // HFR 404s any unknown `:code:`) and the box was sized for the token by deadSmileyTokenBox,
             // so render the token at body size — no image attempt, no ellipsis budget needed (Clip is
             // a guard for extreme fontScale).
-            Text(
-                text = description,
-                fontSize = DEAD_SMILEY_TOKEN_FONT_SP.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
+            // The paragraph already contributes the token through the placeholder's alternate text.
+            DisableSelection {
+                Text(
+                    text = description,
+                    fontSize = DEAD_SMILEY_TOKEN_FONT_SP.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                )
+            }
             return@InlineTextContent
         }
         val url = smiley.imageUrl
@@ -2442,7 +2563,7 @@ internal fun smileyInlineContent(
  * paragraph's dead-token path (the readable body-sized swap happens on the next recomposition).
  */
 @Composable
-private fun TransientSmileyToken(description: String) {
+private fun TransientSmileyToken(description: String) = DisableSelection {
     Text(
         text = description,
         fontSize = 10.sp,
@@ -2548,11 +2669,13 @@ internal fun parseColor(hex: String): Color {
  * the AnnotatedString). The parallel walks in [appendInline] and [walkInlinesForMedia] match
  * because they advance the counter under the exact same conditions; do not break that symmetry.
  */
-private class MediaCounter {
+private class MediaCounter(private val trackSourceLinks: Boolean = false) {
     private var image = 0
     private var smiley = 0
+    private var sourceLink = 0
     fun nextImage(): String = "post-image-${image++}"
     fun nextSmiley(): String = "post-smiley-${smiley++}"
+    fun nextSourceLink(): Int? = if (trackSourceLinks) sourceLink++ else null
 }
 
 /** §4 v1.4 (#957) — horizontal padding of an inline CONTENT image, each side. */

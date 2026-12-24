@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.feature.forum
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
+import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.domain.search.foldForSearch
 import fr.forumhfr.redface2.core.model.Category
 import fr.forumhfr.redface2.core.model.SubCategory
@@ -109,6 +110,19 @@ data class CategoryUiState(
      */
     val flagFilterTopics: TopicsUiState = TopicsUiState.Loading,
 )
+
+internal sealed interface CategoryFavoriteAction {
+    data object Idle : CategoryFavoriteAction
+    data class Confirming(
+        val topic: TopicSummary,
+        val session: AuthState.Authenticated,
+        val move: Boolean,
+        val marksUnreadRead: Boolean,
+    ) : CategoryFavoriteAction
+    data object Adding : CategoryFavoriteAction
+}
+
+internal enum class CategoryFavoriteFeedback { Added, FavoriteStateUnavailable, LastPostUnavailable, AddFailed }
 
 /**
  * Pure helper kept top-level so it can be tested without spinning up a ViewModel.

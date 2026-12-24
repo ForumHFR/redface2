@@ -6,6 +6,7 @@ import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
 import fr.forumhfr.redface2.core.domain.error.HfrServerException
 import fr.forumhfr.redface2.core.domain.search.SearchRepository
 import fr.forumhfr.redface2.core.model.search.SearchCategoryScope
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchPivotCategory
 import fr.forumhfr.redface2.core.model.search.SearchRequest
 import fr.forumhfr.redface2.core.model.search.SearchResultPage
@@ -13,11 +14,14 @@ import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.search.SearchTopicResult
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifySequence
 import io.mockk.mockk
 import java.io.IOException
+import java.time.LocalDate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -334,68 +338,233 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `TextScopeSelected preserves the last submitted category`() = runTest {
-        coEvery {
-            repo.search(
-                SearchRequest(
-                    query = "android",
-                    category = SearchCategoryScope.All,
-                    textScope = SearchTextScope.TitlesAndPosts,
-                ),
-            )
-        } returns fakePage(
-            topics = listOf(fakeTopic(1, "global hit", cat = 1)),
-            pivot = listOf(
-                SearchPivotCategory(id = 1, label = "Hardware", isSelected = true),
-                SearchPivotCategory(id = 10, label = "Programmation", isSelected = false),
-            ),
-        )
-        coEvery {
-            repo.search(
-                SearchRequest(
-                    query = "android",
-                    category = SearchCategoryScope.Category(id = 10, name = "Programmation"),
-                    textScope = SearchTextScope.TitlesAndPosts,
-                ),
-            )
-        } returns fakePage(
-            topics = listOf(fakeTopic(2, "scoped mixed hit", cat = 10)),
-            pivot = emptyList(),
-        )
-        coEvery {
-            repo.search(
-                SearchRequest(
-                    query = "android",
-                    category = SearchCategoryScope.Category(id = 10, name = "Programmation"),
-                    textScope = SearchTextScope.PostsOnly,
-                ),
-            )
-        } returns fakePage(
-            topics = listOf(fakeTopic(3, "scoped post hit", cat = 10)),
-            pivot = emptyList(),
-        )
+    fun `date changes refresh the pivot and keep the chosen category without hits`() = runTest {
+        val hardware = SearchPivotCategory(id = 1, label = "Hardware", isSelected = true)
+        val programming = SearchPivotCategory(id = 10, label = "Programmation", isSelected = false)
+        val initial = SearchRequest(query = "android", pseudo = "Marc", textScope = SearchTextScope.PostsOnly)
+        val scope = SearchCategoryScope.Category(programming.id, programming.label)
+        val scoped = initial.copy(category = scope)
+        val day = SearchDateFilter.On(LocalDate.of(2025, 1, 1))
+        coEvery { repo.search(initial) } returns
+            fakePage(listOf(fakeTopic(1, "global hit", cat = 1)), pivot = listOf(hardware, programming))
+        coEvery { repo.search(scoped) } returns
+            fakePage(listOf(fakeTopic(2, "scoped hit")), pivot = emptyList(), requestedCategory = scope)
+        coEvery { repo.search(initial.copy(dateFilter = day)) } returns
+            fakePage(listOf(fakeTopic(3, "global hit on the day", cat = 1)), pivot = listOf(hardware))
+        coEvery { repo.search(scoped.copy(dateFilter = day)) } returns
+            fakePage(topics = emptyList(), pivot = emptyList(), requestedCategory = scope)
+
+        val vm = SearchViewModel(repo, initialPseudo = null)
+        vm.submit(SearchIntent.QueryChanged(initial.query))
+        vm.submit(SearchIntent.PseudoChanged("Marc"))
+        vm.submit(SearchIntent.TextScopeSelected(initial.textScope))
+        vm.submit(SearchIntent.Submit)
+        vm.submit(SearchIntent.CategorySelected(programming))
+        vm.submit(SearchIntent.EditCriteria)
+        vm.submit(SearchIntent.DateFilterSelected(day))
+
+        val narrowed = vm.state.value
+        assertEquals(day, narrowed.dateFilter)
+        assertTrue(narrowed.formCollapsed)
+        assertEquals(listOf(hardware), narrowed.pivotCategories)
+        assertEquals(programming.id, narrowed.selectedCategory?.id)
+        assertTrue(narrowed.results.isEmpty())
+
+        vm.submit(SearchIntent.DateFilterSelected(day))
+        vm.submit(SearchIntent.DateFilterSelected(SearchDateFilter.All))
+
+        assertEquals(SearchDateFilter.All, vm.state.value.dateFilter)
+        assertEquals(listOf(hardware, programming), vm.state.value.pivotCategories)
+        assertEquals(programming.id, vm.state.value.selectedCategory?.id)
+        assertEquals("scoped hit", vm.state.value.results.single().title)
+        coVerifySequence {
+            repo.search(initial)
+            repo.search(scoped)
+            repo.search(initial.copy(dateFilter = day))
+            repo.search(scoped.copy(dateFilter = day))
+            repo.search(initial)
+            repo.search(scoped)
+        }
+    }
+
+    @Test
+    fun `a failed pivot refresh still loads the chosen category and leaves the pivot refreshable`() = runTest {
+        val programming = SearchPivotCategory(id = 10, label = "Programmation", isSelected = true)
+        val initial = SearchRequest(query = "android")
+        val scope = SearchCategoryScope.Category(programming.id, programming.label)
+        val dated = initial.copy(dateFilter = SearchDateFilter.On(LocalDate.of(2025, 1, 1)))
+        val scoped = initial.copy(category = scope)
+        val datedScoped = dated.copy(category = scope)
+        val datedHit = fakeTopic(2, "scoped hit on the day")
+        val globalPage = fakePage(listOf(fakeTopic(1, "global hit")), pivot = listOf(programming))
+        coEvery { repo.search(initial) } returns globalPage
+        coEvery { repo.search(scoped) } returns fakePage(emptyList(), pivot = emptyList(), requestedCategory = scope)
+        coEvery { repo.search(dated) } throws RuntimeException("Unexpected search markup")
+        coEvery { repo.search(datedScoped) } returns
+            fakePage(listOf(datedHit), pivot = emptyList(), requestedCategory = scope)
+
+        val vm = SearchViewModel(repo, initialPseudo = null)
+        vm.submit(SearchIntent.QueryChanged(initial.query))
+        vm.submit(SearchIntent.Submit)
+        vm.submit(SearchIntent.CategorySelected(programming))
+        vm.submit(SearchIntent.DateFilterSelected(dated.dateFilter))
+
+        val narrowed = vm.state.value
+        assertNull(narrowed.errorMessage)
+        assertEquals(listOf(datedHit), narrowed.results)
+        assertEquals(programming, narrowed.selectedCategory)
+        assertTrue(narrowed.pivotCategories.isEmpty())
+
+        coEvery { repo.search(dated) } returns globalPage
+        vm.submit(SearchIntent.Retry)
+
+        assertEquals(listOf(programming), vm.state.value.pivotCategories)
+        coVerifySequence {
+            repo.search(initial)
+            repo.search(scoped)
+            repo.search(dated)
+            repo.search(datedScoped)
+            repo.search(dated)
+            repo.search(datedScoped)
+        }
+    }
+
+    @Test
+    fun `cancelling the pivot refresh skips the scoped search`() = runTest {
+        val programming = SearchPivotCategory(id = 10, label = "Programmation", isSelected = true)
+        val initial = SearchRequest(query = "android")
+        val scope = SearchCategoryScope.Category(programming.id, programming.label)
+        val dated = initial.copy(dateFilter = SearchDateFilter.On(LocalDate.of(2025, 1, 1)))
+        coEvery { repo.search(initial) } returns fakePage(emptyList(), pivot = listOf(programming))
+        coEvery { repo.search(initial.copy(category = scope)) } returns
+            fakePage(emptyList(), pivot = emptyList(), requestedCategory = scope)
+        coEvery { repo.search(dated) } coAnswers { awaitCancellation() }
+
+        val vm = SearchViewModel(repo, initialPseudo = null)
+        vm.submit(SearchIntent.QueryChanged(initial.query))
+        vm.submit(SearchIntent.Submit)
+        vm.submit(SearchIntent.CategorySelected(programming))
+        vm.submit(SearchIntent.DateFilterSelected(dated.dateFilter))
+        assertTrue(vm.state.value.isLoading)
+
+        vm.submit(SearchIntent.QueryChanged("new query"))
+
+        coVerify(exactly = 1) { repo.search(dated) }
+        coVerify(exactly = 0) { repo.search(dated.copy(category = scope)) }
+        assertFalse(vm.state.value.isLoading)
+        assertNull(vm.state.value.errorMessage)
+    }
+
+    @Test
+    fun `a new global date clears the previous category even when the search fails`() = runTest {
+        val category = SearchPivotCategory(id = 10, label = "Programmation", isSelected = true)
+        val initial = SearchRequest(query = "android")
+        val day = SearchDateFilter.On(LocalDate.of(2025, 1, 1))
+        val response = CompletableDeferred<SearchResultPage>()
+        coEvery { repo.search(initial) } returns fakePage(emptyList(), pivot = listOf(category))
+        coEvery { repo.search(initial.copy(dateFilter = day)) } coAnswers { response.await() }
+
+        val vm = SearchViewModel(repo, initialPseudo = null)
+        vm.submit(SearchIntent.QueryChanged(initial.query))
+        vm.submit(SearchIntent.Submit)
+        assertEquals(category, vm.state.value.selectedCategory)
+
+        vm.submit(SearchIntent.DateFilterSelected(day))
+        assertTrue(vm.state.value.isLoading)
+        assertNull(vm.state.value.selectedCategory)
+        response.completeExceptionally(IOException("Search failed"))
+
+        assertEquals(HfrErrorKind.Network, vm.state.value.errorMessage)
+        assertNull(vm.state.value.selectedCategory)
+    }
+
+    @Test
+    fun `date filter follows the lifetime of the other form criteria`() = runTest {
+        coEvery { repo.search(any()) } returns fakePage(topics = emptyList(), pivot = emptyList())
+        val vm = SearchViewModel(repo, initialPseudo = null)
+        val on = SearchDateFilter.On(LocalDate.of(2025, 1, 1))
+
+        vm.submit(SearchIntent.QueryChanged("android"))
+        vm.submit(SearchIntent.DateFilterSelected(on))
+        assertEquals(on, vm.state.value.dateFilter)
+        coVerify(exactly = 0) { repo.search(any()) }
+
+        vm.submit(SearchIntent.Submit)
+        vm.submit(SearchIntent.EditCriteria)
+        assertEquals(on, vm.state.value.dateFilter)
+        coVerify(exactly = 1) { repo.search(SearchRequest(query = "android", dateFilter = on)) }
+
+        val recreated = SearchViewModel(repo, initialPseudo = null)
+        assertEquals("", recreated.state.value.query)
+        assertEquals(SearchDateFilter.All, recreated.state.value.dateFilter)
+    }
+
+    @Test
+    fun `pivot and retry reuse the submitted date filter after draft edits`() = runTest {
+        val pivot = SearchPivotCategory(id = 10, label = "Programmation", isSelected = true)
+        val on = SearchDateFilter.On(LocalDate.of(2024, 2, 29))
+        val initial = SearchRequest(query = "", pseudo = "Marc")
+        val dated = initial.copy(dateFilter = on)
+        val scope = SearchCategoryScope.Category(pivot.id, pivot.label)
+        val scoped = dated.copy(category = scope)
+        val allCategories = fakePage(topics = listOf(fakeTopic(1, "pivot hit")), pivot = listOf(pivot))
+        coEvery { repo.search(initial) } returns allCategories
+        coEvery { repo.search(dated) } returns allCategories
+        coEvery { repo.search(scoped) } returns
+            fakePage(listOf(fakeTopic(2, "scoped hit")), pivot = emptyList(), requestedCategory = scope)
+
+        val vm = SearchViewModel(repo, initialPseudo = "Marc")
+        vm.submit(SearchIntent.DateFilterSelected(on))
+        vm.submit(SearchIntent.CategorySelected(pivot))
+        vm.submit(SearchIntent.PseudoChanged("New draft"))
+        vm.submit(SearchIntent.DateFilterSelected(SearchDateFilter.All))
+        vm.submit(SearchIntent.Retry)
+
+        assertEquals(on, vm.state.value.dateFilter)
+        assertEquals(listOf(pivot), vm.state.value.pivotCategories)
+        coVerifySequence {
+            repo.search(initial)
+            repo.search(dated)
+            repo.search(scoped)
+            repo.search(dated)
+            repo.search(scoped)
+        }
+    }
+
+    @Test
+    fun `TextScopeSelected refreshes the pivot and preserves the last submitted category`() = runTest {
+        val hardware = SearchPivotCategory(id = 1, label = "Hardware", isSelected = true)
+        val programming = SearchPivotCategory(id = 10, label = "Programmation", isSelected = false)
+        val remaining = programming.copy(isSelected = true)
+        val initial = SearchRequest(query = "android")
+        val scope = SearchCategoryScope.Category(programming.id, programming.label)
+        val scoped = initial.copy(category = scope)
+        val postsOnly = scoped.copy(textScope = SearchTextScope.PostsOnly)
+        coEvery { repo.search(initial) } returns
+            fakePage(listOf(fakeTopic(1, "global hit", cat = 1)), pivot = listOf(hardware, programming))
+        coEvery { repo.search(scoped) } returns
+            fakePage(listOf(fakeTopic(2, "scoped mixed hit")), pivot = emptyList(), requestedCategory = scope)
+        coEvery { repo.search(postsOnly.copy(category = SearchCategoryScope.All)) } returns
+            fakePage(listOf(fakeTopic(3, "global post hit")), pivot = listOf(remaining))
+        coEvery { repo.search(postsOnly) } returns
+            fakePage(listOf(fakeTopic(3, "scoped post hit")), pivot = emptyList(), requestedCategory = scope)
 
         val vm = SearchViewModel(repo, initialPseudo = null)
         vm.submit(SearchIntent.QueryChanged("android"))
         vm.submit(SearchIntent.Submit)
-        vm.submit(
-            SearchIntent.CategorySelected(
-                SearchPivotCategory(id = 10, label = "Programmation", isSelected = false),
-            ),
-        )
+        vm.submit(SearchIntent.CategorySelected(programming))
         vm.submit(SearchIntent.TextScopeSelected(SearchTextScope.PostsOnly))
 
         val final = vm.state.value
         assertEquals(SearchTextScope.PostsOnly, final.textScope)
+        assertEquals(listOf(remaining), final.pivotCategories)
+        assertEquals(remaining.id, final.selectedCategory?.id)
         assertEquals("scoped post hit", final.results.first().title)
-        coVerify(exactly = 1) {
-            repo.search(
-                SearchRequest(
-                    query = "android",
-                    category = SearchCategoryScope.Category(id = 10, name = "Programmation"),
-                    textScope = SearchTextScope.PostsOnly,
-                ),
-            )
+        coVerifySequence {
+            repo.search(initial)
+            repo.search(scoped)
+            repo.search(postsOnly.copy(category = SearchCategoryScope.All))
+            repo.search(postsOnly)
         }
     }
 

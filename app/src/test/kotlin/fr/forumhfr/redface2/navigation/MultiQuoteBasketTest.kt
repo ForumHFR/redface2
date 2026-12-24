@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.navigation
 
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.model.write.QuoteBody
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
@@ -86,6 +88,20 @@ class MultiQuoteBasketTest {
     }
 
     @Test
+    fun `ED88 an MP delivery must cover the current basket even on the same thread`() {
+        val scope = QuoteScope.PrivateMessage(POST)
+        val basket = MultiQuoteBasket(scope, listOf(selection(101, "alice"), selection(202, "bob")))
+        val first = PendingInlineQuoteRequest.Quote(101, 2, 7)
+        val second = PendingInlineQuoteRequest.Quote(202, 2, 7)
+        val excerpt = second.copy(body = QuoteBody.Excerpt("part"))
+        val differentBody = PendingInlineQuoteRequest(scope, listOf(first, excerpt))
+
+        assertFalse(basket.isConsumedBy(PendingInlineQuoteRequest(scope, listOf(first)), consumesBasket = true))
+        assertFalse(basket.isConsumedBy(differentBody, consumesBasket = true))
+        assertTrue(basket.isConsumedBy(PendingInlineQuoteRequest(scope, listOf(first, second)), consumesBasket = true))
+    }
+
+    @Test
     fun `ED88 buffered quick reply delivery applies to the current basket and its exact target`() {
         var basket = (null as MultiQuoteBasket?).toggled(topicScope, selection(101, "alice"))
         // Capture the sender, as the sheet does; the receiver reads the current hoisted basket.
@@ -134,6 +150,28 @@ class MultiQuoteBasketTest {
 
         assertEquals(listOf(selection(202, "bob", page = 4, ref = 3)), pruned?.selections)
         assertEquals(basket, basket.withoutSelections(topicScope, setOf(101)))
+    }
+
+    @Test
+    fun `the applied MP blacklist follows the basket until its scope is replaced`() {
+        val scope = QuoteScope.PrivateMessage(threadId = 4_242_424)
+        val alice = selection(101, "alice")
+        val bob = selection(202, "bob", page = 2)
+        val originalBlacklist = mapOf("carol" to 1L)
+        val updatedBlacklist = mapOf("carol" to 2L)
+        val basket = (null as MultiQuoteBasket?)
+            .toggled(scope, alice, originalBlacklist)
+            .toggled(scope, bob, updatedBlacklist)
+        assertEquals(originalBlacklist, basket?.appliedBlockedAuthors)
+
+        assertEquals(basket, basket.withoutSelections(topicScope, emptySet(), updatedBlacklist))
+        val updated = basket.withoutSelections(scope, emptySet(), updatedBlacklist)
+        assertEquals(listOf(alice, bob), updated?.selections)
+        assertEquals(updatedBlacklist, updated?.appliedBlockedAuthors)
+        assertNull(updated.withoutSelections(scope, setOf(101, 202), updatedBlacklist))
+
+        val otherScope = QuoteScope.PrivateMessage(threadId = 4_242_425)
+        assertEquals(emptyMap<String, Long>(), updated.toggled(otherScope, bob)?.appliedBlockedAuthors)
     }
 
     @Test

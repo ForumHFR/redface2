@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.search
 
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
+import fr.forumhfr.redface2.core.model.search.SearchDateFilter
 import fr.forumhfr.redface2.core.model.search.SearchPivotCategory
 import fr.forumhfr.redface2.core.model.search.SearchTextScope
 import fr.forumhfr.redface2.core.model.search.SearchTopicResult
@@ -26,6 +27,7 @@ data class SearchUiState(
      */
     val pseudo: String = "",
     val textScope: SearchTextScope = SearchTextScope.TitlesAndPosts,
+    val dateFilter: SearchDateFilter = SearchDateFilter.All,
     val selectedCategory: SearchPivotCategory? = null,
     val pivotCategories: List<SearchPivotCategory> = emptyList(),
     val results: List<SearchTopicResult> = emptyList(),
@@ -35,7 +37,7 @@ data class SearchUiState(
     /**
      * #433 — once a search is launched the form collapses into a compact one-line
      * criteria banner so the results own the screen height. EVERY search path flips
-     * it to `true` (submit, retry, pivot re-scope, text-scope re-search, the
+     * it to `true` (submit, retry, pivot re-scope, filter re-search, the
      * profile's author entry point) ; [SearchIntent.EditCriteria] re-expands.
      */
     val formCollapsed: Boolean = false,
@@ -53,6 +55,7 @@ sealed interface SearchIntent {
     data class QueryChanged(val query: String) : SearchIntent
     data class PseudoChanged(val pseudo: String) : SearchIntent
     data class TextScopeSelected(val scope: SearchTextScope) : SearchIntent
+    data class DateFilterSelected(val filter: SearchDateFilter) : SearchIntent
     data object Submit : SearchIntent
     data object Retry : SearchIntent
     data class CategorySelected(val category: SearchPivotCategory) : SearchIntent

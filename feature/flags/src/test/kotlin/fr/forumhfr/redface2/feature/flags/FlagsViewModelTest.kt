@@ -37,6 +37,9 @@ import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageRepository
 import fr.forumhfr.redface2.core.domain.preferences.AppLauncherIcon
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
+import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
@@ -812,7 +815,6 @@ class FlagsViewModelTest {
         assertFalse(vm.recallListToTop.value)
         assertNull(vm.refreshWarning.value)
         assertTrue(flags.refreshCalls.isEmpty())
-        assertEquals(listOf(FlagType.CYAN), flags.activeObservations)
         assertEquals(0, forum.observeActiveCategoriesSubscriptions)
         assertEquals(0, forum.refreshCategoriesCalls)
         assertTrue(forum.refreshSubcategoriesCalls.isEmpty())
@@ -822,7 +824,6 @@ class FlagsViewModelTest {
         flags.emit(FlagType.RED, FlagsResult.Loading)
         vm.selectTab(FlagTab.Red)
         advanceUntilIdle()
-        assertEquals(listOf(FlagType.CYAN, FlagType.RED), flags.activeObservations)
         assertNull(vm.refreshWarning.value)
         flags.emit(FlagType.RED, result)
         advanceUntilIdle()
@@ -841,7 +842,7 @@ class FlagsViewModelTest {
         assertEquals("Pinned", (preview.flags as FlagsContent.Flat).rows.single().title)
         assertTrue(flags.findFlagCalls.isEmpty())
         assertTrue(flags.refreshCalls.isEmpty())
-        assertEquals(listOf(FlagType.CYAN), flags.activeObservations)
+        assertEquals(setOf(FlagType.CYAN), flags.cacheObservations.toSet())
         assertEquals(FlagTab.Cyan, vm.selectedTab.value)
     }
 
@@ -1317,6 +1318,26 @@ class FlagsViewModelTest {
                 listOf(1, 3),
                 flatTopics(filtered).map { it.topicId },
             )
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a stale flag stays visible in an unread-only category without an unread marker`() = runTest {
+        val flags = FakeFlagRepository()
+        val forum = FakeForumRepository(catIds = listOf(1, 10))
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val prefs = FakeUserPreferencesRepository(hideReadCategories = true)
+        val vm = viewModel(auth, flags, forum, prefs)
+        val stale = stubFlag(1, FlagType.CYAN).copy(hasUnread = false, isPositionStale = true)
+        val read = stubFlag(2, FlagType.CYAN).copy(cat = 10, hasUnread = false)
+
+        vm.flagsState.test {
+            awaitItem() // initial null
+            flags.emit(FlagType.CYAN, FlagsResult.Success(listOf(stale, read)))
+            val row = sections(awaitItem() as FlagsListUiState.Success).single().topics.single()
+            assertEquals(stale, row.flag)
+            assertFalse(row.hasUnread)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -2381,6 +2402,36 @@ class FlagsViewModelTest {
         clock.now = clock.now.plusSeconds(121) // past the two-minute window
         vm.maybeAutoRefresh()
         assertEquals(2, flags.refreshCalls.size)
+    }
+
+    @Test
+    fun `the next Favorites landing reloads an invalidated inventory within two minutes`() = runTest {
+        for (autoRefresh in listOf(true, false)) {
+            val clock = SteppingClock(Instant.parse("2026-06-11T12:00:00Z"))
+            val initial = clock.instant()
+            val cadence = FlagRefreshCadence(FlagRefreshClock { Duration.between(initial, clock.instant()).toNanos() })
+            val prefs = FakeUserPreferencesRepository()
+            val flags = FakeFlagRepository().apply {
+                refreshResults = mapOf(FlagType.FAVORITE to FlagsResult.Success(emptyList()))
+            }
+            val auth = FakeAuthRepository(AuthState.Authenticated("XaT"), flagRepository = flags)
+            val vm = viewModelWithClock(auth, flags, clock, cadence = cadence, prefs = prefs)
+            vm.selectTab(FlagTab.Favorite)
+            vm.onRouteLanding()
+            assertEquals(listOf(FlagType.FAVORITE), flags.refreshCalls)
+
+            prefs.flagsAutoRefresh.value = autoRefresh
+            vm.onRouteClosed()
+            clock.now = clock.now.plusSeconds(10)
+            cadence.invalidateFavoriteWindow("xat")
+            flags.emit(FlagType.FAVORITE, FlagsResult.NotLoaded)
+            assertEquals(listOf(FlagType.FAVORITE), flags.refreshCalls)
+
+            vm.onRouteOpened()
+            vm.onRouteLanding()
+            vm.onRouteResume()
+            assertEquals(listOf(FlagType.FAVORITE, FlagType.FAVORITE), flags.refreshCalls)
+        }
     }
 
     // #743 (styx42) — the throttle window is PER TAB (per FlagType), no longer shared across tabs,
@@ -3522,15 +3573,16 @@ class FlagsViewModelTest {
 
     /** Builds a ViewModel with a custom [clock] for the #378 throttle tests; everything else is a
      * fresh default fake. */
+    @Suppress("LongParameterList") // Every collaborator but the first three has a default.
     private fun viewModelWithClock(
         auth: FakeAuthRepository,
         flags: FakeFlagRepository,
         clock: Clock,
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
         cadence: FlagRefreshCadence? = null,
+        prefs: FakeUserPreferencesRepository = FakeUserPreferencesRepository(),
     ): FlagsViewModel {
         val forum = FakeForumRepository()
-        val prefs = FakeUserPreferencesRepository()
         val initial = clock.instant()
         return FlagsViewModel(
             authRepository = auth,
@@ -3693,12 +3745,12 @@ class FlagsViewModelTest {
         var observationResults: Map<FlagType, FlagsResult> = emptyMap()
 
         var emptyObservationType: FlagType? = null
-        val activeObservations = mutableListOf<FlagType>()
+        val cacheObservations = mutableListOf<FlagType>()
 
-        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type, active = true)
+        override fun observe(type: FlagType): Flow<FlagsResult> = observeCached(type)
 
-        override fun observeCached(type: FlagType, active: Boolean): Flow<FlagsResult> = flow {
-            if (active) activeObservations += type
+        override fun observeCached(type: FlagType): Flow<FlagsResult> = flow {
+            cacheObservations += type
             if (type == emptyObservationType) return@flow
             if (perType.getValue(type).replayCache.isEmpty()) {
                 observationResults[type]?.let { this@FakeFlagRepository.emit(type, it) }
@@ -3741,7 +3793,12 @@ class FlagsViewModelTest {
             cachedFlags = emptyList()
         }
 
-        override suspend fun addFlag(context: FlagAddContext): Result<Unit> {
+        override suspend fun addFlag(
+            context: FlagAddContext,
+            expectedAccount: String,
+            allowMove: Boolean,
+            allowMarkUnread: Boolean,
+        ): Result<Unit> {
             // #986 — not exercised by the Drapeaux-view tests (posting a favourite is a topic-screen
             // action); present to satisfy the interface.
             return Result.success(Unit)
@@ -3758,7 +3815,7 @@ class FlagsViewModelTest {
         var removeFlagCompletions: List<Flag> = emptyList()
             private set
 
-        override suspend fun removeFlag(flag: Flag, expectedAccount: String?): Result<Unit> {
+        override suspend fun removeFlag(flag: Flag, expectedAccount: String): Result<Unit> {
             removeFlagCalls = removeFlagCalls + flag
             val result = removeFlagResult.await()
             removeFlagCompletions = removeFlagCompletions + flag
@@ -4084,6 +4141,15 @@ class FlagsViewModelTest {
         override fun observeTopicFullWidthPosts(): Flow<Boolean> = MutableStateFlow(false)
 
         override suspend fun setTopicFullWidthPosts(enabled: Boolean) = Unit
+
+        override fun observePostActions(): Flow<PostActionPreferences> =
+            MutableStateFlow(PostActionPreferences())
+
+        override suspend fun setPostActionPlacement(placement: PostActionPlacement) = Unit
+
+        override suspend fun setPostActionFormat(format: PostActionFormat) = Unit
+
+        override suspend fun setQuotesReplaceReply(enabled: Boolean) = Unit
 
         override fun observeTopicEgoQuoteEnabled(): Flow<Boolean> = MutableStateFlow(true)
 

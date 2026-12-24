@@ -47,7 +47,7 @@ internal fun decodeGlobalFlags(json: Json, body: String, type: FlagType): Global
     val list = json.decodeFromString<RestListEnvelope<RestGlobalFlagGroup>>(body).resource
     val categoryCompleteness = mutableMapOf<Int, Boolean>()
     val flags = list.resources.flatMap { group ->
-        val cat = globalCategoryId(group.links.category.href)
+        val cat = flagCategoryId(group.links.category.href)
             ?: throw SerializationException("Invalid global flags category")
         validateGlobalGroup(group, cat)
         categoryCompleteness[cat] = categoryCompleteness[cat] != false && group.resultsCount == group.resources.size
@@ -61,7 +61,7 @@ internal fun decodeGlobalFlags(json: Json, body: String, type: FlagType): Global
 private fun validateGlobalGroup(group: RestGlobalFlagGroup, cat: Int) {
     if (group.resultsCount < 0) throw SerializationException("Invalid global flags count")
     group.resources.forEach { topic ->
-        if (topic.isRead == null || !hasGlobalTopicIdentity(topic, cat)) {
+        if (topic.isRead == null || !topic.hasFlagTopicIdentity(cat)) {
             throw SerializationException("Invalid global flags topic identity")
         }
     }
@@ -74,31 +74,3 @@ private fun distinctGlobalFlags(flags: List<Flag>): List<Flag> {
     }
     return groups.values.map { it.first() }
 }
-
-private fun hasGlobalTopicIdentity(topic: RestTopic, cat: Int): Boolean =
-    topic.id > 0 && topic.links.category?.href?.let(::globalCategoryId) == cat && hasGlobalPostIdentity(topic, cat)
-
-private fun hasGlobalPostIdentity(topic: RestTopic, cat: Int): Boolean {
-    val identity = topic.links.posts?.href?.substringBefore('?')?.let(GLOBAL_POSTS::matchEntire) ?: return false
-    return identity.groupValues[1].toIntOrNull() == cat &&
-        identity.groupValues[3].toIntOrNull() == topic.id &&
-        hasGlobalSubcategoryIdentity(topic, cat, identity.groupValues[2])
-}
-
-private fun hasGlobalSubcategoryIdentity(topic: RestTopic, cat: Int, postsSubcat: String): Boolean {
-    val link = topic.links.subcategory ?: return true
-    val identity = link.href?.let(GLOBAL_SUBCATEGORY::matchEntire)
-    val subcat = identity?.groupValues?.get(2)?.toIntOrNull()
-    return subcat != null && identity.groupValues[1].toIntOrNull() == cat &&
-        (postsSubcat.isEmpty() || postsSubcat.toIntOrNull() == subcat)
-}
-
-private val GLOBAL_POSTS = Regex(
-    "https://forum\\.hardware\\.fr/api/forums/hardwarefr/categories/([1-9][0-9]*)/" +
-        "(?:subcategories/([1-9][0-9]*)/)?topics/([1-9][0-9]*)/posts/",
-)
-private val GLOBAL_SUBCATEGORY = Regex(
-    "https://forum\\.hardware\\.fr/api/forums/hardwarefr/categories/([1-9][0-9]*)/subcategories/([1-9][0-9]*)/",
-)
-private val GLOBAL_CATEGORY = Regex("https://forum\\.hardware\\.fr/api/forums/hardwarefr/categories/([1-9][0-9]*)/")
-private fun globalCategoryId(href: String): Int? = GLOBAL_CATEGORY.matchEntire(href)?.groupValues?.get(1)?.toIntOrNull()

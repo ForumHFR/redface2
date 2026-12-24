@@ -14,17 +14,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -65,9 +63,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,7 +78,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -102,13 +99,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.author.isRf2Creator
 import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
 import fr.forumhfr.redface2.core.domain.error.HfrErrorKind
+import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -121,6 +119,9 @@ import fr.forumhfr.redface2.core.model.postContentExcerpt
 import fr.forumhfr.redface2.core.model.write.ModerationAlertOutcome
 import fr.forumhfr.redface2.core.model.write.PollVoteChoice
 import fr.forumhfr.redface2.core.model.write.PollVoteForm
+import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
+import fr.forumhfr.redface2.core.model.write.QuoteBody
+import fr.forumhfr.redface2.core.model.write.QuoteScope
 import fr.forumhfr.redface2.core.model.write.QuoteLocator
 import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfacePlaceholderScreen
@@ -133,19 +134,24 @@ import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
 import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
 import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
+import fr.forumhfr.redface2.core.ui.post.PostActionRow
+import fr.forumhfr.redface2.core.ui.post.PostActions
 import fr.forumhfr.redface2.core.ui.post.PostCardShellFlatBottomEdge
+import fr.forumhfr.redface2.core.ui.post.PostHeaderActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
 import fr.forumhfr.redface2.core.ui.post.PostImageMenuSheet
 import fr.forumhfr.redface2.core.ui.post.PostImageTarget
+import fr.forumhfr.redface2.core.ui.post.PostSelectionQuoteCapture
 import fr.forumhfr.redface2.core.ui.post.PostListScaffold
-import fr.forumhfr.redface2.core.ui.post.PostMoodIcon
+import fr.forumhfr.redface2.core.ui.post.PostQuoteLongPress
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
-import fr.forumhfr.redface2.core.ui.post.readingContentColors
+import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
+import fr.forumhfr.redface2.core.ui.post.richQuoteSelectionActions
 import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
@@ -157,10 +163,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -200,7 +206,8 @@ fun TopicScreen(
         page: Int,
         quotes: List<QuoteSelection>,
         consumesBasket: Boolean,
-    ) -> Unit = { _, _, _, _ -> },
+        consumesInlineBasket: Boolean,
+    ) -> Unit = { _, _, _, _, _ -> },
     /**
      * Open the editor in edit mode (Phase 2D, #147). HFR exposes the edit link on
      * the post's left toolbar only when the post belongs to the current user and
@@ -371,15 +378,6 @@ fun TopicScreen(
         active = immersiveNavBarRevealActive,
         onScrollFacts = onImmersiveNavBarScroll,
     )
-    // #895 étape 4 — the reader's CURRENT position, read at call time from the screen-owned
-    // LazyListState (raw index/offset, header-aware — same shape as the #307 disposal save).
-    // Departure anchors for the page engine are always captured tap-time (#782 rationale).
-    val currentAnchor = {
-        TopicScrollAnchor(
-            index = lazyListState.firstVisibleItemIndex,
-            offset = lazyListState.firstVisibleItemScrollOffset,
-        )
-    }
     // Gate r1 (PR 2) — the list-alignment marker : a switch swaps the CONTENT before its landing
     // moves the POSITION, and inside that window the canonical page already points to the new
     // page. Every position persist below (settle report, disposal save, tap-time departure
@@ -397,8 +395,8 @@ fun TopicScreen(
     // never be reused as a tap-time anchor.
     val alignedDepartureAnchor = {
         val current = viewModel.state.value
-        currentAnchor().takeIf {
-            alignment.shouldPersist(current)
+        current.takeIf(alignment::shouldPersist)?.let {
+            lazyListState.readingAnchor(alignment.placed ?: it.placement())
         }
     }
     // #782 / #895 étape 4 — unwind ONE quote jump on back while the in-VM chain is non-empty ;
@@ -417,23 +415,8 @@ fun TopicScreen(
             onSubmitResultConsumed(result.eventId)
         }
     }
-    // #895 étape 4 — feed the engine's per-page anchor map on every scroll settle (drag/fling
-    // end), so revisit landings restore the exact reading position. `drop(1)` skips the initial
-    // idle emission (reporting (0, 0) before any scroll would clobber a restored anchor) ; the
-    // Loaded gate skips settles on a skeleton.
     LaunchedEffect(Unit) {
-        snapshotFlow { lazyListState.isScrollInProgress }
-            .drop(1)
-            .filter { scrolling -> !scrolling }
-            .collect {
-                // Gate r1 — a settle that outlives a page switch (fling ends after an LRU
-                // activation) must not record the old page's coordinates under the new page.
-                val current = viewModel.state.value
-                val aligned = alignment.shouldPersist(current)
-                if (aligned) {
-                    viewModel.reportPageAnchor(currentAnchor())
-                }
-            }
+        alignment.reportReadingPosition(viewModel, lazyListState)
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     // Resolve the string at composition time, not inside the LaunchedEffect collect block.
@@ -521,7 +504,7 @@ fun TopicScreen(
     // the new value to the composition by the time the effect lands. Pulling
     // straight from `viewModel.state` and waiting for `Loaded` makes the invariant
     // impossible to break.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
         var scrollLandingJob: Job? = null
         viewModel.effects.collect { effect ->
             if (effect.isScrollEffect()) scrollLandingJob?.cancel()
@@ -532,49 +515,8 @@ fun TopicScreen(
                 is TopicEffect.ScrollToPost -> {
                     val page = viewModel.state.value.request.page
                     scrollLandingJob = launch {
-                        val loadedMode = alignment.awaitPage(viewModel, page) ?: return@launch
-                        if (!loadedMode.fromSearch && !viewModel.ownsLanding(effect)) return@launch
-                        val index = loadedMode.topic.posts.indexOfFirst { it.numreponse == effect.numreponse }
-                        if (index >= 0) {
-                            // +1 because the LazyColumn header card occupies item 0.
-                            val target = index + 1
-                            // #1137 — a flag-tap landing (`effect.lastRead`, set by the ViewModel's
-                            // entry producer only) whose post overflows the viewport puts the TOP of
-                            // the « Dernier message lu » marker on the landing line instead of the
-                            // top of the post : the marker and the first unread post are on screen,
-                            // the already-read post one swipe up. A post that fits keeps the
-                            // historical top-of-post landing, and so does every other ScrollToPost
-                            // producer (cited jump, search hit, deep link, post-submit) — even when
-                            // its numreponse is the one the marker sits on : the reader was sent
-                            // there to READ that post. The flag is read off the EFFECT, not `request`
-                            // (which keeps forceRefresh/scrollTo across in-VM navigations, #953/F4).
-                            val landing = if (effect.lastRead) {
-                                LandingAlignment.LastReadMarker { lastReadMarkerHeightPx.intValue }
-                            } else {
-                                LandingAlignment.TopOfPost
-                            }
-                            lazyListState.landOn(target, landing)
-                            if (viewModel.state.value.request.page != page) return@launch
-                            // Gate r1/r2 — aligned only AFTER the scroll actually applied (a
-                            // suspension or disposal mid-landing must keep persists blocked) ; the
-                            // #197 re-anchor below only re-pins the same target, the position keeps
-                            // describing this page.
-                            alignment.onLandingApplied(page)
-                            viewModel.onLandingApplied(effect)
-                            // #197 — block images above the target grow from 160dp to up to 480dp
-                            // once Coil decodes them, shifting the offset *after* this one-shot
-                            // scroll and leaving the target off-screen on a cold image cache. Keep
-                            // it pinned while the layout settles (bails on user scroll, page
-                            // replacement, or a newer scroll effect; bounded by a frame budget).
-                            // #1137 — the re-pins re-apply the SAME alignment, re-decided every frame.
-                            lazyListState.reanchorWhileMediaSettles(target, landing) {
-                                viewModel.state.value.request.page == page
-                            }
-                        } else {
-                            // Gate r2 — not-found : the no-scroll DECISION is the landing application
-                            // (the content is this page, at a position the user now owns).
-                            alignment.onLandingApplied(page)
-                            viewModel.onLandingApplied(effect)
+                        alignment.applyPostLanding(viewModel, lazyListState, page, effect) {
+                            lastReadMarkerHeightPx.intValue
                         }
                     }
                 }
@@ -594,10 +536,7 @@ fun TopicScreen(
                 is TopicEffect.LandingResolvedWithoutScroll -> {
                     scrollLandingJob = launch {
                         alignment.awaitPage(viewModel, effect.page) ?: return@launch
-                        if (viewModel.ownsLanding(effect)) {
-                            alignment.onLandingApplied(effect.page)
-                            viewModel.onLandingApplied(effect)
-                        }
+                        alignment.acknowledge(viewModel, lazyListState, effect, effect.page)
                     }
                 }
                 TopicEffect.RefreshFailed -> {
@@ -721,6 +660,12 @@ fun TopicScreen(
         }
     }
 
+    fun openTopicEditor(open: () -> Unit) {
+        viewModel.prepareEditorOpening {
+            if (currentRouteCheck.value()) open()
+        }
+    }
+
     TopicContent(
         state = state,
         alignment = alignment,
@@ -736,10 +681,26 @@ fun TopicScreen(
                 if (currentRouteCheck.value()) onReply(subcat, page, cards)
             }
         },
-        onEscalateToFullEditor = onEscalateToFullEditor,
+        onEscalateToFullEditor = { subcat, page, quotes, consumesBasket, consumesInlineBasket ->
+            openTopicEditor { onEscalateToFullEditor(subcat, page, quotes, consumesBasket, consumesInlineBasket) }
+        },
         prepareSheetQuotes = { quotes, onPrepared ->
             viewModel.prepareEditorQuotes(quotes) { cards ->
                 if (currentRouteCheck.value()) onPrepared(cards)
+            }
+        },
+        prepareSelectionQuote = { target, capture, openSheet ->
+            viewModel.prepareSelectionQuote(
+                target,
+                isVisible = { currentRouteCheck.value() },
+                prepare = {
+                    val selected = capture.prepare()
+                    TopicExcerptRequest(
+                        selected.selection, selected.fallback, selected.isStillVisible, selected.showRefusal,
+                    )
+                },
+            ) { subcat, page ->
+                if (openSheet == null) onReply(subcat, page, emptyList()) else openSheet(subcat, page)
             }
         },
         // Vague 4 (#604) lot 1 / #895 étape 4 — a reply POSTed from the quick-reply sheet goes
@@ -748,8 +709,8 @@ fun TopicScreen(
         onQuickReplySubmitted = { page, post, quotes ->
             viewModel.applySubmitResult(page, post, quotes)
         },
-        onEdit = onEdit,
-        onEditFirstPost = onEditFirstPost,
+        onEdit = { subcat, page, numreponse -> openTopicEditor { onEdit(subcat, page, numreponse) } },
+        onEditFirstPost = { subcat, page, numreponse -> openTopicEditor { onEditFirstPost(subcat, page, numreponse) } },
         // #895 étape 4 — MANUAL page change (swipe, header pager, ‹/› FABs, boundary cards) :
         // the in-VM engine switches in place (LRU snapshot, armed landing) — no navigation.
         // The departure anchor is captured tap-time so revisiting this page restores it.
@@ -939,7 +900,7 @@ private fun MoveFavoriteConfirmDialog(
  * if a deep-link to a perso-heavy post drifts in practice (to validate on a cold-cache device).
  *
  * #1137 note — the pin is no longer always « target at offset 0 » : a flag landing whose post
- * overflows the viewport puts the top of the « Dernier message lu » marker on the landing line
+ * is taller than half the viewport puts the top of the « Dernier message lu » marker at mid-screen
  * ([LandingAlignment.LastReadMarker]), and the offset that achieves it depends on the post's CURRENT
  * height. That height is the very thing
  * a cold decode changes (the post inflates as its own images land), so the desired offset is
@@ -949,21 +910,24 @@ private fun MoveFavoriteConfirmDialog(
  *
  * The per-frame decision is delegated to the pure [reanchorStep] so the state machine is unit-tested
  * without a frame clock or a live `LazyListState`.
+ *
+ * Returns false when the user took the list over, true otherwise.
  */
 private suspend fun LazyListState.reanchorWhileMediaSettles(
     target: Int,
     landing: LandingAlignment,
     ownerStillValid: () -> Boolean,
-) {
+): Boolean {
     var stableFrames = 0
     var previous: ReanchorFrame? = null
     // #1137 — the target's last measured size, carried over the frames where it is not laid out
     // (snapped fully above the viewport while the marker height is still 0) : reading 0 there would
     // flip the decision back to top-of-post and make the loop oscillate between the two pins.
     var targetSize = measuredSizeOf(target) ?: 0
-    repeat(REANCHOR_MAX_FRAMES) { frame ->
+    var rest = readingPosition()
+    for (frame in 0 until REANCHOR_MAX_FRAMES) {
         withFrameNanos { }
-        if (isScrollInProgress) return // user took over — never fight a manual scroll
+        if (isScrollInProgress || draggedFrom(rest)) return false // user took over — never fight a manual scroll
         measuredSizeOf(target)?.let { targetSize = it }
         val current = ReanchorFrame(firstVisibleItemIndex, firstVisibleItemScrollOffset, targetSize)
         val targetOffset = landingOffset(landing, targetSize)
@@ -982,14 +946,31 @@ private suspend fun LazyListState.reanchorWhileMediaSettles(
                 ownerStillValid = ownerStillValid(),
             )
         ) {
-            ReanchorStep.Stop -> return
+            ReanchorStep.Stop -> break
             is ReanchorStep.Continue -> {
                 stableFrames = step.stableFrames
                 if (step.repin) scrollToItem(target, targetOffset)
             }
         }
         previous = current
+        rest = readingPosition()
     }
+    return true
+}
+
+private data class ReadingPosition(val key: Any?, val index: Int, val offset: Int)
+
+private fun LazyListState.readingPosition() =
+    ReadingPosition(firstVisibleItemKey(), firstVisibleItemIndex, firstVisibleItemScrollOffset)
+
+/**
+ * A scrollbar drag is instantaneous: it only shows as a move the re-pin did not make. Content that
+ * shrinks can also move the list, but only backwards and onto its end.
+ */
+private fun LazyListState.draggedFrom(rest: ReadingPosition): Boolean {
+    val now = readingPosition()
+    val forward = compareValuesBy(now, rest, ReadingPosition::index, ReadingPosition::offset) > 0
+    return (now.key != rest.key || now.offset != rest.offset) && (canScrollForward || forward)
 }
 
 /**
@@ -1003,11 +984,10 @@ internal sealed interface LandingAlignment {
 
     /**
      * Flag-tap landing (`TopicEffect.ScrollToPost.lastRead`, set by the ViewModel's flag entry
-     * producer only) : when the post overflows the viewport, the TOP of the « Dernier message lu »
-     * separator — rendered at the bottom of the same item — comes to the landing line, so the marker
-     * is the first thing on screen and the first unread post follows it ; the post body itself is
-     * entirely above the line. When the post fits, top-of-post as before. The decision itself is the
-     * pure [lastReadLandingOffset].
+     * producer only) : the first unread post always gets the lower half of the screen. A post that
+     * fits in the upper half lands on its top ; a taller one is pushed up until the « Dernier message
+     * lu » separator, rendered at the bottom of the same item, sits at mid-screen. The decision itself
+     * is the pure [lastReadLandingOffset].
      *
      * [markerHeightPx] is read per decision, not captured : the marker is measured where it is
      * composed (`onLastReadMarkerMeasured`), possibly after the first snap ; `0` while unmeasured.
@@ -1015,16 +995,100 @@ internal sealed interface LandingAlignment {
     class LastReadMarker(val markerHeightPx: () -> Int) : LandingAlignment
 }
 
+internal suspend fun TopicListAlignment.applyPostLanding(
+    model: TopicViewModel,
+    list: LazyListState,
+    page: Int,
+    effect: TopicEffect.ScrollToPost,
+    markerHeightPx: () -> Int,
+) {
+    val loaded = awaitPage(model, page)
+        ?.takeIf { it.fromSearch || model.ownsLanding(effect) }
+        ?: return
+    val marker = model.state.value.entryReadMarker
+    // A leading marker occupies the slot immediately before the successor. Land on the marker
+    // so the start of the post and the reason for resuming are both visible.
+    val target = loaded.topic.posts.itemIndex(effect.numreponse)
+    val landing = if (effect.lastRead) {
+        LandingAlignment.LastReadMarker(markerHeightPx)
+    } else {
+        LandingAlignment.TopOfPost
+    }
+    val scrolled = target?.takeIf { list.landOn(it, landing) }
+    val stillOnPage = model.state.value.request.page == page && (loaded.fromSearch || model.ownsLanding(effect))
+    if (!stillOnPage) return
+    if (loaded.fromSearch) onLandingApplied(page)
+    acknowledge(model, list, effect, page)
+    // #197 — repin only a successful snap while media settles. An interrupted snap yields to the reader.
+    if (scrolled != null) {
+        val topic = loaded.displayTopic
+        val landed = model.state.value.placement().copy(mode = loaded)
+        val untouched = list.reanchorWhileMediaSettles(scrolled, landing) {
+            val current = model.state.value
+            // Placement can be briefly absent as identical rows are laid out under a new state.
+            current.request.page == page && (marker == null ||
+                current.placement().hasFlagRows(marker, topic) && placed?.hasFlagRows(marker, topic) != false)
+        }
+        saveSettledLanding(model, list)
+        if (untouched) finishClampedLanding(model, list, landed, effect, landing)
+    }
+}
+
 /**
- * #1137 — one-shot landing of [target] under [landing]. The top-aligned snap always runs first : it
- * is what composes and measures the target, and the marker alignment cannot be decided before the
- * item has a height. A second snap then applies the resulting offset when it is non-zero, back to
- * back with the first (no frame await in between).
+ * The cached page often ends with the last-read post, so the landing stops at the end of the list. The
+ * unread posts then arrive from the network below it: finish the landing with them, unless the reader
+ * has moved the list since. A single snap: the re-pin already watched the media settle, and a second
+ * one could undo a drag of the scrollbar.
  */
-private suspend fun LazyListState.landOn(target: Int, landing: LandingAlignment) {
-    scrollToItem(target)
-    val offset = landingOffset(landing, targetSize = measuredSizeOf(target) ?: 0)
-    if (offset != 0) scrollToItem(target, offset)
+private suspend fun TopicListAlignment.finishClampedLanding(
+    model: TopicViewModel,
+    list: LazyListState,
+    landed: TopicPlacement,
+    effect: TopicEffect.ScrollToPost,
+    landing: LandingAlignment,
+) {
+    if (!effect.lastRead || (landed.mode as? TopicUiState.Mode.Loaded)?.provisional != true) return
+    fun ownsPage() = model.state.value.placement().copy(mode = landed.mode) == landed
+    val rest = list.readingPosition()
+    model.state.first { !ownsPage() || (it.mode as? TopicUiState.Mode.Loaded)?.provisional != true }
+    val fresh = awaitPage(model, landed.page)
+        ?.takeIf { ownsPage() && !list.isScrollInProgress && list.readingPosition() == rest }
+    val target = fresh?.topic?.posts?.itemIndex(effect.numreponse) ?: return
+    if (list.landOn(target, landing)) saveSettledLanding(model, list)
+}
+
+/**
+ * The acknowledgement saved the position before the media settled. A re-pin is instantaneous, so the
+ * scroll observer may miss it: save where the landing really came to rest. A scroll in progress saves its own end.
+ */
+private fun TopicListAlignment.saveSettledLanding(model: TopicViewModel, list: LazyListState) {
+    val state = model.state.value
+    val placement = placed?.takeIf { it == state.placement() } ?: return
+    if (!list.isScrollInProgress && shouldPersist(state)) model.reportPageAnchor(list.readingAnchor(placement))
+}
+
+/** Revalidation can rebuild the same rows, or move/unclamp the flag by changing the list keys. */
+private fun TopicPlacement.hasFlagRows(marker: TopicUiState.EntryReadMarker, topic: Topic): Boolean {
+    val current = (mode as? TopicUiState.Mode.Loaded)?.displayTopic ?: return false
+    return landingId == marker.landingId && entryReadMarker == marker && marker.matches(current) &&
+        (current.page == current.totalPages) == (topic.page == topic.totalPages) &&
+        current.posts.size == topic.posts.size &&
+        current.posts.indices.all { current.posts[it].numreponse == topic.posts[it].numreponse }
+}
+
+/**
+ * #1137 — snap to measure the target, then apply the measured separator offset if needed.
+ * The child owns the list mutation so a winning user scroll cancels only the snap. Cancelling
+ * the enclosing landing still cancels the child and skips acknowledgement.
+ */
+private suspend fun LazyListState.landOn(target: Int, landing: LandingAlignment): Boolean = coroutineScope {
+    val snap = launch(start = CoroutineStart.UNDISPATCHED) {
+        scrollToItem(target)
+        val offset = landingOffset(landing, targetSize = measuredSizeOf(target) ?: 0)
+        if (offset != 0) scrollToItem(target, offset)
+    }
+    snap.join()
+    !snap.isCancelled
 }
 
 /**
@@ -1094,7 +1158,10 @@ private fun TopicScrollRestorationEffects(
 ) {
     LaunchedEffect(Unit) {
         val landed = state.first {
-            it.request.page != request.page || it.mode is TopicUiState.Mode.Loaded
+            val loaded = it.mode as? TopicUiState.Mode.Loaded
+            it.request.page != request.page || loaded?.let { mode ->
+                restoreScrollAnchor?.canRestoreOn(mode.topic.posts, terminal = !mode.provisional) != false
+            } == true
         }
         if (landed.request.page == request.page && landed.mode is TopicUiState.Mode.Loaded &&
             landed.landing == TopicUiState.Landing.None
@@ -1104,7 +1171,8 @@ private fun TopicScrollRestorationEffects(
                 // anchor when the route carries a scrollTo (FollowScrollTo wins), so this branch
                 // and the ScrollToPost landing are mutually exclusive.
                 restoreScrollAnchor != null -> {
-                    lazyListState.scrollToItem(restoreScrollAnchor.index, restoreScrollAnchor.offset)
+                    val anchor = restoreScrollAnchor.resolve(landed.mode.topic.posts)
+                    lazyListState.scrollToItem(anchor.index, anchor.offset)
                     alignment.onLandingApplied(request.page)
                 }
                 // Gate r3 — a TRUE default-top start only : with a route scrollTo the ScrollToPost
@@ -1127,10 +1195,7 @@ private fun TopicScrollRestorationEffects(
             if (aligned) {
                 onScrollAnchorSaved(
                     departed.request.page,
-                    TopicScrollAnchor(
-                        index = lazyListState.firstVisibleItemIndex,
-                        offset = lazyListState.firstVisibleItemScrollOffset,
-                    ),
+                    lazyListState.readingAnchor(alignment.placed ?: departed.placement()),
                 )
             }
         }
@@ -1216,29 +1281,23 @@ private fun TopicEffect.isScrollEffect(): Boolean =
  * #1137 — pure alignment decision of a last-read landing ([LandingAlignment.LastReadMarker]),
  * extracted so it is unit-testable without a `LazyListState` (same stance as [reanchorStep]).
  *
- * Returns the `scrollToItem` offset the target item should rest at :
- *  - `0` — the item fits below the landing line ([itemHeight] <= [viewportHeight]) : top-of-post,
- *    the historical landing, unchanged ;
- *  - [itemHeight] − [markerHeight] — the item overflows : the TOP of the marker comes to the landing
- *    line. Only the item's last [markerHeight] px (the marker) stay on screen, above the first unread
- *    post ; the post body is entirely above the line. An unmeasured marker (`0`) degrades to the
- *    whole item scrolled off, i.e. the first unread post at the top.
+ * Returns the `scrollToItem` offset the target item should rest at : `0` (top of post) while the post
+ * body fits in the upper half of the viewport, otherwise what brings the TOP of the marker to
+ * mid-screen. Both rules meet at the half, so a post growing past it never jumps.
  *
- * Re-evaluated on every re-anchor frame : the post GROWS while its images decode (cold cache), so
- * both the fit decision and the offset move with it — a decision frozen on the first frame would let
- * the marker drift down as the post inflates. Defensive on garbage : a non-positive height (nothing
- * laid out yet) and a marker at least as tall as its item return `0` — never a negative offset,
- * never a move decided on unmeasured geometry.
+ * Re-evaluated on every re-anchor frame : the post GROWS while its images decode (cold cache), and a
+ * decision frozen on the first frame would let the marker drift down as the post inflates. A
+ * non-positive height (nothing laid out yet) returns `0` — never a move decided on unmeasured geometry.
  *
  * @param itemHeight measured main-axis size of the target item (post card + marker)
  * @param viewportHeight main-axis span available below the landing line —
  *   `LazyListLayoutInfo.viewportEndOffset` (the top content padding sits above that line)
  * @param markerHeight measured height of the « Dernier message lu » separator, `0` while unknown
  */
-internal fun lastReadLandingOffset(itemHeight: Int, viewportHeight: Int, markerHeight: Int): Int = when {
-    itemHeight <= 0 || viewportHeight <= 0 -> 0
-    itemHeight <= viewportHeight -> 0
-    else -> (itemHeight - markerHeight.coerceAtLeast(0)).coerceAtLeast(0)
+internal fun lastReadLandingOffset(itemHeight: Int, viewportHeight: Int, markerHeight: Int): Int {
+    if (itemHeight <= 0 || viewportHeight <= 0) return 0
+    val postHeight = itemHeight - markerHeight.coerceAtLeast(0)
+    return (postHeight - viewportHeight / 2).coerceAtLeast(0)
 }
 
 /**
@@ -1279,9 +1338,11 @@ internal fun TopicContent(
         page: Int,
         quotes: List<QuoteSelection>,
         consumesBasket: Boolean,
-    ) -> Unit = { _, _, _, _ -> },
+        consumesInlineBasket: Boolean,
+    ) -> Unit = { _, _, _, _, _ -> },
     prepareSheetQuotes: (List<QuoteSelection>, (List<QuoteSelection>) -> Unit) -> Unit =
         { cards, ready -> ready(cards) },
+    prepareSelectionQuote: ((TopicExcerptTarget, PostSelectionQuoteCapture, ((Int, Int) -> Unit)?) -> Unit)? = null,
     onEdit: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onEditFirstPost: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onOpenPage: (Int) -> Unit,
@@ -1416,14 +1477,17 @@ internal fun TopicContent(
                 // only the FULL_EDITOR preset skips the sheet.
                 onReply = { subcat, page ->
                     when (writingSurfaceFor(state.writingSurfacePreset, quoteCount = 0)) {
-                        WritingSurface.SHEET -> quickReplyFor = QuickReplyLaunch(
-                            request = QuickReplyRequest(
-                                cat = state.request.cat,
-                                subcat = subcat,
-                                topicId = state.request.post,
-                                page = page,
-                            ),
-                        )
+                        WritingSurface.SHEET -> prepareSheetQuotes(emptyList()) { cards ->
+                            quickReplyFor = QuickReplyLaunch(
+                                request = QuickReplyRequest(
+                                    cat = state.request.cat,
+                                    subcat = subcat,
+                                    topicId = state.request.post,
+                                    page = page,
+                                ),
+                                initialQuotes = cards,
+                            )
+                        }
                         // #843 — cold full-editor open (no sheet in flight): in-memory quote handoff
                         // (empty) + PostEditorRoute(resumeSharedDraft = false) → an existing draft is
                         // offered via the restore banner, not silently re-applied.
@@ -1557,21 +1621,26 @@ internal fun TopicContent(
                                     // the cards are handed over, an existing text draft is offered via the
                                     // restore banner, not silently appended.
                                     onQuoteRequested = { preview ->
-                                        when (writingSurfaceFor(active.writingSurfacePreset, quoteCount = 1)) {
-                                            WritingSurface.SHEET -> prepareSheetQuotes(listOf(preview)) { cards ->
-                                                quickReplyFor = QuickReplyLaunch(
-                                                    request = QuickReplyRequest(
-                                                        cat = active.request.cat,
-                                                        subcat = mode.topic.subcat,
-                                                        topicId = active.request.post,
-                                                        page = mode.topic.page,
-                                                    ),
-                                                    initialQuotes = cards,
-                                                )
-                                            }
-                                            WritingSurface.FULL_EDITOR ->
-                                                onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
-                                        }
+                                        routeTopicQuote(
+                                            preset = active.writingSurfacePreset,
+                                            selection = preview,
+                                            onQuickReply = { quotes ->
+                                                prepareSheetQuotes(quotes) { cards ->
+                                                    quickReplyFor = QuickReplyLaunch(
+                                                        request = QuickReplyRequest(
+                                                            cat = active.request.cat,
+                                                            subcat = mode.topic.subcat,
+                                                            topicId = active.request.post,
+                                                            page = mode.topic.page,
+                                                        ),
+                                                        initialQuotes = cards,
+                                                    )
+                                                }
+                                            },
+                                            onFullEditor = { quotes ->
+                                                onReply(mode.topic.subcat, mode.topic.page, quotes)
+                                            },
+                                        )
                                     },
                                     // #823 — LONG press on « Citer » : one-shot override of the #806
                                     // preset — always the full-screen editor, through the same :app path
@@ -1581,6 +1650,28 @@ internal fun TopicContent(
                                     // decision (identical to the tap under the FULL_EDITOR preset).
                                     onQuoteFullEditorRequested = { preview ->
                                         onReply(mode.topic.subcat, mode.topic.page, listOf(preview))
+                                    },
+                                    onQuoteExcerpt = prepareSelectionQuote?.let { prepare ->
+                                        { target, selected ->
+                                            val surface = writingSurfaceFor(active.writingSurfacePreset, quoteCount = 1)
+                                            val openSheet: ((Int, Int) -> Unit)? = if (
+                                                surface == WritingSurface.SHEET
+                                            ) {
+                                                { subcat, page ->
+                                                    quickReplyFor = QuickReplyLaunch(
+                                                        request = QuickReplyRequest(
+                                                            cat = active.request.cat,
+                                                            subcat = subcat,
+                                                            topicId = active.request.post,
+                                                            page = page,
+                                                        ),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            }
+                                            prepare(target, selected, openSheet)
+                                        }
                                     },
                                     onEdit = onEdit,
                                     onEditFirstPost = onEditFirstPost,
@@ -1693,14 +1784,15 @@ internal fun TopicContent(
                     launch.request.page,
                     quotes,
                     launch.consumesBasket,
+                    launch.consumesInlineBasket,
                 )
             },
             // ED-88 (#1616) — the basket is emptied as soon as its citations are durable in the
             // draft (sealed C/Q transaction) : « Citer N » would only offer what is already done.
             // A failed or dormant delivery never signals, so the basket stays armed. Cards (opt-in
             // rendering) are transient and never signal either : they wait for the send below.
-            onQuotesDelivered = {
-                if (launch.consumesBasket) {
+            onQuotesDelivered = { delivery ->
+                if (launch.deliveredBasket(delivery, multiQuoteSelections)) {
                     onQuickReplyBasketConsumed(launch.request.cat, launch.request.topicId)
                 }
             },
@@ -2170,6 +2262,7 @@ private fun TopicLoadedContent(
     // STRAIGHT to the full-screen editor by the caller (never through writingSurfaceFor — the
     // gesture IS the one-shot routing decision, overriding the #806 preset).
     onQuoteFullEditorRequested: (selection: QuoteSelection) -> Unit,
+    onQuoteExcerpt: ((TopicExcerptTarget, PostSelectionQuoteCapture) -> Unit)?,
     onEdit: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onEditFirstPost: (subcat: Int, page: Int, numreponse: Int) -> Unit,
     onOpenPage: (Int) -> Unit,
@@ -2267,11 +2360,19 @@ private fun TopicLoadedContent(
             ).show()
         }
     }
-    // #509 — a post hidden (author blacklisted) while it sat in the multi-quote basket is dropped from
-    // the selection: the placeholder exposes no deselect affordance (decision #1), so leaving it
-    // selected would silently quote a masqué post. The basket is hoisted in :app; reuse its toggle.
-    LaunchedEffect(hiddenNumreponses, multiQuoteSelection) {
-        multiQuoteSelection.filter { it in hiddenNumreponses }.forEach { numreponse ->
+    // #509 — a reveal lasts for the current page. The list and the basket use the same reveal state.
+    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
+    // #1760 — forget reveals on unblock so a later block collapses those posts again.
+    LaunchedEffect(topic.page, hiddenNumreponses) {
+        revealedHiddenPosts = revealedHiddenPosts.intersect(hiddenNumreponses)
+    }
+    // #509/#1760 — discard selections that are still behind a placeholder, which has no deselect
+    // affordance. A revealed post stays quotable. The basket is hoisted in :app; reuse its toggle.
+    val collapsedNumreponses = remember(hiddenNumreponses, revealedHiddenPosts) {
+        hiddenNumreponses - revealedHiddenPosts
+    }
+    LaunchedEffect(collapsedNumreponses, multiQuoteSelection) {
+        multiQuoteSelection.filter { it in collapsedNumreponses }.forEach { numreponse ->
             // Removal is keyed on the numreponse alone (cf. toggled()) — resolve the hidden post
             // to rebuild a preview, or fall back to a tombstone if the page no longer carries it.
             val hidden = topic.posts.firstOrNull { it.numreponse == numreponse }
@@ -2310,9 +2411,12 @@ private fun TopicLoadedContent(
         userScrollEnabled = !zoomSuspendsScroll,
         selectionEpoch = selectionEpoch,
         multiQuoteSelection = multiQuoteSelection,
+        revealedHiddenPosts = revealedHiddenPosts,
+        onRevealHiddenPost = { revealedHiddenPosts = revealedHiddenPosts + it },
         pollManualExpanded = pollManualExpanded,
         onQuoteRequested = onQuoteRequested,
         onQuoteFullEditorRequested = onQuoteFullEditorRequested,
+        onQuoteExcerpt = onQuoteExcerpt,
         onToggleMultiQuote = onToggleMultiQuote,
         onEdit = onEdit,
         onOpenPage = onOpenPage,
@@ -2390,6 +2494,7 @@ private fun TopicLoadedContent(
         } else {
             null
         }
+        val canQuote = shouldShowQuoteAction(topic, state.isAuthenticated)
         PostMenuSheet(
             post = post,
             permalink = buildPostPermalink(
@@ -2426,13 +2531,13 @@ private fun TopicLoadedContent(
             // #291 — multi-quote toggle, same gate as « Citer » (quoting is a flavour of
             // replying; a locked topic or an anonymous session has nothing to quote).
             multiQuoteSelected = post.numreponse in multiQuoteSelection,
-            onToggleMultiQuote = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
+            onToggleMultiQuote = if (canQuote) {
                 { onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
             } else {
                 null
             },
-            onQuoteStart = if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
-                { onQuoteRequested(post.toQuoteSelection(topic.page, truncate = true)) }
+            onQuoteStart = if (canQuote) {
+                { onQuoteRequested(post.toQuoteSelection(topic.page, QuoteBody.Beginning)) }
             } else {
                 null
             },
@@ -2482,6 +2587,7 @@ internal fun TopicPostList(
     selectionEpoch: Int = 0,
     onQuoteRequested: (QuoteSelection) -> Unit = {},
     onQuoteFullEditorRequested: (QuoteSelection) -> Unit = {},
+    onQuoteExcerpt: ((TopicExcerptTarget, PostSelectionQuoteCapture) -> Unit)? = null,
     onToggleMultiQuote: (QuoteSelection) -> Unit = {},
     onEdit: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onOpenPage: (Int) -> Unit = {},
@@ -2497,17 +2603,30 @@ internal fun TopicPostList(
     onPollExpansionChanged: (Boolean) -> Unit = {},
     onClosePoll: () -> Unit = {},
     onLastReadMarkerMeasured: (Int) -> Unit = {},
+    revealedHiddenPosts: Set<Int> = emptySet(),
+    onRevealHiddenPost: (Int) -> Unit = {},
+    postActionsInteractive: Boolean = true,
 ) {
     val loaded = state.mode as TopicUiState.Mode.Loaded
     val topic = remember(loaded) { loaded.displayTopic }
     // Guest cards borrow the layout only. The menu gates its own actions against the actual topic.
     val projected = loaded.cachedLayout != null
+    val actionsInteractive = postActionsInteractive && !projected
     val hiddenNumreponses = loaded.hiddenNumreponses
     val staffByPseudo = loaded.staffByPseudo
     // Scroll-anchor (#104 follow-up): the post the reader was sent to (quote link, deep link, last-read).
     // Marked by tinting ONLY its identity band with tertiaryContainer (XaTriX: the left-rail attempt was
     // ugly; the old card+band double tint stays removed) — one subtle band, no layout shift.
-    val highlight = state.request.scrollTo
+    val readMarker = state.entryReadMarker?.takeIf { it.matches(topic) && it.landingId == state.placement().landingId }
+    val highlight = if (state.request.resumeFlagReading) {
+        readMarker?.takeIf { it.exact }?.targetId
+    } else {
+        state.request.scrollTo
+    }
+    val exactReadId = state.request.scrollTo.takeIf { state.request.forceRefresh && !state.request.resumeFlagReading }
+    val leadingMarkerPost = readMarker?.takeIf { it.beforePost }?.targetId
+    val resumeMarkerHeight = remember(readMarker) { mutableIntStateOf(0) }
+    PreservePositionOnResumeMarkerChange(listState, topic, state.landing, readMarker) { resumeMarkerHeight.intValue }
     // #874 — canonicalize the live session pseudo ONCE for the loaded list, then match the current
     // page's post authors once while building the set below. Lazy cards only consume the resulting
     // pseudo/set and never repeat either operation on recomposition. Both settings off and anonymous
@@ -2539,11 +2658,6 @@ internal fun TopicPostList(
                 .mapTo(mutableSetOf()) { post -> post.numreponse }
         }
     }
-    // #509 — posts the reader chose to reveal despite the author being blacklisted. Temporary and
-    // re-keyed on `topic.page`, not persisted: re-hiding on a page change is the intended "masqué by
-    // default" behaviour (decision #6). This composable instance is bound to one (cat, post), so the
-    // page is the only key dimension that matters here.
-    var revealedHiddenPosts by remember(topic.page) { mutableStateOf(emptySet<Int>()) }
     // #884 (vague 3) — list geometry switched by the « posts en pleine largeur » preference. The
     // historical values (#283 bottom clearance, #398 local side gutter, #287 8 dp rhythm) moved to
     // TopicListLayout.kt and stay byte-identical in card mode; full-width drops the side gutters
@@ -2564,11 +2678,9 @@ internal fun TopicPostList(
             // indicator live in the top app bar (tappable page pill → picker sheet), « Répondre »
             // in the bottom FAB cluster (#283), « Modifier le premier message » in the first
             // post's « … » menu (Phase 2D #148 gates unchanged), and the scrollTo indicator is
-            // gone (the amber highlight on arrival is the affordance). This LEAD slot must keep
-            // occupying index 0 unconditionally: every index-based scroll computation
-            // (ScrollToPost's `index + 1`, end-of-page `posts.size`, saved anchors #307, the
-            // re-anchor steps #412) assumes exactly one item before the posts — a poll-less topic
-            // renders it zero-size instead of dropping it.
+            // gone (the amber highlight on arrival is the affordance). The poll slot stays at
+            // index 0 even without a poll. Post indices start at 1, with the leading resume
+            // marker taking the successor's slot only during the flag landing.
             topic.poll?.let { poll ->
                 TopicPollCard(
                     poll = poll,
@@ -2603,13 +2715,7 @@ internal fun TopicPostList(
                 )
             }
         }
-        // #983 — indexed so a post can tell what FOLLOWS it (cf. TopicFollowingKind below). The key
-        // is unchanged (numreponse), so Lazy's item identity — and every #307/#412 anchor that
-        // depends on it — is untouched.
-        itemsIndexed(
-            items = topic.posts,
-            key = { _, post -> post.numreponse },
-        ) { index, post ->
+        val postRow: @Composable LazyItemScope.(Int, Post) -> Unit = { index, post ->
             // « Citer » is enabled whenever the topic is postable — the `bddpost`
             // reply form was present (#213, same gate as Reply). It does NOT depend
             // on parsing a per-post quote link: HFR identifies the cited post by
@@ -2619,28 +2725,28 @@ internal fun TopicPostList(
             // hides Citer. `quoteRef` is retained in the typed selection locator when known and
             // may be null; the topic materialiser deliberately keeps its proven numrep-only
             // network contract.
-            // « Citer » and the « + » multi-quote affordance share ONE gate (multi-quote is a
-            // flavour of quoting : a topic the user cannot reply to has nothing to quote). Deriving
-            // both inside the same branch keeps them in lock-step — they can never drift apart — and
-            // avoids a second decision point in this already-dense list builder.
+            // #1760 — tap, long press, text selection and the « + » toggle share the reply gate
+            // for every full card, including a blocked author's post the reader has revealed.
             val quoteAction: (() -> Unit)?
-            // #823 — the « Citer » long press (full-editor override) is derived INSIDE the same
-            // branch as the tap, so the gesture can never outlive or outreach « Citer » itself
-            // (a non-postable topic exposes neither).
+            val quoteSelectionAction: ((QuoteBody.Excerpt) -> Unit)?
             val quoteLongPressAction: (() -> Unit)?
             val multiQuoteToggle: (() -> Unit)?
+            // Cached cards keep the authenticated layout until revalidation grants write actions.
             if (shouldShowQuoteAction(topic, state.isAuthenticated)) {
                 quoteAction = { if (!projected) onQuoteRequested(post.toQuoteSelection(topic.page)) }
+                quoteSelectionAction = if (!actionsInteractive) null else {
+                    { body -> onQuoteRequested(post.toQuoteSelection(topic.page, body)) }
+                }
                 quoteLongPressAction = { if (!projected) onQuoteFullEditorRequested(post.toQuoteSelection(topic.page)) }
                 multiQuoteToggle = { if (!projected) onToggleMultiQuote(post.toQuoteSelection(topic.page)) }
             } else {
                 quoteAction = null
+                quoteSelectionAction = null
                 quoteLongPressAction = null
                 multiQuoteToggle = null
             }
-            // Phase 2D (#147) — « Modifier » is exposed by HFR only on the
-            // user's own posts of an unlocked topic. Same canReply gate as
-            // Citer (#213) to refuse a read-only topic (no reply form).
+            // #147 — preserve server edit rights (including moderators) and the ownership fallback
+            // on a writable topic.
             val editAction: (() -> Unit)? = if (
                 shouldShowEditAction(topic, post, state.isAuthenticated, state.connectedPseudo)
             ) {
@@ -2657,14 +2763,8 @@ internal fun TopicPostList(
             // #509 — a blacklisted author's post is replaced by a collapsed placeholder (the post is
             // kept in the list to preserve index/anchor/numreponse invariants), until the reader taps
             // « Afficher ». The placeholder exposes no quote/edit/menu action by design (decision #1).
-            // Vague 3 (#600) — traversing « Dernier message lu » separator BELOW the last-read post
-            // (mockup « Lecture A »). Rendered INSIDE this post's item (a Column, not an extra list
-            // item) so every index-based scroll computation stays untouched (lead item + posts.size
-            // invariants). Gated on forceRefresh: #231 sets it ONLY on a drapeau/flag tap — the one
-            // navigation whose scrollTo semantically IS « last read ». A quote jump / deep link
-            // (forceRefresh=false) keeps the #104 band tint alone; the amber arrival flash (#200)
-            // is a third, independent layer.
-            val showLastReadMarker = shouldShowLastReadMarker(state.request, post.numreponse)
+            val marker = readMarker?.takeIf { it.targetId == post.numreponse }
+            val trailingMarker = marker?.beforePost == false || exactReadId == post.numreponse
             // #983 — the flat shell's closing hairline is drawn only at an ordinary post → ordinary
             // post boundary: everywhere else the NEXT element brings its own boundary (the separator's
             // 2.dp rules, a placeholder's card border, a closing island's border) and the two traits
@@ -2674,8 +2774,10 @@ internal fun TopicPostList(
             // trailing post declares NONE rather than guessing which island will close the list.
             val nextPost = topic.posts.getOrNull(index + 1)
             val followingKind = when {
-                showLastReadMarker -> TopicFollowingKind.NON_POST
+                trailingMarker -> TopicFollowingKind.NON_POST
                 nextPost == null -> TopicFollowingKind.NONE
+                readMarker?.beforePost == true && readMarker.targetId == nextPost.numreponse ->
+                    TopicFollowingKind.NON_POST
                 isHiddenPost(nextPost, hiddenNumreponses, revealedHiddenPosts) ->
                     TopicFollowingKind.NON_POST
                 else -> TopicFollowingKind.POST
@@ -2691,7 +2793,7 @@ internal fun TopicPostList(
                 if (isHiddenPost(post, hiddenNumreponses, revealedHiddenPosts)) {
                     HiddenPostCard(
                         author = post.author,
-                        onReveal = { revealedHiddenPosts = revealedHiddenPosts + post.numreponse },
+                        onReveal = { onRevealHiddenPost(post.numreponse) },
                         // #884 — the placeholder is an island too: it stays an inset card
                         // (revealing swaps in the full-width post).
                         modifier = islandModifier,
@@ -2712,6 +2814,15 @@ internal fun TopicPostList(
                         // is on (the signature is always parsed/cached on the Post; this is render-only).
                         showSignature = state.showSignatures,
                         onQuote = quoteAction,
+                        onQuoteSelection = quoteSelectionAction,
+                        onQuoteExcerpt = onQuoteExcerpt?.takeIf { quoteSelectionAction != null }?.let { quote ->
+                            { selected ->
+                                quote(
+                                    TopicExcerptTarget(post, topic.page, post.numreponse in revealedHiddenPosts),
+                                    selected,
+                                )
+                            }
+                        },
                         // #823 — full-editor long-press override, same gate as « Citer »
                         // (derived together above).
                         onQuoteLongPress = quoteLongPressAction,
@@ -2730,6 +2841,8 @@ internal fun TopicPostList(
                         // #884 — « posts en pleine largeur »: boundary-less card, full bleed.
                         flat = state.fullWidthPosts,
                         postHeaderEmphasis = state.postHeaderEmphasis,
+                        postActions = state.postActions,
+                        actionsInteractive = actionsInteractive,
                         // #983 — who closes this post's bottom edge (derived above).
                         flatBottomEdge = flatBottomEdge,
                         // #874 — Q4 and P1 are independent: an own post carrying an auto-citation
@@ -2738,21 +2851,37 @@ internal fun TopicPostList(
                         egoPostHighlighted = post.numreponse in egoPostNumreponses,
                     )
                 }
-                if (showLastReadMarker) {
+                if (trailingMarker) {
                     // #983 — the separator owns its own symmetric vertical rhythm in full-width
                     // (no container adds a gap there), and stays edge to edge like the posts it cuts
                     // through — it is a rule, not an island card.
                     // #1137 — measured where it is composed, OUTSIDE the separator padding (the
                     // outer modifier sees the padded size) : the flag landing puts the marker's top
-                    // edge on the landing line, i.e. keeps exactly this many px of the item on
-                    // screen.
+                    // edge at mid-screen at the lowest.
                     LastReadMarker(
                         modifier = Modifier
-                            .onSizeChanged { onLastReadMarkerMeasured(it.height) }
+                            .onSizeChanged {
+                                if (marker != null) resumeMarkerHeight.intValue = it.height
+                                onLastReadMarkerMeasured(it.height)
+                            }
                             .separatorPadding(state.fullWidthPosts),
+                        resume = marker?.exact == false,
                     )
                 }
             }
+        }
+        val split = leadingMarkerPost?.let(topic.posts::itemIndex)?.minus(1)
+        if (split == null) {
+            itemsIndexed(topic.posts, key = { _, post -> post.numreponse }, itemContent = postRow)
+        } else {
+            itemsIndexed(topic.posts.subList(0, split), key = { _, post -> post.numreponse }, itemContent = postRow)
+            item(key = TOPIC_RESUME_MARKER_KEY) {
+                LastReadMarker(Modifier.separatorPadding(state.fullWidthPosts), resume = true)
+            }
+            itemsIndexed(
+                topic.posts.subList(split, topic.posts.size),
+                key = { _, post -> post.numreponse },
+            ) { index, post -> postRow(split + index, post) }
         }
         // #379 — explicit end-of-topic marker after the last post of the LAST page. The
         // « page X/Y » counter (#284) lets the reader deduce it; this says it. Reflects the
@@ -2803,6 +2932,46 @@ internal fun TopicPostList(
     }
 }
 
+/** Transfer the viewport anchor if revalidation removes its post or the leading marker row. */
+@Composable
+private fun PreservePositionOnResumeMarkerChange(
+    list: LazyListState,
+    topic: Topic,
+    landing: TopicUiState.Landing,
+    marker: TopicUiState.EntryReadMarker?,
+    markerHeightPx: () -> Int,
+) {
+    val previous = remember(list, topic.cat, topic.post, topic.page) {
+        mutableStateOf<TopicUiState.EntryReadMarker?>(null)
+    }
+    var terminalTransfer by remember(previous) { mutableStateOf<TopicUiState.EntryReadMarker?>(null) }
+    SideEffect {
+        val old = previous.value
+        if (old != null && old != marker && landing !is TopicUiState.Landing.Pending) {
+            val firstKey = list.firstVisibleItemKey()
+            when {
+                old.exact && marker?.landingId == old.landingId && firstKey == old.targetId -> {
+                    if (marker.beforePost) {
+                        topic.posts.itemIndex(marker.targetId)?.let { list.requestScrollToItem(it) }
+                    } else {
+                        terminalTransfer = marker
+                    }
+                }
+                old.beforePost && marker?.beforePost != true && firstKey == TOPIC_RESUME_MARKER_KEY -> {
+                    topic.posts.itemIndex(old.targetId)?.let { list.requestScrollToItem(it) }
+                }
+            }
+        }
+        previous.value = marker
+    }
+    val transfer = terminalTransfer?.takeIf { it == marker }
+    LaunchedEffect(transfer) {
+        val index = transfer?.targetId?.let(topic.posts::itemIndex) ?: return@LaunchedEffect
+        list.landOn(index, LandingAlignment.LastReadMarker(markerHeightPx))
+        terminalTransfer = null
+    }
+}
+
 /** #382 — the single list-level double-tap detector, exposed for mounted gesture coverage. */
 internal fun Modifier.topicDoubleTapRefresh(
     enabled: Boolean = true,
@@ -2828,7 +2997,7 @@ internal fun Modifier.topicDoubleTapRefresh(
 // #983 — [modifier] carries the separator's own vertical rhythm in full-width mode
 // (`Modifier.separatorPadding`): no container inserts a gap there, so the marker must be symmetric
 // on its own. It stays traversing (no horizontal inset) — cf. separatorPadding's KDoc.
-internal fun LastReadMarker(modifier: Modifier = Modifier) {
+internal fun LastReadMarker(modifier: Modifier = Modifier, resume: Boolean = false) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -2841,7 +3010,7 @@ internal fun LastReadMarker(modifier: Modifier = Modifier) {
             color = ruleColor,
         )
         Text(
-            text = stringResource(R.string.topic_last_read_marker),
+            text = stringResource(if (resume) R.string.topic_resume_marker else R.string.topic_last_read_marker),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
@@ -3376,6 +3545,8 @@ internal fun TopicPostCard(
     flat: Boolean = false,
     /** #595 nuit F — optional vivid accent identity band; default keeps historical subtle tint. */
     postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    postActions: PostActionPreferences = PostActionPreferences(),
+    actionsInteractive: Boolean = true,
     /**
      * #983 — forwarded to [ReadingPostCard]: whether this flat post draws its own closing hairline, or
      * draws none — because what follows brings its own boundary (separator rule, island border), or
@@ -3397,6 +3568,8 @@ internal fun TopicPostCard(
      */
     egoPostHighlighted: Boolean = false,
     onQuote: (() -> Unit)?,
+    onQuoteSelection: ((QuoteBody.Excerpt) -> Unit)? = null,
+    onQuoteExcerpt: ((PostSelectionQuoteCapture) -> Unit)? = null,
     /**
      * #823 — LONG press on « Citer » : opens the full-screen editor directly, a one-shot override
      * of the #806 writing-surface preset (decided at gesture time ; under the FULL_EDITOR preset
@@ -3420,14 +3593,14 @@ internal fun TopicPostCard(
     onCitedBadgeClick: (Post) -> Unit = {},
     /**
      * #436 — true when this post sits in the multi-quote basket (#291). Marks the card with a
-     * primary border and flips the footer toggle to « ✓ Cité », so the selection is visible without
+     * primary border and flips the toggle to a check mark, so the selection is visible without
      * opening the per-post menu (dev feedback by Dintr-un lemn). The dynamic « Ajouté à la citation »
      * pill was DROPPED (#882 P1): it grew the card on every tap and shifted the whole content below
      * it — the border + button flip + TalkBack `selected` state carry the signal without layout shift.
      */
     multiQuoteSelected: Boolean = false,
     /**
-     * #436 — toggles this post in/out of the multi-quote basket directly from the card footer
+     * #436 — toggles this post in/out of the multi-quote basket directly from the card
      * (RF1 quote+/quote- parity), without opening the « … » menu. Null under the same gate as
      * « Citer » (a non-postable topic has nothing to quote), so the « + » action and « Citer »
      * appear together or not at all. The same [multiQuoteSelected] flag drives the glyph/label
@@ -3457,10 +3630,15 @@ internal fun TopicPostCard(
             staffByPseudo = staffByPseudo,
         )
     }
-    // #436 — the per-post actions row (Citer / Modifier / multi-quote) is gated as a unit. Computed
-    // once so the shared card receives either the whole footer or null; its body then owns the card's
-    // bottom padding only in the null branch, keeping the body↔card gap at m.cardBodyBottom.
-    val hasFooter = onQuote != null || onEdit != null || onToggleMultiQuote != null
+    val quoteLongPressLabel = stringResource(R.string.topic_post_quote_full_editor)
+    val actions = PostActions(
+        onQuote = onQuote,
+        onToggleMultiQuote = onToggleMultiQuote,
+        onEdit = onEdit,
+        multiQuoteSelected = multiQuoteSelected,
+        quoteLongPress = onQuoteLongPress?.let { PostQuoteLongPress(quoteLongPressLabel, it) },
+        interactive = actionsInteractive,
+    )
     // #882 P1 — only the STABLE citation-count pill gates the badges strip now: the dynamic
     // « Ajouté à la citation » pill is gone, so multi-quote selection never grows the card.
     val hasBadges = citedCount > 0
@@ -3469,6 +3647,7 @@ internal fun TopicPostCard(
         stringResource(R.string.topic_post_moderation_state_description)
     ReadingPostCard(
         post = post,
+        leadingSelectionActions = richQuoteSelectionActions(onQuoteExcerpt, onQuoteSelection),
         selectionEpoch = selectionEpoch,
         presentation = ReadingPostCardPresentation(
             showSignature = showSignature,
@@ -3526,6 +3705,7 @@ internal fun TopicPostCard(
                     onOpenProfile = onOpenProfile,
                     onOpenMenu = onOpenMenu,
                     supportingContentColorOverride = supportingContentColorOverride,
+                    actions = actions.forHeader(postActions),
                     // #1070 — share the body gutter while keeping the band's own vertical spacing.
                     modifier = Modifier.padding(
                         horizontal = m.cardBodyHorizontal,
@@ -3549,25 +3729,16 @@ internal fun TopicPostCard(
         } else {
             null
         },
-        footer = if (hasFooter) {
+        footer = actions.takeIf { postActions.placement.showsBottom && !it.isEmpty }?.let {
             {
-                TopicPostActions(
-                    onQuote = onQuote,
-                    onQuoteLongPress = onQuoteLongPress,
-                    onEdit = onEdit,
-                    onToggleMultiQuote = onToggleMultiQuote,
-                    multiQuoteSelected = multiQuoteSelected,
-                    // Reinjected paddings (#351/#882 P1): the actions row keeps the body gutters
-                    // but NO vertical margins any more — the 48 dp M3 touch target of its buttons
-                    // IS the row's layout (the ~14 dp of built-in minimumInteractiveComponentSize
-                    // whitespace around the 20 dp label already provides the breathing room that
-                    // the old m.postSpacing/m.cardBodyBottom paddings duplicated, inflating the
-                    // footer to ~64 dp for 20 dp of useful text).
-                    modifier = Modifier.padding(horizontal = m.cardBodyHorizontal),
+                PostActionRow(
+                    actions = it,
+                    format = postActions.format,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = m.cardBodyHorizontal)
+                        .testTag(TOPIC_POST_ACTIONS_ROW_TAG),
                 )
             }
-        } else {
-            null
         },
     )
 }
@@ -3581,7 +3752,7 @@ internal const val TOPIC_POST_IDENTITY_BAND_TAG = "TopicPostIdentityBand"
  * pseudo, date, optional `⋯` trailing — lives in `:core:ui`; the topic-specific bits stay here:
  *  - `pseudo` slot — the pseudo (gold-sheen [CreatorPseudoText] for an RF2 creator #221, plain
  *    ellipsised text otherwise), tappable to open the profile (#208);
- *  - `dateTrailing` slot — the compact « · édité » marker (#483) when the post was edited;
+ *  - `moodIcon` and `editedLabel` — the mood icon (#340) and the edit marker (#483);
  *  - `trailing` slot — the per-post `⋯` contextual-menu glyph (#362).
  * Profile-tap labels/min-size and the pseudo's no-min-size convention come from the primitive.
  */
@@ -3595,6 +3766,7 @@ private fun TopicPostIdentityHeader(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     supportingContentColorOverride: Color? = null,
+    actions: PostHeaderActions? = null,
 ) {
     // Phase 2 finish (#208) — tapping the avatar OR the author pseudo opens the profile bottom sheet
     // when `onOpenProfile` is non-null (the date stays inert: review feedback I6). The min-size on the
@@ -3608,11 +3780,12 @@ private fun TopicPostIdentityHeader(
     PostIdentityHeader(
         author = post.author,
         avatarUrl = post.avatarUrl,
-        dateText = post.date.asTopicDate(),
+        date = rememberPostHeaderDate(post.date),
         modifier = modifier,
         onAvatarClick = onOpenProfile,
         onAvatarClickLabel = openProfileLabel,
         supportingContentColorOverride = supportingContentColorOverride,
+        actions = actions,
         // #208 — the avatar carries the 48dp-compliant tap target; the pseudo is a convenience tap at
         // its natural text height (the primitive omits the min-size box on the supplied pseudo slot).
         pseudo = {
@@ -3661,33 +3834,8 @@ private fun TopicPostIdentityHeader(
                 authorRole?.let { AuthorRolePill(role = it) }
             }
         },
-        // #340/#483 — one existing dateTrailing slot owns both optional markers. The mood comes
-        // first, then « · édité », so the visual order remains date → icon → edited without adding
-        // another slot to the shared identity primitive.
-        dateTrailing = if (post.msgIcon != null || post.editedAt != null) {
-            {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    post.msgIcon?.let { msgIcon -> PostMoodIcon(n = msgIcon) }
-                    if (post.editedAt != null) {
-                        val editedLabel = stringResource(R.string.topic_post_edited_inline)
-                        Text(
-                            // « · » is a decorative separator — TalkBack reads the contentDescription
-                            // (« édité »), so the dot is never vocalised.
-                            text = "· $editedLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = supportingContentColorOverride
-                                ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { contentDescription = editedLabel },
-                        )
-                    }
-                }
-            }
-        } else {
-            null
-        },
+        moodIcon = post.msgIcon,
+        editedLabel = if (post.editedAt != null) stringResource(R.string.topic_post_edited_inline) else null,
         // #362 — per-post contextual menu trigger, flush right of the header. A text glyph, not a
         // Material icon (detekt ForbiddenImport blocks androidx.compose.material.*) — same pattern as
         // PageFab/ReplyFab. Its 48dp touch target sits in the trailing slot, never inflating the pseudo.
@@ -3765,143 +3913,11 @@ private fun TopicPostBadges(
 /** #882 P1 — test hook for the footer actions row (height / layout-stability assertions). */
 const val TOPIC_POST_ACTIONS_ROW_TAG = "topic_post_actions_row"
 
-/**
- * #146/#147/#436 — the topic post card's footer actions (Modifier / multi-quote « + » / Citer),
- * rendered (via [ReadingPostCard]'s footer slot) right-aligned and as sober TextButtons so they stay
- * subordinate to the post content. Horizontal gutters ride on [modifier] (reinjected by the call
- * site). « Supprimer » (#292) moved to the contextual menu (#418).
- *
- * #882 P1 — the row IS the 48 dp M3 touch target: no vertical margins are stacked around it any
- * more (the buttons' own `minimumInteractiveComponentSize` whitespace is the breathing room). The
- * `heightIn(min = …)` guard is a MINIMUM, never a fixed height: under a large fontScale the grown
- * buttons make the row taller — labels must never clip.
- */
-// LongParameterList: state-hoisted Composable, each param has a distinct call-site.
-@Suppress("LongParameterList")
-@Composable
-private fun TopicPostActions(
-    onQuote: (() -> Unit)?,
-    // #823 — LONG press on « Citer » : straight to the full-screen editor (one-shot override of
-    // the #806 writing-surface preset). Null keeps a plain tap-only « Citer ».
-    onQuoteLongPress: (() -> Unit)?,
-    onEdit: (() -> Unit)?,
-    onToggleMultiQuote: (() -> Unit)?,
-    multiQuoteSelected: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val readingColors = readingContentColors()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag(TOPIC_POST_ACTIONS_ROW_TAG),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        if (onEdit != null) {
-            TextButton(
-                onClick = onEdit,
-                colors = ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor),
-            ) {
-                Text(text = stringResource(R.string.topic_post_edit))
-            }
-        }
-        if (onToggleMultiQuote != null) {
-            // #436 — per-post add/remove to the multi-quote basket (RF1 quote+/quote- parity), next to
-            // « Citer » (same gate). The glyph + word switch on multiQuoteSelected, echoing the card
-            // border. The colour (muted onSurfaceVariant when absent, primary when present) is a
-            // SECONDARY cue : the « + »/« ✓ » glyph and the word change carry the state without relying
-            // on colour. TalkBack reads the long add/remove label via contentDescription, not the glyph.
-            val mqContentDesc = stringResource(
-                if (multiQuoteSelected) {
-                    R.string.topic_post_menu_multi_quote_remove
-                } else {
-                    R.string.topic_post_menu_multi_quote_add
-                },
-            )
-            TextButton(
-                onClick = onToggleMultiQuote,
-                colors = if (multiQuoteSelected) {
-                    ButtonDefaults.textButtonColors(contentColor = readingColors.linkColor)
-                } else {
-                    ButtonDefaults.textButtonColors(
-                        contentColor = readingColors.onBodyVariant,
-                    )
-                },
-                // #436 — the contentDescription carries the ACTION (« Ajouter/Retirer de la citation
-                // multiple »); `selected` carries the STATE so TalkBack announces « sélectionné »
-                // independently of the action verb (a real toggle, not a one-shot button). Sighted
-                // state stays non-colour-only via the glyph + word + border.
-                modifier = Modifier.semantics {
-                    contentDescription = mqContentDesc
-                    selected = multiQuoteSelected
-                },
-            ) {
-                Text(
-                    text = stringResource(
-                        if (multiQuoteSelected) {
-                            R.string.topic_post_multiquote_remove_short
-                        } else {
-                            R.string.topic_post_multiquote_add_short
-                        },
-                    ),
-                )
-            }
-        }
-        if (onQuote != null) {
-            QuoteTextButton(onQuote = onQuote, onQuoteLongPress = onQuoteLongPress)
-        }
-    }
-}
-
-/**
- * #823 — the « Citer » footer action, hand-rolled so a LONG press can open the full-screen editor
- * directly (a one-shot override of the #806 writing-surface preset ; under the FULL_EDITOR preset
- * the gesture is identical to the tap). A real M3 [TextButton] is a Surface(onClick) whose inner
- * clickable swallows the pointer input of any combinedClickable stacked on its modifier — the same
- * trap as the FABs (#436/#822, pinned by [MultiQuoteFabClearTest]) — so this button carries the
- * combinedClickable itself. Shape / labelLarge / primary content colour / content padding / min
- * size / 48 dp touch target replicate the M3 TextButton defaults of the sibling footer actions,
- * and combinedClickable brings the built-in long-press haptics plus the TalkBack announcement via
- * onLongClickLabel. A null [onQuoteLongPress] falls back to a plain clickable so no long-press
- * semantics are advertised (ForumListRow idiom, #457).
- */
-@Composable
-private fun QuoteTextButton(onQuote: () -> Unit, onQuoteLongPress: (() -> Unit)?) {
-    val readingColors = readingContentColors()
-    val longPressLabel = stringResource(R.string.topic_post_quote_full_editor)
-    val interaction = if (onQuoteLongPress != null) {
-        Modifier.combinedClickable(
-            onClick = onQuote,
-            onLongClick = onQuoteLongPress,
-            onLongClickLabel = longPressLabel,
-            role = Role.Button,
-        )
-    } else {
-        Modifier.clickable(role = Role.Button, onClick = onQuote)
-    }
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(ButtonDefaults.textShape)
-            .then(interaction)
-            .defaultMinSize(minWidth = ButtonDefaults.MinWidth, minHeight = ButtonDefaults.MinHeight)
-            .padding(ButtonDefaults.TextButtonContentPadding),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.topic_post_quote),
-            color = readingColors.linkColor,
-            style = MaterialTheme.typography.labelLarge,
-        )
-    }
-}
-
 private val topicDateFormatter = DateTimeFormatter
     .ofPattern("dd/MM/yyyy HH:mm:ss", Locale.FRANCE)
     .withZone(ZoneId.of("Europe/Paris"))
 
-// `internal` (#362): PostMenuSheet renders the post date and the « Édité le … » line with the
-// exact same format as the post header, so both surfaces always agree.
+// The post menu always shows the complete date, which the header may shorten.
 internal fun java.time.Instant.asTopicDate(): String = topicDateFormatter.format(this)
 
 /**
@@ -4134,6 +4150,7 @@ internal fun TopicBottomActionsHost(
             onReply = { readable?.let { onReply(it.topic.subcat, it.topic.page) } },
             onMultiQuote = { readable?.let { onMultiQuote(it.topic.subcat, it.topic.page) } },
             onClearMultiQuote = onClearMultiQuote,
+            quotesReplaceReply = state.postActions.quotesReplaceReply,
         )
     }
 }
@@ -4148,11 +4165,11 @@ internal fun TopicBottomActionsHost(
  * small-FAB footprint, empty-but-measured while unavailable, so nothing ever shifts sideways when an
  * affordance (dis)appears — page 1 hides ‹ without moving ›, and « Répondre » materialising after
  * the parse no longer displaces the page FABs under the user's finger (misclics,
- * dev feedback antiseptiqueIncolore). Two deliberate exceptions:
+ * dev feedback antiseptiqueIncolore). Two deliberate choices:
  *  - the #383 « FABs de page » preference OFF drops the ‹/› SLOTS entirely (the user opted out of
  *    page navigation here; there is nothing to keep stable);
- *  - the « ❝N » multi-quote slot is reserved like the others (its arming is a user action, but its
- *    appearance must not shift « Répondre »).
+ *  - « ❝N » and « Répondre » share the last slot by default, or « ❝N » gets its own at the far left.
+ *    Both slots measure the 48.dp touch target of the M3 reply FAB: arming the basket moves nothing.
  * An empty slot renders nothing and carries no semantics — invisible to TalkBack.
  */
 @Composable
@@ -4171,6 +4188,7 @@ private fun TopicBottomActions(
     onReply: () -> Unit,
     onMultiQuote: () -> Unit,
     onClearMultiQuote: () -> Unit,
+    quotesReplaceReply: Boolean,
 ) {
     val previousLabel = stringResource(R.string.topic_fab_previous_page)
     val nextLabel = stringResource(R.string.topic_fab_next_page)
@@ -4180,16 +4198,14 @@ private fun TopicBottomActions(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // #291/#599 — the « ❝N » multi-quote slot sits at the FAR LEFT of the cluster: arming the
-        // basket materialises it without shifting ‹ › ✎ (nothing is to its left), and while empty
-        // its reserved footprint reads as leading whitespace instead of a hole inside the cluster.
-        // NOT governed by the #383 page-FABs preference: it is a write affordance the user
-        // explicitly armed, not page navigation (call-site zeroes the count when quoting is
-        // unavailable).
-        FabSlot(visible = multiQuoteCount > 0) {
+        val quotes: @Composable () -> Unit = {
             MultiQuoteFab(count = multiQuoteCount, onClick = onMultiQuote, onClear = onClearMultiQuote)
         }
-        // #383 — the preference only governs the ‹/› page FABs; « Répondre » keeps its own gate.
+        // With both buttons kept, « ❝N » has its own reserved slot at the far left: arming moves nothing.
+        if (!quotesReplaceReply) {
+            FabSlot(visible = multiQuoteCount > 0, size = WriteFabSlotSize, content = quotes)
+        }
+        // #383 — the preference only governs the ‹/› page FABs; the write slot keeps its own gate.
         if (showPageFabs) {
             FabSlot(visible = canGoPrevious) {
                 PageFab(
@@ -4212,8 +4228,15 @@ private fun TopicBottomActions(
                 )
             }
         }
-        FabSlot(visible = showReply) {
-            ReplyFab(onClick = onReply)
+        // By default an armed basket takes the pencil's place, so a tap there cannot open a reply
+        // without the selected quotes. The call-site zeroes the count when quoting is unavailable.
+        val quotesInReplySlot = quotesReplaceReply && multiQuoteCount > 0
+        FabSlot(visible = showReply || quotesInReplySlot, size = WriteFabSlotSize) {
+            if (quotesInReplySlot) {
+                quotes()
+            } else {
+                ReplyFab(onClick = onReply)
+            }
         }
     }
 }
@@ -4224,17 +4247,17 @@ private fun TopicBottomActions(
  * slot may grow past the minimum for a two-digit count — the rare 9→10 growth is accepted.
  */
 @Composable
-private fun FabSlot(visible: Boolean, content: @Composable () -> Unit) {
+private fun FabSlot(visible: Boolean, size: Dp = PageFabDefaults.Size, content: @Composable () -> Unit) {
     Box(
-        modifier = Modifier.sizeIn(
-            minWidth = PageFabDefaults.Size,
-            minHeight = PageFabDefaults.Size,
-        ),
+        modifier = Modifier.sizeIn(minWidth = size, minHeight = size),
         contentAlignment = Alignment.Center,
     ) {
         if (visible) content()
     }
 }
+
+/** The M3 small FAB measures its 48.dp touch target, not its 40.dp visual. */
+private val WriteFabSlotSize = 48.dp
 
 // `internal` (#436): MultiQuoteFabClearTest mounts the FAB directly to pin the « Tout vider »
 // long-press wiring (tap → onClick, long press → onClear) without standing up the whole screen.
@@ -4313,7 +4336,12 @@ internal data class QuickReplyLaunch(
     val consumesBasket: Boolean = false,
     /** ED-132: an old saver tail was dropped; no legacy coordinates are read. */
     val legacyQuoteRequestDropped: Boolean = false,
-)
+    /** Set at launch since cards can be removed or dropped on restoration. */
+    val consumesInlineBasket: Boolean = consumesBasket && initialQuotes.isEmpty(),
+) {
+    fun deliveredBasket(delivery: PendingInlineQuoteRequest, basket: List<QuoteSelection>): Boolean =
+        consumesInlineBasket && delivery.covers(QuoteScope.Topic(request.cat, request.topicId), basket)
+}
 
 /**
  * The quick-reply sheet's mount-point state — non-null while the sheet is up, null once dismissed
@@ -4344,7 +4372,7 @@ internal val QuickReplyLaunchSaver: Saver<QuickReplyLaunch?, Any> = listSaver<Qu
     save = { launch ->
         if (launch == null) emptyList() else listOf(
             launch.request.cat, launch.request.subcat, launch.request.topicId,
-            launch.request.page, launch.consumesBasket, launch.legacyQuoteRequestDropped,
+            launch.request.page, launch.consumesBasket, launch.legacyQuoteRequestDropped, launch.consumesInlineBasket,
         )
     },
     restore = { saved ->
@@ -4357,6 +4385,7 @@ internal val QuickReplyLaunchSaver: Saver<QuickReplyLaunch?, Any> = listSaver<Qu
             ),
             consumesBasket = saved[4] as Boolean,
             legacyQuoteRequestDropped = saved.getOrNull(5) as? Boolean ?: (saved.size > QUICK_REPLY_SAVER_HEADER_SIZE),
+            consumesInlineBasket = saved.getOrNull(6) as? Boolean ?: false,
         )
     },
 )
@@ -4388,6 +4417,20 @@ internal fun writingSurfaceFor(preset: WritingSurfacePreset, quoteCount: Int): W
         if (quoteCount >= MULTI_QUOTE_FULL_EDITOR_THRESHOLD) WritingSurface.FULL_EDITOR else WritingSurface.SHEET
 }
 
+/** Both direct quote gestures pass through the same single-quote preset. */
+internal fun routeTopicQuote(
+    preset: WritingSurfacePreset,
+    selection: QuoteSelection,
+    onQuickReply: (List<QuoteSelection>) -> Unit,
+    onFullEditor: (List<QuoteSelection>) -> Unit,
+) {
+    val quotes = listOf(selection)
+    when (writingSurfaceFor(preset, quoteCount = quotes.size)) {
+        WritingSurface.SHEET -> onQuickReply(quotes)
+        WritingSurface.FULL_EDITOR -> onFullEditor(quotes)
+    }
+}
+
 /**
  * #604 lot 3 — cadrage Codex : « 3 citations = plein écran », a named constant. Since #806 the
  * user setting is the PRESET above ; this threshold remains a constant guarding the
@@ -4398,11 +4441,11 @@ internal const val MULTI_QUOTE_FULL_EDITOR_THRESHOLD = 3
 // #604/#1074 — typed locator + quote-card snapshot, built AT SELECTION TIME where the full Post and
 // its page are in scope (the cards never re-parse a post; the exact [quotemsg] is fetched at
 // materialisation). The app-level basket completes identity with QuoteScope.
-internal fun Post.toQuoteSelection(page: Int, truncate: Boolean = false): QuoteSelection = QuoteSelection(
+internal fun Post.toQuoteSelection(page: Int, body: QuoteBody = QuoteBody.Full): QuoteSelection = QuoteSelection(
     locator = QuoteLocator(page = page, numreponse = numreponse, ref = quoteRef),
     author = author,
     excerpt = postContentExcerpt(content),
-    truncate = truncate,
+    body = body,
 )
 
 internal fun shouldEnableReply(topic: Topic, isAuthenticated: Boolean): Boolean =
@@ -4467,15 +4510,6 @@ internal fun shouldShowEditAction(
 // #292 — « Supprimer » shares the « Modifier » gate: HFR exposes deletion through the same edit
 // form, so any post the user can edit, they can delete. The first-post exclusion (deleting it would
 // remove the whole topic) is applied at the call site by position, not here.
-// #600 (vague 3) — « Dernier message lu » separator gate. `forceRefresh` is #231's flag-tap
-// marker: the ONE navigation whose scrollTo is semantically « last read » (the flag handler only
-// sets scrollTo when resuming at the last-read page). Since #895, pagination and citation jumps
-// happen in-VM and can preserve these request fields instead of rebuilding the route. This gate is
-// intentionally unchanged for the beta; #953/F4 tracks the marker that can therefore outlive its
-// landing. If forceRefresh ever grows another producer, give this semantic its own field first.
-internal fun shouldShowLastReadMarker(request: TopicRequest, numreponse: Int): Boolean =
-    request.forceRefresh && request.scrollTo == numreponse
-
 // #509 → #983 — a post renders as the collapsed blacklist placeholder while its author is hidden
 // AND the reader has not revealed it. Extracted because #983 needs the same predicate on the NEXT
 // post (a placeholder is an island, so the post above it must not draw its hairline), and two

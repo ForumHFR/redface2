@@ -1,6 +1,8 @@
 package fr.forumhfr.redface2.core.domain.editor
 
 import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.write.PostExcerptResult
+import fr.forumhfr.redface2.core.model.write.PostExcerptSelection
 
 /**
  * Capability exposed to editor features: turn raw BBCode written by the user into a
@@ -11,4 +13,10 @@ import fr.forumhfr.redface2.core.model.PostContent
  */
 fun interface BbcodePreviewParser {
     fun parsePreview(bbcode: String): PostContent
+
+    suspend fun resolveExcerpt(
+        source: String?,
+        displayed: PostContent,
+        selection: PostExcerptSelection,
+    ): PostExcerptResult = PostExcerptResult.Fallback(PostExcerptResult.Reason.SourceUnavailable)
 }

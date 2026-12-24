@@ -321,7 +321,7 @@ Inputs : `channel` (`dev` par défaut) et `ref` (optionnel). **Pour `channel=dev
 
 ## Flux prod — production (différé)
 
-**Mis de côté pour l'instant** (#302/#304). Le workflow ne propose plus que `beta`/`dev`. Quand on voudra (re)brancher la production (gate d'approbation `production` + track `production` en `draft`), repartir de la conception conservée dans l'historique git du workflow et dans le draft `drafts/claude-cd-channels-labels-fdroid-design.md`.
+**Mis de côté pour l'instant** (#302/#304). Le workflow ne propose plus que `beta`/`dev`. Pour rebrancher la production (gate d'approbation `production` + track `production` en `draft`), repartir de la conception conservée dans l'historique Git du workflow et consulter le draft archivé avec `git show 738c1ebe51613ca7ec4a923d81975a21524a9645:drafts/claude-cd-channels-labels-fdroid-design.md`.
 
 ## Bump de version : convention
 

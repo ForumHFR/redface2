@@ -8,8 +8,34 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
+internal const val TOPIC_RESUME_MARKER_KEY = "topic-resume-marker"
+
+internal fun LazyListState.firstVisibleItemKey(): Any? =
+    layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }?.key
+
+/** A leading resume marker has its own row, so Compose can preserve the keyed post's offset. */
+internal fun LazyListState.readingAnchor(placement: TopicPlacement): TopicScrollAnchor {
+    val key = firstVisibleItemKey()
+    val onMarker = key == TOPIC_RESUME_MARKER_KEY
+    val postId = if (onMarker) placement.entryReadMarker?.targetId else key as? Int
+    val posts = (placement.mode as? TopicUiState.Mode.Loaded)?.topic?.posts
+    val markerIndex = placement.entryReadMarker?.takeIf { it.beforePost }?.targetId?.let { posts?.itemIndex(it) }
+    val logicalIndex = if (markerIndex != null && firstVisibleItemIndex > markerIndex) {
+        firstVisibleItemIndex - 1
+    } else {
+        firstVisibleItemIndex
+    }
+    val index = postId?.let { posts?.itemIndex(it) } ?: logicalIndex
+    return TopicScrollAnchor(index, if (onMarker) 0 else firstVisibleItemScrollOffset, postId)
+}
+
 /** The same landing id may span a cache miss for the cited post and a different network list. */
-internal data class TopicPlacement(val page: Int, val landingId: Long?, val mode: TopicUiState.Mode)
+internal data class TopicPlacement(
+    val page: Int,
+    val landingId: Long?,
+    val mode: TopicUiState.Mode,
+    val entryReadMarker: TopicUiState.EntryReadMarker?,
+)
 
 /** A step can use the measured rows of the exact same landing even if revalidation overtook
  * the spring. Post jumps still require the exact content in which the post was found.
@@ -26,7 +52,7 @@ internal fun TopicUiState.placement(): TopicPlacement {
         is TopicUiState.Landing.Applied -> phase.id
         TopicUiState.Landing.None -> null
     }
-    return TopicPlacement(request.page, id, mode)
+    return TopicPlacement(request.page, id, mode, entryReadMarker)
 }
 
 /**
@@ -63,12 +89,9 @@ internal class TopicListAlignment {
         val current = model.state.value
         val frame = displayed
         val loaded = frame?.mode as? TopicUiState.Mode.Loaded
-        val aligned = loaded?.topic?.page == current.request.page && shouldPersist(current)
-        val anchor = if (aligned) {
-            TopicScrollAnchor(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
-        } else {
-            null
-        }
+        val anchor = frame?.takeIf {
+            loaded?.topic?.page == current.request.page && shouldPersist(current)
+        }?.let { list.readingAnchor(it.placement()) }
         model.switchToPage(target, anchor)
     }
 
@@ -88,14 +111,39 @@ internal class TopicListAlignment {
         }
     }
 
-    /** Land on the first measured content, cache included, as every landing did before the swipe. */
+    /** A pager step may use the swipe's measured rows. Other landings wait for the current placement. */
     suspend fun applyPosition(model: TopicViewModel, list: LazyListState, effect: TopicEffect.PagePosition) {
-        val loaded = awaitPage(model, effect.page, pageStep = true) ?: return
+        val pending = model.state.value.landing as? TopicUiState.Landing.Pending
+        val loaded = awaitPage(model, effect.page, pageStep = pending?.pageStep == true) ?: return
         if (!model.ownsLanding(effect)) return
-        effect.position(loaded.topic.posts.size)?.let { list.scrollToItem(it.index, it.offset) }
+        val posts = loaded.topic.posts
+        effect.position(posts.size)?.resolve(posts)?.let { list.scrollToItem(it.index, it.offset) }
+        acknowledge(model, list, effect, effect.page)
+    }
+
+    fun acknowledge(model: TopicViewModel, list: LazyListState, effect: TopicEffect, page: Int) {
         if (model.ownsLanding(effect)) {
-            onLandingApplied(effect.page)
-            model.onLandingApplied(effect)
+            onLandingApplied(page)
+            val placement = placed ?: model.state.value.placement()
+            model.onLandingApplied(effect, list.readingAnchor(placement))
+        }
+    }
+
+    /** Save aligned coordinates after scrolling or after a fresh representation is placed. */
+    suspend fun reportReadingPosition(model: TopicViewModel, list: LazyListState) {
+        var wasScrolling = false
+        var previousPlacement: TopicPlacement? = null
+        snapshotFlow { list.isScrollInProgress to placed }.collect { (scrolling, placement) ->
+            val settled = wasScrolling && !scrolling
+            wasScrolling = scrolling
+            val current = model.state.value
+            val measured = placement?.takeIf { it == current.placement() } ?: return@collect
+            val replaced = previousPlacement?.isReplacedBy(measured) == true
+            previousPlacement = measured
+            val idleUpdate = !scrolling && (settled || replaced)
+            if (idleUpdate && shouldPersist(current)) {
+                model.reportPageAnchor(list.readingAnchor(measured))
+            }
         }
     }
 
@@ -143,3 +191,6 @@ internal class TopicListAlignment {
     fun shouldPersist(canonicalPage: Int, isLoaded: Boolean): Boolean =
         isLoaded && alignedPage == canonicalPage
 }
+
+private fun TopicPlacement.isReplacedBy(next: TopicPlacement): Boolean =
+    page == next.page && landingId == next.landingId && this != next
