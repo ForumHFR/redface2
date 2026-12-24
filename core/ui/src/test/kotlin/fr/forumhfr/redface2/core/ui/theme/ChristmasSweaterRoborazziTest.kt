@@ -68,8 +68,8 @@ class ChristmasSweaterRoborazziTest {
     }
 
     @Test
-    fun nothingIsDecoratedWithoutTheOptIn() {
-        mount(ThemeColorPreferences(), darkTheme = false, today = InSeason)
+    fun nothingIsDecoratedOnceSwitchedOff() {
+        mount(ThemeColorPreferences(christmasSweater = false), darkTheme = false, today = InSeason)
 
         composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_BAND_TAG).assertDoesNotExist()
     }

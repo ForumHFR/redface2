@@ -72,6 +72,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -177,8 +178,8 @@ class DataStoreUserPreferencesRepositoryTest {
         override fun writePostHeaderEmphasis(emphasis: PostHeaderEmphasis) {
             stored = stored.copy(postHeaderEmphasis = emphasis)
         }
-        override fun writeChristmasSweater(enabled: Boolean) {
-            stored = stored.copy(christmasSweater = enabled)
+        override fun writeChristmasSweater(choice: Boolean?) {
+            stored = stored.copy(christmasSweater = choice)
         }
         override fun writeThemeColorPreferences(preferences: ThemeColorPreferences) {
             colorWrites += preferences
@@ -1022,6 +1023,16 @@ class DataStoreUserPreferencesRepositoryTest {
             )
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `changing another colour does not record a sweater choice, and a refusal is kept`() = runTest(dispatcher) {
+        repository.setThemeColorPreferences(ThemeColorPreferences(dynamicColorEnabled = true))
+        assertNull(dataStore.data.first()[booleanPreferencesKey("christmas_sweater_choice")])
+
+        repository.setThemeColorPreferences(ThemeColorPreferences(christmasSweater = false))
+        assertEquals(false, dataStore.data.first()[booleanPreferencesKey("christmas_sweater_choice")])
+        assertEquals(false, themeBootstrapStore.read().christmasSweater)
     }
 
     @Test

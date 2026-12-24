@@ -49,12 +49,14 @@ import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
+import fr.forumhfr.redface2.core.domain.preferences.christmasSweaterActive
 import fr.forumhfr.redface2.core.domain.preferences.isChristmasSeason
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
+import java.time.LocalDate
 
 internal const val SETTINGS_COLORS_CUSTOM_HEX_FIELD_TAG = "settings_colors_custom_hex_field"
 internal const val SETTINGS_COLORS_CUSTOM_HEX_SWATCH_TAG = "settings_colors_custom_hex_swatch"
@@ -99,7 +101,7 @@ private fun rememberSettingsColorsEnvironment(themeMode: ThemeMode): SettingsCol
     return SettingsColorsEnvironment(
         effectiveDark = effectiveDark,
         systemColorsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-        christmasSeason = isChristmasSeason(rememberForumToday()),
+        today = rememberForumToday(),
     )
 }
 
@@ -111,7 +113,8 @@ internal data class SettingsColorsCallbacks(
 internal data class SettingsColorsEnvironment(
     val effectiveDark: Boolean,
     val systemColorsAvailable: Boolean,
-    val christmasSeason: Boolean = false,
+    /** Offers the seasonal look when it falls in season. */
+    val today: LocalDate? = null,
 )
 
 @Composable
@@ -144,11 +147,11 @@ internal fun SettingsColorsContent(
                 preferences = state.themeColorPreferences,
                 darkTheme = environment.effectiveDark,
             )
-            if (environment.christmasSeason) {
+            environment.today?.takeIf(::isChristmasSeason)?.let { today ->
                 ColorsToggleRow(
                     title = stringResource(R.string.settings_colors_christmas_title),
                     description = stringResource(R.string.settings_colors_christmas_description),
-                    checked = state.themeColorPreferences.christmasSweater,
+                    checked = state.themeColorPreferences.christmasSweaterActive(today),
                     enabled = state.canChangeThemeColors,
                     onCheckedChange = { callbacks.onIntent(SettingsIntent.ChristmasSweaterChanged(it)) },
                 )

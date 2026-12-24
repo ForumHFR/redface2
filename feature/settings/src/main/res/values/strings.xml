@@ -352,7 +352,7 @@
     <string name="settings_colors_preview_flag">Drapeau</string>
     <string name="settings_colors_preview_button">Répondre</string>
     <string name="settings_colors_christmas_title">Pull moche de Noël</string>
-    <string name="settings_colors_christmas_description">Barres rouges tricotées, accent rouge et bonnet pour la Redface, jusqu\'au 6 janvier inclus. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
+    <string name="settings_colors_christmas_description">Barres rouges tricotées, accent rouge, bonnet pour la Redface et quelques flocons, jusqu\'au 6 janvier inclus. Actif tout seul du 24 au 26 décembre. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
     <string name="settings_colors_system_title">Couleurs du système</string>
     <string name="settings_colors_system_description">Utilise les couleurs Android 12+ issues du fond d\'écran. L\'accent Redface est désactivé, les tons de fond restent appliqués.</string>
     <string name="settings_colors_accent_title">Accent</string>

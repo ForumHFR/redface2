@@ -39,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 
 /** #595 — interactive contract of Settings > Affichage > Couleurs. */
 @RunWith(RobolectricTestRunner::class)
@@ -113,7 +114,7 @@ class SettingsColorsScreenTest {
     @Test
     fun `the Christmas sweater is offered in season and emits its opt-in`() {
         val intents = mutableListOf<SettingsIntent>()
-        mountForSeason(christmasSeason = true, intents = intents)
+        mountForSeason(today = LocalDate.of(2026, 12, 22), intents = intents)
 
         composeTestRule.onNodeWithContentDescription("Pull moche de Noël").performScrollTo().performClick()
 
@@ -121,13 +122,23 @@ class SettingsColorsScreenTest {
     }
 
     @Test
+    fun `on December 24th the untouched sweater shows as on and can be switched off`() {
+        val intents = mutableListOf<SettingsIntent>()
+        mountForSeason(today = LocalDate.of(2026, 12, 24), intents = intents)
+
+        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").performScrollTo().performClick()
+
+        assertEquals(listOf(SettingsIntent.ChristmasSweaterChanged(false)), intents)
+    }
+
+    @Test
     fun `the Christmas sweater is not offered out of season`() {
-        mountForSeason(christmasSeason = false, intents = mutableListOf())
+        mountForSeason(today = LocalDate.of(2026, 12, 20), intents = mutableListOf())
 
         composeTestRule.onNodeWithContentDescription("Pull moche de Noël").assertDoesNotExist()
     }
 
-    private fun mountForSeason(christmasSeason: Boolean, intents: MutableList<SettingsIntent>) {
+    private fun mountForSeason(today: LocalDate, intents: MutableList<SettingsIntent>) {
         composeTestRule.setContent {
             RedfaceTheme(darkTheme = false, dynamicColor = false) {
                 SettingsColorsContent(
@@ -136,7 +147,7 @@ class SettingsColorsScreenTest {
                     environment = SettingsColorsEnvironment(
                         effectiveDark = false,
                         systemColorsAvailable = true,
-                        christmasSeason = christmasSeason,
+                        today = today,
                     ),
                 )
             }

@@ -64,8 +64,9 @@ fun RedfaceTheme(
     // #1207 — chooser policy is global and read by the external-link menu leaves.
     alwaysAskLinkApp: Boolean = false,
     dynamicColor: Boolean = false,
-    // Decides whether the opt-in seasonal look applies; a parameter so tests can pick the date.
-    today: LocalDate = forumToday(),
+    // Only the app root passes the date: without it no seasonal look applies, so previews and tests
+    // render the same on December 24th as on any other day.
+    today: LocalDate? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -74,10 +75,10 @@ fun RedfaceTheme(
         accentColor = accentColor,
         dynamicColor = dynamicColor,
     )
-    val resolvedColorPreferences = storedColorPreferences.forSeason(today)
+    val resolvedColorPreferences = today?.let(storedColorPreferences::forSeason) ?: storedColorPreferences
     val viewerBarsIntent = remember { ViewerBarsIntent() }
     val sweater = (if (darkTheme) SweaterYarn.DARK else SweaterYarn.LIGHT)
-        .takeIf { storedColorPreferences.christmasSweaterActive(today) }
+        .takeIf { today != null && storedColorPreferences.christmasSweaterActive(today) }
     val colorScheme = remember(context, darkTheme, resolvedColorPreferences, sweater) {
         redfaceColorScheme(context, darkTheme, resolvedColorPreferences)
             .let { scheme -> if (sweater != null) scheme.dyed(sweater) else scheme }
