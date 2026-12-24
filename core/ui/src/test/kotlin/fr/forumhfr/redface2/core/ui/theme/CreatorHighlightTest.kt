@@ -56,7 +56,7 @@ class CreatorHighlightTest {
     @Test
     fun `creator gold keeps large-bold contrast on white RF1 gray and AMOLED surfaces`() {
         listOf(Color.White, Color(0xFFF0F0F0), Color.Black).forEach { surface ->
-            val gold = creatorGoldColors(surface)
+            val gold = pseudoSheenColors(PseudoSheen.GOLD, surface)
 
             assertTrue(contrastRatio(gold.base, surface) >= MIN_LARGE_BOLD_CONTRAST)
             assertTrue(contrastRatio(gold.highlight, surface) >= MIN_LARGE_BOLD_CONTRAST)

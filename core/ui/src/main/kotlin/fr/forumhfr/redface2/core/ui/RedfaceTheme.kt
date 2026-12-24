@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import fr.forumhfr.redface2.core.domain.author.areSilverPseudosOn
 import fr.forumhfr.redface2.core.domain.preferences.AccentColor
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
@@ -32,6 +33,7 @@ import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingTileOutline
 import fr.forumhfr.redface2.core.ui.theme.LocalSmileyPickerDecoration
 import fr.forumhfr.redface2.core.ui.theme.LocalShowScrollbar
+import fr.forumhfr.redface2.core.ui.theme.LocalSilverPseudos
 import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import fr.forumhfr.redface2.core.ui.theme.RedfaceColorSchemeOptions
 import fr.forumhfr.redface2.core.ui.theme.RedfaceShapes
@@ -111,6 +113,7 @@ fun RedfaceTheme(
         // chrome state is not saved either — the shell seeds the first frame from its active route.
         LocalViewerBarsIntent provides viewerBarsIntent,
         LocalChristmasSweater provides sweater,
+        LocalSilverPseudos provides (today != null && areSilverPseudosOn(today)),
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
