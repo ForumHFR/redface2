@@ -133,6 +133,9 @@ import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
+import fr.forumhfr.redface2.core.ui.theme.ChristmasFirBand
+import fr.forumhfr.redface2.core.ui.theme.ChristmasSweaterBand
+import fr.forumhfr.redface2.core.ui.theme.topBarBackground
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -441,7 +444,7 @@ fun FlagsRoute(
             val density = LocalDensity.current
             var barHeightPx by remember { mutableIntStateOf(with(density) { ESTIMATED_BAR_HEIGHT.roundToPx() }) }
             val barScrim = flagsBarScrimBrush(elevated = barElevated)
-            Box(
+            PullPuckHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
@@ -453,7 +456,7 @@ fun FlagsRoute(
                         .align(Alignment.TopCenter)
                         .zIndex(1f)
                         .onSizeChanged { barHeightPx = it.height }
-                        .background(barScrim),
+                        .topBarBackground(barScrim),
                 ) {
                 FlagsTopBar(
                     state = FlagsAppBarState(
@@ -520,6 +523,7 @@ fun FlagsRoute(
                         )
                     },
                 )
+                ChristmasSweaterBand()
                 } // end overlaid top-bar Column
 
                 // BODY — fills the Box and scrolls UNDER the bar; the padding local reserves the bar
@@ -1500,13 +1504,15 @@ internal fun FlagListBody(
         state = pullState,
         indicator = {
             val puckTop = pullPuckTopOffset()
-            FlagsPullIndicator(
-                pullState,
-                state.isRefreshing,
-                manualRefresh,
-                settling,
-                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
-            )
+            PullPuckSlot {
+                FlagsPullIndicator(
+                    pullState,
+                    state.isRefreshing,
+                    manualRefresh,
+                    settling,
+                    Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
+                )
+            }
         },
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -1860,11 +1866,13 @@ private fun CategorySectionedFlagList(
  */
 @Composable
 internal fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandStyle, onClick: (() -> Unit)?) {
-    when (style) {
-        CategoryBandStyle.MINIMAL -> CategoryBandMinimal(catId, label, onClick)
-        CategoryBandStyle.SOFT -> CategoryBandSoft(catId, label, onClick)
-        CategoryBandStyle.ACCENT -> CategoryBandAccent(catId, label, onClick)
-        CategoryBandStyle.BULLET -> CategoryBandBullet(catId, label, onClick)
+    ChristmasFirBand {
+        when (style) {
+            CategoryBandStyle.MINIMAL -> CategoryBandMinimal(catId, label, onClick)
+            CategoryBandStyle.SOFT -> CategoryBandSoft(catId, label, onClick)
+            CategoryBandStyle.ACCENT -> CategoryBandAccent(catId, label, onClick)
+            CategoryBandStyle.BULLET -> CategoryBandBullet(catId, label, onClick)
+        }
     }
 }
 
@@ -2450,13 +2458,15 @@ private fun DtListBody(
         state = pullState,
         indicator = {
             val puckTop = pullPuckTopOffset()
-            FlagsPullIndicator(
-                pullState,
-                isRefreshing,
-                manualRefresh,
-                settling,
-                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
-            )
+            PullPuckSlot {
+                FlagsPullIndicator(
+                    pullState,
+                    isRefreshing,
+                    manualRefresh,
+                    settling,
+                    Modifier.align(Alignment.TopCenter).offset { IntOffset(0, puckTop.roundToPx()) },
+                )
+            }
         },
         modifier = Modifier.fillMaxSize(),
     ) {

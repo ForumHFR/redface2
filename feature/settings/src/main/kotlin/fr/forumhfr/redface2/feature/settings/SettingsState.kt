@@ -99,6 +99,9 @@ data class SettingsState(
     val themeModeError: Boolean = false,
     val themeModeTouchedLocally: Boolean = false,
     val themeColorPreferences: ThemeColorPreferences = ThemeColorPreferences(),
+    // #1800 — false in the ViewModel until the stored bundle is read: every change writes the whole
+    // bundle, so an earlier tap would replace the user's colours with the defaults.
+    val themeColorsLoaded: Boolean = true,
     val isUpdatingThemeColors: Boolean = false,
     val themeColorsError: Boolean = false,
     val themeColorsTouchedLocally: Boolean = false,
@@ -361,7 +364,7 @@ data class SettingsState(
         get() = !isUpdatingThemeMode
 
     val canChangeThemeColors: Boolean
-        get() = !isUpdatingThemeColors
+        get() = themeColorsLoaded && !isUpdatingThemeColors
 
     val customAccentPreviewRgb: Int?
         get() = parseThemeAccentHexOrNull(customAccentHexInput)
@@ -572,6 +575,7 @@ sealed interface SettingsIntent {
     data class LightSurfaceToneChanged(val tone: LightSurfaceTone) : SettingsIntent
     data class DarkSurfaceToneChanged(val tone: DarkSurfaceTone) : SettingsIntent
     data class DynamicColorEnabledChanged(val enabled: Boolean) : SettingsIntent
+    data class ChristmasSweaterChanged(val enabled: Boolean) : SettingsIntent
 
     /** #1207 — use Android's app chooser for every explicit external-link opening. */
     data class AlwaysAskLinkAppChanged(val enabled: Boolean) : SettingsIntent

@@ -48,6 +48,7 @@ import fr.forumhfr.redface2.core.domain.upload.UploadedImageRecord
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 
 /**
  * « Mes images uploadées » screen (#459 PR3). Lists the images previously uploaded by the active
@@ -90,27 +91,29 @@ internal fun MyImagesContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.my_images_title)) },
-                actions = { topBarActions?.invoke() },
-                navigationIcon = {
-                    // detekt ForbiddenImport blocks `androidx.compose.material.*` (incl.
-                    // material-icons), so the back glyph uses the local `ic_arrow_back` vector
-                    // from :core:ui rendered with material3 `Icon` (same pattern as ProfileScreen).
-                    // The a11y label is on the IconButton ; the icon itself is decorative.
-                    val backLabel = stringResource(R.string.my_images_back)
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = backLabel },
-                    ) {
-                        Icon(
-                            painter = painterResource(fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                },
-            )
+            ChristmasTopBar {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.my_images_title)) },
+                    actions = { topBarActions?.invoke() },
+                    navigationIcon = {
+                        // detekt ForbiddenImport blocks `androidx.compose.material.*` (incl.
+                        // material-icons), so the back glyph uses the local `ic_arrow_back` vector
+                        // from :core:ui rendered with material3 `Icon` (same pattern as ProfileScreen).
+                        // The a11y label is on the IconButton ; the icon itself is decorative.
+                        val backLabel = stringResource(R.string.my_images_back)
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.semantics { contentDescription = backLabel },
+                        ) {
+                            Icon(
+                                painter = painterResource(fr.forumhfr.redface2.core.ui.R.drawable.ic_arrow_back),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    },
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->

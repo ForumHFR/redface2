@@ -1,8 +1,3 @@
-Redface 2 v0.77.0 — bêta.
-- Boutons des messages en haut, en bas ou les deux, en texte ou en icônes (Réglages › Affichage).
-- « Citer », « Partager » et « Recherche Web » sur une sélection de texte.
-- Citation multiple : « ❝N » remplace le bouton Répondre (réglable).
-- Drapeaux : les non-lus commencent au plus bas à mi-écran.
-- Date plus courte.
-- Favori sur le dernier message depuis une catégorie (appui long).
-- Recherche : filtre par date.
+Redface 2 v0.77.4 — bêta.
+- Une petite surprise de saison. Pour la couper : Réglages › Affichage › Couleurs.
+- Réglages › Couleurs : un appui trop rapide au démarrage ne remet plus les couleurs par défaut.

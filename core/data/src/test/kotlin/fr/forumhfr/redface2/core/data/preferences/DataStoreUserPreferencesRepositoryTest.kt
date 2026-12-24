@@ -72,6 +72,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -176,6 +177,9 @@ class DataStoreUserPreferencesRepositoryTest {
         }
         override fun writePostHeaderEmphasis(emphasis: PostHeaderEmphasis) {
             stored = stored.copy(postHeaderEmphasis = emphasis)
+        }
+        override fun writeChristmasSweater(choice: Boolean?) {
+            stored = stored.copy(christmasSweater = choice)
         }
         override fun writeThemeColorPreferences(preferences: ThemeColorPreferences) {
             colorWrites += preferences
@@ -1021,6 +1025,34 @@ class DataStoreUserPreferencesRepositoryTest {
         }
     }
 
+    private fun newRepository() = DataStoreUserPreferencesRepository(
+        dataStore = dataStore,
+        themeBootstrapStore = themeBootstrapStore,
+        startScreenBootstrapStore = startScreenBootstrapStore,
+        navBarLabelsBootstrapStore = navBarLabelsBootstrapStore,
+        ioDispatcher = dispatcher,
+        externalScope = externalScope,
+    )
+
+    @Test
+    fun `the sweater worn in 0771 is kept, its stored false is not a choice`() = runTest(dispatcher) {
+        dataStore.edit { it[booleanPreferencesKey("christmas_sweater")] = false }
+        assertNull(newRepository().observeThemeColorPreferences().first().christmasSweater)
+
+        dataStore.edit { it[booleanPreferencesKey("christmas_sweater")] = true }
+        assertEquals(true, newRepository().observeThemeColorPreferences().first().christmasSweater)
+    }
+
+    @Test
+    fun `changing another colour does not record a sweater choice, and a refusal is kept`() = runTest(dispatcher) {
+        repository.setThemeColorPreferences(ThemeColorPreferences(dynamicColorEnabled = true))
+        assertNull(dataStore.data.first()[booleanPreferencesKey("christmas_sweater_choice")])
+
+        repository.setThemeColorPreferences(ThemeColorPreferences(christmasSweater = false))
+        assertEquals(false, dataStore.data.first()[booleanPreferencesKey("christmas_sweater_choice")])
+        assertEquals(false, themeBootstrapStore.read().christmasSweater)
+    }
+
     @Test
     fun `custom RGB theme accent persists with surface tone and dynamic colour`() = runTest(dispatcher) {
         val preferences = ThemeColorPreferences(
@@ -1029,6 +1061,7 @@ class DataStoreUserPreferencesRepositoryTest {
             darkSurfaceTone = DarkSurfaceTone.AMOLED,
             dynamicColorEnabled = true,
             postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+            christmasSweater = true,
         )
 
         repository.setThemeColorPreferences(preferences)

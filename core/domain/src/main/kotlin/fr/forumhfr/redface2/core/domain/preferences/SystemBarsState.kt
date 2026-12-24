@@ -14,11 +14,14 @@ package fr.forumhfr.redface2.core.domain.preferences
  * @property lightSystemBarIcons whether the clock, the status icons and the navigation glyphs must be
  *   drawn LIGHT (white-on-dark). It maps to the NEGATION of `isAppearanceLightStatusBars` /
  *   `isAppearanceLightNavigationBars`, which describe the BACKGROUND behind them.
+ * @property lightStatusBarIcons same for the STATUS bar alone, when it is painted apart from the theme
+ *   (the seasonal red bar over a light theme). Follows [lightSystemBarIcons] otherwise.
  */
 data class SystemBarsState(
     val hideStatusBar: Boolean,
     val hideNavigationBar: Boolean,
     val lightSystemBarIcons: Boolean,
+    val lightStatusBarIcons: Boolean = lightSystemBarIcons,
 ) {
     val anyHidden: Boolean get() = hideStatusBar || hideNavigationBar
 }

@@ -59,7 +59,7 @@ class SettingsViewModel @Inject constructor(
     private val launcherIconController: AppLauncherIconController,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(SettingsState())
+    private val _state = MutableStateFlow(SettingsState(themeColorsLoaded = false))
     val state: StateFlow<SettingsState> = _state.asStateFlow()
     private var savedPostActions = PostActionPreferences()
     private val _effects = Channel<SettingsEffect>(Channel.BUFFERED)
@@ -366,6 +366,7 @@ class SettingsViewModel @Inject constructor(
         val syncInput = accentChanged || !dirtyInput
         return copy(
             themeColorPreferences = preferences,
+            themeColorsLoaded = true,
             customAccentHexInput = if (syncInput) customInput else customAccentHexInput,
             customAccentHexSyncedInput = customInput,
             customAccentHexError = if (syncInput) false else customAccentHexError,
@@ -430,6 +431,8 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.LightSurfaceToneChanged -> updateLightSurfaceTone(intent.tone)
             is SettingsIntent.DarkSurfaceToneChanged -> updateDarkSurfaceTone(intent.tone)
             is SettingsIntent.DynamicColorEnabledChanged -> updateDynamicColor(intent.enabled)
+            is SettingsIntent.ChristmasSweaterChanged ->
+                updateThemeColorPreferences { it.copy(christmasSweater = intent.enabled) }
             is SettingsIntent.AlwaysAskLinkAppChanged -> updateAlwaysAskLinkApp(intent.enabled)
             is SettingsIntent.TopicTopBarAutoHideChanged -> updateTopicTopBarAutoHide(intent.enabled)
             is SettingsIntent.TopicPageFabsChanged -> updateTopicPageFabs(intent.enabled)
@@ -825,6 +828,7 @@ class SettingsViewModel @Inject constructor(
 
     private fun updateThemeColorPreferences(transform: (ThemeColorPreferences) -> ThemeColorPreferences) {
         val snapshot = _state.value
+        if (!snapshot.themeColorsLoaded) return
         val previous = snapshot.themeColorPreferences
         val desired = transform(previous)
         if (desired == previous) return

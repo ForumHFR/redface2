@@ -52,7 +52,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -1010,6 +1012,21 @@ class SettingsViewModelTest {
         assertFalse(viewModel.state.value.isUpdatingPostActions)
         assertTrue(viewModel.state.value.postActionsError)
         assertEquals(expected, repository.observePostActions().first())
+    }
+
+    @Test
+    fun `a colour tap before the stored bundle is read writes nothing`() = runTest {
+        val stored = CompletableDeferred<Unit>()
+        repository.themeColorPreferencesGate = stored
+        val viewModel = newViewModel()
+
+        assertFalse(viewModel.state.value.canChangeThemeColors)
+        viewModel.submit(SettingsIntent.DynamicColorEnabledChanged(true))
+        assertEquals(0, repository.themeColorPreferencesSetCalls)
+
+        stored.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canChangeThemeColors)
     }
 
     @Test
@@ -2724,7 +2741,10 @@ class SettingsViewModelTest {
             themeMode.value = mode
         }
 
-        override fun observeThemeColorPreferences(): Flow<ThemeColorPreferences> = themeColorPreferences
+        var themeColorPreferencesGate: CompletableDeferred<Unit>? = null
+
+        override fun observeThemeColorPreferences(): Flow<ThemeColorPreferences> =
+            themeColorPreferences.onStart { themeColorPreferencesGate?.await() }
 
         override suspend fun setThemeColorPreferences(preferences: ThemeColorPreferences) {
             themeColorPreferencesSetCalls += 1

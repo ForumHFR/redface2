@@ -39,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 
 /** #595 — interactive contract of Settings > Affichage > Couleurs. */
 @RunWith(RobolectricTestRunner::class)
@@ -108,6 +109,50 @@ class SettingsColorsScreenTest {
         composeTestRule.onNodeWithText("Sombre").performScrollTo().performClick()
 
         assertEquals(listOf(SettingsIntent.ThemeModeChanged(ThemeMode.DARK)), intents)
+    }
+
+    @Test
+    fun `the Christmas sweater is offered in season and emits its opt-in`() {
+        val intents = mutableListOf<SettingsIntent>()
+        mountForSeason(today = LocalDate.of(2026, 12, 22), intents = intents)
+
+        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").performScrollTo().performClick()
+
+        assertEquals(listOf(SettingsIntent.ChristmasSweaterChanged(true)), intents)
+    }
+
+    @Test
+    fun `on December 24th the untouched sweater shows as on and can be switched off`() {
+        val intents = mutableListOf<SettingsIntent>()
+        mountForSeason(today = LocalDate.of(2026, 12, 24), intents = intents)
+
+        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").performScrollTo().performClick()
+
+        assertEquals(listOf(SettingsIntent.ChristmasSweaterChanged(false)), intents)
+    }
+
+    @Test
+    fun `the Christmas sweater is not offered out of season`() {
+        mountForSeason(today = LocalDate.of(2026, 12, 20), intents = mutableListOf())
+
+        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").assertDoesNotExist()
+    }
+
+    private fun mountForSeason(today: LocalDate, intents: MutableList<SettingsIntent>) {
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, dynamicColor = false) {
+                SettingsColorsContent(
+                    state = SettingsState(),
+                    callbacks = SettingsColorsCallbacks(onBack = {}, onIntent = { intents += it }),
+                    environment = SettingsColorsEnvironment(
+                        effectiveDark = false,
+                        systemColorsAvailable = true,
+                        today = today,
+                    ),
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
     }
 
     @Test

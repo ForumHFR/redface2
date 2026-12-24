@@ -16,6 +16,7 @@ data class ThemeBootstrap(
     val darkSurfaceTone: DarkSurfaceTone = DarkSurfaceTone.MATERIAL_TINTED,
     val dynamicColorEnabled: Boolean = false,
     val postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
+    val christmasSweater: Boolean? = null,
 ) {
     constructor(
         themeMode: ThemeMode,
@@ -35,6 +36,7 @@ data class ThemeBootstrap(
             darkSurfaceTone = darkSurfaceTone,
             dynamicColorEnabled = dynamicColorEnabled,
             postHeaderEmphasis = postHeaderEmphasis,
+            christmasSweater = christmasSweater,
         )
 }
 
@@ -58,6 +60,7 @@ interface ThemeBootstrapStore {
     fun writeDarkSurfaceTone(tone: DarkSurfaceTone) = Unit
     fun writeDynamicColorEnabled(enabled: Boolean) = Unit
     fun writePostHeaderEmphasis(emphasis: PostHeaderEmphasis) = Unit
+    fun writeChristmasSweater(choice: Boolean?) = Unit
 
     fun writeThemeColorPreferences(preferences: ThemeColorPreferences) {
         writeThemeAccent(preferences.accent)
@@ -65,6 +68,7 @@ interface ThemeBootstrapStore {
         writeDarkSurfaceTone(preferences.darkSurfaceTone)
         writeDynamicColorEnabled(preferences.dynamicColorEnabled)
         writePostHeaderEmphasis(preferences.postHeaderEmphasis)
+        writeChristmasSweater(preferences.christmasSweater)
     }
 
     fun writeAmoledEnabled(enabled: Boolean) {

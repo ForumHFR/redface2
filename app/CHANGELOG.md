@@ -16,6 +16,35 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.77.4` — `internal` (dev), puis `open` (bêta) — 2026-12-24
+
+Candidate à la bêta suivante, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1` à `0.77.3`.
+
+- Pull moche de Noël : les bandeaux de catégories des Drapeaux passent aussi en vert sapin (idée de XaTriX). Selon le style de bandeau choisi, c'est le fond, la pastille, le trait ou les icônes qui changent.
+
+## `0.77.3` — `internal` (dev) — 2026-12-24
+
+- Pull moche de Noël : l'en-tête des messages est vert sapin, dans les sujets et les MP, en thème clair et en thème sombre (idée de XaTriX). Le réglage de mise en valeur de l'en-tête (discret ou vif) reste respecté.
+
+## `0.77.2` — `internal` (dev) — 2026-12-24
+
+Pull moche de Noël retouché (retour de XaTriX) :
+- Il s'active tout seul les 24, 25 et 26 décembre, et se coupe dans Réglages › Affichage › Couleurs. Un choix fait à la main est gardé. Le réglage est proposé du 21 décembre au 6 janvier inclus, et disparaît le reste de l'année.
+- Des flocons tombent pendant 5 secondes à la première ouverture de chaque vue (Drapeaux, sujet, Forum…), une fois par lancement, et s'arrêtent si on revient sur une vue déjà vue. Ils laissent passer les appuis, et ne tombent ni sur les éditeurs, ni sur les images en plein écran, ni si les animations sont coupées dans Android.
+- Les sapins et les flocons ont leur propre bande tricotée sous la barre : les boutons des Drapeaux ne les coupent plus. Même bande dans les sujets, les MP, les profils et les réglages.
+- En thème sombre, les bandes de catégories, les en-têtes de message et l'onglet actif sont rouge foncé et non plus marron. Les boutons de page et de réponse ont le même rouge que la barre.
+- « Dernier message lu » est lisible en thème sombre.
+
+Réglages › Couleurs : un appui avant la lecture des réglages enregistrés ne peut plus remettre les couleurs par défaut (#1800).
+
+## `0.77.1` — `internal` (dev) — 2026-12-24
+
+Pull moche de Noël, désactivé par défaut (Réglages › Affichage › Couleurs, proposé du 1er décembre au 6 janvier inclus) :
+- Barre d'état et barres du haut rouges, avec un motif tricoté dans l'onglet Drapeaux et un ourlet dans les sujets, les MP, les profils et les réglages. Forum, Recherche, la liste des MP et les éditeurs n'ont que la barre d'état rouge.
+- Accent rouge et bonnet vert sur la Redface du tirer-pour-rafraîchir. Aucun décor n'est ajouté sur les messages, et aucune animation nouvelle.
+- Il remplace votre accent et les couleurs du système sans les modifier : elles reviennent quand vous le désactivez, ou à la fin de la période.
+- Limite connue : en thème clair, l'heure et les icônes de la barre d'état sont peu lisibles tant qu'une feuille est ouverte depuis le bas de l'écran.
+
 ## `0.77.0` — `open` (bêta) — 2026-12-24
 
 Promotion bêta du lot développé en dev de `0.76.1` à `0.76.15`, depuis la précédente bêta `0.76.0`. Le détail par version dev figure dans les entrées ci-dessous ; en cas d'écart, cette entrée fait foi. Contenu :

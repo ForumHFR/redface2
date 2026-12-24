@@ -157,6 +157,23 @@ class RedfaceColorSchemeTest {
     }
 
     @Test
+    fun `sweater post headers stay readable`() {
+        SweaterYarn.entries.forEach { yarn ->
+            val dark = yarn == SweaterYarn.DARK
+            val scheme = buildScheme(AccentPreset.ROUGE_REDFACE1, darkTheme = dark).dyed(yarn)
+            PostHeaderEmphasis.entries.forEach { emphasis ->
+                val header = yarn.postHeaderColors(emphasis)
+                assertContrast("$yarn $emphasis", header.contentColor, header.containerColor, MIN_TEXT_CONTRAST)
+            }
+            // The date and the buttons of a subtle header keep the theme's own roles.
+            val fir = yarn.postHeaderColors(PostHeaderEmphasis.SUBTLE).containerColor
+            assertContrast("$yarn date", scheme.onSurfaceVariant, fir, MIN_TEXT_CONTRAST)
+            assertContrast("$yarn buttons", scheme.primary, fir, MIN_ACCENT_CONTRAST)
+            assertContrast("$yarn band icons", yarn.firAccent, scheme.surface, MIN_ACCENT_CONTRAST)
+        }
+    }
+
+    @Test
     fun `spoiler quote and code containers stay distinguishable from the post background`() {
         allSchemes().forEach { (name, scheme) ->
             val postBackground = scheme.surfaceContainer

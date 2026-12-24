@@ -19,6 +19,8 @@ import androidx.test.core.app.ApplicationProvider
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
+import fr.forumhfr.redface2.core.ui.theme.SweaterYarn
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -56,6 +58,7 @@ class SystemBarsOwnerTest {
     private var immersive by mutableStateOf(false)
     private var navBarRevealed by mutableStateOf(false)
     private var darkTheme by mutableStateOf(false)
+    private var sweater by mutableStateOf<SweaterYarn?>(null)
     private var viewerRouteActive by mutableStateOf(false)
     private var viewerAMounted by mutableStateOf(false)
     private var viewerBMounted by mutableStateOf(false)
@@ -104,6 +107,17 @@ class SystemBarsOwnerTest {
 
         assertEquals(
             listOf(VISIBLE_DARK_ICONS, VISIBLE_LIGHT_ICONS, VISIBLE_DARK_ICONS),
+            controller.applied,
+        )
+    }
+
+    @Test
+    fun `the red seasonal status bar gets light icons while the navigation bar follows the light theme`() {
+        sweater = SweaterYarn.LIGHT
+        mountShell()
+
+        assertEquals(
+            listOf(VISIBLE_DARK_ICONS.copy(bars = VISIBLE_DARK_ICONS.bars.copy(lightStatusBarIcons = true))),
             controller.applied,
         )
     }
@@ -313,12 +327,14 @@ class SystemBarsOwnerTest {
                 // The whole themed subtree — holder included — is rebuilt when the key changes.
                 key(recreationKey) {
                     RedfaceTheme(darkTheme = darkTheme, amoledTheme = false, dynamicColor = false) {
-                        SystemBarsOwnerEffect(
-                            immersive = immersive,
-                            navBarRevealed = navBarRevealed,
-                            viewerRouteActive = viewerRouteActive,
-                            darkTheme = darkTheme,
-                        )
+                        CompositionLocalProvider(LocalChristmasSweater provides sweater) {
+                            SystemBarsOwnerEffect(
+                                immersive = immersive,
+                                navBarRevealed = navBarRevealed,
+                                viewerRouteActive = viewerRouteActive,
+                                darkTheme = darkTheme,
+                            )
+                        }
                         if (viewerAMounted) ViewerUnderTest(SOURCE_A)
                         if (viewerBMounted) ViewerUnderTest(SOURCE_B)
                     }
