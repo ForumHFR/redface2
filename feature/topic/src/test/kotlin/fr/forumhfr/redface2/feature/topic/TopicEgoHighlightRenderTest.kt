@@ -34,6 +34,7 @@ import fr.forumhfr.redface2.core.ui.post.PostIdentityBandContainerColorKey
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBandContentColorKey
 import fr.forumhfr.redface2.core.ui.theme.RedfaceLightColorScheme
 import java.time.Instant
+import java.time.LocalDate
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -110,6 +111,20 @@ class TopicEgoHighlightRenderTest {
     fun `creator pseudo keeps its brush on a vivid header`() {
         setCard(post = samplePost().copy(author = "XaTriX"), postHeaderEmphasis = PostHeaderEmphasis.VIVID)
 
+        assertNotNull(textStyle("XaTriX").brush)
+    }
+
+    @Test
+    fun `the landing post gets its own green in season, even with vivid headers`() {
+        setCard(
+            post = samplePost().copy(author = "XaTriX"),
+            highlighted = true,
+            postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+            today = LocalDate.of(2026, 12, 25),
+        )
+
+        assertIdentityBandColor(Color(0xFFDDE8B0))
+        assertIdentityBandContentColor(Color(0xFF2A3408))
         assertNotNull(textStyle("XaTriX").brush)
     }
 
@@ -333,9 +348,10 @@ class TopicEgoHighlightRenderTest {
         flat: Boolean = false,
         postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
         staffByPseudo: Map<String, AuthorRole> = emptyMap(),
+        today: LocalDate? = null,
     ) {
         composeTestRule.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false, today = today) {
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     TopicPostCard(
                         post = post,

@@ -38,3 +38,6 @@ internal enum class SweaterYarn(
         firAccent = Color(0xFF8FD6A8),
     ),
 }
+
+/** Vivid post headers, the same green in light and dark. */
+internal val VividFir = Color(0xFF1B6B3F)

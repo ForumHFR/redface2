@@ -75,6 +75,18 @@ class CreatorHighlightTest {
     }
 
     @Test
+    fun `the sweep stays visible wherever the background leaves room for it`() {
+        val pink = Color(0xFFFFB3B1) // vivid header of the dark rose theme, where both golds met
+        listOf(pink, Color(0xFF1B6B3F), Color(0xFFDDE8B0), Color.White, Color.Black).forEach { background ->
+            PseudoSheen.entries.forEach { sheen ->
+                val metal = pseudoSheenColors(sheen, background)
+                val gap = contrastRatio(metal.base, metal.highlight)
+                assertTrue("$sheen on $background: $gap", gap >= MIN_SWEEP_CONTRAST)
+            }
+        }
+    }
+
+    @Test
     fun `a readable metal keeps its own colours`() {
         val gold = pseudoSheenColors(PseudoSheen.GOLD, Color.Black)
 
@@ -93,6 +105,7 @@ class CreatorHighlightTest {
         const val RGB_STEPS = 8
         const val SWEEP_STEPS = 8
         const val MIN_TEXT_CONTRAST = 4.5f
+        const val MIN_SWEEP_CONTRAST = 1.3f
         const val LUMINANCE_OFFSET = 0.05f
     }
 }
