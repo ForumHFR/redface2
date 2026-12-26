@@ -40,6 +40,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,6 +127,7 @@ class CategoryViewModel @AssistedInject constructor(
     private val search: MutableStateFlow<SearchSlice> = MutableStateFlow(SearchSlice(query = "", active = false))
     private val isRefreshing: MutableStateFlow<Boolean> = MutableStateFlow(false)
     private val listRefreshMutex = Mutex()
+    private var lastTabArrival: Long? = null
 
     private val _favoriteAction = MutableStateFlow<CategoryFavoriteAction>(CategoryFavoriteAction.Idle)
     internal val favoriteAction = _favoriteAction.asStateFlow()
@@ -307,6 +309,8 @@ class CategoryViewModel @AssistedInject constructor(
     )
 
     private var prefetchJob: Job? = null
+    private var prefetchActive = false
+    private var pendingPrefetch: ContentTrigger? = null
 
     init {
         userPreferencesRepository.observeForumCategoryMenusCollapsed()
@@ -334,11 +338,10 @@ class CategoryViewModel @AssistedInject constructor(
             .map { it.topics.toPrefetchTriggerOrNull() }
             .distinctUntilChanged()
             .onEach { trigger ->
-                if (trigger == null) {
-                    prefetchJob?.cancel()
-                } else {
-                    schedulePrefetch(trigger)
-                }
+                prefetchJob?.cancel()
+                prefetchJob = null
+                pendingPrefetch = trigger
+                if (prefetchActive) startPendingPrefetch()
             }
             .launchIn(viewModelScope)
 
@@ -400,19 +403,29 @@ class CategoryViewModel @AssistedInject constructor(
             .launchIn(viewModelScope)
     }
 
-    private fun schedulePrefetch(trigger: ContentTrigger) {
+    internal fun setPrefetchActive(active: Boolean) {
+        if (prefetchActive == active) return
+        prefetchActive = active
+        if (active) startPendingPrefetch() else prefetchJob?.cancel()
+    }
+
+    private fun startPendingPrefetch() {
+        val trigger = pendingPrefetch ?: return
         val nextPage = trigger.currentPage + 1
         // pageCount unknown is not possible here — the trigger is built from a
         // Content payload that always carries a valid totalTopics / resultsPerPage.
         // We still skip when the user is on the last page (or beyond, defensive).
         if (nextPage > trigger.pageCount) return
-        prefetchJob?.cancel()
+        val retry = prefetchJob?.isCancelled == true
         prefetchJob = viewModelScope.launch {
+            if (retry) delay(TAB_RETURN_DELAY_MS)
             forumRepository.prefetchTopicList(
                 cat = request.cat,
                 subcat = trigger.subcat,
                 page = nextPage,
             )
+            ensureActive()
+            pendingPrefetch = null
         }
     }
 
@@ -568,7 +581,7 @@ class CategoryViewModel @AssistedInject constructor(
      * [keepContent] `true` (pull-to-refresh of the same bucket) skips the intermediate
      * `Loading` so the list does not blank; `false` (filter change / subcat switch) shows it.
      */
-    private suspend fun fetchFlagFilter(keepContent: Boolean) {
+    private suspend fun fetchFlagFilter(keepContent: Boolean, silent: Boolean = false) {
         // Snapshot the (filter, subcat) this fetch is for so the tuple stays atomic across the
         // suspension and a concurrent change can be detected before publishing (review #455).
         val filter = flagFilter.value
@@ -586,6 +599,7 @@ class CategoryViewModel @AssistedInject constructor(
         currentCoroutineContext().ensureActive()
         // Stale-guard: only publish if the active (filter, subcat) is still the one we fetched.
         if (flagFilter.value == filter && selectedSubcat.value == subcat) {
+            if (silent && result is ForumResult.Failure) return
             filterContentKey = key
             flagFilterTopics.value = result.toTopicsUiState()
             if (keepContent) acceptRefreshResult(key, result)
@@ -771,6 +785,35 @@ class CategoryViewModel @AssistedInject constructor(
         }
     }
 
+    /** Known from the first composition: the user can leave before the first resume. */
+    internal fun recordFirstArrival(tabArrival: Long) {
+        if (lastTabArrival == null) lastTabArrival = tabArrival
+    }
+
+    /** The screen cancels the delay if the user is just passing through this tab. */
+    internal suspend fun onCategoryOpened(tabArrival: Long) {
+        val previous = lastTabArrival
+        if (previous == null || previous == tabArrival || listRefreshInProgress()) {
+            lastTabArrival = tabArrival
+            return
+        }
+        val key = listKey()
+        val ready = if (key.filter == CategoryFlagFilter.ALL) {
+            topicsState.value.key == key && topicsState.value.topics is TopicsUiState.Content
+        } else {
+            filterContentKey == key && flagFilterTopics.value is TopicsUiState.Content
+        }
+        if (ready) delay(TAB_RETURN_DELAY_MS)
+        // A quick push and pop resumes this same arrival.
+        lastTabArrival = tabArrival
+        if (ready && key == listKey() && !listRefreshInProgress()) {
+            viewModelScope.launch { refreshActiveTopicList(onTabReturn = true) }
+        }
+    }
+
+    private fun listRefreshInProgress() =
+        isRefreshing.value || listRefreshMutex.isLocked || flagFilterJob?.isActive == true
+
     /**
      * Triggers a network refresh of the subcategories AND the current topic list.
      * Toggles [isRefreshing] for the duration so the PullToRefresh indicator stays
@@ -790,16 +833,16 @@ class CategoryViewModel @AssistedInject constructor(
         }
     }
 
-    private suspend fun refreshActiveTopicList() = listRefreshMutex.withLock {
+    private suspend fun refreshActiveTopicList(onTabReturn: Boolean = false) = listRefreshMutex.withLock {
         val key = listKey()
-        manualRefreshKey = key
+        manualRefreshKey = key.takeUnless { onTabReturn }
         manualRefreshPage = null
         if (key.filter == CategoryFlagFilter.ALL) {
-            forumRepository.refreshTopicList(cat = request.cat, subcat = key.subcat, page = key.page)
+            forumRepository.refreshTopicList(request.cat, key.subcat, key.page, silent = onTabReturn)
         } else {
             // #455 — retain the job handle so selection changes can cancel a stale bucket fetch.
             flagFilterJob?.cancel()
-            val job = viewModelScope.launch { fetchFlagFilter(keepContent = true) }
+            val job = viewModelScope.launch { fetchFlagFilter(keepContent = true, silent = onTabReturn) }
             flagFilterJob = job
             job.join()
         }
@@ -896,6 +939,7 @@ class CategoryViewModel @AssistedInject constructor(
     )
 
     private companion object {
+        const val TAB_RETURN_DELAY_MS = 300L
         const val STOP_TIMEOUT_MS: Long = 5_000L
     }
 }

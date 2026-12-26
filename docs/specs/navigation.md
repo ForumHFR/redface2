@@ -232,6 +232,8 @@ Catégories
 
 Chaque catégorie affiche le nombre de topics et l'activité récente.
 
+Au retour d’un autre onglet, la catégorie actualise uniquement la page courante ou le filtre de drapeaux actif après 300 ms de visibilité continue. Si l’utilisateur ouvre un sujet avant ce délai, le décompte reprend à zéro au retour du sujet. Une rotation ou un rafraîchissement déjà en cours ne doublent pas la demande. La liste garde sa position, même en cas d’échec.
+
 Dans une catégorie, deux commandes de densité indépendantes sont disponibles (#1303) :
 
 - **Menus** : le chevron de la ligne de titre replie ensemble les sous-catégories, leur
@@ -546,6 +548,14 @@ Implémentation via **Compose Navigation 3** (1.1.0+, stable depuis 08/04/2026).
 La clé sauvegardable de chaque entrée combine l’onglet, la version de sa pile, son rang et sa route. Le même sujet peut donc être ouvert à deux positions différentes dans deux onglets. La route reste disponible dans les métadonnées pour la transition de la visionneuse. Les actions d’une entrée utilisent sa propre pile, y compris pendant une transition. Seul le sommet de l’onglet actif est courant.
 
 Au retour, le lecteur retrouve sa liste et sa page sans rejouer la demande d’ouverture du sujet. Le contenu lit les paramètres actuels de l’hôte, notamment le signal `fromTabSwitch` des Drapeaux. La réponse rapide retrouve le même brouillon et le même envoi en cours. Après une mort du processus, les piles et l’état sauvegardable sont restaurés, les ViewModels sont recréés.
+
+Après une connexion, chaque sujet ouvert en anonyme revalide sa page lorsqu’il redevient courant. Les commandes de réponse et de citation attendent les droits renvoyés par HFR. Une lecture réseau réussie lancée depuis la connexion suffit, y compris après « Réessayer » ou en quittant la recherche. Si la revalidation automatique du sujet échoue, le contenu reste affiché sans notification. Le lecteur attend la prochaine activation pour réessayer.
+
+Une écriture n’actualise que le lecteur d’où elle part. Un autre onglet ouvert sur le même fil garde son contenu jusqu’à son prochain chargement.
+
+En MP et DT, le lecteur signale une lecture au plus une fois par succès réseau. Quitter la conversation, ou l’application, pendant un chargement annule ce chargement : il reprend au retour, une seule fois, et c’est cette lecture qui compte. Aucune lecture connectée ne démarre écran caché, car HFR marquerait la conversation lue : elle attend le retour. Une réponse partie avant l’absence ne marque donc pas un nouveau message comme lu au retour. Les marques de lecture de la boîte survivent à une rotation, en mémoire seulement.
+
+Les préchargements des pages voisines et les observations Room associées s’arrêtent dès que la route quitte le premier plan. Au retour, le sujet reprend ses observations. Le sujet et la catégorie peuvent reprendre un préchargement interrompu ou différé sans répéter ceux déjà terminés.
 
 Une déconnexion ou un changement de compte renouvelle les clés des entrées. Les conversations privées et les éditeurs sont retirés de toutes les piles, y compris les DT ouverts depuis Drapeaux. Le retour de connexion vers un signalement reste possible.
 

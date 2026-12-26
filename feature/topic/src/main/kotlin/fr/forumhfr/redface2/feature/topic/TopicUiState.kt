@@ -115,6 +115,8 @@ data class TopicUiState(
      * [TopicAcknowledgements], so a terminal refresh can neither lose nor dismiss an acknowledgement.
      */
     val refreshKind: TopicRefreshKind = TopicRefreshKind.None,
+    /** Waiting for the first network page requested after login. */
+    internal val needsRevalidation: Boolean = false,
     /**
      * Chantier C (#546) — intra-topic search (HFR `transsearch.php`), a MODE of this screen. Holds
      * the search bar visibility, the typed criteria and the search lifecycle. The matching topic
@@ -187,6 +189,15 @@ data class TopicUiState(
 
     /** #335 — compatibility/readability projection used only by the pull-to-refresh spinner. */
     val isRefreshing: Boolean get() = refreshKind == TopicRefreshKind.Manual
+
+    internal val canRevalidate: Boolean
+        get() {
+            val loaded = mode as? Mode.Loaded ?: return false
+            if (loaded.fromSearch || loaded.provisional || loaded.topic.page != request.page) return false
+            val voteBusy = loaded.pollVote?.phase?.let { it != PollVotePhase.Idle } == true
+            return needsRevalidation && refreshKind == TopicRefreshKind.None &&
+                search.status != TopicSearchStatus.Loading && !voteBusy
+        }
 
     /** The flag entry's marker belongs to one landing on one effective topic page. */
     data class EntryReadMarker(

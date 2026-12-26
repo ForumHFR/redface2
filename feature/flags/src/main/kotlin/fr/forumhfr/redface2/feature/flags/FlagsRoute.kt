@@ -136,6 +136,7 @@ import java.util.Locale
 import fr.forumhfr.redface2.core.ui.theme.ChristmasFirBand
 import fr.forumhfr.redface2.core.ui.theme.ChristmasSweaterBand
 import fr.forumhfr.redface2.core.ui.theme.topBarBackground
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -191,7 +192,8 @@ fun FlagsRoute(
     // route. `page` is the conversation's last inbox page (web parity, #430). `wasUnread` lets the
     // host decrement the MP unread badge on first read, mirroring the Messages tab's onOpenThread
     // (badge regression: the DT path never reported it, so the badge stayed stuck high).
-    onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit = { _, _, _ -> },
+    onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean, openedAt: Instant?) -> Unit =
+        { _, _, _, _ -> },
     // #603 PR6 — bumped by the host on each re-tap of the already-selected Drapeaux bottom-bar icon;
     // opens the quick-config sheet (LaunchedEffect below).
     quickConfigRequest: Int = 0,
@@ -586,9 +588,9 @@ fun FlagsRoute(
                                         onLoginRequested = onLoginRequested,
                                         onLongPressFlag = { sheetFlag = it },
                                         onOpenCategory = onOpenCategory,
-                                        onOpenMultiMp = { threadId, page, wasUnread ->
+                                        onOpenMultiMp = { threadId, page, wasUnread, openedAt ->
                                             viewModel.onFlagOpened()
-                                            onOpenMultiMp(threadId, page, wasUnread)
+                                            onOpenMultiMp(threadId, page, wasUnread, openedAt)
                                         },
                                         onRefreshDt = viewModel::refreshDt,
                                     ),
@@ -2585,7 +2587,10 @@ private fun DtListContentRows(
  * the page the « reprise p.N » badge advertises (clamped ≥ 1).
  */
 @Composable
-private fun DtRow(item: DtListItem, onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit) {
+private fun DtRow(
+    item: DtListItem,
+    onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean, openedAt: Instant?) -> Unit,
+) {
     when (item) {
         is DtListItem.InboxBacked -> DtConversationRow(
             item = item,
@@ -2598,7 +2603,8 @@ private fun DtRow(item: DtListItem, onOpenMultiMp: (threadId: Int, page: Int, wa
             // badge never self-corrects on re-fetch).
             onClick = {
                 val target = (item.resumePage ?: item.conversation.lastPage).coerceAtLeast(1)
-                onOpenMultiMp(item.threadId, target, dtRowWasUnread(item))
+                // The date lets a later reply show the row unread again, like in the Messages tab.
+                onOpenMultiMp(item.threadId, target, dtRowWasUnread(item), item.conversation.date)
             },
         )
 
@@ -2607,7 +2613,10 @@ private fun DtRow(item: DtListItem, onOpenMultiMp: (threadId: Int, page: Int, wa
             // No lastPage for an orphan: open on the MPStorage resume page (clamped ≥ 1), else page 1.
             // The read/unread state of an orphan is unknown off inbox PAGE 1, so wasUnread = false
             // (dtRowWasUnread) — never speculatively decrement the badge for an unknown state.
-            onClick = { onOpenMultiMp(item.threadId, (item.resumePage ?: 1).coerceAtLeast(1), dtRowWasUnread(item)) },
+            onClick = {
+                val target = (item.resumePage ?: 1).coerceAtLeast(1)
+                onOpenMultiMp(item.threadId, target, dtRowWasUnread(item), null)
+            },
         )
     }
 }
@@ -2811,7 +2820,8 @@ internal data class AuthenticatedActions(
     /** #414 — tap on a category band opens that category's topic listing. */
     val onOpenCategory: (Int) -> Unit,
     /** #6 — open a DT conversation (threadId, last inbox page, unread-on-open for the badge). */
-    val onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit = { _, _, _ -> },
+    val onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean, openedAt: Instant?) -> Unit =
+        { _, _, _, _ -> },
     /** #6 — explicit user reload of the DT list (retry). */
     val onRefreshDt: () -> Unit = {},
     val observePreview: (String, FlagTab) -> Flow<FlagTabPreview> = { _, tab -> flowOf(FlagTabPreview(tab)) },

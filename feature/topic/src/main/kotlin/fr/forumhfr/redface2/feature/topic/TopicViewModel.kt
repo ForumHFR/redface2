@@ -372,6 +372,9 @@ class TopicViewModel @AssistedInject constructor(
 
     private var loadJob: Job? = null
     private val neighbourJobs = mutableMapOf<Int, Job>()
+    private val completedWarmups = mutableSetOf<Int>()
+    private var pageActive: Boolean? = null
+    private var attemptedRevalidation = false
     private var moderationLoadJob: Job? = null
     private var moderationSubmitJob: Job? = null
     private var moderationGeneration: Int = 0
@@ -665,6 +668,7 @@ class TopicViewModel @AssistedInject constructor(
                     pollVoteMutationGeneration = null
                     // A late terminal emission from the previous account cannot refill the LRU.
                     invalidSnapshotOwner = ownerGeneration
+                    attemptedRevalidation = false
                     sessionLayout = null
                     invalidatePageSnapshots()
                     if (_closePollState.value is ClosePollState.Confirming) {
@@ -699,6 +703,9 @@ class TopicViewModel @AssistedInject constructor(
                     }
                     it.copy(
                         mode = accountSafeMode,
+                        needsRevalidation = if (pollVoteAccountChanged) {
+                            !it.isAuthenticated && connectedPseudo != null
+                        } else it.needsRevalidation,
                         sessionGeneration = it.sessionGeneration + if (pollVoteAccountChanged) 1 else 0,
                         isAuthenticated = authState is AuthState.Authenticated,
                         // #545 — carry the session pseudo for the ownership fallback (profiles
@@ -1281,6 +1288,7 @@ class TopicViewModel @AssistedInject constructor(
                     }
                     current.copy(
                         mode = settled,
+                        needsRevalidation = false,
                         availablePages = (1..topic.totalPages).toList(),
                         search = current.search.capturingAnchor(topic),
                     )
@@ -1407,8 +1415,18 @@ class TopicViewModel @AssistedInject constructor(
         }
     }
 
+    /** A guest request can finish after login. Its page cannot restore the reply actions. */
+    private fun TopicUiState.needsRevalidationAfterLoad() =
+        needsRevalidation && ownerGeneration == invalidSnapshotOwner
+
+    internal fun revalidateIfNeeded() {
+        if (pageActive != true || attemptedRevalidation || !_state.value.canRevalidate) return
+        attemptedRevalidation = true
+        refresh(TopicRefreshKind.Revalidation)
+    }
+
     /**
-     * #335 — manual pull-to-refresh of the current page. Re-fetches over the network and replaces the
+     * #335 — manual pull-to-refresh or revalidation of the current page. Replaces the
      * loaded page in place, WITHOUT the post-submit overflow redirect (#226) or any scroll effect, so
      * the user keeps their reading position. NO-OP unless a page is already loaded and no refresh is
      * in flight (guards a double pull). The [TopicRefreshKind.Manual] state is cleared in `finally`
@@ -1417,10 +1435,9 @@ class TopicViewModel @AssistedInject constructor(
      * its dedicated under-bar indicator instead of the pull spinner (#1301).
      *
      * konsist:bypass-prefetch-guard — cancels the in-flight prefetch and force-fetches the page; this
-     * is an explicit user-initiated authenticated refresh, not an anonymous warmup escalating to
-     * authenticated (same justification as `performSubmitRefresh`).
+     * reads only the visible page after a pull or login.
      */
-    private fun refresh() {
+    private fun refresh(kind: TopicRefreshKind = TopicRefreshKind.Manual) {
         // #910 — during a cold-switch grace the DISPLAYED page is the departed one while the
         // canonical page is already the target : a pull here would refresh a page the user is
         // leaving (and fight the in-flight switch load). The switch resolves within the grace.
@@ -1437,9 +1454,9 @@ class TopicViewModel @AssistedInject constructor(
         }
         // #221 — explicit refresh also retries a cold-start offline miss. Repository TTL and
         // single-flight keep this effectively free while the directory is fresh/in flight.
-        loadStaff()
+        if (kind == TopicRefreshKind.Manual) loadStaff()
         becomePageOwner(revalidatingVisit = true)
-        _state.update { it.copy(refreshKind = TopicRefreshKind.Manual) }
+        _state.update { it.copy(refreshKind = kind) }
         // Gate Sol PR1 r2 (bloquant 1) — same ownership guard as every other async producer :
         // a reply landing after a page switch must never write over the new owner's page.
         val generation = ownerGeneration
@@ -1448,20 +1465,18 @@ class TopicViewModel @AssistedInject constructor(
                 val topic = topicRepository.refreshTopicPage(request.cat, request.post, request.page)
                 ensureActive()
                 if (generation != ownerGeneration) return@launch
-                publishPage(TopicPageEmission(topic, provisional = false, fromNetwork = true))
+                publishPage(topic)
                 recordPageVisit()
                 dispatchPendingLanding(topic, terminal = true, fromNetwork = true)
                 recordSnapshot(topic)
-                // A manual refresh resumes reading. Mutation refreshes only update the snapshot.
+                // Resume adjacent previews for the displayed page.
                 maybeSchedulePrefetch(topic.totalPages)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") refreshError: Exception) {
-                // Cache-first: keep the page currently on screen and invite a retry via a Toast —
-                // unless a newer owner took the page meanwhile (stale toast suppressed).
-                android.util.Log.w(LOG_TAG, "Manual refresh failed", refreshError)
+                android.util.Log.w(LOG_TAG, "Topic refresh failed", refreshError)
                 if (generation == ownerGeneration) {
-                    _effects.trySend(TopicEffect.RefreshFailed)
+                    if (kind == TopicRefreshKind.Manual) _effects.trySend(TopicEffect.RefreshFailed)
                     settleRetainedPageLanding(generation)
                 }
             } finally {
@@ -1751,16 +1766,19 @@ class TopicViewModel @AssistedInject constructor(
     private fun currentLanding(): ArmedLanding? =
         pendingLanding ?: deliveredLanding?.armed?.takeIf { it.page == request.page }
 
-    private fun publishPage(topic: Topic) = publishPage(TopicPageEmission(topic, provisional = false))
+    private fun publishPage(topic: Topic) =
+        publishPage(TopicPageEmission(topic, provisional = false, fromNetwork = true))
 
     /** A refresh can replace a switch GET. Both must reconcile the cursor before dispatch. */
     private fun publishPage(emission: TopicPageEmission, original: ArmedLanding? = null) {
         val topic = emission.topic
         if (topic.page != request.page) adoptEffectivePage(topic.page, original)
         reconcileFlagLanding(emission)
+        val fromNetwork = emission.fromNetwork && !emission.provisional
         _state.update {
             it.copy(
                 mode = loadedMode(emission),
+                needsRevalidation = if (fromNetwork) it.needsRevalidationAfterLoad() else it.needsRevalidation,
                 returnPage = null,
                 availablePages = (1..topic.totalPages).toList(),
                 search = it.search.capturingAnchor(topic),
@@ -2194,6 +2212,7 @@ class TopicViewModel @AssistedInject constructor(
      */
     private fun recordSnapshot(topic: Topic, anonymousCache: Boolean = false) {
         if (topic.page != request.page || ownerGeneration == invalidSnapshotOwner) return
+        if (_state.value.needsRevalidation) return
         // #779 — the in-memory LRU may be replayed after a page/account round-trip. A transient
         // anti-CSRF form is tied to one live render and must be fetched again, never snapshotted.
         val evicting = pageSnapshots.size == MAX_PAGE_SNAPSHOTS && topic.page !in pageSnapshots
@@ -2664,6 +2683,7 @@ class TopicViewModel @AssistedInject constructor(
                     _state.update {
                         it.copy(
                             mode = loadedMode(topic),
+                            needsRevalidation = it.needsRevalidationAfterLoad(),
                             availablePages = (1..topic.totalPages).toList(),
                             search = it.search.capturingAnchor(topic),
                             // #1301 — the first #226 response is not terminal when it redirects.
@@ -2789,11 +2809,25 @@ class TopicViewModel @AssistedInject constructor(
         _state.update { it.copy(request = request, previewRevision = it.previewRevision + 1) }
     }
 
+    internal fun setPageActive(active: Boolean) {
+        val returning = pageActive == false
+        pageActive = active
+        if (active) {
+            val loaded = _state.value.mode as? TopicUiState.Mode.Loaded ?: return
+            maybeSchedulePrefetch(loaded.topic.totalPages, returning)
+        } else {
+            attemptedRevalidation = false
+            cancelNeighbours(keepWarmups = true)
+        }
+    }
+
     /** One job per physical neighbour across cache + network emissions, even if the tail grows. */
-    private fun maybeSchedulePrefetch(totalPages: Int) {
+    private fun maybeSchedulePrefetch(totalPages: Int, returning: Boolean = false) {
+        val state = _state.value
+        if (pageActive != true || state.needsRevalidation || ownerGeneration == invalidSnapshotOwner) return
         val source = request
-        val loaded = _state.value.mode as? TopicUiState.Mode.Loaded ?: return
-        if (loaded.fromSearch || loaded.topic.page != source.page || ownerGeneration == invalidSnapshotOwner) return
+        val loaded = state.mode as? TopicUiState.Mode.Loaded
+        if (loaded == null || loaded.fromSearch || loaded.topic.page != source.page) return
         val pages = listOf(source.page - 1, source.page + 1).filter { it in 1..totalPages }
         for (page in neighbourJobs.keys - pages.toSet()) {
             neighbourJobs.remove(page)?.cancel()
@@ -2801,10 +2835,16 @@ class TopicViewModel @AssistedInject constructor(
         }
         for (page in pages) {
             neighbourJobs.getOrPut(page) {
+                val warm = page !in completedWarmups && state.refreshKind != TopicRefreshKind.Revalidation
                 viewModelScope.launch {
                     // Subscribe independently: a hot row is useful immediately, a cold one on Room invalidation.
                     launch { observeNeighbour(source, page) }
-                    topicRepository.prefetch(source.cat, source.post, page)
+                    if (warm) {
+                        if (returning) delay(WARMUP_RETURN_DELAY_MS)
+                        topicRepository.prefetch(source.cat, source.post, page)
+                        ensureActive()
+                        completedWarmups += page
+                    }
                 }
             }
         }
@@ -2825,7 +2865,8 @@ class TopicViewModel @AssistedInject constructor(
             }
     }
 
-    private fun cancelNeighbours() {
+    private fun cancelNeighbours(keepWarmups: Boolean = false) {
+        if (!keepWarmups) completedWarmups.clear()
         neighbourJobs.values.forEach { it.cancel() }
         neighbourJobs.clear()
         _state.update { it.copy(cachedNeighbours = emptyMap()) }
@@ -3937,6 +3978,7 @@ class TopicViewModel @AssistedInject constructor(
          * initial default, to be tuned by feel/telemetry).
          */
         private const val SWITCH_GRACE_MS = 250L
+        private const val WARMUP_RETURN_DELAY_MS = 300L
 
         // SavedStateHandle keys (F1/F3 + Sol points 4-5) — primitives only, never a Kotlin map.
         const val KEY_SUBMIT_CONSUMED_ID = "topic_submit_consumed_id"

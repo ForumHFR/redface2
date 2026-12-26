@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.messages
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 
 import fr.forumhfr.redface2.core.domain.preferences.PostActionFormat
 import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
@@ -53,6 +54,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -810,6 +812,7 @@ class PrivateMessageThreadViewModelTest {
     @Test
     fun `session cache completion without network releases the gate and keeps the landing without writes`() = runTest {
         val repository = mockk<MessagesRepository>()
+        coEvery { repository.prefetchPrivateMessageThread(42, any()) } returns Unit
         coEvery { repository.getPrivateMessageThread(42, 2, null) } returns network(thread(2, 2))
         coEvery { repository.getPrivateMessageThread(42, 1, null) } returns flowOf(
             PrivateMessageThreadPage(thread(1, 2), PrivateMessageThreadPage.Source.SESSION_CACHE),
@@ -819,6 +822,7 @@ class PrivateMessageThreadViewModelTest {
         val vm = threadViewModel(
             repository, threadRequest = request.copy(page = 2), readPositionStore = store, mpStorageRepository = remote,
         )
+        vm.setPageActive(true)
         vm.acknowledgePageLanding(requireNotNull(vm.state.value.pageLanding))
         vm.selectPage(1, PrivateMessageScrollAnchor(2, 314))
         advanceUntilIdle()
@@ -837,6 +841,7 @@ class PrivateMessageThreadViewModelTest {
     @Test
     fun `a failed revalidation keeps the target and its landing without writing either read position`() = runTest {
         val repository = mockk<MessagesRepository>()
+        coEvery { repository.prefetchPrivateMessageThread(42, any()) } returns Unit
         coEvery { repository.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 2))
         coEvery { repository.getPrivateMessageThread(42, 2, null) } returns flow {
             emit(PrivateMessageThreadPage(thread(2, 2), PrivateMessageThreadPage.Source.SESSION_CACHE))
@@ -846,6 +851,7 @@ class PrivateMessageThreadViewModelTest {
         val remote = FakeMpStorageRepository()
         val vm = threadViewModel(repository, readPositionStore = store, mpStorageRepository = remote)
 
+        vm.setPageActive(true)
         vm.effects.test {
             vm.selectPage(2)
             assertEquals(PrivateMessageThreadEffect.RefreshFailed, awaitItem())
@@ -1453,7 +1459,7 @@ class PrivateMessageThreadViewModelTest {
             threadRequest = request.copy(page = 3),
         )
 
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(true)
         advanceUntilIdle()
 
         coVerify(exactly = 1) { repository.prefetchPrivateMessageThread(threadId = 42, page = 2) }
@@ -1486,7 +1492,7 @@ class PrivateMessageThreadViewModelTest {
 
         val neighbour = viewModel.observePagePreview(2)
         assertNull(neighbour.first())
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(true)
         advanceUntilIdle()
         coVerify(exactly = 1) {
             repository.prefetchPrivateMessageThread(threadId = 42, page = 2)
@@ -1531,7 +1537,7 @@ class PrivateMessageThreadViewModelTest {
         coEvery { firstRepository.prefetchPrivateMessageThread(threadId = 42, page = any()) } returns Unit
         val firstViewModel = threadViewModel(firstRepository)
 
-        firstViewModel.setPrefetchActive(true)
+        firstViewModel.setPageActive(true)
         advanceUntilIdle()
 
         coVerify(exactly = 1) { firstRepository.prefetchPrivateMessageThread(threadId = 42, page = 2) }
@@ -1549,7 +1555,7 @@ class PrivateMessageThreadViewModelTest {
             threadRequest = request.copy(page = 3),
         )
 
-        lastViewModel.setPrefetchActive(true)
+        lastViewModel.setPageActive(true)
         advanceUntilIdle()
 
         coVerify(exactly = 1) { lastRepository.prefetchPrivateMessageThread(threadId = 42, page = 2) }
@@ -1570,8 +1576,8 @@ class PrivateMessageThreadViewModelTest {
             threadRequest = request.copy(page = 3),
         )
 
-        viewModel.setPrefetchActive(true)
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(true)
+        viewModel.setPageActive(true)
         viewModel.refresh()
         advanceUntilIdle()
 
@@ -1600,10 +1606,10 @@ class PrivateMessageThreadViewModelTest {
             repository = repository,
             threadRequest = request.copy(page = 3),
         )
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(true)
 
-        viewModel.setPrefetchActive(false)
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(false)
+        viewModel.setPageActive(true)
         advanceUntilIdle()
 
         assertEquals(setOf(2, 4), cancelled.toSet())
@@ -1635,7 +1641,7 @@ class PrivateMessageThreadViewModelTest {
             repository = repository,
             threadRequest = request.copy(page = 3),
         )
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(true)
         assertEquals(setOf(2, 4), started.toSet())
 
         viewModel.selectPage(4)
@@ -1643,7 +1649,7 @@ class PrivateMessageThreadViewModelTest {
 
         assertTrue(cancelled.containsAll(listOf(2, 4)))
         assertTrue(started.containsAll(listOf(3, 5)))
-        viewModel.setPrefetchActive(false)
+        viewModel.setPageActive(false)
     }
 
     @Test
@@ -1669,7 +1675,7 @@ class PrivateMessageThreadViewModelTest {
             threadRequest = request.copy(page = 3),
             authRepository = authRepository,
         )
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(true)
 
         authRepository.emit(AuthState.Authenticated("bob"))
         advanceUntilIdle()
@@ -1677,7 +1683,7 @@ class PrivateMessageThreadViewModelTest {
         assertTrue(cancelled.containsAll(listOf(2, 4)))
         assertEquals(2, started.count { it == 2 })
         assertEquals(2, started.count { it == 4 })
-        viewModel.setPrefetchActive(false)
+        viewModel.setPageActive(false)
     }
 
     @Test
@@ -1702,7 +1708,7 @@ class PrivateMessageThreadViewModelTest {
             readPositionStore = store,
             mpStorageRepository = mpStorage,
         )
-        viewModel.setPrefetchActive(true)
+        viewModel.setPageActive(true)
 
         val cachedState = viewModel.state.value
         val cachedContent = cachedState.mode as PrivateMessageThreadUiState.Mode.Content
@@ -1711,7 +1717,7 @@ class PrivateMessageThreadViewModelTest {
         assertTrue(cachedState.isRefreshing)
         assertEquals(emptyMap<Int, Int>(), store.saved)
         assertEquals(emptyList<MpStorageFlagEntry>(), mpStorage.ifPresentCalls)
-        assertNull(cachedContent.networkLoadedThreadOrNull())
+        assertFalse(viewModel.consumeNetworkLoad(cachedState.pageGeneration))
         coVerify(exactly = 0) { repository.prefetchPrivateMessageThread(threadId = 42, page = any()) }
 
         networkGate.complete(Unit)
@@ -1724,8 +1730,200 @@ class PrivateMessageThreadViewModelTest {
         assertFalse(networkState.isRefreshing)
         assertEquals(1, store.saved[42])
         assertEquals(1, mpStorage.ifPresentCalls.size)
-        assertEquals(refreshed, networkContent.networkLoadedThreadOrNull())
+        assertTrue(viewModel.consumeNetworkLoad(networkState.pageGeneration))
         coVerify(exactly = 1) { repository.prefetchPrivateMessageThread(threadId = 42, page = 2) }
+    }
+
+    @Test
+    fun `leaving before first resume expires the first read and coming back loads again`() = runTest {
+        val repository = loadedRepository()
+        val store = FakeReadPositionStore()
+        val vm = threadViewModel(repository, readPositionStore = store)
+        val first = vm.state.value.pageGeneration
+        vm.setPageActive(false)
+        assertFalse(vm.consumeNetworkLoad(first))
+        assertTrue(store.saved.isEmpty())
+
+        vm.setPageActive(true)
+        advanceUntilIdle()
+        assertFalse(vm.consumeNetworkLoad(first))
+        assertTrue(vm.consumeNetworkLoad(vm.state.value.pageGeneration))
+        assertEquals(1, store.saved[42])
+        coVerify(exactly = 2) { repository.getPrivateMessageThread(42, any(), null) }
+
+        // Nothing was in flight this time, so another departure costs no request.
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        advanceUntilIdle()
+        coVerify(exactly = 2) { repository.getPrivateMessageThread(42, any(), null) }
+    }
+
+    @Test
+    fun `leaving cancels the load in flight and coming back runs it once`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        val gates = List(2) { CompletableDeferred<Unit>() }
+        var started = 0
+        var answered = 0
+        coEvery { repo.getPrivateMessageThread(42, 2, null) } answers {
+            val gate = gates[started++]
+            flow {
+                // Stands for the disk cache: the GET only leaves once it answered.
+                gate.await()
+                answered++
+                emit(networkPage(thread(2, 5, listOf(post(42)))))
+            }
+        }
+        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+        val store = FakeReadPositionStore()
+        val remote = FakeMpStorageRepository()
+        val vm = threadViewModel(
+            repo, request.copy(page = 2), readPositionStore = store, mpStorageRepository = remote,
+        )
+        vm.setPageActive(true)
+        vm.setPageActive(false)
+        store.saved[42] = 2
+        gates[0].complete(Unit)
+        advanceUntilIdle()
+        assertEquals("no request leaves while hidden", 0, answered)
+        assertEquals(1, started)
+
+        vm.setPageActive(true)
+        advanceUntilIdle()
+        assertEquals(2, started)
+        assertTrue(remote.ifPresentCalls.isEmpty())
+        gates[1].complete(Unit)
+        advanceUntilIdle()
+        assertTrue(vm.consumeNetworkLoad(vm.state.value.pageGeneration))
+        assertEquals(listOf(2), remote.ifPresentCalls.map { it.page })
+        assertFalse(vm.state.value.isRefreshing)
+        assertEquals(2, started)
+    }
+
+    @Test
+    fun `an edit result received while the opening page resolves is not replaced by the opening`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        coEvery { repo.getPrivateMessageThread(42, any(), null) } answers { network(thread(secondArg(), 3)) }
+        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+        val opening = CompletableDeferred<Unit>()
+        val store = FakeReadPositionStore().apply { blockReads = opening }
+        val vm = threadViewModel(repo, readPositionStore = store)
+        vm.setPageActive(true)
+        vm.setPageActive(false)
+        assertTrue(vm.applySubmitResult(PrivateMessageSubmitResult(7L, 3, "xaat", PostSubmitOperation.Edit)))
+        opening.complete(Unit)
+        advanceUntilIdle()
+        vm.setPageActive(true)
+        advanceUntilIdle()
+        assertEquals(3, vm.state.value.page)
+        coVerify(exactly = 1) { repo.getPrivateMessageThread(42, any(), null) }
+    }
+
+    @Test
+    fun `leaving during an edit refresh keeps its acknowledgement for the reload`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        val gates = List(3) { CompletableDeferred<Unit>() }
+        var started = 0
+        coEvery { repo.getPrivateMessageThread(42, 1, null) } answers {
+            val gate = gates[started++]
+            flow {
+                gate.await()
+                emit(networkPage(thread(1, 1)))
+            }
+        }
+        gates[0].complete(Unit)
+        val vm = threadViewModel(repo)
+        vm.setPageActive(true)
+        vm.consumeNetworkLoad(vm.state.value.pageGeneration)
+        vm.applySubmitResult(PrivateMessageSubmitResult(7L, 1, "xaat", PostSubmitOperation.Edit))
+        vm.setPageActive(false)
+        // Not advanceUntilIdle: the acknowledgement gives up waiting after one second.
+        testScheduler.runCurrent()
+        assertNull(vm.state.value.editAcknowledgement)
+
+        vm.setPageActive(true)
+        gates[2].complete(Unit)
+        advanceUntilIdle()
+        assertEquals(7L, vm.state.value.editAcknowledgement)
+        assertEquals(3, started)
+    }
+
+    @Test
+    fun `leaving before the first request keeps it for the return`() = runTest {
+        val repo = loadedRepository()
+        val opening = CompletableDeferred<Unit>()
+        val store = FakeReadPositionStore().apply { blockReads = opening }
+        val vm = threadViewModel(repo, readPositionStore = store)
+        vm.setPageActive(true)
+        vm.setPageActive(false)
+        opening.complete(Unit)
+        advanceUntilIdle()
+        // Even a hidden GET would mark the conversation read on HFR.
+        coVerify(exactly = 0) { repo.getPrivateMessageThread(42, any(), null) }
+
+        vm.setPageActive(true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repo.getPrivateMessageThread(42, any(), null) }
+        assertTrue(vm.consumeNetworkLoad(vm.state.value.pageGeneration))
+    }
+
+    @Test
+    fun `an edit result applied during the entrance waits for the resume and loads once`() = runTest {
+        val repo = loadedRepository()
+        val vm = threadViewModel(repo)
+        vm.setPageActive(true)
+        vm.setPageActive(false)
+        assertTrue(vm.applySubmitResult(PrivateMessageSubmitResult(7L, 1, "xaat", PostSubmitOperation.Edit)))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repo.getPrivateMessageThread(42, any(), null) }
+
+        vm.setPageActive(true)
+        advanceUntilIdle()
+        coVerify(exactly = 2) { repo.getPrivateMessageThread(42, any(), null) }
+        assertEquals(7L, vm.state.value.editAcknowledgement)
+        assertTrue(vm.consumeNetworkLoad(vm.state.value.pageGeneration))
+    }
+
+    @Test
+    fun `resuming a revalidation keeps the page step and the cited target`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+        coEvery { repo.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3, listOf(post(1))))
+        coEvery { repo.getPrivateMessageThread(42, 2, null) } returns flow {
+            emit(PrivateMessageThreadPage(thread(2, 3), PrivateMessageThreadPage.Source.SESSION_CACHE))
+            awaitCancellation()
+        }
+        for (cited in listOf(false, true)) {
+            val vm = threadViewModel(repo)
+            vm.setPageActive(true)
+            if (cited) vm.goToCitedMessage(2, 77) else vm.selectPage(2)
+            vm.setPageActive(false)
+            vm.setPageActive(true)
+            val state = vm.state.value
+            assertEquals(2, state.page)
+            assertTrue(state.isRefreshing)
+            if (cited) {
+                assertEquals(77, (state.pageLanding as PrivateMessagePageLanding.CitedMessage).numreponse)
+            } else {
+                assertEquals("the next swipe stays allowed", state.pageGeneration, state.stepGeneration)
+            }
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `remounting a retained DT cannot mark an old network page read again`() = runTest {
+        val vm = threadViewModel(loadedRepository())
+        vm.setPageActive(true)
+        val first = vm.state.value.pageGeneration
+        assertTrue(vm.consumeNetworkLoad(first))
+        // The inbox has since reconciled a newer unread reply.
+        assertFalse(vm.consumeNetworkLoad(first))
+
+        vm.refresh()
+        val next = vm.state.value.pageGeneration
+        assertFalse(vm.consumeNetworkLoad(first))
+        assertTrue(vm.consumeNetworkLoad(next))
+        assertFalse(vm.consumeNetworkLoad(next))
     }
 
     @Test
@@ -1746,7 +1944,7 @@ class PrivateMessageThreadViewModelTest {
         val store = FakeReadPositionStore()
         val remote = FakeMpStorageRepository()
         val model = threadViewModel(repository, readPositionStore = store, mpStorageRepository = remote)
-        model.setPrefetchActive(true)
+        model.setPageActive(true)
         model.acknowledgePageLanding(requireNotNull(model.state.value.pageLanding))
         model.selectPage(2)
         val landing = requireNotNull(model.state.value.pageLanding)
@@ -2106,6 +2304,7 @@ class PrivateMessageThreadViewModelTest {
     @Test
     fun `a landed page is saved as the reading position (#430)`() = runTest {
         val repository = mockk<MessagesRepository>()
+        coEvery { repository.prefetchPrivateMessageThread(42, any()) } returns Unit
         coEvery {
             repository.getPrivateMessageThread(threadId = 42, page = 1, fallbackCorrespondent = null)
         } returns network(thread(page = 1, totalPages = 9))
@@ -2114,22 +2313,8 @@ class PrivateMessageThreadViewModelTest {
         } returns network(thread(page = 5, totalPages = 9))
         val store = FakeReadPositionStore()
 
-        val viewModel =
-            PrivateMessageThreadViewModel(
-                request = request,
-                repository = repository,
-                authRepository = FakeAuthRepository(),
-                userPreferencesRepository = userPreferences(),
-                blacklistRepository = FakeBlacklistRepository(),
-                authorRoleRepository = FakeAuthorRoleRepository(),
-                readPositionStore = store,
-                mpStorageRepository = FakeMpStorageRepository(),
-                writeRepository = mockk(relaxed = true),
-                postImageSaver = mockk(relaxed = true),
-            draftStore = VersionedEditorDraftStore(),
-            mpStorageLocationStore = mockk(relaxed = true),
-            savedStateHandle = SavedStateHandle(),
-            )
+        val viewModel = threadViewModel(repository, readPositionStore = store)
+        viewModel.setPageActive(true)
         assertEquals(1, store.saved[42])
 
         viewModel.selectPage(5)
@@ -2163,7 +2348,7 @@ class PrivateMessageThreadViewModelTest {
             repository = repository,
             authRepository = authRepository,
             readPositionStore = store,
-        )
+        ).setPageActive(true)
         // alice's fetch is parked on the gate; switch the account.
         authRepository.emit(AuthState.Authenticated("bob"))
         advanceUntilIdle()
@@ -2179,6 +2364,7 @@ class PrivateMessageThreadViewModelTest {
         // save(1) parks on IO while page 5 lands: the newer landing must cancel the stale write
         // (latest-wins serialization), otherwise a delayed upsert would regress the position.
         val repository = mockk<MessagesRepository>()
+        coEvery { repository.prefetchPrivateMessageThread(42, any()) } returns Unit
         coEvery {
             repository.getPrivateMessageThread(threadId = 42, page = 1, fallbackCorrespondent = null)
         } returns network(thread(page = 1, totalPages = 9))
@@ -2190,6 +2376,7 @@ class PrivateMessageThreadViewModelTest {
         store.blockNextSave = saveGate
 
         val viewModel = threadViewModel(repository, readPositionStore = store)
+        viewModel.setPageActive(true)
         viewModel.selectPage(5)
         advanceUntilIdle()
         // Releasing the parked save(1) must NOT resurrect it after save(5) committed.
@@ -2204,6 +2391,7 @@ class PrivateMessageThreadViewModelTest {
         // The auto trigger fires AFTER the local save, in the same launch. It builds the entry from the
         // landed page + the last post's anchor and the canonical DTCloud desktop uri.
         val repository = mockk<MessagesRepository>()
+        coEvery { repository.prefetchPrivateMessageThread(42, any()) } returns Unit
         coEvery {
             repository.getPrivateMessageThread(threadId = 42, page = 1, fallbackCorrespondent = null)
         } returns network(
@@ -2211,7 +2399,7 @@ class PrivateMessageThreadViewModelTest {
         )
         val mpStorage = FakeMpStorageRepository()
 
-        threadViewModel(repository, mpStorageRepository = mpStorage)
+        threadViewModel(repository, mpStorageRepository = mpStorage).setPageActive(true)
         advanceUntilIdle()
 
         assertEquals(1, mpStorage.ifPresentCalls.size)
@@ -2237,7 +2425,7 @@ class PrivateMessageThreadViewModelTest {
         } returns network(thread(page = 1, totalPages = 1, messages = emptyList()))
         val mpStorage = FakeMpStorageRepository()
 
-        threadViewModel(repository, mpStorageRepository = mpStorage)
+        threadViewModel(repository, mpStorageRepository = mpStorage).setPageActive(true)
         advanceUntilIdle()
 
         val entry = mpStorage.ifPresentCalls.single()
@@ -2255,6 +2443,7 @@ class PrivateMessageThreadViewModelTest {
         val mpStorage = FakeMpStorageRepository(thrown = IOException("storage write down"))
 
         val viewModel = threadViewModel(repository, readPositionStore = store, mpStorageRepository = mpStorage)
+        viewModel.setPageActive(true)
         advanceUntilIdle()
 
         // The thrown sync did not break the session: content is loaded and the local position is saved.
@@ -2289,7 +2478,7 @@ class PrivateMessageThreadViewModelTest {
             repository = repository,
             authRepository = authRepository,
             mpStorageRepository = mpStorage,
-        )
+        ).setPageActive(true)
         authRepository.emit(AuthState.Authenticated("bob"))
         advanceUntilIdle()
         gate.complete(thread(page = 3, totalPages = 9, messages = listOf(post(123))))
@@ -2614,7 +2803,13 @@ class PrivateMessageThreadViewModelTest {
         /** When set, the NEXT [savePage] parks on it before writing (cleared on consumption). */
         var blockNextSave: CompletableDeferred<Unit>? = null
 
-        override suspend fun readPage(owner: String?, threadId: Int): Int? = saved[threadId]
+        /** When set, every [readPage] parks on it. */
+        var blockReads: CompletableDeferred<Unit>? = null
+
+        override suspend fun readPage(owner: String?, threadId: Int): Int? {
+            blockReads?.await()
+            return saved[threadId]
+        }
 
         override suspend fun savePage(owner: String?, threadId: Int, page: Int) {
             blockNextSave?.let { gate ->

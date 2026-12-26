@@ -75,7 +75,7 @@ class FlagsRoutePickerTest {
             RedfaceTheme {
                 FlagsRoute(
                     onOpenFlag = { _, _, _ -> },
-                    onOpenMultiMp = { threadId, _, _ ->
+                    onOpenMultiMp = { threadId, _, _, _ ->
                         verify(exactly = 1) { vm.onFlagOpened() }
                         assertEquals(22, threadId)
                         isCurrentRoute.value = false

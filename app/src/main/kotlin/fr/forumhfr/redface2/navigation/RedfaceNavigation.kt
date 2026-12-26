@@ -81,6 +81,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
@@ -1175,11 +1176,11 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
         }
 
         var flagsTabArrivalPending by rememberSaveable { mutableStateOf(false) }
-        var inboxTabArrival by rememberSaveable { mutableStateOf(0L) }
+        var tabArrival by rememberSaveable { mutableStateOf(0L) }
         fun activateTab(target: TopLevelDestination) {
             if (target != currentDestination) {
                 flagsTabArrivalPending = target == TopLevelDestination.Flags
-                if (target == TopLevelDestination.Messages) inboxTabArrival++
+                tabArrival++
             }
             currentDestination = target
         }
@@ -1241,24 +1242,27 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
         // newer than the date recorded here (a true new MP), never on an identical date (an echo of the
         // pre-read dot — see reconcileReadMarks). Same lifecycle as before: in-memory only, purged on
         // every auth transition; membership (`threadId in map`) drives the list read-override.
-        var readPrivateMessageThreadIds by remember { mutableStateOf(emptyMap<Int, Instant>()) }
+        // Held by a ViewModel, in step with the retained readers: they report a read only once, so a
+        // rotation must not lose it.
+        val privateMessageReadState = viewModel<PrivateMessageReadState>()
+        var readPrivateMessageThreadIds by privateMessageReadState::readDates
         // Ephemeral, in-memory only (NOT persisted in any Navigation route): threads the user
         // opened from the inbox as multi-recipient (MultiMP / "DT"). Lets the thread screen show
         // "Interlocuteurs multiples" even when the current page reveals a single other author.
         // Purged on every auth transition, exactly like readPrivateMessageThreadIds, so private
         // metadata never outlives the session / account.
-        var multiRecipientThreadIds by remember { mutableStateOf(emptySet<Int>()) }
+        var multiRecipientThreadIds by privateMessageReadState::multiRecipient
         // #453 (Codex review) — threads that were UNREAD when opened from the inbox. The badge
         // decrement on first read must fire ONLY for these: opening an already-read conversation has
         // nothing to subtract. In-memory only and purged on auth transition, like the sets above —
         // it is private metadata (it reveals a conversation carried an unread message) and must never
         // outlive the session, hence it stays OUT of the opaque PrivateMessageThreadRoute.
-        var unreadOnOpenThreadIds by remember { mutableStateOf(emptySet<Int>()) }
+        var unreadOnOpenThreadIds by privateMessageReadState::unreadOnOpen
         // #531 — conversation DATE captured at the moment a thread is opened from the inbox, used as
         // the read-mark value once the thread loads (onThreadLoaded). The route is opaque (threadId +
         // page only) and the date is private metadata, so it is held here in memory — purged on every
         // auth transition like the hints above — rather than carried in PrivateMessageThreadRoute.
-        var openThreadDates by remember { mutableStateOf(emptyMap<Int, Instant>()) }
+        var openThreadDates by privateMessageReadState::openDates
         // #531 (Codex BLOCKER 1) — highest inbox load generation already reconciled, held OUTSIDE the
         // MessagesScreen composition so the once-per-fetch guarantee survives the screen re-entering
         // composition (thread → back re-runs the reconcile effect on a stale page-1 Content for the
@@ -1267,7 +1271,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
         // generation reset (clearPrivateState rebuilds the state, so the generation restarts at 0 on
         // Anonymous) — keeping a positive value here would then silently swallow the next session's
         // first reconcile.
-        var lastReconciledGeneration by remember { mutableStateOf(0) }
+        var lastReconciledGeneration by privateMessageReadState::lastReconciledGeneration
         // Requests page 1 after a successful new conversation or an explicit report message check.
         // Keep this opaque counter across rotation, in step with the retained inbox ViewModel.
         var privateMessageSentSignal by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -1476,6 +1480,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                         RedfaceNavHost(
                             backStacks = backStacks,
                             currentDestination = currentDestination,
+                            tabArrival = tabArrival,
                             stackVersions = stackVersions,
                             uriHandlerForTab = uriHandlerForTab,
                             // #667 — invoked if NavDisplay ever calls onBack at the root (defensive; the
@@ -1518,7 +1523,6 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                 )
                             },
                             privateMessageNavState = PrivateMessageNavState(
-                                tabArrival = inboxTabArrival,
                                 // #531 — the screen only needs membership, so it gets the marked thread ids;
                                 // the dates stay nav-internal, consumed by reconcileReadMarks below.
                                 readThreadIds = readPrivateMessageThreadIds.keys,
@@ -1853,7 +1857,6 @@ private const val DEV_CHANNEL: String = "dev"
  *   on the same generation reconciles at most once.
  */
 private data class PrivateMessageNavState(
-    val tabArrival: Long,
     val readThreadIds: Set<Int>,
     val multiRecipientThreadIds: Set<Int>,
     val onThreadLoaded: (Int) -> Unit,
@@ -1971,7 +1974,7 @@ private val NO_RECONCILE_BASELINE: Instant = Instant.MAX
  * ([Instant.MAX]), so it is never reconciled back to unread (see that constant). Extracted to keep
  * [RedfaceApp]'s Elvis out of its cyclomatic-complexity budget.
  *
- * (W1, 4-flavor MAJOR) — `onThreadLoaded` re-fires for EVERY Content emission (page change, PTR),
+ * (W1, 4-flavor MAJOR) — `onThreadLoaded` fires once per network load (page change, PTR),
  * not once per visit, and the per-open [openDates] entry is consumed after the first fire. A later
  * re-fire in the SAME visit must NOT clobber a real baseline already stored for this thread: prefer
  * an existing real mark ([this] [threadId]) before falling back to the MAX sentinel. Order:
@@ -2430,6 +2433,7 @@ internal fun TabNavDisplay(
 private fun RedfaceNavHost(
     backStacks: Map<TopLevelDestination, NavBackStack<NavKey>>,
     currentDestination: TopLevelDestination,
+    tabArrival: Long,
     stackVersions: IntArray,
     uriHandlerForTab: (TopLevelDestination) -> UriHandler,
     // #667 — called when back is pressed at the active tab's root (size == 1). Defensive: in the current
@@ -2539,7 +2543,7 @@ private fun RedfaceNavHost(
                     // #6 — DT (MultiMP) row tap: open the existing PrivateMessageThread route inside
                     // the Flags tab. DT rows are always multi-recipient, so record the hint (the
                     // route itself stays opaque, like the Messages tab does, cf. onOpenThread).
-                    onOpenMultiMp = { threadId, page, wasUnread ->
+                    onOpenMultiMp = { threadId, page, wasUnread, openedAt ->
                         privateMessageNavState.onThreadOpenedAsMulti(threadId)
                         // Badge fix — record the unread-on-open state so the badge decrements on
                         // first read, exactly like the Messages tab's onOpenThread. Without this the
@@ -2548,6 +2552,7 @@ private fun RedfaceNavHost(
                         if (wasUnread) {
                             privateMessageNavState.onThreadOpenedUnread(threadId)
                         }
+                        openedAt?.let { privateMessageNavState.onThreadOpenedAt(threadId, it) }
                         backStack.add(PrivateMessageThreadRoute(threadId = threadId, page = page))
                     },
                     quickConfigRequest = flagsQuickConfigRequest,
@@ -2663,7 +2668,7 @@ private fun RedfaceNavHost(
                     onReconcileReadMarks = privateMessageNavState.onReconcileReadMarks,
                     onComposeNew = { backStack.add(PrivateMessageComposeRoute()) },
                     sentSignal = privateMessageNavState.sentSignal,
-                    tabArrival = privateMessageNavState.tabArrival,
+                    tabArrival = tabArrival,
                     topBarActions = accountMenu,
                 )
             }
@@ -2694,6 +2699,7 @@ private fun RedfaceNavHost(
                 val privateMessageQuoteScope = QuoteScope.PrivateMessage(route.threadId)
                 val basket = multiQuoteNavState.basket?.takeIf { it.matches(privateMessageQuoteScope) }
                 PrivateMessageThreadScreen(
+                    isCurrentRoute = isCurrentRoute,
                     request = PrivateMessageThreadRequest(
                         threadId = route.threadId,
                         page = route.page,
@@ -2999,6 +3005,8 @@ private fun RedfaceNavHost(
             }
             entry<CategoryRoute> { route ->
                 ForumCategoryScreen(
+                    tabArrival = tabArrival,
+                    isCurrentRoute = isCurrentRoute,
                     request = CategoryRequest(
                         cat = route.cat,
                         initialSubcat = route.subcat,

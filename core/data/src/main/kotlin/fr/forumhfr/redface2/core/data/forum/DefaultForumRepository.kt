@@ -192,10 +192,11 @@ class DefaultForumRepository @Inject constructor(
         emitAll(topicListFlow(cat, subcat, page).asSharedFlow())
     }
 
-    override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int) {
+    override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int, silent: Boolean) {
         val flow = topicListFlow(cat, subcat, page)
-        flow.emit(ForumResult.Loading)
-        flow.emit(fetchTopicList(cat, subcat, page))
+        if (!silent) flow.emit(ForumResult.Loading)
+        val result = fetchTopicList(cat, subcat, page)
+        if (!silent || result is ForumResult.Success) flow.emit(result)
     }
 
     /**
