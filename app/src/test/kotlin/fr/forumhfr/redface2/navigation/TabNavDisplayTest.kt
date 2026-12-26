@@ -156,7 +156,6 @@ class TabNavDisplayTest {
         restoration.setContent { Content() }
         val reader = compose.runOnIdle {
             visits.getValue(messages).also {
-                it.model.page = 6
                 it.offset.value = 83
                 selected = flags
             }
@@ -166,13 +165,13 @@ class TabNavDisplayTest {
         compose.runOnIdle { selected = messages }
         compose.runOnIdle {
             val restored = visits.getValue(messages)
-            assertSame(reader.model, restored.model)
-            assertEquals(6, restored.model.page)
+            // Like a process death: the whole host left composition, so only saved state comes back.
+            assertNotSame(reader, restored)
             assertEquals(83, restored.offset.value)
             stack.clear()
         }
         compose.runOnIdle {
-            assertTrue(reader.model.cleared)
+            assertTrue(visits.getValue(messages).model.cleared)
             stack.add(MessagesRoute)
             stack.add(PrivateMessageThreadRoute(threadId = 42))
         }

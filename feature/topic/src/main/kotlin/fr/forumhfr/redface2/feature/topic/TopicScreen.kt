@@ -1188,6 +1188,10 @@ internal fun TopicScrollRestorationEffects(
             }
             entryAligned = alignment.alignedPage == request.page
             // An abandoned entry never aligns here — the switched page's own landing effect will.
+        } else {
+            // The engine owns this landing, or the reader already left the entry page. Either way
+            // the entry anchor is spent: a later return must not replay another tab's position.
+            entryAligned = true
         }
     }
     DisposableEffect(request.cat, request.post) {
