@@ -53,6 +53,7 @@ import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -70,6 +71,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1842,7 +1844,7 @@ class PrivateMessageThreadViewModelTest {
 
         vm.setPageActive(true)
         gates[2].complete(Unit)
-        advanceUntilIdle()
+        testScheduler.runCurrent()
         assertEquals(7L, vm.state.value.editAcknowledgement)
         assertEquals(3, started)
     }
@@ -1884,30 +1886,168 @@ class PrivateMessageThreadViewModelTest {
     }
 
     @Test
-    fun `resuming a revalidation keeps the page step and the cited target`() = runTest {
-        val repo = mockk<MessagesRepository>()
-        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
-        coEvery { repo.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3, listOf(post(1))))
-        coEvery { repo.getPrivateMessageThread(42, 2, null) } returns flow {
-            emit(PrivateMessageThreadPage(thread(2, 3), PrivateMessageThreadPage.Source.SESSION_CACHE))
-            awaitCancellation()
-        }
+    fun `resuming a revalidation continues the same arrival`() = runTest {
         for (cited in listOf(false, true)) {
+            val repo = mockk<MessagesRepository>()
+            val gate = CompletableDeferred<Unit>()
+            var calls = 0
+            coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+            coEvery { repo.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3, listOf(post(1))))
+            coEvery { repo.getPrivateMessageThread(42, 2, null) } answers {
+                val first = calls++ == 0
+                flow {
+                    // The cache is gone on the second attempt: nothing is emitted before the network.
+                    if (first) {
+                        emit(PrivateMessageThreadPage(thread(2, 3), PrivateMessageThreadPage.Source.SESSION_CACHE))
+                        awaitCancellation()
+                    }
+                    gate.await()
+                    emit(networkPage(thread(2, 3, listOf(post(77)))))
+                }
+            }
             val vm = threadViewModel(repo)
             vm.setPageActive(true)
             if (cited) vm.goToCitedMessage(2, 77) else vm.selectPage(2)
+            val shown = vm.state.value
             vm.setPageActive(false)
             vm.setPageActive(true)
-            val state = vm.state.value
-            assertEquals(2, state.page)
-            assertTrue(state.isRefreshing)
-            if (cited) {
-                assertEquals(77, (state.pageLanding as PrivateMessagePageLanding.CitedMessage).numreponse)
-            } else {
-                assertEquals("the next swipe stays allowed", state.pageGeneration, state.stepGeneration)
-            }
+            testScheduler.runCurrent()
+            assertEquals(2, calls)
+            assertTrue(vm.state.value.isRefreshing)
+            // The pager only allows the next step while both generations agree.
+            assertEquals(shown.pageGeneration, vm.state.value.pageGeneration)
+            assertEquals(shown.stepGeneration, vm.state.value.stepGeneration)
+
+            // The screen acknowledges the arrival late: the answer must not scroll a second time.
+            vm.acknowledgePageLanding(requireNotNull(shown.pageLanding))
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertNull(vm.state.value.pageLanding)
+            assertFalse(vm.state.value.isRefreshing)
+            assertTrue(vm.consumeNetworkLoad(vm.state.value.pageGeneration))
             vm.viewModelScope.cancel()
         }
+    }
+
+    @Test
+    fun `a cancelled edit refresh that ends late does not acknowledge the resumed one`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        val lateEnd = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+        coEvery { repo.getPrivateMessageThread(42, 1, null) } answers {
+            when (calls++) {
+                0 -> network(thread(1, 1))
+                1 -> flow {
+                    emit(PrivateMessageThreadPage(thread(1, 1), PrivateMessageThreadPage.Source.SESSION_CACHE))
+                    withContext(NonCancellable) { lateEnd.await() }
+                    awaitCancellation()
+                }
+                else -> flow {
+                    answer.await()
+                    emit(networkPage(thread(1, 1)))
+                }
+            }
+        }
+        val vm = threadViewModel(repo)
+        vm.setPageActive(true)
+        vm.consumeNetworkLoad(vm.state.value.pageGeneration)
+        vm.applySubmitResult(PrivateMessageSubmitResult(7L, 1, "xaat", PostSubmitOperation.Edit))
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        lateEnd.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(3, calls)
+        assertNull(vm.state.value.editAcknowledgement)
+
+        answer.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(7L, vm.state.value.editAcknowledgement)
+    }
+
+    @Test
+    fun `a cancelled load that fails late neither ends nor drops the resumed one`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        val lateFailure = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+        coEvery { repo.getPrivateMessageThread(42, 1, null) } answers {
+            val first = calls++ == 0
+            flow {
+                if (first) {
+                    emit(PrivateMessageThreadPage(thread(1, 1), PrivateMessageThreadPage.Source.SESSION_CACHE))
+                    withContext(NonCancellable) {
+                        lateFailure.await()
+                        throw IOException("closed")
+                    }
+                }
+                answer.await()
+                emit(networkPage(thread(1, 1)))
+            }
+        }
+        val vm = threadViewModel(repo)
+        vm.setPageActive(true)
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        lateFailure.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue("the resumed load is still running", vm.state.value.isRefreshing)
+
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        answer.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(3, calls)
+        assertFalse(vm.state.value.isRefreshing)
+        assertTrue(vm.consumeNetworkLoad(vm.state.value.pageGeneration))
+    }
+
+    @Test
+    fun `a page asked for before leaving wins over the unreported page on screen`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        val asked = mutableListOf<Int>()
+        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+        coEvery { repo.getPrivateMessageThread(42, any(), null) } answers {
+            val page = secondArg<Int>()
+            asked += page
+            if (asked.size == 2) flow { awaitCancellation() } else network(thread(page, 3))
+        }
+        val vm = threadViewModel(repo)
+        vm.setPageActive(true)
+        vm.selectPage(2)
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        testScheduler.runCurrent()
+        assertEquals(listOf(1, 2, 2), asked)
+        assertEquals(2, vm.state.value.page)
+    }
+
+    @Test
+    fun `a resumed page that fails keeps the arrival the screen has not applied yet`() = runTest {
+        val repo = mockk<MessagesRepository>()
+        var calls = 0
+        coEvery { repo.prefetchPrivateMessageThread(42, any()) } returns Unit
+        coEvery { repo.getPrivateMessageThread(42, 1, null) } returns network(thread(1, 3))
+        coEvery { repo.getPrivateMessageThread(42, 2, null) } answers {
+            val first = calls++ == 0
+            flow {
+                if (!first) throw IOException("offline")
+                emit(PrivateMessageThreadPage(thread(2, 3), PrivateMessageThreadPage.Source.SESSION_CACHE))
+                awaitCancellation()
+            }
+        }
+        val vm = threadViewModel(repo)
+        vm.setPageActive(true)
+        vm.goToCitedMessage(2, 77)
+        val landing = requireNotNull(vm.state.value.pageLanding)
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        testScheduler.runCurrent()
+        assertEquals(2, calls)
+        assertFalse(vm.state.value.isRefreshing)
+        assertEquals(landing, vm.state.value.pageLanding)
     }
 
     @Test

@@ -455,21 +455,23 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
     /** What the departure interrupts: a running load, or a result that never became visible. */
     private fun interruptedLoad(): (() -> Unit)? {
         val shown = _state.value
+        val account = authenticatedPseudo
         val running = loadJob?.isActive == true
         val pageShown = shown.mode is PrivateMessageThreadUiState.Mode.Content &&
             shown.pageGeneration == landingGeneration
-        val editEventId = runningEditEventId.takeIf { running }
         return when {
-            !running && pendingNetworkGeneration == null -> null
-            // Already on screen, from the cache at least: read it again where the reader stands,
-            // unless a cited message is still to be reached.
-            pageShown -> {
-                val cited = pendingPageLanding?.landing as? PrivateMessagePageLanding.CitedMessage
-                val landing = cited?.let { LandingRequest.CitedMessage(it.numreponse) } ?: LandingRequest.None
-                val pageStep = shown.stepGeneration == landingGeneration
-                ({ load(shown.page, landing, editEventId, pageStep) })
+            account == null -> null
+            // Another page was asked for meanwhile: that request wins over the page on screen.
+            running && !pageShown -> runningLoad
+            pendingNetworkGeneration != null -> ({ load(shown.page, LandingRequest.None) })
+            !running || !shown.isRefreshing -> null
+            // Its cached copy is on screen: finish the same arrival, so that its landing and its
+            // place in the pager stay valid.
+            else -> {
+                val owner = PageLandingOwner(landingGeneration, account, shown.page)
+                val editEventId = runningEditEventId
+                ({ startLoad(owner, editEventId) })
             }
-            else -> runningLoad
         }
     }
 
@@ -731,7 +733,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             try {
                 fetchPage(owner)
             } finally {
-                if (activeLoadOwner == owner) activeLoadOwner = null
+                if (activeLoadOwner === owner) activeLoadOwner = null
             }
         }
     }
@@ -777,14 +779,20 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                 },
             )
         }
-        activeLoadOwner = owner
         runningLoad = request
+        startLoad(owner, editEventId)
+    }
+
+    private fun startLoad(owner: PageLandingOwner, editEventId: Long?) {
+        deferredLoad = null
+        activeLoadOwner = owner
         runningEditEventId = editEventId
         loadJob = viewModelScope.launch {
             try {
                 fetchPage(owner)
             } finally {
-                if (activeLoadOwner == owner) {
+                // By identity: a resumed page has an equal owner, and the cancelled job may end after it.
+                if (activeLoadOwner === owner) {
                     activeLoadOwner = null
                     if (editEventId != null && authenticatedPseudo == owner.account) {
                         editAcknowledgements.refreshed(editEventId)
@@ -858,13 +866,14 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
 
     private suspend fun fetchPage(owner: PageLandingOwner) {
         // Snapshot of the session that issued this fetch — savePosition is sealed to it (#462).
-        if (!isCurrentLandingOwner(owner)) return
+        if (!isRunningLoad(owner)) return
         val page = owner.page
         // Keep the displayed conversation on screen while (re)loading. A hit for the target page
         // replaces it immediately, still under the refresh indicator until mandatory network
         // revalidation completes. `page` is never advanced before an actual cache/network emission.
         var hasContent = _state.value.mode is PrivateMessageThreadUiState.Mode.Content
-        var hasEmittedPage = false
+        // A resumed load already published its cached page before the interruption.
+        var hasEmittedPage = hasContent && _state.value.pageGeneration == owner.generation
         _state.update {
             if (hasContent) {
                 it.copy(isRefreshing = true)
@@ -878,7 +887,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
                 page = page,
                 fallbackCorrespondent = null,
             ).collect { loadedPage ->
-                if (!isCurrentLandingOwner(owner)) return@collect
+                if (!isRunningLoad(owner)) return@collect
                 val thread = loadedPage.thread
                 val pageLanding = pageLandingFor(thread, owner)
                 hasEmittedPage = true
@@ -923,7 +932,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             // (classifyHfrError) so the screen can tell an HFR 5xx outage from a network cut.
             @Suppress("TooGenericExceptionCaught") error: Exception,
         ) {
-            if (isCurrentLandingOwner(owner)) {
+            if (isRunningLoad(owner)) {
                 // A rendered cache page already owns the VISUAL landing even if mandatory network
                 // revalidation fails. Clear only when the target produced no Content at all.
                 if (!hasEmittedPage) clearPageLanding(owner)
@@ -934,7 +943,7 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
 
     /** A refused final response must also unlock a page already rendered from RAM or disk. */
     private suspend fun finishIncompleteLoad(owner: PageLandingOwner, hasContent: Boolean, emitted: Boolean) {
-        if (!isCurrentLoadOwner(owner.account) || !isCurrentLandingOwner(owner)) return
+        if (!isCurrentLoadOwner(owner.account) || !isRunningLoad(owner)) return
         if (!emitted) clearPageLanding(owner)
         surfaceLoadFailure(hasContent, HfrErrorKind.Other)
     }
@@ -993,6 +1002,10 @@ class PrivateMessageThreadViewModel @AssistedInject constructor(
             }
         }
     }
+
+    /** By identity: a resumed page has an equal owner, and the cancelled job may still end after it. */
+    private fun isRunningLoad(owner: PageLandingOwner): Boolean =
+        activeLoadOwner === owner && isCurrentLandingOwner(owner)
 
     private fun isCurrentLandingOwner(owner: PageLandingOwner): Boolean =
         owner.generation == landingGeneration && owner.account == authenticatedPseudo
