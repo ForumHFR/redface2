@@ -8,7 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
@@ -195,8 +195,16 @@ class NeighbourIconParityTest {
         return firstBox
     }
 
-    private fun bounds(label: String): IntSize =
-        compose.onNodeWithContentDescription(label, useUnmergedTree = true).fetchSemanticsNode().size
+    private fun bounds(label: String): IntSize {
+        val nodes = compose.onAllNodesWithContentDescription(label, useUnmergedTree = true)
+        var size: IntSize? = null
+        compose.waitUntil("Image $label", 10_000) {
+            val matches = nodes.fetchSemanticsNodes()
+            size = matches.ifEmpty { return@waitUntil false }.single().size
+            true
+        }
+        return checkNotNull(size)
+    }
 
     private fun url(name: String, role: String) = files.root.resolve("$name-$role").absolutePath
 

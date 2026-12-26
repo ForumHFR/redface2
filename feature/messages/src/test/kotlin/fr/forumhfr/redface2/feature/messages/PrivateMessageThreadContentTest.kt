@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.selection.LocalTextClassifierCoroutineContext
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -98,6 +99,7 @@ import fr.forumhfr.redface2.feature.messages.NoopShadowMagnifier
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.time.Instant
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -849,6 +851,8 @@ class PrivateMessageThreadContentTest {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(
+                    // Otherwise the menu waits for Dispatchers.IO, which waitForIdle() does not (#1646).
+                    LocalTextClassifierCoroutineContext provides EmptyCoroutineContext,
                     LocalTextContextMenuToolbarProvider provides toolbar,
                     LocalQuoteSelectionPreviewParser provides previewParser,
                 ) {
@@ -867,7 +871,7 @@ class PrivateMessageThreadContentTest {
         body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val point = layouts.single().getBoundingBox(0).center
         body.performTouchInput { longClick(point) }
-        compose.waitUntil(timeoutMillis = 5_000) { menu != null }
+        compose.waitForIdle()
 
         fun quoteAction(): TextContextMenuItem? = checkNotNull(menu).data().components
             .filterIsInstance<TextContextMenuItem>().singleOrNull { it.label == "Citer" }
