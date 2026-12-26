@@ -90,7 +90,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -130,11 +129,10 @@ import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
 import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
-import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
-import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
 import fr.forumhfr.redface2.core.ui.post.PostActionRow
 import fr.forumhfr.redface2.core.ui.post.PostActions
+import fr.forumhfr.redface2.core.ui.post.PostAuthorPseudo
 import fr.forumhfr.redface2.core.ui.post.PostCardShellFlatBottomEdge
 import fr.forumhfr.redface2.core.ui.post.PostHeaderActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
@@ -148,7 +146,7 @@ import fr.forumhfr.redface2.core.ui.post.PostQuoteLongPress
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
-import fr.forumhfr.redface2.core.ui.post.highlighted
+import fr.forumhfr.redface2.core.ui.post.highlightedPostHeaderColors
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.richQuoteSelectionActions
@@ -159,7 +157,6 @@ import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
 import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
-import fr.forumhfr.redface2.core.ui.theme.rememberPseudoSheen
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -3673,19 +3670,15 @@ internal fun TopicPostCard(
         onGoToCitedPost = onGoToCitedPost,
         onImageLongPress = onImageLongPress,
         onOpenImageViewer = onOpenImageViewer,
-        // Identity band — the avatar/pseudo/date header gets its own tinted strip across the full card
-        // width (forum idiom, dogfooding v109): secondaryContainer over the neutral card. #104 follow-up
-        // (XaTriX): the scroll-anchor post tints ONLY this band with tertiaryContainer (the left rail was
-        // dropped as ugly) — a single tertiary band, not the old card+band double tint. The shared
-        // PostIdentityBand (#351) receives both roles explicitly; the enclosing Card clips the strip
-        // to its rounded corners. The #104 tint logic stays the topic's decision.
+        // #104 — the scroll-anchor post tints ONLY this band, never the whole card. Moderation comes
+        // first, then the anchor, then the header style chosen by the user.
         identity = { moderationOverride ->
             val normalHeaderColors = postHeaderColors(postHeaderEmphasis)
             val bandColors = when {
                 // #1112 (retour device XaTriX) : un post de modération garde son header rouge même
                 // quand il est la cible d'ancrage — le rouge persistant prime sur la teinte d'ancrage transitoire.
                 moderationOverride != null -> moderationOverride
-                highlighted -> normalHeaderColors.highlighted()
+                highlighted -> highlightedPostHeaderColors()
                 else -> normalHeaderColors
             }
             val supportingContentColorOverride = when {
@@ -3761,8 +3754,7 @@ internal const val TOPIC_POST_IDENTITY_BAND_TAG = "TopicPostIdentityBand"
  * [PostIdentityHeader]. A thin adapter: it maps the [Post] fields to the primitive's slots and reinjects
  * the topic's header padding via [modifier] (densities stay feature-owned). The neutral shape — avatar,
  * pseudo, date, optional `⋯` trailing — lives in `:core:ui`; the topic-specific bits stay here:
- *  - `pseudo` slot — the pseudo (gold-sheen [CreatorPseudoText] for an RF2 creator #221, plain
- *    ellipsised text otherwise), tappable to open the profile (#208);
+ *  - `pseudo` slot — the shared [PostAuthorPseudo], tappable to open the profile (#208);
  *  - `moodIcon` and `editedLabel` — the mood icon (#340) and the edit marker (#483);
  *  - `trailing` slot — the per-post `⋯` contextual-menu glyph (#362).
  * Profile-tap labels/min-size and the pseudo's no-min-size convention come from the primitive.
@@ -3801,49 +3793,13 @@ private fun TopicPostIdentityHeader(
         // #208 — the avatar carries the 48dp-compliant tap target; the pseudo is a convenience tap at
         // its natural text height (the primitive omits the min-size box on the supplied pseudo slot).
         pseudo = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // #884 a11y (vague 3) — heading() rides on the REAL pseudo text node (both variants
-                // below share this modifier), so TalkBack heading navigation jumps post to post on
-                // the pseudo itself. The shared PostIdentityHeader adds NO wrapper heading around a
-                // supplied slot — this node is the post's single heading.
-                val pseudoModifier = (
-                    if (onOpenProfile != null) {
-                        Modifier
-                            .weight(weight = 1f, fill = false)
-                            .clickable(
-                                onClick = onOpenProfile,
-                                role = Role.Button,
-                                onClickLabel = openProfileLabel,
-                            )
-                    } else {
-                        Modifier.weight(weight = 1f, fill = false)
-                    }
-                    ).semantics { heading() }
-                // #221 — gold sheen easter egg for the RF2 creator, silver for the DEV topic regulars.
-                val sheen = rememberPseudoSheen(post.author)
-                if (sheen != null) {
-                    CreatorPseudoText(
-                        author = post.author,
-                        modifier = pseudoModifier,
-                        sheen = sheen,
-                        colorOverride = pseudoColorOverride,
-                    )
-                } else {
-                    Text(
-                        text = post.author,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = pseudoModifier,
-                    )
-                }
-                authorRole?.let { AuthorRolePill(role = it) }
-            }
+            PostAuthorPseudo(
+                author = post.author,
+                role = authorRole,
+                onClick = onOpenProfile,
+                onClickLabel = openProfileLabel,
+                sheenOverride = pseudoColorOverride,
+            )
         },
         moodIcon = post.msgIcon,
         editedLabel = if (post.editedAt != null) stringResource(R.string.topic_post_edited_inline) else null,

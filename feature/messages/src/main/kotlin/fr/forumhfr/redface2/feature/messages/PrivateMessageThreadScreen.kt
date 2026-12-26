@@ -102,11 +102,10 @@ import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
 import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
-import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
-import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
 import fr.forumhfr.redface2.core.ui.post.PostActionRow
 import fr.forumhfr.redface2.core.ui.post.PostActions
+import fr.forumhfr.redface2.core.ui.post.PostAuthorPseudo
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
@@ -125,7 +124,6 @@ import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
 import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
-import fr.forumhfr.redface2.core.ui.theme.rememberPseudoSheen
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
 import fr.forumhfr.redface2.core.ui.zoom.pinchZoomTransform
@@ -1982,15 +1980,12 @@ internal fun MessageCard(
         null
     }
     // #1050 — same #874 P1 gesture as the topic card: the EgoPost a11y marker is a StateDescription
-    // on the identity node (TalkBack traverses it first), never a heading. The fallback pseudo or
-    // creator slot stays the card's exactly-one heading (#884, pinned by MessageCardShellSmokeTest).
+    // on the identity node (TalkBack traverses it first), never a heading. The pseudo
+    // stays the card's exactly-one heading (#884, pinned by MessageCardShellSmokeTest).
     val egoPostStateDescription = stringResource(R.string.messages_post_ego_state_description)
     val moderationPostStateDescription =
         stringResource(R.string.messages_post_moderation_state_description)
     val citedCount = message.citedCount ?: 0
-    // #221 — gold/silver pseudos and staff need a pseudo slot (sheen leaf or neutral Text + role
-    // pill); everyone else keeps the neutral fallback.
-    val sheen = rememberPseudoSheen(message.author)
     val authorRole = remember(message.author, message.isModerationPost, staffByPseudo) {
         resolveAuthorRolePill(
             author = message.author,
@@ -2045,9 +2040,6 @@ internal fun MessageCard(
                 containerColor = bandColors.containerColor,
                 contentColor = bandColors.contentColor,
             ) {
-                // A creator supplies the shared gold pseudo leaf; a non-creator staff supplies a
-                // neutral Text beside its pill; everyone else uses the neutral fallback. Per the
-                // slot contract, the real pseudo node owns the profile tap and exactly one heading.
                 PostIdentityHeader(
                     author = message.author,
                     avatarUrl = message.avatarUrl,
@@ -2058,52 +2050,16 @@ internal fun MessageCard(
                     ),
                     onAvatarClick = onOpenProfile,
                     onAvatarClickLabel = openProfileLabel,
-                    onAuthorClick = onOpenProfile,
-                    onAuthorClickLabel = openProfileLabel,
                     supportingContentColorOverride = supportingContentColorOverride,
                     actions = actions.forHeader(postActions),
-                    pseudo = if (sheen != null || authorRole != null) {
-                        {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val pseudoModifier = (
-                                    if (onOpenProfile != null) {
-                                        Modifier
-                                            .weight(weight = 1f, fill = false)
-                                            .clickable(
-                                                onClick = onOpenProfile,
-                                                role = Role.Button,
-                                                onClickLabel = openProfileLabel,
-                                            )
-                                    } else {
-                                        Modifier.weight(weight = 1f, fill = false)
-                                    }
-                                    ).semantics { heading() }
-                                if (sheen != null) {
-                                    CreatorPseudoText(
-                                        author = message.author,
-                                        modifier = pseudoModifier,
-                                        sheen = sheen,
-                                        colorOverride = moderationOverride?.contentColor,
-                                    )
-                                } else {
-                                    Text(
-                                        text = message.author,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = pseudoModifier,
-                                    )
-                                }
-                                authorRole?.let { AuthorRolePill(role = it) }
-                            }
-                        }
-                    } else {
-                        null
+                    pseudo = {
+                        PostAuthorPseudo(
+                            author = message.author,
+                            role = authorRole,
+                            onClick = onOpenProfile,
+                            onClickLabel = openProfileLabel,
+                            sheenOverride = moderationOverride?.contentColor,
+                        )
                     },
                     // #1117 — strict topic parity: one explicit 48.dp menu target in the header,
                     // and no competing card-wide long press that can collide with text selection.

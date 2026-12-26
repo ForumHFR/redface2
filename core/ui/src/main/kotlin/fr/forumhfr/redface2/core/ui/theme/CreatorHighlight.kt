@@ -60,6 +60,9 @@ fun rememberCreatorPseudoBrush(
 /**
  * The [sheen] palette for [background], moved towards white or black just enough for both of its ends,
  * hence every shade of the sweep, to read as text. The accent of a vivid header can be any colour.
+ *
+ * The end nearest that limit then moves on until the sweep shows: corrected alone, both ends could
+ * land on the same shade. On a mid-tone background legibility leaves less room, and comes first.
  */
 internal fun pseudoSheenColors(sheen: PseudoSheen, background: Color): PseudoSheenColors {
     val onDark = contrast(Color.White, background) >= contrast(Color.Black, background)
@@ -68,18 +71,23 @@ internal fun pseudoSheenColors(sheen: PseudoSheen, background: Color): PseudoShe
         PseudoSheen.SILVER -> if (onDark) SilverDark else SilverLight
     }
     val limit = if (onDark) Color.White else Color.Black
-    return PseudoSheenColors(
-        base = metal.base.readableOn(background, limit),
-        highlight = metal.highlight.readableOn(background, limit),
-    )
+    val base = metal.base.towards(limit) { contrast(it, background) >= SHEEN_CONTRAST }
+    val highlight = metal.highlight.towards(limit) { contrast(it, background) >= SHEEN_CONTRAST }
+    return if (onDark) {
+        PseudoSheenColors(base, highlight.towards(limit) { contrast(it, base) >= SWEEP_CONTRAST })
+    } else {
+        PseudoSheenColors(base.towards(limit) { contrast(it, highlight) >= SWEEP_CONTRAST }, highlight)
+    }
 }
 
-/** Ends on [limit], which always reads: black or white reaches 4.5:1 on any opaque colour. */
-private fun Color.readableOn(background: Color, limit: Color): Color =
-    (0..CONTRAST_STEPS).asSequence()
-        .map { step -> lerp(this, limit, step.toFloat() / CONTRAST_STEPS) }
-        .firstOrNull { contrast(it, background) >= SHEEN_CONTRAST }
-        ?: limit
+/** First shade on the way to [limit] that is [enough], else [limit], which reads at 4.5:1 on any background. */
+private inline fun Color.towards(limit: Color, enough: (Color) -> Boolean): Color {
+    for (step in 0..CONTRAST_STEPS) {
+        val shade = lerp(this, limit, step.toFloat() / CONTRAST_STEPS)
+        if (enough(shade)) return shade
+    }
+    return limit
+}
 
 private fun contrast(first: Color, second: Color): Float {
     val a = first.luminance() + CONTRAST_OFFSET
@@ -124,6 +132,9 @@ private const val CREATOR_SHEEN_PERIOD_MS = 2600
 
 /** WCAG AA text is 4.5:1. The margin covers the shades between both ends, slightly darker than either. */
 private const val SHEEN_CONTRAST = 4.7f
+
+/** Gap between both ends below which the sweep cannot be seen. The gold of a light theme sits at 1.34:1. */
+private const val SWEEP_CONTRAST = 1.3f
 private const val CONTRAST_OFFSET = 0.05f
 private const val CONTRAST_STEPS = 20
 

@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.feature.messages
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
@@ -140,7 +142,7 @@ class MessageCardShellSmokeTest {
         assertPseudoBrush("XaTriX", expectedSheen = true)
         moderation = true
         composeTestRule.waitForIdle()
-        assertPseudoBrush("XaTriX", expectedSheen = false)
+        assertEquals(Color.White, assertPseudoBrush("XaTriX", expectedSheen = false).color)
     }
 
     @Test
@@ -201,19 +203,21 @@ class MessageCardShellSmokeTest {
             .assertCountEquals(1)
     }
 
-    private fun assertPseudoBrush(author: String, expectedSheen: Boolean) {
+    private fun assertPseudoBrush(author: String, expectedSheen: Boolean): TextStyle {
         val layouts = mutableListOf<TextLayoutResult>()
         val pseudo = composeTestRule.onNodeWithText(author, useUnmergedTree = true)
         val readLayout = requireNotNull(
             pseudo.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action,
         )
         assertTrue("the pseudo Text layout must be readable", readLayout(layouts))
-        val brush = layouts.single().layoutInput.style.brush
+        val style = layouts.single().layoutInput.style
+        val brush = style.brush
         if (expectedSheen) {
             assertNotNull("creator pseudo must carry the sheen brush", brush)
         } else {
             assertNull("plain pseudo must keep the neutral text style", brush)
         }
+        return style
     }
 
     private fun sampleMessage(author: String = "XaTriX"): Post = Post(
