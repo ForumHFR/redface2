@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
@@ -18,10 +20,14 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
 import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
+import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
+import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.testing.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -93,6 +99,30 @@ class SettingsPostActionsRoborazziTest {
 
         compose.onNodeWithTag(SETTINGS_TAG)
             .captureRoboImage(filePath = "src/test/screenshots/settings_post_actions_both_text_360dp.png")
+    }
+
+    @Test
+    fun `the preview date uses the content colour of a vivid header`() {
+        var expected = Color.Unspecified
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                expected = postHeaderColors(PostHeaderEmphasis.VIVID).contentColor
+                Column {
+                    PostActionsSettings(
+                        SettingsState(
+                            themeColorPreferences = ThemeColorPreferences(
+                                postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+                            ),
+                        ),
+                    ) {}
+                }
+            }
+        }
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        val date = compose.onNodeWithText("29/12 12", substring = true, useUnmergedTree = true)
+        requireNotNull(date.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action)(layouts)
+        assertEquals(expected, layouts.single().layoutInput.style.color)
     }
 
     private companion object {
