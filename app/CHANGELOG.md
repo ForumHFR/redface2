@@ -16,6 +16,10 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.77.6` — `local` — 2026-12-26
+
+- Changer d'onglet ne fait plus perdre la page et la position dans un sujet ou un MP.
+
 ## `0.77.5` — `internal` (dev) — 2026-12-24
 
 - Une petite surprise temporaire.

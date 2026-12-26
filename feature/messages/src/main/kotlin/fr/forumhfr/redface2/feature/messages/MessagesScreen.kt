@@ -88,6 +88,7 @@ fun MessagesScreen(
     // #301 follow-up — bumped by the host after a successful new-conversation send : the created
     // thread id is unknown, so the list simply re-fetches and shows the conversation at the top.
     sentSignal: Long? = null,
+    tabArrival: Long = 0L,
     isCurrentRoute: () -> Boolean = { true },
     viewModel: MessagesViewModel = hiltViewModel(),
 ) {
@@ -96,12 +97,8 @@ fun MessagesScreen(
     LaunchedEffect(state.networkLoadGeneration, routeCurrent) {
         viewModel.onInboxPresented(state.networkLoadGeneration, isCurrentRoute())
     }
-    LaunchedEffect(sentSignal) {
-        if (sentSignal != null) {
-            // Page 1 always : the created conversation lands at the top of the inbox, and a
-            // plain current-page refresh from page 2+ would never surface it.
-            viewModel.showFreshInbox()
-        }
+    LaunchedEffect(routeCurrent, tabArrival, sentSignal) {
+        if (isCurrentRoute()) viewModel.onInboxOpened(tabArrival, sentSignal)
     }
     // #531 — reconcile optimistic read marks on a genuine page-1 network success. Keyed on the
     // ViewModel's load generation (not the conversation list) so it fires once per fetch and never on

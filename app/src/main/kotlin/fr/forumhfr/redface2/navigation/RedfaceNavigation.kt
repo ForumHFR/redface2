@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,11 +83,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.Scene
+import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.ui.NavDisplay
 import fr.forumhfr.redface2.BuildConfig
 import fr.forumhfr.redface2.R
@@ -1171,8 +1175,12 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
         }
 
         var flagsTabArrivalPending by rememberSaveable { mutableStateOf(false) }
+        var inboxTabArrival by rememberSaveable { mutableStateOf(0L) }
         fun activateTab(target: TopLevelDestination) {
-            if (target != currentDestination) flagsTabArrivalPending = target == TopLevelDestination.Flags
+            if (target != currentDestination) {
+                flagsTabArrivalPending = target == TopLevelDestination.Flags
+                if (target == TopLevelDestination.Messages) inboxTabArrival++
+            }
             currentDestination = target
         }
 
@@ -1192,6 +1200,9 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
         val context = LocalContext.current
         // #1203 — consume deliveries, not action+URI identities: a deliberate re-tap of the same
         // link gets a new ID, while recreation restores both the current and last-resolved IDs.
+        // A reset can replace a stack with equal routes in a single frame. Give the replacement
+        // new entry identities, even when Nav3 never observes the intermediate empty stack.
+        var stackVersions by rememberSaveable { mutableStateOf(IntArray(TopLevelDestination.entries.size)) }
         var lastResolvedDeepLinkDeliveryId by rememberSaveable { mutableStateOf<Long?>(null) }
         LaunchedEffect(intentDelivery?.id) {
             val delivery = intentDelivery ?: return@LaunchedEffect
@@ -1200,7 +1211,8 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
             }
             lastResolvedDeepLinkDeliveryId = delivery.id
 
-            applyDeepLinkResolution(delivery.intent, context, switchTab, backStacks, flagTopicReturn)
+            val replaced = applyDeepLinkResolution(delivery.intent, context, switchTab, backStacks, flagTopicReturn)
+            if (replaced != null) stackVersions = stackVersions.afterReset(replaced)
         }
 
         // Issue #198 — global account menu hoisted out of `Messages` and re-injected into
@@ -1257,8 +1269,8 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
         // first reconcile.
         var lastReconciledGeneration by remember { mutableStateOf(0) }
         // Requests page 1 after a successful new conversation or an explicit report message check.
-        // A refresh request carries no delivery verdict. In-memory only, like the hints above.
-        var privateMessageSentSignal by remember { mutableStateOf<Long?>(null) }
+        // Keep this opaque counter across rotation, in step with the retained inbox ViewModel.
+        var privateMessageSentSignal by rememberSaveable { mutableStateOf<Long?>(null) }
         // #1040 lot 6 — successful reply outcome owed to the RETAINED conversation ViewModel.
         // Keyed by canonical account + thread, never serialized; the event counter prevents replay.
         var privateMessagePendingSubmit by remember {
@@ -1340,7 +1352,13 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
             topicSubmitRelay.clear()
             flagsSubmitAckRequest = 0L
             flagsSubmitAckAccount = null
-            resetMessagesPreservingReport(messagesBackStack)
+            profileSheetRequest = null
+            clearSessionRoutes(backStacks)
+            if (previous != authIdentityKey(AuthState.Anonymous)) {
+                // A hidden entry can also own private UI state (quick reply, search, login).
+                // Changing the keys lets the existing decorators dispose both stores on logout.
+                stackVersions = stackVersions.afterReset()
+            }
         }
 
         // #624 — the post/topic editor pins an « Envoyer » bar above the keyboard. Inside the bottom-nav
@@ -1426,16 +1444,10 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                 Surface(modifier = contentInsetModifier) {
                     val platformUriHandler = LocalUriHandler.current
                     val alwaysAskLinkApp = LocalAlwaysAskLinkApp.current
-                    val inAppUriHandler = remember(
-                        context,
-                        openInAppRoute,
-                        moderationAlertLinkViewModel,
-                        platformUriHandler,
-                        alwaysAskLinkApp,
-                    ) {
+                    val uriHandlerForTab: (TopLevelDestination) -> UriHandler = { origin ->
                         HfrInAppUriHandler(
                             context = context,
-                            openRouteInApp = openInAppRoute,
+                            openRouteInApp = { parsed -> openRouteInApp(origin, parsed, backStacks, switchTab) },
                             openModerationAlert = { target ->
                                 moderationAlertLinkViewModel.onIntent(ModerationAlertLinkIntent.Open(target))
                             },
@@ -1443,31 +1455,33 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                             alwaysAskExternalApp = alwaysAskLinkApp,
                         )
                     }
-                    val accountMenu: @Composable () -> Unit = {
+                    val accountMenu: @Composable (NavBackStack<NavKey>) -> Unit = { stack ->
                         RedfaceAccountMenu(
                             authState = authState,
                             versionName = BuildConfig.VERSION_NAME,
                             versionCode = BuildConfig.VERSION_CODE,
-                            onLogin = { activeBackStack.add(LoginRoute) },
+                            onLogin = { stack.add(LoginRoute) },
                             onLogout = accountViewModel::logout,
-                            onOpenDiagnostics = { activeBackStack.add(DiagnosticsRoute) },
+                            onOpenDiagnostics = { stack.add(DiagnosticsRoute) },
                             onReportContent = {
-                                openReportFromAccount(activeBackStack)
+                                openReportFromAccount(stack)
                             },
                             avatarUrl = accountAvatarUrl,
                             avatarAppearance = accountAvatarAppearance,
                         )
                     }
                     CompositionLocalProvider(
-                        LocalUriHandler provides inAppUriHandler,
                         LocalNeighbourImagePolicy provides themeViewModel.neighbourImagePolicy,
                     ) {
                         RedfaceNavHost(
-                            backStack = activeBackStack,
+                            backStacks = backStacks,
+                            currentDestination = currentDestination,
+                            stackVersions = stackVersions,
+                            uriHandlerForTab = uriHandlerForTab,
                             // #667 — invoked if NavDisplay ever calls onBack at the root (defensive; the
                             // parent BackHandler above handles it in the current nav3 where it does not).
                             onRootBack = onRootTabBack,
-                            accountMenu = accountMenu,
+                            tabAccountMenu = accountMenu,
                             isAuthenticated = authState is AuthState.Authenticated,
                             flagsTabArrivalPending = flagsTabArrivalPending,
                             onFlagsTabArrivalConsumed = { flagsTabArrivalPending = false },
@@ -1494,9 +1508,6 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                     }
                                 },
                             ),
-                            onReportContent = {
-                                openReportFromSettings(activeBackStack)
-                            },
                             onCheckReportMessages = {
                                 openMessagesForReport(
                                     messagesBackStack,
@@ -1507,6 +1518,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                 )
                             },
                             privateMessageNavState = PrivateMessageNavState(
+                                tabArrival = inboxTabArrival,
                                 // #531 — the screen only needs membership, so it gets the marked thread ids;
                                 // the dates stay nav-internal, consumed by reconcileReadMarks below.
                                 readThreadIds = readPrivateMessageThreadIds.keys,
@@ -1668,7 +1680,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                     topicNavBarScroll = NavBarScrollFacts(atBottom, scrollingUp)
                                 },
                             ),
-                            onOpenProfile = { userId, pseudo, avatarUrl ->
+                            onOpenProfile = { origin, userId, pseudo, avatarUrl ->
                                 // Review feedback I3: capture the **origin** tab so that
                                 // « Voir le profil complet » lands on the correct back stack
                                 // even if the user switches tabs while the sheet is open.
@@ -1676,7 +1688,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                     userId = userId,
                                     pseudo = pseudo,
                                     avatarUrl = avatarUrl,
-                                    origin = currentDestination,
+                                    origin = origin,
                                 )
                             },
                         )
@@ -1841,6 +1853,7 @@ private const val DEV_CHANNEL: String = "dev"
  *   on the same generation reconciles at most once.
  */
 private data class PrivateMessageNavState(
+    val tabArrival: Long,
     val readThreadIds: Set<Int>,
     val multiRecipientThreadIds: Set<Int>,
     val onThreadLoaded: (Int) -> Unit,
@@ -2340,17 +2353,90 @@ private fun ImageViewerSaveEffectHost(viewModel: PostImageActionsViewModel) {
     }
 }
 
+private const val ROUTE_METADATA = "redface.route"
+
+/** A deep link replaces one stack. Leaving an authenticated session invalidates all of them. */
+internal fun IntArray.afterReset(tab: TopLevelDestination? = null): IntArray =
+    IntArray(size) { index -> if (tab == null || tab.ordinal == index) this[index] + 1 else this[index] }
+
+/**
+ * #1034 — each tab owns a permanent pair of decorators. Only the active entries reach NavDisplay.
+ * The activity's ViewModel store is shared across decorators, so even identical routes need
+ * distinct, saveable content keys. A stack version changes on replacement, never on a tab switch.
+ */
+@Composable
+internal fun TabNavDisplay(
+    backStacks: Map<TopLevelDestination, NavBackStack<NavKey>>,
+    currentDestination: TopLevelDestination,
+    stackVersions: IntArray,
+    onRootBack: () -> Unit,
+    content: @Composable (TopLevelDestination, NavBackStack<NavKey>, NavKey, () -> Boolean) -> Unit,
+) {
+    val activeStack = backStacks.getValue(currentDestination)
+    // #1296 — read live ownership even in an outgoing entry's disposal callback.
+    val currentBackStack by rememberUpdatedState(activeStack)
+    val currentContent by rememberUpdatedState(content)
+    var activeEntries: List<NavEntry<NavKey>> = emptyList()
+    for (tab in TopLevelDestination.entries) {
+        key(tab.name) {
+            val stack = backStacks.getValue(tab)
+            val version = stackVersions[tab.ordinal]
+            val currentVersion by rememberUpdatedState(version)
+            val entries = remember(stack, stack.toList(), version) {
+                stack.mapIndexed { index, route ->
+                    NavEntry<NavKey>(
+                        key = route,
+                        contentKey = "${tab.name}:$version:$index:$route",
+                        metadata = mapOf(ROUTE_METADATA to route),
+                    ) {
+                        // Resolve the provider at render time. An unchanged stack must still see
+                        // the latest account, tab arrival, submit handoffs and other host state.
+                        currentContent(tab, stack, route) {
+                            currentBackStack === stack && currentVersion == version &&
+                                stack.lastIndex == index && stack.lastOrNull() == route
+                        }
+                    }
+                }
+            }
+            val decorated = rememberDecoratedNavEntries(
+                entries = entries,
+                entryDecorators = listOf(
+                    rememberSaveableStateHolderNavEntryDecorator(),
+                    rememberViewModelStoreNavEntryDecorator(),
+                ),
+            )
+            if (tab == currentDestination) activeEntries = decorated
+        }
+    }
+
+    // Still let the decorators observe the pop if clear() and add(root) span two frames.
+    if (activeEntries.isEmpty()) return
+    NavDisplay(
+        entries = activeEntries,
+        sceneStrategies = listOf(SinglePaneSceneStrategy()),
+        onBack = {
+            if (activeStack.size > 1) activeStack.removeAt(activeStack.lastIndex) else onRootBack()
+        },
+        transitionSpec = { navForwardTransform(initialState, targetState) },
+        popTransitionSpec = { navBackTransform(initialState, targetState) },
+        predictivePopTransitionSpec = { navBackTransform(initialState, targetState) },
+    )
+}
+
 @Composable
 @Suppress("CyclomaticComplexMethod", "LongParameterList") // One entry per top-level route + per-screen
 // navigation callbacks ; splitting the host would just push the same `when` shape one level deeper
 // without reducing complexity. Param count: each nav-state bundle has a distinct owner/call-site.
 private fun RedfaceNavHost(
-    backStack: NavBackStack<NavKey>,
+    backStacks: Map<TopLevelDestination, NavBackStack<NavKey>>,
+    currentDestination: TopLevelDestination,
+    stackVersions: IntArray,
+    uriHandlerForTab: (TopLevelDestination) -> UriHandler,
     // #667 — called when back is pressed at the active tab's root (size == 1). Defensive: in the current
     // nav3 NavDisplay disables its own back handler at the root, so RedfaceApp's parent BackHandler
     // fires instead; this keeps the behaviour correct if a future nav3 invokes onBack at the root.
     onRootBack: () -> Unit,
-    accountMenu: @Composable () -> Unit,
+    tabAccountMenu: @Composable (NavBackStack<NavKey>) -> Unit,
     isAuthenticated: Boolean,
     flagsTabArrivalPending: Boolean,
     onFlagsTabArrivalConsumed: () -> Unit,
@@ -2361,8 +2447,6 @@ private fun RedfaceNavHost(
     onFlagsQuickConfigConsumed: () -> Unit,
     // #1301 — bounded acknowledgement owed to the flags list when an editor opened there submits.
     flagsSubmitAckNavState: FlagsSubmitAckNavState,
-    // Account/About opens the report without a topic prefill; the account menu uses its current route.
-    onReportContent: () -> Unit,
     onCheckReportMessages: () -> Unit,
     privateMessageNavState: PrivateMessageNavState,
     // #1040 lot 6 — successful reply handoff to the retained conversation ViewModel.
@@ -2382,12 +2466,12 @@ private fun RedfaceNavHost(
     topicPollNavState: TopicPollNavState,
     // #518 follow-up — immersive nav-bar reveal: the topic reports scroll facts up through this bundle.
     immersiveNavBarNavState: ImmersiveNavBarNavState,
-    onOpenProfile: (userId: Int, pseudo: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
+    onOpenProfile: (TopLevelDestination, Int, String, String?) -> Unit,
 ) {
-    // #1296 — an outgoing entry must see the active tab's stack, even during its disposal.
-    val currentBackStack = rememberUpdatedState(backStack)
-    val openImageViewer: (ImageViewerRequest) -> Unit = remember(backStack) {
-        { request: ImageViewerRequest ->
+    TabNavDisplay(backStacks, currentDestination, stackVersions, onRootBack) { tab, backStack, navKey, isCurrentRoute ->
+        val accountMenu: @Composable () -> Unit = { tabAccountMenu(backStack) }
+        val uriHandler = remember(tab, uriHandlerForTab) { uriHandlerForTab(tab) }
+        val openImageViewer: (ImageViewerRequest) -> Unit = { request ->
             backStack.add(
                 ImageViewerRoute(
                     sourceUrl = request.sourceUrl,
@@ -2398,44 +2482,7 @@ private fun RedfaceNavHost(
                 ),
             )
         }
-    }
-
-    NavDisplay(
-        backStack = backStack,
-        onBack = {
-            if (backStack.size > 1) {
-                backStack.removeAt(backStack.lastIndex)
-            } else {
-                onRootBack()
-            }
-        },
-        // Transitions (Claude + Codex, remplace le crossfade 700 ms global) : shared-axis X léger pour le
-        // drill-down (forward/back), fade-through court pour un changement d'onglet, instantané pour le
-        // swipe topic→topic (#282 : le geste glisse déjà la page sortante ; un crossfade garderait l'entrée
-        // entrante sous RESUMED toute la durée — pile la fenêtre où le swipe est gaté). Le sens vient du
-        // spec appelé (transitionSpec = forward/replace, popTransitionSpec = pop). Changer d'onglet remplace
-        // le backStack → ça passe par transitionSpec : on le détecte par le changement de racine de pile
-        // (chaque onglet a une racine distincte) pour ne pas hériter du slide de drill-down.
-        transitionSpec = { navForwardTransform(initialState, targetState) },
-        popTransitionSpec = {
-            if (initialState.isImageViewerTransitionTo(targetState)) {
-                navImageViewerTransform()
-            } else {
-                navSharedAxisXBack()
-            }
-        },
-        predictivePopTransitionSpec = {
-            if (initialState.isImageViewerTransitionTo(targetState)) {
-                navImageViewerTransform()
-            } else {
-                navSharedAxisXBack()
-            }
-        },
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-        ),
-        entryProvider = entryProvider {
+        val provider = entryProvider<NavKey> {
             entry<ImageViewerRoute> { route ->
                 val imageActionsViewModel: PostImageActionsViewModel = hiltViewModel()
                 ImageViewerSaveEffectHost(imageActionsViewModel)
@@ -2457,7 +2504,7 @@ private fun RedfaceNavHost(
             }
             entry<FlagsListRoute> {
                 FlagsRoute(
-                    isCurrentRoute = currentBackStack.value.lastOrNull() == FlagsListRoute,
+                    isCurrentRoute = isCurrentRoute(),
                     fromTabSwitch = flagsTabArrivalPending,
                     onTabSwitchConsumed = onFlagsTabArrivalConsumed,
                     onOpenFlag = { flag, page, resumeReading ->
@@ -2537,7 +2584,7 @@ private fun RedfaceNavHost(
             }
             entry<ForumRoute> {
                 ForumScreen(
-                    isCurrentRoute = { currentBackStack.value.lastOrNull() == ForumRoute },
+                    isCurrentRoute = isCurrentRoute,
                     onOpenCategory = { category ->
                         backStack.add(CategoryRoute(cat = category.id, subcat = null, page = 1))
                     },
@@ -2588,7 +2635,7 @@ private fun RedfaceNavHost(
             }
             entry<MessagesRoute> {
                 MessagesScreen(
-                    isCurrentRoute = { currentBackStack.value.lastOrNull() == MessagesRoute },
+                    isCurrentRoute = isCurrentRoute,
                     readThreadIds = privateMessageNavState.readThreadIds,
                     onOpenThread = { threadId, isMultiRecipient, openAtPage, wasUnread, openedAtDate ->
                         // Record the multi-recipient hint in memory only; the route stays opaque.
@@ -2616,6 +2663,7 @@ private fun RedfaceNavHost(
                     onReconcileReadMarks = privateMessageNavState.onReconcileReadMarks,
                     onComposeNew = { backStack.add(PrivateMessageComposeRoute()) },
                     sentSignal = privateMessageNavState.sentSignal,
+                    tabArrival = privateMessageNavState.tabArrival,
                     topBarActions = accountMenu,
                 )
             }
@@ -2661,7 +2709,7 @@ private fun RedfaceNavHost(
                     },
                     pendingSubmitResult = privateMessageSubmitNavState.pending
                         ?.takeIf { pending ->
-                            pending.matches(privateMessageSubmitNavState.account, route.threadId)
+                            isCurrentRoute() && pending.matches(privateMessageSubmitNavState.account, route.threadId)
                         }
                         ?.result,
                     onSubmitResultConsumed = { result ->
@@ -2707,7 +2755,7 @@ private fun RedfaceNavHost(
                     },
                     // #1042 — same app-level profile sheet as the topic (#208): tapping a message's
                     // avatar/pseudo opens ProfilePreviewSheet as an overlay on the current tab.
-                    onOpenProfile = onOpenProfile,
+                    onOpenProfile = { id, pseudo, avatar -> onOpenProfile(tab, id, pseudo, avatar) },
                     onOpenImageViewer = openImageViewer,
                     topBarActions = accountMenu,
                 )
@@ -2914,7 +2962,7 @@ private fun RedfaceNavHost(
                     versionName = BuildConfig.VERSION_NAME,
                     versionCode = BuildConfig.VERSION_CODE,
                     onOpenDiagnostics = { backStack.add(DiagnosticsRoute) },
-                    onReportContent = onReportContent,
+                    onReportContent = { openReportFromSettings(backStack) },
                     onOpenSanctions = { backStack.add(SanctionsRoute) },
                     isAuthenticated = isAuthenticated,
                     topBarActions = accountMenu,
@@ -3034,7 +3082,7 @@ private fun RedfaceNavHost(
                         .anchors[TopicScrollKey(route.cat, route.post, route.page)],
                 )
                 TopicScreen(
-                    isCurrentRoute = { currentBackStack.value.lastOrNull() == route },
+                    isCurrentRoute = isCurrentRoute,
                     request = TopicRequest(
                         cat = route.cat,
                         post = route.post,
@@ -3057,10 +3105,10 @@ private fun RedfaceNavHost(
                     // #895 étape 4 (PR 2) — the pending submit outcome for THIS topic, if any ;
                     // the screen forwards it to the retained ViewModel and acknowledges.
                     pendingSubmitResult = topicSubmitNavState.pending
-                        ?.takeIf { it.matches(route.cat, route.post) }
+                        ?.takeIf { isCurrentRoute() && it.matches(route.cat, route.post) }
                         ?.result,
                     onSubmitResultConsumed = topicSubmitNavState.onConsumed,
-                    onOpenProfile = onOpenProfile,
+                    onOpenProfile = { id, pseudo, avatar -> onOpenProfile(tab, id, pseudo, avatar) },
                     onOpenImageViewer = openImageViewer,
                     // #792 — « Envoyer un MP » from a post's menu : the NEW-conversation composer
                     // opens with the post's author prefilled (the route arg was designed for this).
@@ -3432,22 +3480,23 @@ private fun RedfaceNavHost(
                     },
                 )
             }
-        },
-    )
+        }
+        CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+            provider(navKey).Content()
+        }
+    }
 }
 
-// #1032 PR2 — apply a resolved HFR deep link. Extracted from RedfaceApp's LaunchedEffect so the
-// three-branch resolution `when` does not push the composable over detekt's complexity threshold.
-// Pure dispatch: the delivery guard (rememberSaveable) stays in the effect above.
+/** Apply a single delivery and return the tab whose entries were replaced, if any. */
 internal fun applyDeepLinkResolution(
     intent: Intent,
     context: Context,
     switchTab: (TopLevelDestination) -> Unit,
     backStacks: Map<TopLevelDestination, NavBackStack<NavKey>>,
     flagTopicReturn: FlagTopicReturn,
-) {
-    if (restoreAppIconRoute(intent, switchTab, backStacks)) return
-    when (val resolution = resolveHfrDeepLink(intent)) {
+): TopLevelDestination? {
+    if (restoreAppIconRoute(intent, switchTab, backStacks)) return TopLevelDestination.Settings
+    return when (val resolution = resolveHfrDeepLink(intent)) {
         is HfrDeepLinkResolution.Route -> {
             val parsed = resolution.parsed
             switchTab(parsed.destination)
@@ -3457,13 +3506,29 @@ internal fun applyDeepLinkResolution(
                 route = parsed.route,
                 flagTopicReturn = flagTopicReturn,
             )
+            parsed.destination
         }
 
         is HfrDeepLinkResolution.BrowserFallback -> {
             openUrlInExternalBrowser(context, resolution.uri)
+            null
         }
 
-        HfrDeepLinkResolution.Ignore -> Unit
+        HfrDeepLinkResolution.Ignore -> null
+    }
+}
+
+/** A DT thread or an editor can also be stacked outside Messages. Drop its whole child chain. */
+internal fun clearSessionRoutes(backStacks: Map<TopLevelDestination, NavBackStack<NavKey>>) {
+    resetMessagesPreservingReport(backStacks.getValue(TopLevelDestination.Messages))
+    for (stack in backStacks.values) {
+        val firstPrivate = stack.indexOfFirst {
+            it is PrivateMessageThreadRoute || it.isEditorRoute() || it == LoginRoute ||
+                (it is ImageViewerRoute && !it.diskCache)
+        }
+        if (firstPrivate > 0) {
+            while (stack.size > firstPrivate) stack.removeAt(stack.lastIndex)
+        }
     }
 }
 
@@ -3606,7 +3671,13 @@ internal fun isImageViewerTransition(from: Any?, to: Any?): Boolean =
     from is ImageViewerRoute || to is ImageViewerRoute
 
 private fun Scene<NavKey>.isImageViewerTransitionTo(to: Scene<NavKey>): Boolean =
-    isImageViewerTransition(entries.lastOrNull()?.contentKey, to.entries.lastOrNull()?.contentKey)
+    isImageViewerTransition(
+        entries.lastOrNull()?.metadata?.get(ROUTE_METADATA),
+        to.entries.lastOrNull()?.metadata?.get(ROUTE_METADATA),
+    )
+
+private fun navBackTransform(from: Scene<NavKey>, to: Scene<NavKey>): ContentTransform =
+    if (from.isImageViewerTransitionTo(to)) navImageViewerTransform() else navSharedAxisXBack()
 
 /**
  * Pure : une navigation AVANT est un drill-down (push) — par opposition à un changement d'onglet ou un

@@ -1146,10 +1146,10 @@ internal fun TopicLandingAlignmentEffect(
  * page's position under the new page, and a page abandoned while still Loading must not clobber
  * the real position saved by an earlier visit.
  */
-@Suppress("LongParameterList") // Private effect holder: the params are TopicScreen's own
+@Suppress("LongParameterList") // Effect holder: the params are TopicScreen's own
 // restoration inputs threaded as-is; grouping them into a holder type would only add indirection.
 @Composable
-private fun TopicScrollRestorationEffects(
+internal fun TopicScrollRestorationEffects(
     state: StateFlow<TopicUiState>,
     lazyListState: LazyListState,
     request: TopicRequest,
@@ -1157,11 +1157,15 @@ private fun TopicScrollRestorationEffects(
     alignment: TopicListAlignment,
     onScrollAnchorSaved: (page: Int, anchor: TopicScrollAnchor) -> Unit,
 ) {
+    // #1034 — a returning entry already has its own saved LazyListState. The session cache
+    // may now describe another tab reading the same page. Only use it on the first landing.
+    var entryAligned by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        val entryAnchor = restoreScrollAnchor.takeUnless { entryAligned }
         val landed = state.first {
             val loaded = it.mode as? TopicUiState.Mode.Loaded
             it.request.page != request.page || loaded?.let { mode ->
-                restoreScrollAnchor?.canRestoreOn(mode.topic.posts, terminal = !mode.provisional) != false
+                entryAnchor?.canRestoreOn(mode.topic.posts, terminal = !mode.provisional) != false
             } == true
         }
         if (landed.request.page == request.page && landed.mode is TopicUiState.Mode.Loaded &&
@@ -1171,8 +1175,8 @@ private fun TopicScrollRestorationEffects(
                 // Gate r1/r2 — aligned AFTER the restore scroll ran. The resolver never hands an
                 // anchor when the route carries a scrollTo (FollowScrollTo wins), so this branch
                 // and the ScrollToPost landing are mutually exclusive.
-                restoreScrollAnchor != null -> {
-                    val anchor = restoreScrollAnchor.resolve(landed.mode.topic.posts)
+                entryAnchor != null -> {
+                    val anchor = entryAnchor.resolve(landed.mode.topic.posts)
                     lazyListState.scrollToItem(anchor.index, anchor.offset)
                     alignment.onLandingApplied(request.page)
                 }
@@ -1182,6 +1186,7 @@ private fun TopicScrollRestorationEffects(
                 // after its own application instead.
                 request.scrollTo == null -> alignment.onLandingApplied(request.page)
             }
+            entryAligned = alignment.alignedPage == request.page
             // An abandoned entry never aligns here — the switched page's own landing effect will.
         }
     }
