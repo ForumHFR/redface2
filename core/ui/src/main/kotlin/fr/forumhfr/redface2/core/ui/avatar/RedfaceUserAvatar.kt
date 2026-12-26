@@ -72,19 +72,16 @@ fun RedfaceUserAvatar(
         ?: stringResource(R.string.avatar_content_description, author)
 
     if (avatarUrl.isNullOrBlank()) {
-        // Standalone branch — no SubcomposeAsyncImage parent to carry a contentDescription,
-        // so the placeholder itself must announce the author to TalkBack. We pass the same
-        // localized string down so AvatarPlaceholder can attach `semantics(mergeDescendants=true)`
-        // on its Surface.
         AvatarPlaceholder(
             initial = initial,
             modifier = modifier.size(size),
             shape = shape,
-            standaloneContentDescription = avatarContentDescription,
+            description = avatarContentDescription,
         )
         return
     }
 
+    // Coil only applies contentDescription to its own image: with custom slots, each placeholder speaks.
     SubcomposeAsyncImage(
         model = avatarRequest(
             LocalPlatformContext.current, avatarUrl, LocalPostMediaDiskCachePolicy.current,
@@ -96,10 +93,10 @@ fun RedfaceUserAvatar(
             .clip(shape),
         contentScale = ContentScale.Crop,
         loading = {
-            AvatarPlaceholder(initial = initial, modifier = Modifier.fillMaxSize(), shape = shape)
+            AvatarPlaceholder(initial, Modifier.fillMaxSize(), shape, avatarContentDescription)
         },
         error = {
-            AvatarPlaceholder(initial = initial, modifier = Modifier.fillMaxSize(), shape = shape)
+            AvatarPlaceholder(initial, Modifier.fillMaxSize(), shape, avatarContentDescription)
         },
     )
 }
@@ -109,21 +106,10 @@ private fun AvatarPlaceholder(
     initial: String,
     modifier: Modifier,
     shape: Shape,
-    // null when used as a SubcomposeAsyncImage loading/error slot — the parent already carries
-    // `contentDescription = author`, so we keep the placeholder muted to avoid double
-    // announcement. Non-null in standalone mode (no avatar URL) so TalkBack still reads the
-    // author through the placeholder Surface (#207 round-3, F2 R3).
-    standaloneContentDescription: String? = null,
+    description: String,
 ) {
-    val surfaceModifier = if (standaloneContentDescription != null) {
-        modifier.semantics(mergeDescendants = true) {
-            contentDescription = standaloneContentDescription
-        }
-    } else {
-        modifier
-    }
     Surface(
-        modifier = surfaceModifier,
+        modifier = modifier.semantics { contentDescription = description },
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -133,9 +119,7 @@ private fun AvatarPlaceholder(
                 text = initial,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                // Decorative letter — semantics are owned by the Surface (standalone) or by
-                // the SubcomposeAsyncImage parent (slot mode). Clearing here avoids the double
-                // announcement TalkBack would otherwise produce.
+                // Decorative letter: the Surface already announces the author.
                 modifier = Modifier.clearAndSetSemantics {},
             )
         }

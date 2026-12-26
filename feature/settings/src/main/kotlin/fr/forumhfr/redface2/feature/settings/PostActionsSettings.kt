@@ -93,6 +93,8 @@ private fun PostActionsPreview(preferences: PostActionPreferences, emphasis: Pos
                     avatarUrl = null,
                     date = PreviewDate,
                     modifier = horizontalPadding.padding(vertical = metrics.cardHeaderVertical),
+                    supportingContentColorOverride = colors.contentColor
+                        .takeIf { emphasis == PostHeaderEmphasis.VIVID },
                     actions = actions.forHeader(preferences),
                     trailing = { PreviewPostMenu() },
                 )
