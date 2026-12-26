@@ -26,6 +26,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -80,6 +81,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -138,6 +140,44 @@ class TopicLandingAlignmentComposeTest {
     fun tearDown() {
         models.forEach { it.viewModelScope.cancel() }
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `returning to a retained list ignores a newer session anchor from another tab`() {
+        val topic = fakeTopic(page = 2, totalPages = 4)
+        val request = TopicRequest(topic.cat, topic.post, topic.page, scrollTo = null)
+        val state = MutableStateFlow(TopicUiState.initial(request).copy(mode = TopicUiState.Mode.Loaded(topic)))
+        val visible = mutableStateOf(true)
+        var sharedAnchor = TopicScrollAnchor(2, 17)
+        lateinit var list: LazyListState
+        lateinit var alignment: TopicListAlignment
+
+        compose.setContent {
+            val holder = rememberSaveableStateHolder()
+            if (visible.value) {
+                holder.SaveableStateProvider("reader") {
+                    list = rememberLazyListState()
+                    alignment = remember { TopicListAlignment() }
+                    TopicScrollRestorationEffects(state, list, request, sharedAnchor, alignment) { _, _ -> }
+                    LazyColumn(state = list, modifier = Modifier.height(200.dp)) {
+                        items(10) { Box(Modifier.fillMaxWidth().height(80.dp)) }
+                    }
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(2, list.firstVisibleItemIndex)
+            visible.value = false
+        }
+        compose.runOnIdle {
+            sharedAnchor = TopicScrollAnchor(5, 0)
+            visible.value = true
+        }
+        compose.runOnIdle {
+            assertEquals(2, list.firstVisibleItemIndex)
+            assertEquals(17, list.firstVisibleItemScrollOffset)
+            assertTrue(alignment.shouldPersist(state.value))
+        }
     }
 
     private class Reader(val model: TopicViewModel) {
