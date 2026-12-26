@@ -258,14 +258,19 @@ class RedfaceColorSchemeTest {
     }
 
     @Test
-    fun `silver pseudos read as text on every post header, fir green ones included`() {
+    fun `both metals read as text on every post header, seasonal ones included`() {
         allSchemes().forEach { (name, scheme) ->
-            val silver = pseudoSheenColors(PseudoSheen.SILVER, scheme.surface)
-            val fir = (if (scheme.surface.luminance() < HALF) SweaterYarn.DARK else SweaterYarn.LIGHT).fir
-            listOf(scheme.secondaryContainer, scheme.tertiaryContainer, fir).forEach { header ->
-                assertContrast("$name silver base", silver.base, header, MIN_TEXT_CONTRAST)
-                assertContrast("$name silver highlight", silver.highlight, header, MIN_TEXT_CONTRAST)
+            val yarn = if (scheme.surface.luminance() < HALF) SweaterYarn.DARK else SweaterYarn.LIGHT
+            val seasonal = PostHeaderEmphasis.entries.map { yarn.postHeaderColors(it).containerColor } + yarn.moss
+            val headers = PostHeaderEmphasis.entries.map { postHeaderColors(it, scheme).containerColor } +
+                scheme.tertiaryContainer + seasonal
+            for (header in headers) for (sheen in PseudoSheen.entries) {
+                val metal = pseudoSheenColors(sheen, header)
+                assertContrast("$name $sheen base", metal.base, header, MIN_TEXT_CONTRAST)
+                assertContrast("$name $sheen highlight", metal.highlight, header, MIN_TEXT_CONTRAST)
             }
+            assertContrast("$name moss pseudo", yarn.onMoss, yarn.moss, MIN_TEXT_CONTRAST)
+            assertContrast("$name moss date", scheme.onSurfaceVariant, yarn.moss, MIN_TEXT_CONTRAST)
         }
     }
 

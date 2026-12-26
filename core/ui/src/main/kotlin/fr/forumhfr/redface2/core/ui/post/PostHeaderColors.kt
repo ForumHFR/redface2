@@ -33,6 +33,20 @@ internal fun SweaterYarn.postHeaderColors(emphasis: PostHeaderEmphasis): Reading
     PostHeaderEmphasis.VIVID -> ReadingPostHeaderColors(containerColor = VividFir, contentColor = Color.White)
 }
 
+/**
+ * Band of the post the reader landed on (last read, quote or link target). Keeps the slate tertiary
+ * pair, except in season: slate looked like a header the green had missed.
+ */
+@Composable
+fun ReadingPostHeaderColors.highlighted(): ReadingPostHeaderColors {
+    val yarn = LocalChristmasSweater.current
+    val scheme = MaterialTheme.colorScheme
+    return copy(
+        containerColor = yarn?.moss ?: scheme.tertiaryContainer,
+        contentColor = yarn?.onMoss ?: scheme.onTertiaryContainer,
+    )
+}
+
 private val VividFir = Color(0xFF1B6B3F)
 
 /** Pure overload used by colour-contract tests. */

@@ -148,6 +148,7 @@ import fr.forumhfr.redface2.core.ui.post.PostQuoteLongPress
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
+import fr.forumhfr.redface2.core.ui.post.highlighted
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.richQuoteSelectionActions
@@ -3684,10 +3685,7 @@ internal fun TopicPostCard(
                 // #1112 (retour device XaTriX) : un post de modération garde son header rouge même
                 // quand il est la cible d'ancrage — le rouge persistant prime sur la teinte d'ancrage transitoire.
                 moderationOverride != null -> moderationOverride
-                highlighted -> normalHeaderColors.copy(
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
+                highlighted -> normalHeaderColors.highlighted()
                 else -> normalHeaderColors
             }
             val supportingContentColorOverride = when {
@@ -3717,6 +3715,7 @@ internal fun TopicPostCard(
                     onOpenProfile = onOpenProfile,
                     onOpenMenu = onOpenMenu,
                     supportingContentColorOverride = supportingContentColorOverride,
+                    pseudoColorOverride = moderationOverride?.contentColor,
                     actions = actions.forHeader(postActions),
                     // #1070 — share the body gutter while keeping the band's own vertical spacing.
                     modifier = Modifier.padding(
@@ -3778,6 +3777,7 @@ private fun TopicPostIdentityHeader(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     supportingContentColorOverride: Color? = null,
+    pseudoColorOverride: Color? = null,
     actions: PostHeaderActions? = null,
 ) {
     // Phase 2 finish (#208) — tapping the avatar OR the author pseudo opens the profile bottom sheet
@@ -3830,7 +3830,7 @@ private fun TopicPostIdentityHeader(
                         author = post.author,
                         modifier = pseudoModifier,
                         sheen = sheen,
-                        colorOverride = supportingContentColorOverride,
+                        colorOverride = pseudoColorOverride,
                     )
                 } else {
                     Text(

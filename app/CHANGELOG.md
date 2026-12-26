@@ -16,7 +16,12 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.7` — `local` — 2026-12-26
+## `0.77.8` — `local` — 2026-12-26
+
+- Le pseudo doré reste visible quand l'en-tête des messages est sur « Vif ».
+- Thème de Noël : l'en-tête du dernier message lu passe du gris au vert.
+
+## `0.77.7` — `internal` (dev) — 2026-12-26
 
 - Forum : la liste d'une catégorie affiche le dernier posteur, comme les drapeaux.
 
