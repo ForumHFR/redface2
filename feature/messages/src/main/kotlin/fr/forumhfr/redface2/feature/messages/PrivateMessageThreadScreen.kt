@@ -2087,7 +2087,7 @@ internal fun MessageCard(
                                         author = message.author,
                                         modifier = pseudoModifier,
                                         sheen = sheen,
-                                        colorOverride = supportingContentColorOverride,
+                                        colorOverride = moderationOverride?.contentColor,
                                     )
                                 } else {
                                     Text(

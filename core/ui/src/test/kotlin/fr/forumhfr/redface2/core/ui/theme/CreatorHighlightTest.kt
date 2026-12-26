@@ -54,13 +54,32 @@ class CreatorHighlightTest {
     }
 
     @Test
-    fun `creator gold keeps large-bold contrast on white RF1 gray and AMOLED surfaces`() {
-        listOf(Color.White, Color(0xFFF0F0F0), Color.Black).forEach { surface ->
-            val gold = pseudoSheenColors(PseudoSheen.GOLD, surface)
-
-            assertTrue(contrastRatio(gold.base, surface) >= MIN_LARGE_BOLD_CONTRAST)
-            assertTrue(contrastRatio(gold.highlight, surface) >= MIN_LARGE_BOLD_CONTRAST)
+    fun `both metals read as text on any background, sweep included`() {
+        val levels = (0..RGB_STEPS).map { it.toFloat() / RGB_STEPS }
+        val backgrounds = levels.flatMap { red ->
+            levels.flatMap { green -> levels.map { blue -> Color(red, green, blue) } }
         }
+        backgrounds.forEach { background ->
+            PseudoSheen.entries.forEach { sheen ->
+                val worst = pseudoSheenColors(sheen, background).sweep().minOf { contrastRatio(it, background) }
+                assertTrue("$sheen on $background: $worst", worst >= MIN_TEXT_CONTRAST)
+            }
+        }
+    }
+
+    /** Shades painted between both ends: a gradient mixes the sRGB components. */
+    private fun PseudoSheenColors.sweep(): List<Color> = (0..SWEEP_STEPS).map { step ->
+        val t = step.toFloat() / SWEEP_STEPS
+        fun mix(from: Float, to: Float) = from + (to - from) * t
+        Color(mix(base.red, highlight.red), mix(base.green, highlight.green), mix(base.blue, highlight.blue))
+    }
+
+    @Test
+    fun `a readable metal keeps its own colours`() {
+        val gold = pseudoSheenColors(PseudoSheen.GOLD, Color.Black)
+
+        assertEquals(Color(0xFFD4AF37), gold.base)
+        assertEquals(Color(0xFFFFE9A8), gold.highlight)
     }
 
     private fun contrastRatio(first: Color, second: Color): Float {
@@ -71,7 +90,9 @@ class CreatorHighlightTest {
 
     private companion object {
         const val SAMPLES = 100
-        const val MIN_LARGE_BOLD_CONTRAST = 3f
+        const val RGB_STEPS = 8
+        const val SWEEP_STEPS = 8
+        const val MIN_TEXT_CONTRAST = 4.5f
         const val LUMINANCE_OFFSET = 0.05f
     }
 }

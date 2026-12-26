@@ -5,6 +5,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -21,7 +22,8 @@ import fr.forumhfr.redface2.core.ui.theme.rememberCreatorPseudoBrush
  *
  * The caller owns detection (`rememberPseudoSheen`), and interaction and accessibility semantics
  * through [modifier]. In particular, when this text fills the [PostIdentityHeader] `pseudo` slot, that
- * modifier must put the slot's single `heading()` on this real pseudo node. [colorOverride] disables
+ * modifier must put the slot's single `heading()` on this real pseudo node. The metal adapts to the
+ * enclosing [PostIdentityBand], vivid ones included. [colorOverride], for moderation posts, disables
  * the brush entirely: a `TextStyle` brush wins over `color`, so merely copying a colour onto the
  * animated style would leave a moderation pseudo gold instead of white.
  */
@@ -32,10 +34,11 @@ fun CreatorPseudoText(
     sheen: PseudoSheen = PseudoSheen.GOLD,
     colorOverride: Color? = null,
 ) {
+    val background = LocalPostBandColor.current.takeOrElse { MaterialTheme.colorScheme.surface }
     val style = if (colorOverride != null) {
         MaterialTheme.typography.titleSmall.copy(color = colorOverride)
     } else {
-        MaterialTheme.typography.titleSmall.copy(brush = rememberCreatorPseudoBrush(sheen))
+        MaterialTheme.typography.titleSmall.copy(brush = rememberCreatorPseudoBrush(sheen, background))
     }
     Text(
         text = author,

@@ -10,6 +10,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -186,9 +188,12 @@ fun PostIdentityBand(
         color = containerColor,
         contentColor = contentColor,
     ) {
-        content()
+        CompositionLocalProvider(LocalPostBandColor provides containerColor, content = content)
     }
 }
+
+/** Colour painted behind the identity header, for a pseudo that must adapt to it; unspecified outside a band. */
+internal val LocalPostBandColor = compositionLocalOf { Color.Unspecified }
 
 /**
  * Compose-test diagnostic ignored by accessibility services.

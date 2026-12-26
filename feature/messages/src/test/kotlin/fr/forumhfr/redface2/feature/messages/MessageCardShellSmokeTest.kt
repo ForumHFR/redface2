@@ -1,5 +1,8 @@
 package fr.forumhfr.redface2.feature.messages
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
@@ -119,6 +123,24 @@ class MessageCardShellSmokeTest {
         assertSingleHeadingOnPseudo("Lt Ripley")
         composeTestRule.onNodeWithText("Lt Ripley").performClick()
         assertEquals(1, profileTaps)
+    }
+
+    @Test
+    fun `gold stays on a vivid header and gives way to moderation white`() {
+        var moderation by mutableStateOf(false)
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                MessageCard(
+                    message = sampleMessage().copy(isModerationPost = moderation),
+                    postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+                )
+            }
+        }
+
+        assertPseudoBrush("XaTriX", expectedSheen = true)
+        moderation = true
+        composeTestRule.waitForIdle()
+        assertPseudoBrush("XaTriX", expectedSheen = false)
     }
 
     @Test
