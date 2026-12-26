@@ -16,7 +16,11 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.6` — `local` — 2026-12-26
+## `0.77.7` — `local` — 2026-12-26
+
+- Forum : la liste d'une catégorie affiche le dernier posteur, comme les drapeaux.
+
+## `0.77.6` — `internal` (dev) — 2026-12-26
 
 - Changer d'onglet ne fait plus perdre la page et la position dans un sujet ou un MP.
 

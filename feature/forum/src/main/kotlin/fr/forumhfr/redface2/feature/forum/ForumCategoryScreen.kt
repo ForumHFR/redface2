@@ -614,14 +614,14 @@ private fun TopicRow(
                 fontWeight = if (topic.hasUnread == true) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 2,
             )
-            // #376 — common two-segment metadata line: `par <auteur> · N rép. · N p.` (left,
+            // #376/#1811 — common two-segment metadata line: `<dernier posteur> · N rép. · N p.` (left,
             // truncatable) + the last-reply timestamp pinned right and never truncated. Matches
             // the drapeaux template; the search list uses the same TopicMetadataLine.
             TopicMetadataLine(
                 metadata = FlagMetadata(
                     start = stringResource(
                         R.string.category_topic_metadata,
-                        topic.author,
+                        topic.listedPseudo(),
                         topic.replyCount,
                         topic.totalPages,
                     ),
@@ -633,6 +633,9 @@ private fun TopicRow(
         }
     }
 }
+
+/** #1811 — the last poster, as in the flags list. The creator only stands in when HFR omits the last author. */
+internal fun TopicSummary.listedPseudo(): String = lastReplyAuthor.ifBlank { author }
 
 /** #1129 — tonal status badge shown before a sticky and/or locked topic title. */
 @Composable
