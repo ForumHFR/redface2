@@ -19,8 +19,8 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 ## `0.77.15` — `local` — 2026-12-27
 
 Corrections issues de la relecture de la prochaine bêta :
-- Ouvrir un lien vers un message puis changer d'onglet aussitôt ne marque plus le sujet comme lu : la page se charge au retour.
-- MP : un DT gardé ouvert dans les Drapeaux redevient non lu à chaque nouvelle réponse, plus seulement à la première.
+- Lien vers un message : si l'on change d'onglet pendant la recherche de la bonne page, le sujet se charge au retour. Il n'est plus marqué lu entre-temps.
+- MP : un DT gardé ouvert dans les Drapeaux peut redevenir non lu après une deuxième réponse, plus seulement après la première.
 - Synchronisation MPStorage : deux conversations lues en même temps gardent chacune leur position.
 
 ## `0.77.14` — `internal` (dev) — 2026-12-27

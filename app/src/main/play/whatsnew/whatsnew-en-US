@@ -1,5 +1,5 @@
 Redface 2 v0.77.15 — beta.
-- Switching tabs now keeps your page and reading position in a topic or private conversation, and lists refresh on return.
+- Switching tabs now keeps your page and reading position in a topic or private conversation, and refreshes categories and messages on return.
 - Private messages received while away are no longer marked read by mistake.
 - Forum: category lists now show the last poster, like the flags list.
 - Polls: readable result bars, and long options are shown in full.

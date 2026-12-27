@@ -240,7 +240,8 @@ class ReadMarkReconcileTest {
         var marks = emptyMap<Int, Instant>().withReadMark(10, openDates)
         openDates = openDates - 10
 
-        val firstReply = opened.plusSeconds(30)
+        // The inbox gives dates to the minute.
+        val firstReply = opened.plusSeconds(60)
         val first = reconcilePass(
             marks, lastReconciled = 0, generation = 1,
             freshConversations = listOf(conversation(threadId = 10, date = firstReply, hasUnread = true)),
@@ -253,7 +254,7 @@ class ReadMarkReconcileTest {
 
         val echo = listOf(conversation(threadId = 10, date = firstReply, hasUnread = true))
         assertEquals(marks, reconcilePass(marks, 1, generation = 2, freshConversations = echo).marks)
-        val secondReply = listOf(conversation(threadId = 10, date = firstReply.plusSeconds(30), hasUnread = true))
+        val secondReply = listOf(conversation(threadId = 10, date = firstReply.plusSeconds(60), hasUnread = true))
         assertTrue(reconcilePass(marks, 2, generation = 3, freshConversations = secondReply).marks.isEmpty())
     }
 
