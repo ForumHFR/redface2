@@ -15,21 +15,21 @@ import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
  * pull-to-refresh puck ([RedfacePullPuck]).
  *
  * [rotationDegrees] tumbles the whole face (disc + eyes + mouth rotate together) so it reads as
- * « rolling on itself » when driven by the pull distance — read inside the [graphicsLayer] lambda so
- * the spin stays a draw-phase transform (no relayout). The vector carries its own colours (red disc,
- * dark outline), so it is theme-agnostic and stays recognisably « redface » on light / dark / AMOLED
- * puck surfaces — no tint needed.
+ * « rolling on itself » when driven by the pull distance — a lambda, called inside [graphicsLayer], so
+ * the spin only updates the layer (no recomposition, no relayout). The vector carries its own colours
+ * (red disc, dark outline), so it is theme-agnostic and stays recognisably « redface » on light / dark /
+ * AMOLED puck surfaces — no tint needed.
  */
 @Composable
 fun RedfaceFace(
     modifier: Modifier = Modifier,
-    rotationDegrees: Float = 0f,
+    rotationDegrees: () -> Float = { 0f },
 ) {
     Image(
         painter = painterResource(
             if (LocalChristmasSweater.current != null) R.drawable.ic_redface_christmas else R.drawable.ic_redface,
         ),
         contentDescription = null,
-        modifier = modifier.graphicsLayer { rotationZ = rotationDegrees },
+        modifier = modifier.graphicsLayer { rotationZ = rotationDegrees() },
     )
 }
