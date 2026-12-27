@@ -84,6 +84,8 @@ fun SettingsScreen(
     onOpenCategory: (String) -> Unit,
     onOpenAppIcon: () -> Unit = {},
     onOpenColors: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    debugOverlayAvailable: Boolean = false,
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     modifier: Modifier = Modifier,
@@ -103,6 +105,8 @@ fun SettingsScreen(
         onOpenDisplay = onOpenDisplay,
         onOpenAppIcon = onOpenAppIcon,
         onOpenColors = onOpenColors,
+        onOpenDiagnostics = onOpenDiagnostics,
+        debugOverlayAvailable = debugOverlayAvailable,
         onOpenImages = onOpenImages,
         onOpenAccountAbout = onOpenAccountAbout,
         onOpenSanctions = onOpenSanctions,
@@ -134,6 +138,8 @@ internal fun SettingsRoot(
     onOpenCategory: (String) -> Unit,
     onOpenAppIcon: () -> Unit = {},
     onOpenColors: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    debugOverlayAvailable: Boolean = false,
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     modifier: Modifier = Modifier,
@@ -181,6 +187,8 @@ internal fun SettingsRoot(
         onOpenDisplay = onOpenDisplay,
         onOpenAppIcon = onOpenAppIcon,
         onOpenColors = onOpenColors,
+        onOpenDiagnostics = onOpenDiagnostics,
+        debugOverlayAvailable = debugOverlayAvailable,
         onOpenImages = onOpenImages,
         onOpenAccountAbout = onOpenAccountAbout,
         onOpenSanctions = onOpenSanctions,
@@ -338,6 +346,8 @@ internal fun buildSettingsCatalogue(
     onOpenBlacklist: () -> Unit,
     onOpenAppIcon: () -> Unit = {},
     onOpenColors: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    debugOverlayAvailable: Boolean = false,
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     hfrLinkStatus: HfrLinkHandlingStatus = HfrLinkHandlingStatus.UNKNOWN,
@@ -364,7 +374,8 @@ internal fun buildSettingsCatalogue(
                 // surface its label to search in that case (avoids a dead-end result).
                 keywords = searchTerms(
                     MAINTENANCE_LABELS +
-                        listOf(R.string.settings_mpstorage_inspector_title).filter { state.showDtSection },
+                        listOf(R.string.settings_mpstorage_inspector_title).filter { state.showDtSection } +
+                        listOf(R.string.settings_debug_bounds_overlay_title).filter { debugOverlayAvailable },
                     MAINTENANCE_SYNONYMS,
                 ),
                 onClick = onOpenMaintenance,
@@ -462,7 +473,7 @@ internal fun buildSettingsCatalogue(
                 id = "display_launcher_icon",
                 title = stringResource(R.string.settings_display_launcher_icon_title),
                 description = stringResource(R.string.settings_display_launcher_icon_help),
-                keywords = listOf("icône", "lanceur", "launcher", "logo", "application", "RF1", "Redface 1"),
+                keywords = searchTerms(APP_ICON_LABELS, APP_ICON_SYNONYMS),
                 onClick = onOpenAppIcon,
             ),
             futureRow(
@@ -651,6 +662,7 @@ internal fun buildSettingsCatalogue(
                 errorRes = R.string.settings_full_width_posts_persist_failed
                     .takeIf { state.fullWidthPostsError },
                 onCheckedChange = { onIntent(SettingsIntent.FullWidthPostsChanged(it)) },
+                keywords = listOf("posts en pleine largeur"),
             ),
             toggleRow(
                 id = "ego_quote",
@@ -687,10 +699,7 @@ internal fun buildSettingsCatalogue(
                 id = "ext_blacklist",
                 title = stringResource(R.string.settings_blacklist_title),
                 description = stringResource(R.string.settings_blacklist_description),
-                keywords = listOf(
-                    "blacklist", "ignoré", "ignorer", "liste d'ignorés", "masquer", "masqués", "utilisateurs",
-                    "liste noire",
-                ),
+                keywords = searchTerms(BLACKLIST_LABELS, BLACKLIST_SYNONYMS),
                 onClick = onOpenBlacklist,
             ),
             futureRow(
@@ -908,6 +917,13 @@ internal fun buildSettingsCatalogue(
                 keywords = searchTerms(ACCOUNT_LABELS, ACCOUNT_SYNONYMS),
                 onClick = onOpenAccountAbout,
             ),
+            navRow(
+                id = "diagnostics",
+                title = stringResource(R.string.settings_about_diagnostics),
+                description = stringResource(R.string.settings_about_diagnostics_description),
+                keywords = DIAGNOSTICS_SYNONYMS,
+                onClick = onOpenDiagnostics,
+            ),
             sanctionsRow(isAuthenticated = isAuthenticated, onClick = onOpenSanctions),
             futureRow(
                 id = "future_hfr_profile_settings",
@@ -1063,8 +1079,9 @@ private fun toggleRow(
     enabled: Boolean,
     errorRes: Int?,
     onCheckedChange: (Boolean) -> Unit,
+    keywords: List<String> = emptyList(),
 ): SettingsCatalogueRow = SettingsCatalogueRow(
-    searchable = SettingsSearchableItem(id = id, title = title, description = description),
+    searchable = SettingsSearchableItem(id = id, title = title, description = description, keywords = keywords),
     render = {
         Column(modifier = Modifier.fillMaxWidth()) {
             RedfaceSettingsListItem(
@@ -1177,12 +1194,18 @@ private fun privateMessageContentCacheRow(
 
 /** Same conditions as the colours page: a result must never lead to a control that is not there. */
 @Composable
-private fun colorsSearchTerms(today: LocalDate): List<String> = searchTerms(
-    labels = COLORS_LABELS +
-        listOf(R.string.settings_colors_system_title).filter { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S } +
-        listOf(R.string.settings_colors_christmas_title).filter { isChristmasSeason(today) },
-    synonyms = COLORS_SYNONYMS,
-)
+private fun colorsSearchTerms(today: LocalDate): List<String> {
+    val hasSystemColors = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val isChristmas = isChristmasSeason(today)
+    return searchTerms(
+        labels = COLORS_LABELS +
+            listOf(R.string.settings_colors_system_title).filter { hasSystemColors } +
+            listOf(R.string.settings_colors_christmas_title).filter { isChristmas },
+        synonyms = COLORS_SYNONYMS +
+            listOf("Material You").filter { hasSystemColors } +
+            listOf("vert sapin").filter { isChristmas },
+    )
+}
 
 /** #1128 — all three selector rows remain discoverable through the same search terms. */
 @Composable

@@ -8,6 +8,10 @@ import androidx.compose.ui.res.stringResource
  * What the settings search knows about each sub-page. A sub-page is one opaque row of the catalogue:
  * a control it shows is only found if its label is listed here. `SettingsSearchCoverageTest` reads
  * the sub-page sources and fails when a label shown on screen is missing.
+ *
+ * A control that this device, season or channel never shows must stay out of the results. One that
+ * only needs another choice on the same page (category of the start screen, imgur Client-ID) stays in:
+ * that page is where the choice is made.
  */
 @Composable
 internal fun searchTerms(@StringRes labels: List<Int>, synonyms: List<String> = emptyList()): List<String> =
@@ -15,6 +19,7 @@ internal fun searchTerms(@StringRes labels: List<Int>, synonyms: List<String> = 
 
 internal val DISPLAY_SYNONYMS = listOf(
     "taille",
+    "taille de police",
     "image",
     "images",
     "rayon",
@@ -86,7 +91,7 @@ internal val DISPLAY_LABELS = listOf(
     R.string.settings_display_nav_bar_reveal_on_scroll_up,
 )
 
-internal val COLORS_SYNONYMS = listOf("hexa", "hexadécimal", "Material You", "fond", "gris", "vert sapin")
+internal val COLORS_SYNONYMS = listOf("hexa", "hexadécimal", "fond", "gris")
 
 internal val COLORS_LABELS = listOf(
     R.string.settings_theme_title,
@@ -115,6 +120,26 @@ internal val COLORS_LABELS = listOf(
     R.string.settings_colors_surface_amoled,
 )
 
+internal val APP_ICON_SYNONYMS = listOf("icône", "lanceur", "launcher", "logo", "application", "RF1")
+
+internal val APP_ICON_LABELS = listOf(
+    R.string.settings_display_launcher_icon_classic,
+    R.string.settings_display_launcher_icon_rf1,
+)
+
+internal val BLACKLIST_SYNONYMS = listOf(
+    "blacklist",
+    "ignoré",
+    "ignorer",
+    "liste d'ignorés",
+    "masquer",
+    "masqués",
+    "utilisateurs",
+    "liste noire",
+)
+
+internal val BLACKLIST_LABELS = listOf(R.string.settings_blacklist_add_label)
+
 internal val PROXY_SYNONYMS = listOf("proxy", "réseau", "host", "port")
 
 internal val PROXY_LABELS = listOf(
@@ -132,7 +157,6 @@ internal val MAINTENANCE_LABELS = listOf(
     R.string.settings_clear_topic_cache_button,
     R.string.settings_clear_image_cache_button,
     R.string.settings_ignore_topic_cache_title,
-    R.string.settings_about_diagnostics,
     R.string.network_stats_title,
 )
 
@@ -150,20 +174,18 @@ internal val IMAGES_LABELS = listOf(
     R.string.settings_my_images_title,
 )
 
-/** The experimental flags refresh lives one level deeper, in the diagnostics screen. */
-internal val ACCOUNT_SYNONYMS = listOf(
-    "compte",
-    "hfr",
-    "profil",
-    "à propos",
-    "actualisation expérimentale",
-    "requête unique",
-)
+internal val ACCOUNT_SYNONYMS = listOf("compte", "hfr", "profil", "à propos")
 
 internal val ACCOUNT_LABELS = listOf(
     R.string.settings_about_version,
-    R.string.settings_about_diagnostics,
     R.string.settings_about_report,
+)
+
+/** The page belongs to `:feature:flags`, out of reach of the coverage test. */
+internal val DIAGNOSTICS_SYNONYMS = listOf(
+    "actualisation expérimentale des drapeaux",
+    "requête unique",
+    "support",
 )
 
 internal val START_SCREEN_SYNONYMS = listOf("démarrage", "écran", "onglet", "lancement", "catégorie")

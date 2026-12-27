@@ -48,6 +48,7 @@ class SettingsDisplayPostImageCornersTest {
         composeTestRule.onNodeWithText("Arrondis").assertExists()
         composeTestRule.onNodeWithText("Légers").assertExists()
         composeTestRule.onNodeWithText("Carrés").assertExists()
+        composeTestRule.onNodeWithText("arrondis par défaut", substring = true).assertExists()
     }
 
     @Test

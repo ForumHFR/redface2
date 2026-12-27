@@ -53,6 +53,7 @@ class SettingsDisplayPostImageMaxWidthTest {
         composeTestRule.onNodeWithText("95\u00A0%").assertExists()
         composeTestRule.onNodeWithText("99\u00A0%").assertExists()
         composeTestRule.onNodeWithText("100\u00A0%").assertExists()
+        composeTestRule.onNodeWithText("95\u00A0% par défaut", substring = true).assertExists()
     }
 
     @Test
