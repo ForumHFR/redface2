@@ -1,7 +1,7 @@
-Redface 2 v0.77.14 — bêta.
-- Changer d'onglet ne fait plus perdre la page et la position dans un sujet ou un MP, et le contenu se met à jour au retour.
+Redface 2 v0.77.15 — bêta.
+- Changer d'onglet garde la page et la position dans un sujet ou un MP, et rafraîchit les listes de sujets et la boîte MP.
 - MP : un message reçu pendant une absence n'est plus marqué lu à tort.
 - Forum : la liste d'une catégorie affiche le dernier posteur, comme les drapeaux.
 - Sondages : barres de résultat lisibles et propositions longues en entier.
 - Drapeaux : sujets lus estompés, titres sans gras (réglable).
-- Réglages : tout se trouve par la recherche.
+- Réglages : recherche étendue aux sous-pages.

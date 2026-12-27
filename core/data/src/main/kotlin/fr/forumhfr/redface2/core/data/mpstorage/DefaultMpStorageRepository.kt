@@ -26,6 +26,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 
@@ -72,6 +74,9 @@ class DefaultMpStorageRepository @Inject constructor(
     private val diagnostics: DiagnosticsLog,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : MpStorageRepository {
+
+    /** Each write rewrites the whole document, and two conversations can save at the same time. */
+    private val writeMutex = Mutex()
 
     @Suppress("ReturnCount") // Guard clauses (not-authenticated / cache hit / no storage) + trailing read.
     override suspend fun fetchStorage(): MpStorageResult {
@@ -151,7 +156,7 @@ class DefaultMpStorageRepository @Inject constructor(
      * [MpStorageWriteResult.TargetNotFound], NEVER a creation (ADR-014 §3).
      */
     override suspend fun writeBackFlag(entry: MpStorageFlagEntry): MpStorageWriteResult =
-        writeBack(entry, updateOnly = false, expectedPseudo = null)
+        writeMutex.withLock { writeBack(entry, updateOnly = false, expectedPseudo = null) }
 
     /**
      * UPDATE-ONLY write path (#597) — the AUTO reading-position trigger. Same pipeline / gates as
@@ -167,8 +172,11 @@ class DefaultMpStorageRepository @Inject constructor(
     override suspend fun writeBackFlagIfPresent(
         entry: MpStorageFlagEntry,
         expectedPseudo: String,
-    ): MpStorageWriteResult = writeBack(entry, updateOnly = true, expectedPseudo = expectedPseudo)
+    ): MpStorageWriteResult = writeMutex.withLock {
+        writeBack(entry, updateOnly = true, expectedPseudo = expectedPseudo)
+    }
 
+    /** Call with [writeMutex] held. */
     // ReturnCount: guard clauses (pref / auth / identity / not-found / unreadable / skip / no-op / oversize / unsafe).
     @Suppress("ReturnCount")
     private suspend fun writeBack(

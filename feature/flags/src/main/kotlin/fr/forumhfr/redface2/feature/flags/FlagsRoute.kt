@@ -260,7 +260,7 @@ fun FlagsRoute(
 
     // #6 — trigger the DT scan only when the DT tab is OPENED (a stable LaunchedEffect, not the raw
     // composition): fetchStorage scans the inbox and must stay off the per-category auto-refresh.
-    // The ViewModel guards it to once per session, so re-selecting DT reuses the loaded list.
+    // The ViewModel reuses the loaded list for two minutes, then reads it again on the next arrival.
     // Gated on showDtTab (a stale `selectedTab == Dt` while the toggle is off must NOT scan) and
     // keyed on the auth session pseudo so an account switch — which resets the DT state to Loading
     // without changing selectedTab — re-runs the effect and re-scans for the new session (Codex
@@ -2120,8 +2120,8 @@ private fun DtTabFallbackEffect(
  * Keyed on the tab, [showDtTab], AND [authSessionKey] (the authenticated pseudo). The session key is
  * load-bearing: an account switch resets the DT state back to Loading without changing
  * `selectedTab`, so a Unit/tab-only key would never re-fire and the screen would stay stuck on the
- * spinner while sitting on the DT tab (Codex review). The ViewModel guards the actual fetch to once
- * per session, so a benign re-key (returning to DT) reuses the loaded list.
+ * spinner while sitting on the DT tab (Codex review). The ViewModel decides whether a return to DT
+ * reuses the loaded list or reads it again.
  *
  * Extracted so its branch stays out of [FlagsRoute]'s cyclomatic-complexity budget.
  */
