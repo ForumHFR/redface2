@@ -16,7 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.14` — `local` — 2026-12-27
+## `0.77.15` — `local` — 2026-12-27
+
+Corrections issues de la relecture de la prochaine bêta :
+- Ouvrir un lien vers un message puis changer d'onglet aussitôt ne marque plus le sujet comme lu : la page se charge au retour.
+- MP : un DT gardé ouvert dans les Drapeaux redevient non lu à chaque nouvelle réponse, plus seulement à la première.
+- Synchronisation MPStorage : deux conversations lues en même temps gardent chacune leur position.
+
+## `0.77.14` — `internal` (dev) — 2026-12-27
 
 - Drapeaux : moins de vide à gauche. La barre du haut, les catégories et les sujets s'alignent, et les titres gagnent en largeur. Les DT suivent.
 - Drapeaux : la date reste au bord droit, même quand un sujet affiche ses pages à lire (« +N »).
