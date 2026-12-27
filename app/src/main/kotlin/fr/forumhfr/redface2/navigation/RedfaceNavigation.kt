@@ -1578,6 +1578,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
                                     )
                                     lastReconciledGeneration = pass.lastReconciled
                                     readPrivateMessageThreadIds = pass.marks
+                                    openThreadDates = openThreadDates + pass.newerDates
                                 },
                                 onThreadOpenedAsMulti = { threadId ->
                                     multiRecipientThreadIds = multiRecipientThreadIds + threadId
@@ -1936,10 +1937,14 @@ internal fun Map<Int, Instant>.withoutReconciled(
  * the caller updates its two pieces of state atomically (the high-water generation and the read-mark
  * map). When [generation] is not newer than [lastReconciled], [marks] is the input map unchanged and
  * [lastReconciled] is unchanged too — the pass was a no-op.
+ *
+ * [newerDates] holds the inbox date of each thread whose mark was dropped. A thread kept open in another
+ * tab can be read again without a new open: its next mark needs that date, not the sentinel.
  */
 internal data class ReconcilePass(
     val marks: Map<Int, Instant>,
     val lastReconciled: Int,
+    val newerDates: Map<Int, Instant> = emptyMap(),
 )
 
 /**
@@ -1961,7 +1966,11 @@ internal fun reconcilePass(
 ): ReconcilePass = if (generation <= lastReconciled) {
     ReconcilePass(marks, lastReconciled)
 } else {
-    ReconcilePass(marks.withoutReconciled(freshConversations), generation)
+    val kept = marks.withoutReconciled(freshConversations)
+    val newerDates = freshConversations
+        .filter { it.threadId in marks && it.threadId !in kept }
+        .associate { it.threadId to it.date }
+    ReconcilePass(kept, generation, newerDates)
 }
 
 /**

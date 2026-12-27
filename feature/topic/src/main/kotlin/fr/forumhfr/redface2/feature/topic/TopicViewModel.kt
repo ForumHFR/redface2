@@ -373,7 +373,8 @@ class TopicViewModel @AssistedInject constructor(
     private var loadJob: Job? = null
     private val neighbourJobs = mutableMapOf<Int, Job>()
     private val completedWarmups = mutableSetOf<Int>()
-    private var pageActive: Boolean? = null
+    /** `null` until the screen first reports itself: only `false` means the topic is hidden. */
+    private val pageActive = MutableStateFlow<Boolean?>(null)
     private var attemptedRevalidation = false
     private var moderationLoadJob: Job? = null
     private var moderationSubmitJob: Job? = null
@@ -1049,6 +1050,7 @@ class TopicViewModel @AssistedInject constructor(
             } catch (@Suppress("TooGenericExceptionCaught") ignored: Throwable) {
                 null
             }
+            awaitPageNotHidden()
             if (generation != ownerGeneration) return@launch
             // The unfiltered href rendered by quote_only carries page=1. A failed probe therefore
             // degrades to that same server-provided fallback, never to a guessed page.
@@ -1420,7 +1422,7 @@ class TopicViewModel @AssistedInject constructor(
         needsRevalidation && ownerGeneration == invalidSnapshotOwner
 
     internal fun revalidateIfNeeded() {
-        if (pageActive != true || attemptedRevalidation || !_state.value.canRevalidate) return
+        if (pageActive.value != true || attemptedRevalidation || !_state.value.canRevalidate) return
         attemptedRevalidation = true
         refresh(TopicRefreshKind.Revalidation)
     }
@@ -1562,6 +1564,8 @@ class TopicViewModel @AssistedInject constructor(
             // A FAILED probe deliberately persists nothing : the untrusted page loads as-is
             // (pre-#750 behaviour, never worse) but a later process restore re-probes — the
             // degraded outcome is not frozen as canonical. Any subsequent switch persists.
+            awaitPageNotHidden()
+            if (generation != ownerGeneration) return@launch
             loadCurrentPage(entryLanding, entryLandingIsScrollTo)
         }
     }
@@ -2810,8 +2814,8 @@ class TopicViewModel @AssistedInject constructor(
     }
 
     internal fun setPageActive(active: Boolean) {
-        val returning = pageActive == false
-        pageActive = active
+        val returning = pageActive.value == false
+        pageActive.value = active
         if (active) {
             val loaded = _state.value.mode as? TopicUiState.Mode.Loaded ?: return
             maybeSchedulePrefetch(loaded.topic.totalPages, returning)
@@ -2821,10 +2825,15 @@ class TopicViewModel @AssistedInject constructor(
         }
     }
 
+    /** The page GET carries the session and marks the topic read: a late probe waits for the return. */
+    private suspend fun awaitPageNotHidden() {
+        pageActive.first { it != false }
+    }
+
     /** One job per physical neighbour across cache + network emissions, even if the tail grows. */
     private fun maybeSchedulePrefetch(totalPages: Int, returning: Boolean = false) {
         val state = _state.value
-        if (pageActive != true || state.needsRevalidation || ownerGeneration == invalidSnapshotOwner) return
+        if (pageActive.value != true || state.needsRevalidation || ownerGeneration == invalidSnapshotOwner) return
         val source = request
         val loaded = state.mode as? TopicUiState.Mode.Loaded
         if (loaded == null || loaded.fromSearch || loaded.topic.page != source.page) return
