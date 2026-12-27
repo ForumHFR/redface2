@@ -2876,9 +2876,12 @@ class FlagsViewModelTest {
         val messages = FakeMessagesRepository(
             inboxResult = Result.success(inboxPage(stubSummary(10, isMultiRecipient = true, hasUnread = true))),
         )
+        val storage = FakeMpStorageRepository(
+            result = MpStorageResult.Found(mpDoc(MpStorageFlagEntry(threadId = 99, page = 2, numreponse = 555, uri = null))),
+        )
         var now = Duration.ZERO
         val vm = viewModel(
-            auth, flags, FakeForumRepository(), messages = messages,
+            auth, flags, FakeForumRepository(), messages = messages, mpStorage = storage,
             refreshClock = FlagRefreshClock { now.toNanos() },
         )
         vm.onDtTabOpened()
@@ -2899,7 +2902,34 @@ class FlagsViewModelTest {
         assertEquals("one read per arrival past the window", 2, messages.getListCalls)
         assertEquals("the rows stay on screen meanwhile", loaded, vm.dtListState.value)
         gate.complete(Unit)
-        assertEquals(listOf(10, 11), (vm.dtListState.value as DtListUiState.Content).items.map { it.threadId })
+        assertEquals(listOf(10, 11, 99), (vm.dtListState.value as DtListUiState.Content).items.map { it.threadId })
+        assertEquals("finding the MPStorage document can cost 50 pages: once is enough", 1, storage.fetchCalls)
+        vm.refreshDt()
+        assertEquals("a pull reads it again", 2, storage.fetchCalls)
+    }
+
+    @Test
+    fun `coming back to DT never restarts a load still running`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+
+        now = Duration.ofMinutes(3)
+        vm.onDtTabOpened()
+        assertEquals(1, messages.getListCalls)
+
+        gate.complete(Unit)
+        assertTrue(vm.dtListState.value is DtListUiState.Content)
     }
 
     @Test
