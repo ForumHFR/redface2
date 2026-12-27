@@ -4,9 +4,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Horizontal geometry of a [ForumListRow], shared with what is stacked on it: the category headers and
- * the flags top bar start on the same [Gutter]. It is 4 dp under Material's usual 16 dp, because every
- * dp on the left is taken from titles that often get truncated.
+ * Horizontal geometry of a [ForumListRow], shared with what is stacked on it in the flags list: the top
+ * bar and the category pill start on the same [Gutter], the icons of the other category headers are
+ * centred over the pastilles. The gutter is 4 dp under Material's usual 16 dp, because every dp on the
+ * left is taken from titles that often get truncated.
  */
 object ForumListRowGeometry {
     val Gutter: Dp = 12.dp

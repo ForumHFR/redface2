@@ -91,7 +91,9 @@ class ForumListRowReadStateTest {
         val metadata = textStyle(AUTHOR)
         assertEquals(onSurface, title.color.copy(alpha = 1f))
         assertEquals(onSurfaceVariant, metadata.color.copy(alpha = 1f))
-        assertEquals("author and date share one look", metadata.color, textStyle(DATE).color)
+        val date = textStyle(DATE)
+        assertEquals("author and date share one look", metadata.color, date.color)
+        assertEquals("author and date share one weight", metadata.fontWeight, date.fontWeight)
         return RowLook(title.color.rounded(), title.fontWeight, metadata.color.rounded(), metadata.fontWeight)
     }
 
