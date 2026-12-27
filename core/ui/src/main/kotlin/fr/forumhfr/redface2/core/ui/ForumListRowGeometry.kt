@@ -12,8 +12,11 @@ import androidx.compose.ui.unit.dp
 object ForumListRowGeometry {
     val Gutter: Dp = 12.dp
 
-    /** Between the leading marker and the title, and before the trailing « +N » pill. */
-    val MarkerGap: Dp = 8.dp
+    /**
+     * Between the leading marker and the title, and before the trailing « +N » pill. Same as [Gutter], so
+     * that the marker has equal room on both sides.
+     */
+    val MarkerGap: Dp = Gutter
 
     /** Diameter of the widest leading marker, the category pastille. */
     val PastilleSize: Dp = 30.dp

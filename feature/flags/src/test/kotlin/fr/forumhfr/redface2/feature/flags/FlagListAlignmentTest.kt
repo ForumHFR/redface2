@@ -46,8 +46,8 @@ class FlagListAlignmentTest {
             }
         }
 
-        assertStart(50.dp, title(MarkerStyle.PASTILLE))
-        CategoryBandStyle.entries.forEach { assertStart(50.dp, it.name) }
+        assertStart(54.dp, title(MarkerStyle.PASTILLE))
+        CategoryBandStyle.entries.forEach { assertStart(54.dp, it.name) }
     }
 
     @Test
@@ -58,8 +58,8 @@ class FlagListAlignmentTest {
             }
         }
 
-        assertStart(24.dp, title(MarkerStyle.STRIPE))
-        assertStart(32.dp, title(MarkerStyle.DOT))
+        assertStart(28.dp, title(MarkerStyle.STRIPE))
+        assertStart(36.dp, title(MarkerStyle.DOT))
     }
 
     @Test
