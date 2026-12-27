@@ -280,8 +280,8 @@ class FlagsViewModel @Inject constructor(
     val dtDisplayState: StateFlow<DtListUiState> = dtDisplaySnapshot.map { it.state }
         .stateIn(viewModelScope, SharingStarted.Eagerly, DtListUiState.Loading)
 
-    /** One-shot guard so re-entering the composition (recomposition, ON_RESUME) does not re-scan. */
-    private var dtFetchStarted = false
+    /** When the DT list was last asked for; null when the next opening has to load it. */
+    private var dtFetchedAt: Long? = null
 
     /**
      * #6 Codex review — the in-flight DT fetch and a monotonic generation counter, together guarding
@@ -1513,25 +1513,28 @@ class FlagsViewModel @Inject constructor(
 
     /**
      * #6 — the screen calls this when the « DT » tab is OPENED (a stable [LaunchedEffect], not the
-     * raw composition). Loads the MultiMP conversations once per session: re-entering the
-     * composition reuses the already-loaded state ([dtFetchStarted] guard). The fan-out (inbox page
-     * + MPStorage scan) is deliberately kept off the per-category auto-refresh path. Use
-     * [refreshDt] for an explicit user re-pull.
+     * raw composition). Coming back reuses the loaded list for the automatic window of the other
+     * tabs, then reads it again behind the rows on screen: this ViewModel outlives a tab switch, so
+     * nothing else would. The fan-out (inbox page + MPStorage scan) is deliberately kept off the
+     * per-category auto-refresh path. Use [refreshDt] for an explicit user re-pull.
      */
     fun onDtTabOpened() {
         updateFlagsSession(authState.value)
-        if (dtFetchStarted) return
-        loadDt(isRefresh = false)
+        val fetchedAt = dtFetchedAt
+        when {
+            fetchedAt == null -> loadDt(DtLoad.COLD)
+            !refreshCadence.isWithinAutomaticWindow(fetchedAt) -> loadDt(DtLoad.SILENT)
+        }
     }
 
     /**
      * Explicit user-driven reload of the DT list (pull-to-refresh / retry), bypassing the guard.
-     * [isRefresh] keeps the current content visible under the `PullToRefreshBox` indicator instead of
+     * [DtLoad.PULL] keeps the current content visible under the `PullToRefreshBox` indicator instead of
      * blanking it to a cold spinner (#546 directive XaTriX) — the retry CTA path also lands here, so
      * the (already-Error) state is simply re-loaded; only a refresh-over-content needs the no-blank.
      */
     fun refreshDt() {
-        loadDt(isRefresh = true)
+        loadDt(DtLoad.PULL)
     }
 
     /**
@@ -1558,8 +1561,8 @@ class FlagsViewModel @Inject constructor(
      * DT » settings toggle description (`settings_flags_show_dt_section_description`, #662), and the
      * empty-state copy (`flags_dt_empty_subtitle`) assumes that semantics.
      */
-    private fun loadDt(isRefresh: Boolean) {
-        dtFetchStarted = true
+    private fun loadDt(mode: DtLoad) {
+        dtFetchedAt = refreshCadence.nowNanos()
         // Latest-wins: cancel any in-flight DT fetch and out-generation it so a previous load's
         // late completion is ignored (two rapid refreshDt, or a refresh racing a still-running open).
         dtFetchJob?.cancel()
@@ -1567,15 +1570,15 @@ class FlagsViewModel @Inject constructor(
         val account = observedPseudo
         // #546 — a user refresh keeps the current content visible (the PullToRefreshBox indicator
         // anchors over it); a cold open shows the centered spinner. So only the cold path writes
-        // Loading, and the refresh path raises [_dtIsRefreshing] instead.
-        if (isRefresh) {
-            _dtIsRefreshing.value = true
-        } else {
-            _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
+        // Loading, and the refresh path raises [_dtIsRefreshing] instead. A return shows neither.
+        when (mode) {
+            DtLoad.COLD -> _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
+            DtLoad.PULL -> _dtIsRefreshing.value = true
+            DtLoad.SILENT -> Unit
         }
         dtFetchJob = viewModelScope.launch {
             try {
-                loadDtBody(generation, account)
+                loadDtBody(generation, account, mode)
             } finally {
                 // Clear the refresh indicator only for the LIVE generation: a load cancelled by a
                 // newer refreshDt or an account switch (resetDtState bumped the generation and already
@@ -1586,13 +1589,13 @@ class FlagsViewModel @Inject constructor(
     }
 
     /**
-     * Body of [loadDt], extracted so the [isRefresh] indicator bookkeeping (the `try`/`finally`) stays
+     * Body of [loadDt], extracted so the [_dtIsRefreshing] indicator bookkeeping (the `try`/`finally`) stays
      * out of the fetch logic and the cyclomatic budget. Publishes only for the still-live [generation]
      * (stale-write guard, cf. [loadDt] KDoc): a fetch invalidated by an account switch or a newer
      * refresh never overwrites the current session's state.
      */
     @Suppress("ReturnCount") // The stale-write generation guards are the natural shape of this fetch.
-    private suspend fun loadDtBody(generation: Int, account: String?) {
+    private suspend fun loadDtBody(generation: Int, account: String?, mode: DtLoad) {
         val inboxMulti = try {
             messagesRepository.getPrivateMessageList(page = DT_INBOX_PAGE)
                 .items
@@ -1603,8 +1606,10 @@ class FlagsViewModel @Inject constructor(
             // Reset the guard so a retry can re-run; the inbox is the list's only hard source.
             // Only the live generation may publish — a fetch invalidated by an account switch
             // (resetDtState bumped the generation) must not overwrite the new session's Loading.
-            if (generation == dtGeneration) {
-                dtFetchStarted = false
+            // A silent read keeps the rows it could not replace, and tries again after the window.
+            val keepsRows = mode == DtLoad.SILENT && _dtListState.value.state != DtListUiState.Loading
+            if (generation == dtGeneration && !keepsRows) {
+                dtFetchedAt = null
                 _dtListState.value = DtSnapshot(account, DtListUiState.Error(error))
             }
             return
@@ -1792,7 +1797,7 @@ class FlagsViewModel @Inject constructor(
         dtFetchJob?.cancel()
         dtFetchJob = null
         dtGeneration++
-        dtFetchStarted = false
+        dtFetchedAt = null
         _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
         // Clear any in-flight refresh indicator (the cancelled fetch's finally is out-generationed
         // and won't). KEEP [_dtUnreadOnly] — it is a display preference, not session data, so an
@@ -1987,6 +1992,9 @@ sealed interface RemoveFlagEvent {
  * MPStorage scan) — see the rapport / follow-up note.
  */
 private const val DT_INBOX_PAGE = 1
+
+/** What a DT load shows: a spinner on an empty tab, the pull indicator, or nothing on a return. */
+private enum class DtLoad { COLD, PULL, SILENT }
 
 /** Stamp the scan at launch so a delayed display emission cannot cross an account change. */
 internal data class DtSnapshot(val account: String?, val state: DtListUiState) {
