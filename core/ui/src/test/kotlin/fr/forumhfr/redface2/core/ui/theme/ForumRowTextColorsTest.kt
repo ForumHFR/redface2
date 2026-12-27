@@ -14,7 +14,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** #1824 — a faded row stays readable, and stays apart from an unread one, in every scheme. */
+/**
+ * #1824 — a faded row stays readable, and stays apart from an unread one, in every scheme the app
+ * builds. The Android system colours (dynamic colour) take another path and are not covered.
+ */
 class ForumRowTextColorsTest {
 
     @Test

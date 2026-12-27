@@ -12,7 +12,8 @@ enum class RowReadState { UNREAD, READ, UNKNOWN }
 
 /**
  * Read state of a drapeau, shared by the list and the swipe preview. It is [RowReadState.UNKNOWN] for
- * a Super topic the server never returned, and for a moved favorite whose cached position is stale.
+ * a Super topic the server never returned, and for a moved favorite whose cached position is stale,
+ * unless that favorite is already known as unread.
  */
 fun Flag.rowReadState(): RowReadState = when {
     !resolvedFromServer -> RowReadState.UNKNOWN

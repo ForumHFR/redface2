@@ -2172,8 +2172,9 @@ class FlagsViewModelTest {
             // data-class default. A user who picked glyph = Dot (#603/#665) and turned the loading bar OFF
             // (#728) then saw the flag glyph and the bar reappear the moment they landed on DT/Super. The
             // fix resolves the appearance fields via observeFlagsViewSettings(CYAN) and only overwrites the
-            // group/hide pair + an inert unreadOnly. This pins that the 7 globals (here: flagGlyphStyle +
-            // showLoadingBar) survive, while group/hide mirror the globals and unreadOnly is false.
+            // group/hide pair + an inert unreadOnly. This pins that the globals (here: flagGlyphStyle,
+            // showLoadingBar and #1824 unreadBold) survive, while group/hide mirror the globals and
+            // unreadOnly is false.
             val flags = FakeFlagRepository()
             val forum = FakeForumRepository(catIds = listOf(1))
             val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
@@ -2184,6 +2185,7 @@ class FlagsViewModelTest {
                 flagGlyphStyle = FlagGlyphStyle.Dot,
                 showLoadingBar = false,
             )
+            prefs.setFlagsUnreadBold(true)
             val vm = viewModel(auth, flags, forum, prefs)
 
             // Read the RESOLVED current value after the scheduler settles rather than awaiting
@@ -2194,12 +2196,14 @@ class FlagsViewModelTest {
             val cyan = vm.flagsViewSettings.value
             assertEquals(FlagGlyphStyle.Dot, cyan.flagGlyphStyle)
             assertEquals(false, cyan.showLoadingBar)
+            assertTrue(cyan.unreadBold)
 
             vm.selectTab(FlagTab.Dt)
             advanceUntilIdle()
             val dt = vm.flagsViewSettings.value
             assertEquals("DT must keep glyph = Dot, not reset to Flag", FlagGlyphStyle.Dot, dt.flagGlyphStyle)
             assertEquals("DT must keep the loading bar OFF, not reappear", false, dt.showLoadingBar)
+            assertTrue("DT must keep bold unread titles", dt.unreadBold)
             assertFalse("DT mirrors the global flat layout", dt.groupByCategory)
             assertTrue("DT mirrors the global hide-read", dt.hideReadCategories)
             assertFalse("DT carries an inert unreadOnly (no list to filter)", dt.unreadOnly)
@@ -2209,6 +2213,7 @@ class FlagsViewModelTest {
             val sup = vm.flagsViewSettings.value
             assertEquals("Super must keep glyph = Dot", FlagGlyphStyle.Dot, sup.flagGlyphStyle)
             assertEquals("Super must keep the loading bar OFF", false, sup.showLoadingBar)
+            assertTrue("Super must keep bold unread titles", sup.unreadBold)
             assertFalse("Super mirrors the global flat layout", sup.groupByCategory)
             assertTrue("Super mirrors the global hide-read", sup.hideReadCategories)
             assertFalse("Super carries an inert unreadOnly", sup.unreadOnly)
@@ -3980,6 +3985,7 @@ class FlagsViewModelTest {
         private val funnyEmpty = MutableStateFlow(funnyEmptyState)
         private val glyphStyle = MutableStateFlow(flagGlyphStyle)
         private val loadingBar = MutableStateFlow(showLoadingBar)
+        private val unreadBold = MutableStateFlow(false)
         private val perTypeGroup: Map<FlagType, MutableStateFlow<Boolean?>> =
             FlagType.entries.associateWith { MutableStateFlow<Boolean?>(null) }
         private val perTypeHide: Map<FlagType, MutableStateFlow<Boolean?>> =
@@ -4039,21 +4045,23 @@ class FlagsViewModelTest {
                 }
             }
             // #603 audit — fold in the GLOBAL appearance fields the DT/Super path must preserve.
-            val appearance = combine(markerStyle, glyphStyle, loadingBar) { marker, glyph, bar ->
-                Triple(marker, glyph, bar)
+            val appearance = combine(markerStyle, glyphStyle, loadingBar, unreadBold) { marker, glyph, bar, bold ->
+                FlagsViewSettings(
+                    markerStyle = marker,
+                    flagGlyphStyle = glyph,
+                    showLoadingBar = bar,
+                    unreadBold = bold,
+                )
             }
             return combine(
                 layout,
                 perTypeUnread.getValue(type),
                 appearance,
-            ) { (group, hide), unread, (marker, glyph, bar) ->
-                FlagsViewSettings(
+            ) { (group, hide), unread, globals ->
+                globals.copy(
                     groupByCategory = group,
                     hideReadCategories = hide,
                     unreadOnly = unread ?: defaultUnreadOnly(type),
-                    markerStyle = marker,
-                    flagGlyphStyle = glyph,
-                    showLoadingBar = bar,
                 )
             }
         }
@@ -4090,7 +4098,9 @@ class FlagsViewModelTest {
         override suspend fun setFlagsSingleLineTitle(enabled: Boolean) = Unit
         override suspend fun setFlagsCategoryBandStyle(style: CategoryBandStyle) = Unit
         override suspend fun setFlagsMarkerBorder(enabled: Boolean) = Unit
-        override suspend fun setFlagsUnreadBold(enabled: Boolean) = Unit
+        override suspend fun setFlagsUnreadBold(enabled: Boolean) {
+            unreadBold.value = enabled
+        }
         override suspend fun setFlagsShowLoadingBar(enabled: Boolean) {
             loadingBar.value = enabled
         }

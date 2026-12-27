@@ -11,8 +11,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -67,6 +70,25 @@ class FlagPreviewReadStateTest {
             listOf(RowReadState.UNREAD, RowReadState.READ, RowReadState.UNKNOWN),
             conversations.map { it.rowReadState() },
         )
+    }
+
+    @Test
+    fun `a DT row says its state once, in its description`() {
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) { Column { DtRows() } }
+        }
+
+        val rows = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.config }
+
+        assertEquals(
+            listOf(
+                listOf("Non lu : Conversation 1. Interlocuteurs multiples. reprise p.3"),
+                listOf("Lu : Conversation 2. Interlocuteurs multiples"),
+                listOf("État inconnu : Conversation #3. Interlocuteurs multiples. reprise p.2"),
+            ),
+            rows.map { it.getOrNull(SemanticsProperties.ContentDescription) },
+        )
+        assertTrue(rows.all { it.getOrNull(SemanticsProperties.StateDescription) == null })
     }
 
     private fun assertSameRows(unreadBold: Boolean, preview: FlagTabPreview, rows: @Composable () -> Unit) {

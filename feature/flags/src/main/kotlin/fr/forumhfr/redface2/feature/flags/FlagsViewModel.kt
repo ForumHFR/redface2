@@ -367,9 +367,9 @@ class FlagsViewModel @Inject constructor(
     val flagsViewSettings: StateFlow<FlagsViewSettings> = selectedTab
         .flatMapLatest { tab ->
             when (val type = tab.flagType) {
-                // #603 audit fix — DT/Super (no real FlagType) must KEEP the 7 GLOBAL appearance
+                // #603 audit fix — DT/Super (no real FlagType) must KEEP the 8 GLOBAL appearance
                 // fields (markerStyle, flagGlyphStyle, plusLusIndicatorStyle, showLoadingBar,
-                // markerBorder, singleLineTitle, categoryBandStyle). Resolving via CYAN carries them
+                // markerBorder, singleLineTitle, categoryBandStyle, unreadBold). Resolving via CYAN carries them
                 // verbatim (they are type-agnostic on every resolution path); the per-type triplet
                 // is then overwritten with the GLOBAL group/hide and an inert unreadOnly. Without
                 // this, a user who turned the loading bar OFF (#728) or picked glyph=Dot / +lus=Eye
