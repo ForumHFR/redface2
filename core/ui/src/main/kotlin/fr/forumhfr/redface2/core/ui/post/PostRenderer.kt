@@ -313,8 +313,8 @@ fun PostRenderer(
     // Re-keying the selection host drops its selection while movable content keeps spoiler/media state.
     selectionEpoch: Int = 0,
     // #699 — invoked with the cited post's `(page, numreponse)` when the reader taps a sourced
-    // quote's header. Null (default) keeps the header inert — only the topic reading surface wires
-    // it (the editor preview, MP threads and signatures have nowhere meaningful to navigate).
+    // quote's header. Null (default) keeps the header inert — both reading surfaces, topic and
+    // private messages, wire it (the editor preview and signatures have nowhere to navigate).
     onGoToCitedPost: ((page: Int, numreponse: Int) -> Unit)? = null,
     // Ordered actions with distinct keys before Share and Web search, only for selectable content.
     leadingSelectionActions: List<PostSelectionAction> = emptyList(),
