@@ -74,16 +74,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.compose.currentStateAsState
 import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
-import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -98,6 +94,7 @@ import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.feedback.showAcknowledgement
 import fr.forumhfr.redface2.core.ui.icon.RedfaceIconDefaults
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
@@ -155,6 +152,7 @@ fun PrivateMessageThreadScreen(
     isMultiRecipientHint: Boolean,
     onLoaded: () -> Unit,
     onBack: () -> Unit,
+    isCurrentRoute: () -> Boolean = { true },
     pendingSubmitResult: PrivateMessageSubmitResult? = null,
     onSubmitResultConsumed: (PrivateMessageSubmitResult) -> Unit = {},
     onReply: (threadId: Int, page: Int) -> Unit,
@@ -180,18 +178,20 @@ fun PrivateMessageThreadScreen(
     /** #182 — opens the fullscreen viewer while preserving the MP no-disk-cache policy. */
     onOpenImageViewer: (ImageViewerRequest) -> Unit = {},
     topBarActions: @Composable (() -> Unit)? = null,
-) {
-    val viewModel = hiltViewModel<PrivateMessageThreadViewModel, PrivateMessageThreadViewModel.Factory>(
+    viewModel: PrivateMessageThreadViewModel = hiltViewModel<
+        PrivateMessageThreadViewModel, PrivateMessageThreadViewModel.Factory
+    >(
         creationCallback = { factory -> factory.create(request) },
-    )
+    ),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val mode = state.mode
-    val networkLoadedThread = mode.networkLoadedThreadOrNull()
+    val source = (mode as? PrivateMessageThreadUiState.Mode.Content)?.source
 
-    PrivateMessageThreadPrefetchLifecycleGate(viewModel::setPrefetchActive)
-
-    LaunchedEffect(networkLoadedThread) {
-        if (networkLoadedThread != null) onLoaded()
+    ActivePageEffects(isCurrentRoute(), viewModel::setPageActive) {
+        LaunchedEffect(viewModel, state.pageGeneration, source) {
+            if (isCurrentRoute() && viewModel.consumeNetworkLoad(state.pageGeneration)) onLoaded()
+        }
     }
 
     // #1040 lot 6 — editor→retained-ViewModel handoff. The event id keys one consumption even when
@@ -330,29 +330,6 @@ internal fun PrivateMessageSubmitResultEffect(
         }
     }
 }
-
-/**
- * ADR-013 foreground gate. The ViewModel may outlive this composition in the navigation back stack,
- * so authenticated prefetch is enabled only while the owning entry is composed and RESUMED.
- */
-@Composable
-internal fun PrivateMessageThreadPrefetchLifecycleGate(onActiveChanged: (Boolean) -> Unit) {
-    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val currentOnActiveChanged by rememberUpdatedState(onActiveChanged)
-    val active = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-    DisposableEffect(active) {
-        if (active) currentOnActiveChanged(true)
-        onDispose {
-            if (active) currentOnActiveChanged(false)
-        }
-    }
-}
-
-/** Cache content is display-only; navigation/badge callbacks belong to the network revalidation. */
-internal fun PrivateMessageThreadUiState.Mode.networkLoadedThreadOrNull() =
-    (this as? PrivateMessageThreadUiState.Mode.Content)
-        ?.takeIf { it.source == PrivateMessageThreadPage.Source.NETWORK }
-        ?.thread
 
 /**
  * Host-owned basket snapshot for [PrivateMessageThreadContent], including the last blacklist

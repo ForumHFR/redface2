@@ -1446,24 +1446,17 @@ class TopicViewModelTest {
     }
 
     @Test
-    fun `prefetch is cancelled when the screen is left (issue #108)`() = runTest {
-        // Symmetric to CategoryViewModelTest's same-named case. Issue #108's
-        // acceptance criterion is "le prefetch est annulé quand l'utilisateur quitte
-        // la page". The topic-page prefetch is the more user-visible path of the two,
-        // so it deserves its own pin — without this test, only the listing path
-        // proves the cancellation chain. We suspend `prefetch` on awaitCancellation
-        // and verify the in-flight call observes [CancellationException] when the
-        // ViewModelStore is cleared (the public API the framework calls on screen
-        // leave).
-        val cancelObserved = kotlinx.coroutines.CompletableDeferred<Unit>()
+    fun `returning resumes Room and only unfinished warmups (#108)`() = runTest {
+        val cancelled = mutableSetOf<Int>()
         val topic = fakeTopic(page = 2, totalPages = 5)
         val repository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(topic) }))
-        repository.prefetchHook = { _, _, _ ->
-            try {
-                kotlinx.coroutines.awaitCancellation()
-            } catch (cancellation: kotlinx.coroutines.CancellationException) {
-                cancelObserved.complete(Unit)
-                throw cancellation
+        repository.prefetchHook = { _, _, page ->
+            if (page == 3) {
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    cancelled += page
+                }
             }
         }
         val vm = topicViewModel(
@@ -1482,19 +1475,23 @@ class TopicViewModelTest {
             repository.prefetches,
         )
 
-        val store = androidx.lifecycle.ViewModelStore()
-        androidx.lifecycle.ViewModelProvider(
-            store,
-            object : androidx.lifecycle.ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = vm as T
-            },
-        ).get(TopicViewModel::class.java)
-        store.clear()
-
-        kotlinx.coroutines.withTimeout(CANCEL_TIMEOUT_MS) {
-            cancelObserved.await()
-        }
+        vm.setPageActive(false)
+        assertEquals(setOf(3), cancelled)
+        assertEquals(setOf(1, 3), repository.cached.keys)
+        assertTrue(repository.cached.values.all { it.subscriptionCount.value == 0 })
+        repository.prefetchHook = null
+        vm.setPageActive(true)
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        assertTrue(repository.cached.values.all { it.subscriptionCount.value == 1 })
+        assertEquals(listOf(1, 3), repository.prefetches.map { it.third })
+        advanceTimeBy(301)
+        vm.setPageActive(false)
+        vm.setPageActive(true)
+        advanceTimeBy(301)
+        assertEquals(listOf(1, 3, 3), repository.prefetches.map { it.third })
+        assertEquals(topic, assertMode<TopicUiState.Mode.Loaded>(vm.state.value).topic)
+        destroyViewModel(vm)
     }
 
     @Test
@@ -2163,6 +2160,102 @@ class TopicViewModelTest {
             authRepository = FakeAuthRepository(AuthState.Anonymous),
         )
         assertEquals(false, anon.state.value.isAuthenticated)
+    }
+
+    @Test
+    fun `login while hidden restores reply and quote once on the current page without a new landing`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Anonymous)
+        val member = fakeTopic(2, 3, posts = listOf(fakePost(42)))
+        val guest = member.copy(canReply = false)
+        val repo = FakeTopicRepository(listOf(flowOf(guest)), listOf(member))
+        val vm = topicViewModel(topicRequest(2, scrollTo = 42), repo, auth)
+        vm.effects.test {
+            vm.onLandingApplied(awaitItem(), TopicScrollAnchor(1, 37, 42))
+            vm.onTopicRouteLeft()
+            vm.setPageActive(false)
+            auth.emit(AuthState.Authenticated("reader"))
+            assertTrue(repo.refreshCalls.isEmpty())
+            val gate = CompletableDeferred<Unit>()
+            repo.refreshHook = { _, _, _ -> gate.await() }
+            vm.setPageActive(true)
+            vm.revalidateIfNeeded()
+            assertEquals(guest, assertMode<TopicUiState.Mode.Loaded>(vm.state.value).topic)
+            assertFalse(vm.state.value.isRefreshing)
+            gate.complete(Unit)
+            runCurrent()
+            val state = vm.state.value
+            val loaded = assertMode<TopicUiState.Mode.Loaded>(state)
+            assertTrue(shouldEnableReply(loaded.topic, state.isAuthenticated))
+            assertTrue(shouldShowQuoteAction(loaded.topic, state.isAuthenticated))
+            vm.onTopicRouteLeft()
+            vm.revalidateIfNeeded()
+            assertEquals(listOf(Triple(SAMPLE_CAT, SAMPLE_POST, 2)), repo.refreshCalls)
+            assertEquals(listOf(1, 3), repo.prefetches.map { it.third })
+            // Revalidation restored Room only. Resume deferred warmups once on return.
+            repeat(2) {
+                vm.setPageActive(false)
+                vm.setPageActive(true)
+                advanceTimeBy(301)
+            }
+            assertEquals(listOf(1, 3, 1, 3), repo.prefetches.map { it.third })
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a failed login revalidation stays silent and waits for the next activation`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Anonymous)
+        val member = fakeTopic(1, 1)
+        val guest = member.copy(canReply = false)
+        val repo = FakeTopicRepository(listOf(flowOf(guest)), listOf(member))
+        val vm = topicViewModel(topicRequest(1), repo, auth)
+        auth.emit(AuthState.Authenticated("reader"))
+        repo.refreshHook = { _, _, _ -> throw IOException("offline") }
+        vm.effects.test {
+            vm.revalidateIfNeeded()
+            runCurrent()
+            assertTrue(vm.state.value.needsRevalidation)
+            assertEquals(guest, assertMode<TopicUiState.Mode.Loaded>(vm.state.value).topic)
+            vm.revalidateIfNeeded()
+            assertEquals(1, repo.refreshCalls.size)
+            expectNoEvents()
+
+            repo.refreshHook = null
+            vm.setPageActive(false)
+            vm.setPageActive(true)
+            vm.revalidateIfNeeded()
+            assertEquals(2, repo.refreshCalls.size)
+            assertFalse(vm.state.value.needsRevalidation)
+            assertEquals(member, vm.peekPageSnapshot(1))
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `a retry after login covers the pending read only once its network page arrives`() = runTest {
+        val auth = FakeAuthRepository(AuthState.Anonymous)
+        val repo = FakeTopicRepository(listOf(flow { throw IOException("offline") }))
+        val vm = topicViewModel(topicRequest(1), repo, auth)
+        assertMode<TopicUiState.Mode.Error>(vm.state.value)
+        auth.emit(AuthState.Authenticated("reader"))
+        val member = fakeTopic(1, 1)
+        val gate = CompletableDeferred<Unit>()
+        repo.observeResponder = { _, _ ->
+            flow {
+                emit(TopicPageEmission(member.copy(canReply = false), provisional = true))
+                gate.await()
+                emit(TopicPageEmission(member, provisional = false, fromNetwork = true))
+            }
+        }
+        vm.send(TopicIntent.Retry)
+        assertTrue(vm.state.value.needsRevalidation)
+        vm.revalidateIfNeeded()
+        gate.complete(Unit)
+        runCurrent()
+        vm.revalidateIfNeeded()
+        assertTrue(repo.refreshCalls.isEmpty())
+        assertEquals(member, vm.peekPageSnapshot(1))
+        assertFalse(vm.state.value.needsRevalidation)
     }
 
     @Test
@@ -9169,12 +9262,12 @@ class TopicViewModelTest {
         bbcodePreviewParser = bbcodePreviewParser,
         externalScope = externalScope,
         networkActions = networkActions,
-    )
+    ).also { it.setPageActive(true) }
 
     /**
      * #1144 — destroys [viewModel] the way the framework does when the screen leaves for good:
      * `ViewModelStore.clear()` is the public entry point that cancels `viewModelScope` and calls
-     * `onCleared()`. Same technique as `CategoryViewModelTest`'s prefetch-cancellation test.
+     * `onCleared()`.
      */
     private fun destroyViewModel(viewModel: ViewModel) {
         val store = ViewModelStore()
@@ -10881,8 +10974,6 @@ class TopicViewModelTest {
     }
 
     companion object {
-        private const val CANCEL_TIMEOUT_MS = 2_000L
-
         // #293 — HFR's own sentences, as the parser hands them over.
         private const val PENDING_MINE =
             "Votre demande de modération sur ce message n'est pas encore traitée"
@@ -10933,11 +11024,12 @@ internal fun submitFeedbackTestViewModel(
     searchResult: Topic? = null,
     request: TopicRequest = TopicRequest(cat = 13, post = 84_540, page = 2, scrollTo = null),
     savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    authRepository: AuthRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
 ) = TopicViewModel(
     request = request,
     savedStateHandle = savedStateHandle,
     topicRepository = repository,
-    authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
+    authRepository = authRepository,
     userPreferencesRepository = FakeUserPreferencesRepository(),
     deletePostRepository = FakeDeletePostRepository(),
     moderationRepository = FakeModerationRepository(),
@@ -10974,7 +11066,7 @@ private class FakeSearchRepository(
     }
 }
 
-private class FakeAuthRepository(initial: AuthState) : AuthRepository {
+internal class FakeAuthRepository(initial: AuthState) : AuthRepository {
     private val state = MutableStateFlow(initial)
 
     /** Simulate a live auth change (login / logout) after the ViewModel has subscribed. */

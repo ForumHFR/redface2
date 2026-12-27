@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -16,11 +17,16 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.rememberNavBackStack
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,6 +59,7 @@ class TabNavDisplayTest {
 
     private class ReaderModel : ViewModel() {
         var page = 1
+        val prefetch = mutableListOf<Boolean>()
         var cleared = false
         override fun onCleared() { cleared = true }
     }
@@ -66,13 +73,14 @@ class TabNavDisplayTest {
     )
 
     @Composable
-    private fun Content() {
+    private fun Content(backStacks: Map<TopLevelDestination, NavBackStack<NavKey>> = stacks) {
         // Capture a value, not the state object, just like the host's tab arrival and submit signals.
         val captured = hostValue
-        TabNavDisplay(stacks, selected, versions, onRootBack = {}) { tab, stack, route, isCurrent ->
+        TabNavDisplay(backStacks, selected, versions, onRootBack = {}) { tab, stack, route, isCurrent ->
             if (route is TopicRoute || route is PrivateMessageThreadRoute) {
                 val factory = remember { viewModelFactory { initializer { ReaderModel() } } }
                 val model = viewModel<ReaderModel>(factory = factory)
+                ActivePageEffects(isCurrent(), model.prefetch::add)
                 val offset = rememberSaveable { mutableStateOf(0) }
                 SideEffect {
                     if (isCurrent()) {
@@ -100,12 +108,14 @@ class TabNavDisplayTest {
         compose.runOnIdle {
             assertEquals(false, currentAtDisposal[flags])
             assertFalse(original.model.cleared)
+            assertEquals(listOf(true, false), original.model.prefetch)
             hostValue = 2
             selected = flags
         }
         compose.runOnIdle {
             val returned = visits.getValue(flags)
             assertSame(original.model, returned.model)
+            assertEquals(listOf(true, false, true), returned.model.prefetch)
             assertEquals(4, returned.model.page)
             assertEquals(127, returned.offset.value)
             assertEquals(2, returned.captured)
@@ -149,11 +159,19 @@ class TabNavDisplayTest {
     @Test
     fun hiddenConversationSurvivesSavedStateRestoreAndAnEmptyActiveStackCanBeReseeded() {
         val messages = TopLevelDestination.Messages
-        val stack = stacks.getValue(messages)
-        stack.add(PrivateMessageThreadRoute(threadId = 42))
+        val thread = PrivateMessageThreadRoute(threadId = 42)
+        lateinit var stack: NavBackStack<NavKey>
         selected = messages
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { Content() }
+        restoration.setContent {
+            // Simulate process death even though the test activity itself survives.
+            val owner = remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
+            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+            val savedStacks = TopLevelDestination.entries.associateWith { rememberNavBackStack(it.rootRoute) }
+            SideEffect { stack = savedStacks.getValue(messages) }
+            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { Content(savedStacks) }
+        }
+        val originalStack = compose.runOnIdle { stack.also { it.add(thread) } }
         val reader = compose.runOnIdle {
             visits.getValue(messages).also {
                 it.offset.value = 83
@@ -162,11 +180,15 @@ class TabNavDisplayTest {
         }
         compose.waitForIdle()
         restoration.emulateSavedInstanceStateRestore()
-        compose.runOnIdle { selected = messages }
+        compose.runOnIdle {
+            assertNotSame(originalStack, stack)
+            assertEquals(listOf(MessagesRoute, thread), stack.toList())
+            assertTrue(reader.model.cleared)
+            selected = messages
+        }
         compose.runOnIdle {
             val restored = visits.getValue(messages)
-            // Like a process death: the whole host left composition, so only saved state comes back.
-            assertNotSame(reader, restored)
+            assertNotSame(reader.model, restored.model)
             assertEquals(83, restored.offset.value)
             stack.clear()
         }

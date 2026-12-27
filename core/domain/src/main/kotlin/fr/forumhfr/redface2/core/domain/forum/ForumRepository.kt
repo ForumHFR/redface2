@@ -82,7 +82,8 @@ interface ForumRepository {
         page: Int,
     ): Flow<ForumResult<TopicListPage>>
 
-    suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int)
+    /** A silent refresh publishes only successes, keeping every observer's current rows on failure. */
+    suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int, silent: Boolean = false)
 
     /**
      * Listing of the user's flagged topics for a (sub)category and the given [bucket] —

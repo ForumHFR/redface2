@@ -649,6 +649,40 @@ class DefaultForumRepositoryTest {
     }
 
     @Test
+    fun `a silent listing refresh broadcasts only successes to both open categories`() = runTest {
+        val api = mockk<HfrApiClient>()
+        val page = fixture("rest_topics_cat23_subcat550_p1.json")
+        var offline = false
+        coEvery { api.getTopicList(23, 550, 1, 50, useAuth = true) } coAnswers {
+            if (offline) throw java.io.IOException()
+            page
+        }
+        val repo = repository(api)
+        val listing = repo.observeTopicList(23, 550, 1)
+        listing.test {
+            val first = this
+            assertEquals(ForumResult.Loading, awaitItem())
+            assertTrue(awaitItem() is ForumResult.Success)
+            listing.test {
+                assertEquals(ForumResult.Loading, awaitItem())
+                assertTrue(awaitItem() is ForumResult.Success)
+                offline = true
+                repo.refreshTopicList(23, 550, 1, silent = true)
+                runCurrent()
+                first.expectNoEvents()
+                expectNoEvents()
+                offline = false
+                repo.refreshTopicList(23, 550, 1, silent = true)
+                assertTrue(first.awaitItem() is ForumResult.Success)
+                assertTrue(awaitItem() is ForumResult.Success)
+                cancelAndIgnoreRemainingEvents()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 4) { api.getTopicList(23, 550, 1, 50, useAuth = true) }
+    }
+
+    @Test
     fun `getFlagFilteredTopics maps the participated bucket to a TopicListPage`() = runTest {
         val apiClient = mockk<HfrApiClient> {
             coEvery {

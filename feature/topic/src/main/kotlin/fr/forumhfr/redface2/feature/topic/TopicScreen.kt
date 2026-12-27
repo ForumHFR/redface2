@@ -125,6 +125,7 @@ import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfacePlaceholderScreen
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
@@ -345,12 +346,17 @@ fun TopicScreen(
      * [immersiveNavBarRevealActive] and only on a change.
      */
     onImmersiveNavBarScroll: (atBottom: Boolean, scrollingUp: Boolean) -> Unit = { _, _ -> },
-) {
-    val viewModel = hiltViewModel<TopicViewModel, TopicViewModel.Factory>(
+    viewModel: TopicViewModel = hiltViewModel<TopicViewModel, TopicViewModel.Factory>(
         creationCallback = { factory -> factory.create(request) },
-    )
+    ),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val routeCurrent = isCurrentRoute()
+    ActivePageEffects(routeCurrent, viewModel::setPageActive) {
+        if (state.canRevalidate && pendingSubmitResult == null) {
+            LaunchedEffect(viewModel, state.sessionGeneration) { viewModel.revalidateIfNeeded() }
+        }
+    }
     LaunchedEffect(viewModel, routeCurrent) {
         // The outgoing entry can stay composed throughout a navigation animation.
         if (!routeCurrent) viewModel.onTopicRouteLeft()

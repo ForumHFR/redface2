@@ -65,6 +65,7 @@ import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.domain.media.PostImageSaver
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
+import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Poll
 import fr.forumhfr.redface2.core.model.PollOption
 import fr.forumhfr.redface2.core.model.Post
@@ -1244,6 +1245,38 @@ class TopicLandingAlignmentComposeTest {
 
     @Test
     @Config(shadows = [ImageMenuFactory::class])
+    fun `the topic screen restores posting rights after login only when current again`() {
+        val auth = FakeAuthRepository(AuthState.Anonymous)
+        val refreshed = fakeTopic(2, 4)
+        val model = submitFeedbackTestViewModel(
+            SwipeTopicRepository(source = refreshed.copy(canReply = false)).apply { refresh = refreshed },
+            authRepository = auth,
+        ).also { models += it }
+        val current = mutableStateOf(false)
+        val request = model.state.value.request
+        compose.setContent {
+            SeedImageMenu()
+            RedfaceTheme {
+                TopicScreen(
+                    request = request,
+                    onReply = { _, _, _ -> }, onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> },
+                    onBack = {}, isCurrentRoute = { current.value }, viewModel = model,
+                )
+            }
+        }
+        compose.runOnIdle { auth.emit(AuthState.Authenticated("reader")) }
+        compose.runOnIdle {
+            assertTrue(model.state.value.needsRevalidation)
+            current.value = true
+        }
+        compose.runOnIdle {
+            assertEquals(refreshed, (model.state.value.mode as TopicUiState.Mode.Loaded).topic)
+            assertFalse(model.state.value.needsRevalidation)
+        }
+    }
+
+    @Test
+    @Config(shadows = [ImageMenuFactory::class])
     fun `pinch after 5 dp and 50 ms`() = replayPinch(5, 50)
 
     @Test
@@ -1300,6 +1333,15 @@ class TopicLandingAlignmentComposeTest {
         }
     }
 
+    @Composable
+    private fun SeedImageMenu() {
+        viewModel {
+            PostImageActionsViewModel(object : PostImageSaver {
+                override suspend fun save(url: String) = error("Unexpected image action")
+            })
+        }
+    }
+
     private fun mountTopicContent(pages: MutableList<Int>): MutableState<TopicUiState> {
         val topic = fakeTopic(page = 2, totalPages = 4)
         fun loaded(page: Int) = TopicUiState(
@@ -1309,11 +1351,7 @@ class TopicLandingAlignmentComposeTest {
         )
         val state = mutableStateOf(loaded(2))
         compose.setContent {
-            viewModel {
-                PostImageActionsViewModel(object : PostImageSaver {
-                    override suspend fun save(url: String) = error("Unexpected image action")
-                })
-            }
+            SeedImageMenu()
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 TopicContent(
                     state.value, rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },

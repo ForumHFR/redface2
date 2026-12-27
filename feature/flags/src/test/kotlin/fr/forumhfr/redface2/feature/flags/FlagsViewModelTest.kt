@@ -3932,7 +3932,7 @@ class FlagsViewModelTest {
         ): Flow<ForumResult<TopicListPage>> =
             MutableSharedFlow<ForumResult<TopicListPage>>(replay = 1).asSharedFlow()
 
-        override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int) = Unit
+        override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int, silent: Boolean) = Unit
 
         override suspend fun prefetchTopicList(cat: Int, subcat: Int?, page: Int) = Unit
 

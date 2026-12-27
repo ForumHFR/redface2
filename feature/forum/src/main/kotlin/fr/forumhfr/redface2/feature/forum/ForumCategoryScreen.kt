@@ -70,6 +70,7 @@ import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.TopicMetadataLine
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.formatLastReplyTimestamp
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 
@@ -86,15 +87,22 @@ import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
  * - Per-row flag badge driven by the auth-only `flag_owntopic` REST field.
  */
 @Composable
+@Suppress("LongParameterList") // Screen host: route, navigation callbacks and assisted ViewModel.
 fun ForumCategoryScreen(
     request: CategoryRequest,
     onOpenTopic: (TopicSummary) -> Unit,
     onCreateTopic: (cat: Int, subcat: Int?) -> Unit,
-) {
-    val viewModel = hiltViewModel<CategoryViewModel, CategoryViewModel.Factory>(
+    tabArrival: Long,
+    isCurrentRoute: () -> Boolean,
+    viewModel: CategoryViewModel = hiltViewModel<CategoryViewModel, CategoryViewModel.Factory>(
         creationCallback = { factory -> factory.create(request) },
-    )
+    ),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(viewModel) { viewModel.recordFirstArrival(tabArrival) }
+    ActivePageEffects(isCurrentRoute(), viewModel::setPrefetchActive) {
+        LaunchedEffect(viewModel, tabArrival) { viewModel.onCategoryOpened(tabArrival) }
+    }
     val favoriteAction by viewModel.favoriteAction.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current

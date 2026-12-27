@@ -97,6 +97,7 @@ import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import fr.forumhfr.redface2.feature.messages.NoopShadowMagnifier
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.time.Instant
 import kotlin.coroutines.EmptyCoroutineContext
@@ -2016,6 +2017,53 @@ class PrivateMessageThreadContentTest {
         val target = if (back) 2 else 4
         assertEquals(listOf(3, target), selected)
         compose.onNodeWithText("Body $target").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the conversation screen reads again on return after a hidden response`() {
+        val repository = mockk<MessagesRepository>()
+        val thread = (contentState(listOf(message(1, "Alice", "First"))).mode as
+            PrivateMessageThreadUiState.Mode.Content).thread
+        val network = PrivateMessageThreadPage(thread, PrivateMessageThreadPage.Source.NETWORK)
+        coEvery { repository.getPrivateMessageThread(THREAD_ID, 1, null) } returns flowOf(network)
+        val model = PrivateMessageThreadViewModelTest.threadViewModel(repository)
+        val request = model.state.value.request
+        val visible = mutableStateOf(true)
+        var reads = 0
+        try {
+            compose.setContent {
+                if (visible.value) {
+                    RedfaceTheme {
+                        PrivateMessageThreadScreen(
+                            request = request, isMultiRecipientHint = false,
+                            onLoaded = { reads++ }, onBack = {}, onReply = { _, _ -> },
+                            onQuote = { _, _, _ -> }, viewModel = model,
+                        )
+                    }
+                }
+            }
+            val gate = CompletableDeferred<Unit>()
+            coEvery { repository.getPrivateMessageThread(THREAD_ID, 1, null) } returns flow {
+                gate.await()
+                emit(network)
+            }
+            compose.runOnIdle {
+                assertEquals(1, reads)
+                model.refresh()
+                visible.value = false
+            }
+            compose.runOnIdle { gate.complete(Unit) }
+            compose.runOnIdle {
+                assertEquals(1, reads)
+                visible.value = true
+            }
+            compose.runOnIdle {
+                assertEquals(2, reads)
+                coVerify(exactly = 3) { repository.getPrivateMessageThread(THREAD_ID, 1, null) }
+            }
+        } finally {
+            model.viewModelScope.cancel()
+        }
     }
 
     @Test
