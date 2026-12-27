@@ -268,6 +268,9 @@ class RedfaceColorSchemeTest {
                 val metal = pseudoSheenColors(sheen, header)
                 assertContrast("$name $sheen base", metal.base, header, MIN_TEXT_CONTRAST)
                 assertContrast("$name $sheen highlight", metal.highlight, header, MIN_TEXT_CONTRAST)
+                val moving = movingSheenColors(sheen, header)
+                assertContrast("$name moving $sheen base", moving.base, header, MIN_TEXT_CONTRAST)
+                assertContrast("$name moving $sheen glint", moving.highlight, header, MIN_GLINT_CONTRAST)
             }
             assertContrast("$name moss pseudo", yarn.onMoss, yarn.moss, MIN_TEXT_CONTRAST)
             assertContrast("$name moss date", scheme.onSurfaceVariant, yarn.moss, MIN_TEXT_CONTRAST)
@@ -433,6 +436,7 @@ class RedfaceColorSchemeTest {
 
         const val HALF = 0.5f
         const val MIN_TEXT_CONTRAST = 4.5f
+        const val MIN_GLINT_CONTRAST = 1.2f
         const val MIN_ACCENT_CONTRAST = 3f
         const val MIN_LINK_CONTRAST = 3f
         const val MIN_MARKER_CONTRAST = 1.5f

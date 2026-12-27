@@ -22,7 +22,7 @@ import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
  * that slowly sweeps across the text — the "doré étincelant" easter egg.
  *
  * The palette follows [background], the colour really painted behind the pseudo: a deeper gold on light
- * ones, a brighter gold on dark ones. A vivid header is dark in a light theme, and the reverse.
+ * ones, a brighter gold on dark ones. A vivid header can be dark in a light theme, and the reverse.
  *
  * Accessibility (#221 §5 "réduire les animations") : when the OS animator scale is 0
  * ([rememberAnimationsEnabled], same source Compose's own animations honour) the sweep is dropped and a
@@ -123,7 +123,7 @@ private fun contrast(first: Color, second: Color): Float {
 
 /**
  * A base-gold gradient carrying a narrow [highlight] band centred at the swept position. [travel] in
- * [0, 1] moves the band from off-left to off-right (it sits outside the text most of the period, so the
+ * [0, 1] moves the band from off-left to off-right (it is wholly off the text at both ends, so the
  * pseudo rests as plain gold between sweeps).
  */
 private fun creatorSheenBrush(travel: Float, base: Color, highlight: Color): Brush =
