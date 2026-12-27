@@ -1298,6 +1298,38 @@ class TopicViewModelTest {
     }
 
     @Test
+    fun `leaving the tab during a citing-post probe navigates on return only`() = runTest {
+        val target = fakePost(numreponse = 700, citedCount = 2)
+        val citer = fakePost(numreponse = 801, author = "Alice")
+        val repository = FakeTopicRepository(
+            flowsToReturn = listOf(
+                flow { emit(fakeTopic(1, 5, posts = listOf(target))) },
+                flow { emit(fakeTopic(2, 5, posts = listOf(citer))) },
+            ),
+        ).apply { citingResult = Result.success(listOf(citer)) }
+        val gate = CompletableDeferred<Unit>()
+        val viewModel = topicViewModel(
+            request = topicRequest(page = 1),
+            topicRepository = repository,
+            authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
+            searchRepository = FakeSearchRepository(pageToResolve = 2, resolveGate = gate),
+        )
+        viewModel.send(TopicIntent.OnCitedBadgeClick(target))
+        advanceUntilIdle()
+        viewModel.send(TopicIntent.OnCitingPostClick(citer))
+
+        viewModel.setPageActive(false)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(1), repository.calls.map { it.third })
+
+        viewModel.setPageActive(true)
+        advanceUntilIdle()
+        assertEquals(listOf(1, 2), repository.calls.map { it.third })
+        destroyViewModel(viewModel)
+    }
+
+    @Test
     fun `a page switch during a citing-post probe drops the late navigation (#1188)`() = runTest {
         val target = fakePost(numreponse = 700, citedCount = 2)
         val citer = fakePost(numreponse = 801, author = "Alice")
@@ -9335,6 +9367,30 @@ class TopicViewModelTest {
         // Failed probe (null) → pre-#750 behaviour: the link's own page loads, nothing worse.
         assertEquals(1, repository.calls.single().third)
         assertEquals(1, viewModel.state.value.request.page)
+    }
+
+    @Test
+    fun `leaving the tab during a link resolution loads the page on return only`() = runTest {
+        val repository = FakeTopicRepository(flowsToReturn = listOf(flow { emit(fakeTopic(39, 39)) }))
+        val gate = CompletableDeferred<Unit>()
+        val viewModel = topicViewModel(
+            request = topicRequest(page = 1, scrollTo = 4242, resolveScrollToPage = true),
+            topicRepository = repository,
+            authRepository = FakeAuthRepository(AuthState.Authenticated("xaat")),
+            searchRepository = FakeSearchRepository(pageToResolve = 39, resolveGate = gate),
+        )
+
+        viewModel.setPageActive(false)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        // The page GET carries the session and marks the topic read: never while the topic is hidden.
+        assertTrue(repository.calls.isEmpty())
+
+        viewModel.setPageActive(true)
+        advanceUntilIdle()
+        assertEquals(39, repository.calls.single().third)
+        assertMode<TopicUiState.Mode.Loaded>(viewModel.state.value)
+        destroyViewModel(viewModel)
     }
 
     @Test
