@@ -124,6 +124,7 @@ import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.ForumListRow
 import fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder
 import fr.forumhfr.redface2.core.ui.LocalForumRowTitleMaxLines
+import fr.forumhfr.redface2.core.ui.LocalForumRowUnreadBold
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.formatLastReplyTimestamp
@@ -548,6 +549,9 @@ fun FlagsRoute(
                                 // #690 — marker outline (GLOBAL pref); the leaf FlagMarker reads this local,
                                 // same no-threading pattern as the single-line titles above.
                                 LocalFlagMarkerBorder provides flagsViewSettings.markerBorder,
+                                // #1824 — bold unread titles instead of faded read rows (GLOBAL pref),
+                                // same no-threading pattern; the swipe previews read it too.
+                                LocalForumRowUnreadBold provides flagsViewSettings.unreadBold,
                             ) {
                                 AuthenticatedBody(
                                     motion = swipe,
@@ -623,6 +627,7 @@ fun FlagsRoute(
                 onMarkerStyleChange = viewModel::setFlagsMarkerStyle,
                 onMarkerBorderChange = viewModel::setFlagsMarkerBorder,
                 onSingleLineTitleChange = viewModel::setFlagsSingleLineTitle,
+                onUnreadBoldChange = viewModel::setFlagsUnreadBold,
                 onCategoryBandStyleChange = viewModel::setFlagsCategoryBandStyle,
                 onPlusLusIndicatorStyleChange = viewModel::setFlagsPlusLusIndicatorStyle,
                 onGlyphStyleChange = viewModel::setFlagsGlyphStyle,
@@ -923,6 +928,15 @@ private fun FlagsViewSettingsSheet(
                 checked = settings.singleLineTitle,
                 enabled = true,
                 onCheckedChange = actions.onSingleLineTitleChange,
+            )
+
+            // #1824 — GLOBAL « unread titles in bold » toggle: off, the rows already read are faded.
+            ViewSettingsSwitchRow(
+                title = stringResource(R.string.flags_view_settings_unread_bold_title),
+                description = stringResource(R.string.flags_view_settings_unread_bold_description),
+                checked = settings.unreadBold,
+                enabled = true,
+                onCheckedChange = actions.onUnreadBoldChange,
             )
 
             // #603 — GLOBAL grouped-view category band style selector (segmented). Only takes visual
@@ -2682,10 +2696,10 @@ private fun DtErrorBody(cause: Throwable, actions: AuthenticatedActions) {
  * MPStorage badge. The badge is a reading POSITION, never a read/unread state (#361/ADR-013).
  */
 @Composable
-private fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit) {
+internal fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit) {
     val conversation = item.conversation
     // DT renders through the shared [ForumListRow]: the inbox dot is the leading slot, the subject is
-    // the title (unread → SemiBold), and the « Interlocuteurs multiples » caption + the « reprise p.N »
+    // the title, and the « Interlocuteurs multiples » caption + the « reprise p.N »
     // MPStorage badge become the two-segment metadata line (badge in `end`, never truncated — Codex).
     // The badge is a reading POSITION, never a read/unread state (#361/ADR-013).
     val multiLabel = stringResource(R.string.flags_dt_multi_recipient)
@@ -2708,8 +2722,8 @@ private fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit)
     ForumListRow(
         title = conversation.subject,
         metadata = FlagMetadata(start = multiLabel, end = resumeBadge),
+        readState = item.rowReadState(),
         onClick = onClick,
-        emphasized = conversation.hasUnread,
         leading = { DtUnreadDot(unread = conversation.hasUnread) },
         contentDescription = contentDescription,
     )
@@ -2722,7 +2736,7 @@ private fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit)
  * « Lu ». The « reprise p.N » badge ([DtListItem.StorageOnly.resumePage]) is shown when present.
  */
 @Composable
-private fun DtStorageOnlyRow(item: DtListItem.StorageOnly, onClick: () -> Unit) {
+internal fun DtStorageOnlyRow(item: DtListItem.StorageOnly, onClick: () -> Unit) {
     val title = stringResource(R.string.flags_dt_storage_only_title, item.threadId)
     val multiLabel = stringResource(R.string.flags_dt_multi_recipient)
     val resumeBadge = item.resumePage?.let { stringResource(R.string.flags_dt_resume_badge, it) }.orEmpty()
@@ -2742,8 +2756,8 @@ private fun DtStorageOnlyRow(item: DtListItem.StorageOnly, onClick: () -> Unit) 
     ForumListRow(
         title = title,
         metadata = FlagMetadata(start = multiLabel, end = resumeBadge),
+        readState = item.rowReadState(),
         onClick = onClick,
-        emphasized = false,
         leading = { DtUnreadDot(unread = false) },
         contentDescription = contentDescription,
     )
@@ -2849,6 +2863,7 @@ private data class FlagsViewSettingsActions(
     val onMarkerStyleChange: (MarkerStyle) -> Unit,
     val onMarkerBorderChange: (Boolean) -> Unit,
     val onSingleLineTitleChange: (Boolean) -> Unit,
+    val onUnreadBoldChange: (Boolean) -> Unit,
     val onCategoryBandStyleChange: (CategoryBandStyle) -> Unit,
     val onPlusLusIndicatorStyleChange: (PlusLusIndicatorStyle) -> Unit,
     val onGlyphStyleChange: (FlagGlyphStyle) -> Unit,

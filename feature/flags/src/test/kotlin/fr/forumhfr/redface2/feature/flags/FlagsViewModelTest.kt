@@ -4090,6 +4090,7 @@ class FlagsViewModelTest {
         override suspend fun setFlagsSingleLineTitle(enabled: Boolean) = Unit
         override suspend fun setFlagsCategoryBandStyle(style: CategoryBandStyle) = Unit
         override suspend fun setFlagsMarkerBorder(enabled: Boolean) = Unit
+        override suspend fun setFlagsUnreadBold(enabled: Boolean) = Unit
         override suspend fun setFlagsShowLoadingBar(enabled: Boolean) {
             loadingBar.value = enabled
         }

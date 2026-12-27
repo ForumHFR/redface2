@@ -231,6 +231,8 @@
     <!-- #603 — bascule GLOBALE : titre des sujets sur une seule ligne (tronqué) plutôt que deux. -->
     <string name="flags_view_settings_single_line_title_title">Titre sur une seule ligne</string>
     <string name="flags_view_settings_single_line_title_description">Tronque le titre des sujets à une ligne au lieu de deux. S\'applique à tous les onglets.</string>
+    <string name="flags_view_settings_unread_bold_title">Non-lus en gras</string>
+    <string name="flags_view_settings_unread_bold_description">Met en gras le titre des sujets non lus, au lieu d\'estomper les sujets lus. S\'applique à tous les onglets.</string>
     <string name="flags_view_settings_marker_stripe">Barre</string>
     <string name="flags_view_settings_marker_pastille">Pastille</string>
     <string name="flags_view_settings_marker_dot">Point</string>

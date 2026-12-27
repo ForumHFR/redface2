@@ -22,8 +22,10 @@ import fr.forumhfr.redface2.core.ui.FlagMarker
 import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.ForumListRowContent
 import fr.forumhfr.redface2.core.ui.PagesToReadPill
+import fr.forumhfr.redface2.core.ui.RowReadState
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
 import fr.forumhfr.redface2.core.ui.loading.SkeletonBox
+import fr.forumhfr.redface2.core.ui.rowReadState
 import fr.forumhfr.redface2.core.ui.withSubcategory
 
 /** A missing projection always has an identity, even for a distant picker destination. */
@@ -123,7 +125,7 @@ private fun PreviewFlagRow(row: FlagRowUiModel) {
     ForumListRowContent(
         title = row.title,
         metadata = flagRowMetadata(row).withSubcategory(row.subcatName),
-        emphasized = row.hasUnread,
+        readState = row.flag.rowReadState(),
         leading = {
             FlagMarker(row.markerStyle, row.flag.type, row.flag.isFavorite, row.hasUnread, categoryIcon(row.cat))
         },
@@ -136,6 +138,12 @@ private fun PreviewFlagRow(row: FlagRowUiModel) {
     FlagItemDivider()
 }
 
+/** Read state of a DT row (#1824), shared by the list and the preview: unknown outside inbox page 1. */
+internal fun DtListItem.rowReadState(): RowReadState = when (this) {
+    is DtListItem.InboxBacked -> if (conversation.hasUnread) RowReadState.UNREAD else RowReadState.READ
+    is DtListItem.StorageOnly -> RowReadState.UNKNOWN
+}
+
 @Composable
 private fun PreviewDtRow(item: DtListItem) {
     val conversation = (item as? DtListItem.InboxBacked)?.conversation
@@ -146,7 +154,7 @@ private fun PreviewDtRow(item: DtListItem) {
             start = stringResource(R.string.flags_dt_multi_recipient),
             end = item.resumePage?.let { stringResource(R.string.flags_dt_resume_badge, it) }.orEmpty(),
         ),
-        emphasized = unread,
+        readState = item.rowReadState(),
         leading = { DtUnreadDot(unread) },
     )
     FlagItemDivider()

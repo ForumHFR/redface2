@@ -16,7 +16,12 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.11` — `local` — 2026-12-27
+## `0.77.12` — `local` — 2026-12-27
+
+- Drapeaux : les titres ne sont plus en gras, et ce sont les sujets déjà lus qui s'estompent. Pour retrouver le gras, activer « Non-lus en gras » dans l'affichage des drapeaux.
+- Accessibilité : TalkBack annonce si un sujet des Drapeaux est lu ou non lu.
+
+## `0.77.11` — `internal` (dev) — 2026-12-27
 
 - Sondages : les barres de résultat se voient enfin, en thème clair comme en sombre, et les propositions longues s'affichent en entier.
 - Réglages : « Utilisateurs masqués » passe dans « Sujet et lecture ».

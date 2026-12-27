@@ -960,6 +960,11 @@ class FlagsViewModel @Inject constructor(
         viewModelScope.launch { userPreferencesRepository.setFlagsMarkerBorder(enabled) }
     }
 
+    /** Bottom-sheet write for the GLOBAL « unread titles in bold » toggle (#1824). */
+    fun setFlagsUnreadBold(enabled: Boolean) {
+        viewModelScope.launch { userPreferencesRepository.setFlagsUnreadBold(enabled) }
+    }
+
     /** Bottom-sheet write for the GLOBAL « afficher la barre de chargement » toggle (#728). */
     fun setFlagsShowLoadingBar(enabled: Boolean) {
         viewModelScope.launch { userPreferencesRepository.setFlagsShowLoadingBar(enabled) }
