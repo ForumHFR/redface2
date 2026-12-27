@@ -404,10 +404,6 @@ internal fun buildSettingsCatalogue(
                 description = stringResource(R.string.settings_hfr_links_firefox_help),
             ),
             futureRow(
-                id = "future_prefetch_wifi_only",
-                title = stringResource(R.string.settings_future_prefetch_wifi_only),
-            ),
-            futureRow(
                 id = "future_data_saver",
                 title = stringResource(R.string.settings_future_data_saver),
             ),
@@ -540,10 +536,6 @@ internal fun buildSettingsCatalogue(
             futureRow(
                 id = "future_classic_theme",
                 title = stringResource(R.string.settings_future_classic_theme),
-            ),
-            futureRow(
-                id = "future_amoled_auto_night",
-                title = stringResource(R.string.settings_future_amoled_auto_night),
             ),
             futureRow(
                 id = "future_smiley_size",
@@ -757,9 +749,17 @@ internal fun buildSettingsCatalogue(
                     .takeIf { state.showScrollbarError },
                 onCheckedChange = { onIntent(SettingsIntent.ShowScrollbarChanged(it)) },
             ),
-            futureRow(
-                id = "future_restore_read_position",
-                title = stringResource(R.string.settings_future_restore_read_position),
+            // #509/#1037 — nav row to the « Utilisateurs masqués » sub-page: it acts on what the topic
+            // shows, so it sits with the reading settings, not among the upcoming extensions.
+            navRow(
+                id = "ext_blacklist",
+                title = stringResource(R.string.settings_blacklist_title),
+                description = stringResource(R.string.settings_blacklist_description),
+                keywords = listOf(
+                    "blacklist", "ignoré", "ignorer", "liste d'ignorés", "masquer", "masqués", "utilisateurs",
+                    "liste noire",
+                ),
+                onClick = onOpenBlacklist,
             ),
             futureRow(
                 id = "future_open_external_in_app",
@@ -768,10 +768,6 @@ internal fun buildSettingsCatalogue(
             futureRow(
                 id = "future_autoplay_animations",
                 title = stringResource(R.string.settings_future_autoplay_animations),
-            ),
-            futureRow(
-                id = "future_fullscreen_reading",
-                title = stringResource(R.string.settings_future_fullscreen_reading),
             ),
         ),
     ),
@@ -1085,23 +1081,8 @@ internal fun buildSettingsCatalogue(
         title = stringResource(R.string.settings_section_extensions),
         items = listOf(
             futureRow(
-                id = "future_ext_ignore_list",
-                title = stringResource(R.string.settings_future_ext_ignore_list),
-            ),
-            futureRow(
                 id = "future_ext_keyword_filters",
                 title = stringResource(R.string.settings_future_ext_keyword_filters),
-            ),
-            // #509 — the blacklist is the first real extension: a nav row to the « Utilisateurs
-            // masqués » sub-page (the other extension entries stay futureRow placeholders for now).
-            navRow(
-                id = "ext_blacklist",
-                title = stringResource(R.string.settings_future_ext_blacklist),
-                description = stringResource(R.string.settings_blacklist_description),
-                keywords = listOf(
-                    "blacklist", "ignoré", "ignorer", "masquer", "masqués", "utilisateurs", "liste noire",
-                ),
-                onClick = onOpenBlacklist,
             ),
             futureRow(
                 id = "future_ext_color_tag",

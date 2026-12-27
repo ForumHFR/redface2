@@ -72,7 +72,7 @@
     <string name="settings_family_upcoming">À venir</string>
     <string name="settings_category_subtitle_notifications">Push, MP, relève, Ne pas déranger</string>
     <string name="settings_category_subtitle_accessibility">Contraste, animations, langue</string>
-    <string name="settings_category_subtitle_extensions">Ignorés, filtres, Blacklist, Qualitay</string>
+    <string name="settings_category_subtitle_extensions">Filtres, Color Tag, Qualitay, Redflag</string>
     <!-- #494 — badge texte affiché en trailing des lignes « à venir » (désactivées mais cherchables). -->
     <string name="settings_future_badge">À venir</string>
 
@@ -131,7 +131,6 @@
     <!-- #494 — catalogue exhaustif des options à venir (toggles désactivés mais cherchables).
          Une string par option du draft drafts/claude-settings-catalogue-v2-options.md. -->
     <!-- §1 Affichage -->
-    <string name="settings_future_amoled_auto_night">AMOLED automatique la nuit</string>
     <string name="settings_future_smiley_size">Taille des smileys</string>
     <string name="settings_future_show_avatars">Afficher les avatars dans les sujets</string>
     <!-- §2 Drapeaux -->
@@ -139,10 +138,8 @@
     <string name="settings_future_flags_mark_read_on_scroll">Marquer lu au survol / défilement</string>
     <string name="settings_future_flags_by_subcategory">Drapeaux par sous-catégorie</string>
     <!-- §3 Sujet et lecture -->
-    <string name="settings_future_restore_read_position">Restaurer la position de lecture</string>
     <string name="settings_future_open_external_in_app">Ouvrir les liens externes dans l\'app</string>
     <string name="settings_future_autoplay_animations">Lecture auto des images animées</string>
-    <string name="settings_future_fullscreen_reading">Plein écran en lecture</string>
     <!-- §4 Messages privés -->
     <string name="settings_future_mp_push">Notifications de MP</string>
     <string name="settings_future_mp_preview">Aperçu du message dans la liste</string>
@@ -159,7 +156,6 @@
     <!-- §7 Démarrage -->
     <string name="settings_future_resume_last_topic">Reprendre le dernier sujet ouvert</string>
     <!-- §8 Réseau et cache -->
-    <string name="settings_future_prefetch_wifi_only">Préchargement Wi-Fi uniquement</string>
     <string name="settings_future_image_cache_size">Taille max du cache images</string>
     <string name="settings_future_clear_cache_on_start">Vider le cache au démarrage</string>
     <string name="settings_future_offline_mode">Mode hors-ligne</string>
@@ -181,9 +177,7 @@
     <string name="settings_future_a11y_timezone">Fuseau horaire d\'affichage</string>
     <string name="settings_future_a11y_language">Langue de l\'interface</string>
     <!-- §12 Extensions et filtrage -->
-    <string name="settings_future_ext_ignore_list">Liste d\'ignorés</string>
     <string name="settings_future_ext_keyword_filters">Filtres par mots-clés</string>
-    <string name="settings_future_ext_blacklist">Utilisateurs masqués</string>
     <!-- #509 — sous-page de gestion de la blacklist (liste + ajout/retrait). -->
     <string name="settings_blacklist_title">Utilisateurs masqués</string>
     <string name="settings_blacklist_description">Masquer les posts de certains utilisateurs.</string>
