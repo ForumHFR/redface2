@@ -1,5 +1,5 @@
 <resources>
-    <string name="settings_title">Paramètres</string>
+    <string name="settings_title">Réglages</string>
     <!-- #288 — « menu vitrine » : intro distinguant prefs locales vs compte HFR, sections par aire,
          et catalogue des réglages futurs (grisés, avec tag d’issue ou de phase). -->
     <string name="settings_intro">La plupart des réglages sont enregistrés sur cet appareil. Ceux du compte HFR (section dédiée) seront synchronisés depuis votre profil et arriveront plus tard. Les réglages à venir sont affichés en grisé avec leur étiquette.</string>
@@ -92,9 +92,9 @@
     <string name="settings_hfr_links_firefox_title">Firefox</string>
     <string name="settings_hfr_links_firefox_help">Sous Firefox, réglez « Ouvrir les liens dans les applications » sur « Ne jamais » pour lire dans le navigateur, ou activez « Toujours demander quelle app » ci-dessus pour choisir l’application à chaque fois.</string>
     <string name="settings_nav_display">Affichage</string>
-    <string name="settings_nav_display_description">Thème, couleurs, densité et taille de police.</string>
+    <string name="settings_nav_display_description">Thème, couleurs, police, images, plein écran et barre du bas.</string>
     <string name="settings_nav_colors">Couleurs</string>
-    <string name="settings_nav_colors_description">Accent, couleur personnalisée, fonds et couleurs du système.</string>
+    <string name="settings_nav_colors_description">Accent, couleur personnalisée, fonds et en-tête des messages.</string>
     <string name="settings_nav_images">Images</string>
     <string name="settings_nav_images_description">Hébergeur d\'images, insertion, mes images uploadées.</string>
     <string name="settings_nav_account">Compte HFR et à propos</string>
@@ -202,7 +202,7 @@
     <string name="settings_proxy_saved">Proxy enregistré. Redémarrez l’app pour appliquer le changement aux clients réseau déjà créés.</string>
     <string name="settings_proxy_invalid">Renseignez un hôte et un port entre 1 et 65535, ou désactivez le proxy.</string>
     <string name="settings_proxy_persist_failed">Impossible d’enregistrer le proxy. Vérifiez le stockage de l’app puis réessayez.</string>
-    <string name="settings_proxy_scope">MVP Phase 2H : proxy HTTP classique appliqué uniquement aux domaines HFR (hardware.fr / *.hardware.fr) ; HTTPS via CONNECT. Les images externes restent en direct. Pas de proxy embarqué, PAC, bypass list ou SOCKS dans cette version.</string>
+    <string name="settings_proxy_scope">Proxy HTTP, utilisé seulement pour les sites hardware.fr. Les images externes restent en connexion directe. Les proxys SOCKS et les fichiers PAC ne sont pas pris en charge.</string>
 
     <!-- Phase 2 finish — alpha maintenance action ("Vider le cache des topics"). Used when a
          parser / AST evolution makes the locally persisted PostContent stale ; forces a
@@ -233,13 +233,13 @@
     <string name="settings_clear_image_cache_success">Cache des images vidé. Les images seront retéléchargées à leur prochain affichage.</string>
     <string name="settings_clear_image_cache_failure">Impossible de vider le cache des images. Réessayez depuis cette page.</string>
 
-    <!-- Phase 2 finish — alpha toggle "Ignorer le cache topic". Bypasses the topic Room cache
+    <!-- Phase 2 finish — alpha toggle « Ignorer le cache des sujets ». Bypasses the topic Room cache
          read path and turns the anonymous topic prefetch into a no-op, so a parser/renderer
          change is observed on the next topic open without manually clearing the cache. Strictly
          an alpha dogfood tool — flags, auth, proxy preferences are untouched. -->
-    <string name="settings_ignore_topic_cache_title">Ignorer le cache topic</string>
-    <string name="settings_ignore_topic_cache_description">Force le retéléchargement et le reparse des pages de topic. Utile après un changement de parser/rendu. Désactive le prefetch topic pour éviter de remplir Room inutilement.</string>
-    <string name="settings_ignore_topic_cache_persist_failed">Impossible de mémoriser le réglage « Ignorer le cache topic ». Réessayez.</string>
+    <string name="settings_ignore_topic_cache_title">Ignorer le cache des sujets</string>
+    <string name="settings_ignore_topic_cache_description">Recharge chaque page depuis HFR au lieu de la copie gardée sur l\'appareil, et suspend le préchargement des pages. Sert à diagnostiquer un affichage ; plus lent au quotidien.</string>
+    <string name="settings_ignore_topic_cache_persist_failed">Impossible de mémoriser le réglage « Ignorer le cache des sujets ». Réessayez.</string>
 
     <!-- #445 — Overlay de debug qui surligne les bounds des composants. Réglage dev uniquement
          (la ligne n'est affichée que sur le canal dev), désactivé par défaut. -->
@@ -335,7 +335,7 @@
     <string name="settings_colors_preview_flag">Drapeau</string>
     <string name="settings_colors_preview_button">Répondre</string>
     <string name="settings_colors_christmas_title">Pull moche de Noël</string>
-    <string name="settings_colors_christmas_description">Barres rouges tricotées, accent rouge, bonnet pour la Redface et quelques flocons, jusqu\'au 6 janvier inclus. Actif tout seul du 24 au 26 décembre. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
+    <string name="settings_colors_christmas_description">Barres rouges tricotées, accent rouge, en-têtes vert sapin, bonnet pour la Redface et quelques flocons. Proposé du 21 décembre au 6 janvier ; sans choix de votre part, actif du 24 au 26 décembre. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
     <string name="settings_colors_system_title">Couleurs du système</string>
     <string name="settings_colors_system_description">Utilise les couleurs Android 12+ issues du fond d\'écran. L\'accent Redface est désactivé, les tons de fond restent appliqués.</string>
     <string name="settings_colors_accent_title">Accent</string>
@@ -384,19 +384,19 @@
 
     <!-- #991 — largeur maximale fImage des images de contenu. -->
     <string name="settings_display_post_image_max_width_title">Largeur maximale des images</string>
-    <string name="settings_img_width_intro_start">Limite la largeur des images affichées dans les messages.</string>
+    <string name="settings_img_width_intro_start">Limite la largeur des images affichées dans les messages (95&#160;% par défaut).</string>
     <string name="settings_img_width_b">Indépendant du mode pleine largeur.</string>
     <string name="settings_display_post_image_max_width_90">90&#160;%</string>
-    <string name="settings_display_post_image_max_width_95">95&#160;% (défaut)</string>
+    <string name="settings_display_post_image_max_width_95">95&#160;%</string>
     <string name="settings_display_post_image_max_width_99">99&#160;%</string>
     <string name="settings_display_post_image_max_width_100">100&#160;%</string>
     <string name="settings_img_width_persist_failed">Impossible de mémoriser la largeur des images. Réessayez.</string>
     <!-- #985 — rayon des coins des images de contenu ; 8 dp conserve le rendu historique. -->
     <string name="settings_display_post_image_corners_title">Coins des images</string>
-    <string name="settings_display_post_image_corners_intro">Choisissez le rayon des images affichées dans les messages.</string>
-    <string name="settings_display_post_image_corners_rounded">Arrondis (8 dp, défaut)</string>
-    <string name="settings_display_post_image_corners_soft">Légers (4 dp)</string>
-    <string name="settings_display_post_image_corners_square">Carrés (0 dp)</string>
+    <string name="settings_display_post_image_corners_intro">Choisissez la forme des coins des images dans les messages (arrondis par défaut).</string>
+    <string name="settings_display_post_image_corners_rounded">Arrondis</string>
+    <string name="settings_display_post_image_corners_soft">Légers</string>
+    <string name="settings_display_post_image_corners_square">Carrés</string>
     <string name="settings_display_post_image_corners_persist_failed">Impossible de mémoriser les coins des images. Réessayez.</string>
     <!-- #989 — délimiteur des cellules du picker de smileys. « Aucun » par défaut : le délimiteur
          aide à repérer chaque vignette sur un corpus très hétérogène, il ne change PAS la taille des
@@ -408,9 +408,9 @@
     <string name="settings_display_smiley_decoration_separators">Quadrillage</string>
     <string name="settings_display_smiley_decoration_persist_failed">Impossible de mémoriser le délimiteur. Réessayez.</string>
     <!-- #518 — plein écran immersif : masquer la barre de navigation système Android (boutons ou barre gestuelle). -->
-    <!-- #666 — afficher/masquer les libellés sous les icônes de la barre de navigation du bas. -->
-    <string name="settings_display_nav_bar_section_title">Barre de navigation</string>
-    <string name="settings_display_nav_bar_labels_title">Afficher les libellés</string>
+    <!-- #666 — afficher/masquer le nom des onglets sous les icônes de la barre du bas. -->
+    <string name="settings_display_nav_bar_section_title">Barre du bas</string>
+    <string name="settings_display_nav_bar_labels_title">Afficher le nom des onglets</string>
     <string name="settings_display_nav_bar_labels_description">Affiche le texte sous les icônes de la barre du bas (Drapeaux, Forum…). Désactivez pour une barre à icônes seules, plus compacte.</string>
     <string name="settings_display_nav_bar_labels_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
     <string name="settings_display_fullscreen_title">Plein écran</string>
@@ -431,8 +431,8 @@
     <!-- Build 89 follow-up — Lecture des sujets. Masquer la barre du haut (titre + numéro de page)
          en défilant vers le bas pour libérer de la place ; persisté en DataStore et appliqué en direct. -->
     <string name="settings_topic_title">Lecture des sujets</string>
-    <string name="settings_topic_topbar_auto_hide_title">Masquer la barre en défilant</string>
-    <string name="settings_topic_topbar_auto_hide_description">La barre du haut disparaît en défilant vers le bas, réapparaît en remontant.</string>
+    <string name="settings_topic_topbar_auto_hide_title">Masquer la barre du haut en défilant</string>
+    <string name="settings_topic_topbar_auto_hide_description">Elle disparaît en défilant vers le bas et réapparaît en remontant.</string>
     <string name="settings_topic_topbar_auto_hide_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
     <!-- #383/#1040 — opt-out commun des boutons flottants ‹/› sur les deux surfaces de lecture.
@@ -454,13 +454,13 @@
     <string name="settings_topic_signatures_description">Signature de l\'auteur sous chaque post, en plus discret.</string>
     <string name="settings_topic_signatures_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
-    <!-- #332 — Lecture. Replier les longues citations sur une ligne (dépliables au clic). -->
+    <!-- #332/#784 — Lecture. Replier les longues citations en un aperçu de cinq lignes (dépliables au clic). -->
     <string name="settings_fold_long_quotes_title">Replier les longues citations</string>
-    <string name="settings_fold_long_quotes_description">Les longues citations sont repliées sur une ligne, dépliables au clic ; sinon elles restent affichées en entier.</string>
+    <string name="settings_fold_long_quotes_description">Les longues citations sont réduites à un aperçu de quelques lignes ; touchez-les pour les déplier. Désactivé : elles s\'affichent en entier.</string>
     <string name="settings_fold_long_quotes_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
-    <!-- #884 — Lecture. Posts en pleine largeur (bord à bord, sans l'encart historique). -->
-    <string name="settings_full_width_posts_title">Posts en pleine largeur</string>
+    <!-- #884 — Lecture. Messages en pleine largeur (bord à bord, sans l'encart historique). -->
+    <string name="settings_full_width_posts_title">Messages en pleine largeur</string>
     <string name="settings_full_width_posts_description">Affiche les messages bord à bord, sans encart.</string>
     <string name="settings_full_width_posts_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
@@ -482,7 +482,7 @@
          toggles actifs. -->
     <string name="settings_editing_title">Publication</string>
     <string name="settings_confirm_before_posting_title">Confirmation avant publication</string>
-    <string name="settings_confirm_before_posting_description">Avant chaque réponse, sujet ou MP envoyé.</string>
+    <string name="settings_confirm_before_posting_description">Demande confirmation avant chaque envoi ou modification : message, sujet, MP ou signalement.</string>
     <string name="settings_confirm_before_posting_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
     <!-- #806 — surface d'écriture : quelle surface s'ouvre quand on répond ou cite depuis un sujet
          (feuille de réponse rapide ou éditeur plein écran). Le réglage choisit la SURFACE seulement ;
@@ -507,7 +507,7 @@
     <string name="settings_image_picker_photo">Sélecteur de photos</string>
     <string name="settings_image_picker_photo_description">Le sélecteur de photos d\'Android (défaut). Ne montre que les photos déjà remontées par la galerie.</string>
     <string name="settings_image_picker_photo_get_content">Sélecteur de photos avec Parcourir</string>
-    <string name="settings_image_picker_photo_get_content_description">Le même sélecteur, ouvert par le mécanisme d\'import d\'Android (GET_CONTENT) : le menu ⋮ propose « Parcourir » vers l\'explorateur. À l\'essai : selon le constructeur, une galerie ou un choix d\'applications peut s\'ouvrir à la place.</string>
+    <string name="settings_image_picker_photo_get_content_description">Le même sélecteur, avec « Parcourir » vers l\'explorateur dans le menu ⋮. À l\'essai : selon le constructeur, une galerie ou un choix d\'applications peut s\'ouvrir à la place.</string>
     <string name="settings_image_picker_documents">Explorateur de fichiers</string>
     <string name="settings_image_picker_documents_description">L\'explorateur de fichiers d\'Android, comme Redface 1. Voit aussi les photos pas encore remontées par la galerie.</string>
     <string name="settings_image_picker_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
@@ -551,7 +551,7 @@
     <!-- #459 PR3 — écran « Mes images uploadées » (liste + suppression). -->
     <string name="my_images_title">Mes images uploadées</string>
     <string name="my_images_back">Retour</string>
-    <string name="my_images_requires_login">Connecte-toi pour voir tes images uploadées.</string>
+    <string name="my_images_requires_login">Connectez-vous pour voir vos images uploadées.</string>
     <string name="my_images_empty">Aucune image uploadée pour le moment.</string>
     <string name="my_images_thumbnail_description">Aperçu de l\'image uploadée</string>
     <string name="my_images_uploaded_at">Envoyée le %1$s</string>

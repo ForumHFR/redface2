@@ -50,7 +50,7 @@ class SettingsDisplayPostImageMaxWidthTest {
 
         composeTestRule.onNodeWithText("Largeur maximale des images").performScrollTo().assertExists()
         composeTestRule.onNodeWithText("90\u00A0%").assertExists()
-        composeTestRule.onNodeWithText("95\u00A0% (défaut)").assertExists()
+        composeTestRule.onNodeWithText("95\u00A0%").assertExists()
         composeTestRule.onNodeWithText("99\u00A0%").assertExists()
         composeTestRule.onNodeWithText("100\u00A0%").assertExists()
     }
@@ -71,6 +71,6 @@ class SettingsDisplayPostImageMaxWidthTest {
     fun `the group is disabled while the write is in flight`() {
         mount(SettingsState(isUpdatingPostImageMaxWidth = true))
 
-        composeTestRule.onNodeWithText("95\u00A0% (défaut)").performScrollTo().assertIsNotEnabled()
+        composeTestRule.onNodeWithText("95\u00A0%").performScrollTo().assertIsNotEnabled()
     }
 }

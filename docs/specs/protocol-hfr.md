@@ -940,7 +940,7 @@ Deux sources distinctes :
   Validation visuelle app↔web : **#131**.
 - **Largeur maximale des images de contenu (#991, 2026-09-02)** : les images `[img]` / `fImage`
   gardent le cap historique par défaut `0,95 × largeur du conteneur`, exposé par le réglage
-  « Largeur maximale des images » (`90 %`, `95 % (défaut)`, `99 %`, `100 %`). La valeur est
+  « Largeur maximale des images » (`90 %`, `95 %` (défaut), `99 %`, `100 %`). La valeur est
   indépendante de l'agrandissement des GIF et du mode pleine largeur des posts. Elle est appliquée
   une seule fois par `LocalPostImageMaxWidth` aux trois chemins de rendu : inline mesuré
   (`ParagraphProse` → `imageDisplayBox`), bloc mesuré (`BlockImage` → `imageDisplaySizePx`) et
