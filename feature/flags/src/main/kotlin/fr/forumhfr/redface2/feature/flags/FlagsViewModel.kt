@@ -367,9 +367,9 @@ class FlagsViewModel @Inject constructor(
     val flagsViewSettings: StateFlow<FlagsViewSettings> = selectedTab
         .flatMapLatest { tab ->
             when (val type = tab.flagType) {
-                // #603 audit fix — DT/Super (no real FlagType) must KEEP the 7 GLOBAL appearance
+                // #603 audit fix — DT/Super (no real FlagType) must KEEP the 8 GLOBAL appearance
                 // fields (markerStyle, flagGlyphStyle, plusLusIndicatorStyle, showLoadingBar,
-                // markerBorder, singleLineTitle, categoryBandStyle). Resolving via CYAN carries them
+                // markerBorder, singleLineTitle, categoryBandStyle, unreadBold). Resolving via CYAN carries them
                 // verbatim (they are type-agnostic on every resolution path); the per-type triplet
                 // is then overwritten with the GLOBAL group/hide and an inert unreadOnly. Without
                 // this, a user who turned the loading bar OFF (#728) or picked glyph=Dot / +lus=Eye
@@ -958,6 +958,11 @@ class FlagsViewModel @Inject constructor(
     /** Bottom-sheet write for the GLOBAL « marker outline » toggle (#690) — one value for every tab. */
     fun setFlagsMarkerBorder(enabled: Boolean) {
         viewModelScope.launch { userPreferencesRepository.setFlagsMarkerBorder(enabled) }
+    }
+
+    /** Bottom-sheet write for the GLOBAL « unread titles in bold » toggle (#1824). */
+    fun setFlagsUnreadBold(enabled: Boolean) {
+        viewModelScope.launch { userPreferencesRepository.setFlagsUnreadBold(enabled) }
     }
 
     /** Bottom-sheet write for the GLOBAL « afficher la barre de chargement » toggle (#728). */

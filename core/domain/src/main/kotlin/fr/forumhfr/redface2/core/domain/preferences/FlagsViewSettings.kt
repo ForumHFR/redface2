@@ -57,4 +57,7 @@ data class FlagsViewSettings(
     // always signalled by the redface puck regardless). Default true (keep the bar). Not subject to the
     // per-tab override (like [markerStyle]). Carried on every resolution path.
     val showLoadingBar: Boolean = true,
+    // #1824 — GLOBAL: bold unread titles instead of faded read rows. Default false (faded read rows).
+    // Not subject to the per-tab override (like [markerStyle]). Carried on every resolution path.
+    val unreadBold: Boolean = false,
 )
