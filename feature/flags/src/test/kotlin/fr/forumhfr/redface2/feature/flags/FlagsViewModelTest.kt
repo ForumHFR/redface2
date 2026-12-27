@@ -2853,7 +2853,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `onDtTabOpened fetches once per session then reuses the loaded list`() = runTest {
+    fun `onDtTabOpened reuses the list it has just loaded`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
         val messages = FakeMessagesRepository(
@@ -2865,8 +2865,66 @@ class FlagsViewModelTest {
         vm.onDtTabOpened()
         vm.onDtTabOpened() // re-selecting DT must NOT re-scan (the MPStorage scan is expensive)
 
-        assertEquals("only one inbox scan per session", 1, messages.getListCalls)
-        assertEquals("only one MPStorage scan per session", 1, mpStorage.fetchCalls)
+        assertEquals("only one inbox scan", 1, messages.getListCalls)
+        assertEquals("only one MPStorage scan", 1, mpStorage.fetchCalls)
+    }
+
+    @Test
+    fun `coming back to DT reads the list again once the window has passed, without blanking it`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(10, isMultiRecipient = true, hasUnread = true))),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        val loaded = vm.dtListState.value
+        messages.inboxResult = Result.success(
+            inboxPage(stubSummary(10, isMultiRecipient = true), stubSummary(11, isMultiRecipient = true)),
+        )
+
+        now = Duration.ofSeconds(119)
+        vm.onDtTabOpened()
+        assertEquals("inside the window the list is reused", 1, messages.getListCalls)
+
+        now = Duration.ofMinutes(2)
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        vm.onDtTabOpened()
+        vm.onDtTabOpened()
+        assertEquals("one read per arrival past the window", 2, messages.getListCalls)
+        assertEquals("the rows stay on screen meanwhile", loaded, vm.dtListState.value)
+        gate.complete(Unit)
+        assertEquals(listOf(10, 11), (vm.dtListState.value as DtListUiState.Content).items.map { it.threadId })
+    }
+
+    @Test
+    fun `a failed read on return keeps the DT list`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        val loaded = vm.dtListState.value
+
+        messages.inboxResult = Result.failure(IllegalStateException("net"))
+        now = Duration.ofMinutes(2)
+        vm.onDtTabOpened()
+
+        assertEquals(2, messages.getListCalls)
+        assertEquals(loaded, vm.dtListState.value)
+        vm.refreshDt()
+        assertTrue("a pull still reports the failure", vm.dtListState.value is DtListUiState.Error)
     }
 
     @Test
@@ -2881,7 +2939,7 @@ class FlagsViewModelTest {
         vm.onDtTabOpened()
         vm.refreshDt()
 
-        assertEquals("explicit refresh bypasses the once-per-session guard", 2, messages.getListCalls)
+        assertEquals("explicit refresh bypasses the reuse guard", 2, messages.getListCalls)
     }
 
     @Test
@@ -3557,6 +3615,7 @@ class FlagsViewModelTest {
         externalScope: CoroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
         networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
+        refreshClock: FlagRefreshClock = FlagRefreshClock { Duration.between(start, fixedClock.instant()).toNanos() },
     ): FlagsViewModel =
         FlagsViewModel(
             authRepository = auth,
@@ -3567,9 +3626,7 @@ class FlagsViewModelTest {
             superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, prefs),
             messagesRepository = messages,
             mpStorageRepository = mpStorage,
-            refreshCadence = FlagRefreshCadence(FlagRefreshClock {
-                Duration.between(start, fixedClock.instant()).toNanos()
-            }),
+            refreshCadence = FlagRefreshCadence(refreshClock),
             flagTopicReturn = FlagTopicReturn(),
             externalScope = externalScope,
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics, networkActions = networkActions),
