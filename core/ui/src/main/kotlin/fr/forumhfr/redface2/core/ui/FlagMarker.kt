@@ -104,7 +104,7 @@ fun FlagMarker(
 
         MarkerStyle.PASTILLE -> Box(
             modifier = modifier
-                .size(30.dp)
+                .size(ForumListRowGeometry.PastilleSize)
                 .clip(CircleShape)
                 .background(color.copy(alpha = if (hasUnread) PASTILLE_BG_ALPHA else PASTILLE_BG_ALPHA / 2))
                 .markerOutline(drawBorder, borderColor, CircleShape),

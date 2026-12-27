@@ -109,7 +109,7 @@ private fun LazyListScope.groupedPreview(
             item {
                 Text(
                     stringResource(emptySectionLabel(tab)),
-                    Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                    Modifier.emptySectionPadding(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

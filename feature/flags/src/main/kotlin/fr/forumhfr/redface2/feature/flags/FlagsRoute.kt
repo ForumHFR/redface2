@@ -112,6 +112,7 @@ import fr.forumhfr.redface2.core.ui.FlagItemDivider
 import fr.forumhfr.redface2.core.ui.FlagItemLongPress
 import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.ForumListRow
+import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
 import fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder
 import fr.forumhfr.redface2.core.ui.LocalForumRowTitleMaxLines
 import fr.forumhfr.redface2.core.ui.LocalForumRowUnreadBold
@@ -1485,7 +1486,7 @@ private fun CategorySectionedFlagList(
                         text = stringResource(emptySectionLabel(selectedTab)),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                        modifier = Modifier.emptySectionPadding(),
                     )
                 }
             } else {
@@ -1513,6 +1514,17 @@ private fun CategorySectionedFlagList(
     }
 }
 
+private val CATEGORY_ICON_SIZE = 18.dp
+
+/** Centres the category icon over the pastilles of the rows below. */
+private val CATEGORY_ICON_START =
+    ForumListRowGeometry.Gutter + (ForumListRowGeometry.PastilleSize - CATEGORY_ICON_SIZE) / 2
+
+/** Brings every category name to [ForumListRowGeometry.PastilleTitleStart]. */
+private val CATEGORY_NAME_GAP = ForumListRowGeometry.PastilleTitleStart - CATEGORY_ICON_START - CATEGORY_ICON_SIZE
+
+private val ACCENT_BAR_WIDTH = 3.dp
+
 /**
  * Category separator band for the grouped list (#179). #603 — the visual treatment is user-selectable
  * ([CategoryBandStyle], display sheet) ; this dispatches to the chosen leaf. ALL leaves render on an
@@ -1538,6 +1550,14 @@ internal fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandSt
         }
     }
 }
+
+/** The « nothing here » line of a category sits under its name. */
+internal fun Modifier.emptySectionPadding(): Modifier = padding(
+    start = ForumListRowGeometry.PastilleTitleStart,
+    end = ForumListRowGeometry.Gutter,
+    top = 12.dp,
+    bottom = 12.dp,
+)
 
 /** Passive category bands keep the exact row geometry without a click or focus action. */
 @Composable
@@ -1569,13 +1589,13 @@ private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)
                 .fillMaxWidth()
                 .heightIn(min = 38.dp)
                 .categoryClick(onClick)
-                .padding(horizontal = 24.dp, vertical = 5.dp),
+                .padding(start = CATEGORY_ICON_START, end = ForumListRowGeometry.Gutter, top = 5.dp, bottom = 5.dp),
         ) {
             RedfaceVectorIcon(
                 resId = categoryIcon(catId),
                 tint = MaterialTheme.colorScheme.primary,
-                size = 18.dp,
-                modifier = Modifier.padding(end = 10.dp),
+                size = CATEGORY_ICON_SIZE,
+                modifier = Modifier.padding(end = CATEGORY_NAME_GAP),
             )
             Text(
                 // #603 audit fix — explicit Locale.ROOT: an implicit-locale uppercase() mangles
@@ -1605,13 +1625,13 @@ private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) 
             .background(colors.secondaryContainer)
             .heightIn(min = 38.dp)
             .categoryClick(onClick)
-            .padding(horizontal = 24.dp, vertical = 5.dp),
+            .padding(start = CATEGORY_ICON_START, end = ForumListRowGeometry.Gutter, top = 5.dp, bottom = 5.dp),
     ) {
         RedfaceVectorIcon(
             resId = categoryIcon(catId),
             tint = colors.onSecondaryContainer,
-            size = 18.dp,
-            modifier = Modifier.padding(end = 10.dp),
+            size = CATEGORY_ICON_SIZE,
+            modifier = Modifier.padding(end = CATEGORY_NAME_GAP),
         )
         Text(
             text = label,
@@ -1641,7 +1661,7 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(3.dp)
+                    .width(ACCENT_BAR_WIDTH)
                     .background(MaterialTheme.colorScheme.primary),
             )
             Row(
@@ -1649,13 +1669,18 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 38.dp)
-                    .padding(horizontal = 20.dp, vertical = 5.dp),
+                    .padding(
+                        start = CATEGORY_ICON_START - ACCENT_BAR_WIDTH,
+                        end = ForumListRowGeometry.Gutter,
+                        top = 5.dp,
+                        bottom = 5.dp,
+                    ),
             ) {
                 RedfaceVectorIcon(
                     resId = categoryIcon(catId),
                     tint = MaterialTheme.colorScheme.primary,
-                    size = 18.dp,
-                    modifier = Modifier.padding(end = 10.dp),
+                    size = CATEGORY_ICON_SIZE,
+                    modifier = Modifier.padding(end = CATEGORY_NAME_GAP),
                 )
                 Text(
                     // #603 audit fix — explicit Locale.ROOT: an implicit-locale uppercase() mangles
@@ -1688,7 +1713,7 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?
             .background(MaterialTheme.colorScheme.surface)
             .heightIn(min = 38.dp)
             .categoryClick(onClick)
-            .padding(horizontal = 20.dp, vertical = 5.dp),
+            .padding(horizontal = ForumListRowGeometry.Gutter, vertical = 5.dp),
     ) {
         Surface(
             color = colors.secondaryContainer,
@@ -1701,13 +1726,13 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
             ) {
                 RedfaceVectorIcon(
                     resId = categoryIcon(catId),
                     tint = colors.onSecondaryContainer,
                     size = 16.dp,
-                    modifier = Modifier.padding(end = 8.dp),
+                    modifier = Modifier.padding(end = CATEGORY_NAME_GAP),
                 )
                 Text(
                     text = label,

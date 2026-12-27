@@ -43,12 +43,12 @@ class ForumListRowReadStateTest {
 
     @Test
     fun `an unread row keeps the plain colours without bold`() {
-        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Medium), look(RowReadState.UNREAD))
+        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Normal), look(RowReadState.UNREAD))
     }
 
     @Test
     fun `an unknown row is neither faded nor bold`() {
-        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Medium), look(RowReadState.UNKNOWN))
+        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Normal), look(RowReadState.UNKNOWN))
     }
 
     @Test

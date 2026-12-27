@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import java.time.Instant
 import java.time.LocalDate
@@ -174,7 +175,12 @@ fun FlagsTopBar(
             // #665 — the bar is now overlaid on the (edge-to-edge) content, so it owns the status-bar
             // inset itself (the host no longer applies statusBarsPadding to the column root).
             .statusBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+            .padding(
+                start = ForumListRowGeometry.Gutter,
+                end = ForumListRowGeometry.Gutter,
+                top = 8.dp,
+                bottom = 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
