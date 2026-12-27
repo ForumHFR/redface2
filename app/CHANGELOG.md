@@ -16,7 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.8` — `local` — 2026-12-26
+## `0.77.9` — `local` — 2026-12-27
+
+- Revenir sur un onglet remet son contenu à jour : les listes du forum se rafraîchissent, et Répondre apparaît dans un sujet ouvert avant de se connecter.
+- MP : un message reçu pendant une absence n'est plus marqué lu à tort au retour sur la conversation.
+- Un DT ouvert depuis les Drapeaux redevient non lu quand une réponse arrive.
+- Accessibilité : les avatars sont annoncés par TalkBack même pendant leur chargement, et la date reste lisible dans l'aperçu des réglages.
+
+## `0.77.8` — `internal` (dev) — 2026-12-26
 
 - Le pseudo doré reste visible quand l'en-tête des messages est sur « Vif ».
 - Thème de Noël : l'en-tête du dernier message lu passe du gris au vert.
