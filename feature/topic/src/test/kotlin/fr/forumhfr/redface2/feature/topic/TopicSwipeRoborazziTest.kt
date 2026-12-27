@@ -87,6 +87,9 @@ class TopicSwipeRoborazziTest {
     private lateinit var model: TopicViewModel
     private lateinit var motion: TopicSwipeTransition
 
+    /** This test mounts the content alone, so it plays the part of the screen's ActivePageEffects. */
+    private fun activeModel() = submitFeedbackTestViewModel(repository).also { it.setPageActive(true) }
+
     @get:Rule
     val compose = createComposeRule(dispatcher)
 
@@ -110,7 +113,7 @@ class TopicSwipeRoborazziTest {
                 add(engine)
             }.build(),
         )
-        model = submitFeedbackTestViewModel(repository)
+        model = activeModel()
     }
 
     @After
@@ -161,7 +164,7 @@ class TopicSwipeRoborazziTest {
         model.viewModelScope.cancel()
         repository.anonymous = guest
         repository.moderator = !guest
-        model = submitFeedbackTestViewModel(repository)
+        model = activeModel()
         if (!guest) {
             model.switchToPage(3)
             model.switchToPage(2)
@@ -213,7 +216,7 @@ class TopicSwipeRoborazziTest {
     fun `guest neighbours warm a known avatar even before any card is composed`() {
         model.viewModelScope.cancel()
         repository.anonymous = true
-        model = submitFeedbackTestViewModel(repository)
+        model = activeModel()
         val list = LazyListState()
         val alignment = TopicListAlignment()
         compose.setContent {
@@ -274,7 +277,7 @@ class TopicSwipeRoborazziTest {
         model.viewModelScope.cancel()
         repository.anonymous = true
         repository.results = results
-        model = submitFeedbackTestViewModel(repository)
+        model = activeModel()
         capture(target, visited = false)
     }
 

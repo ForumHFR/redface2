@@ -90,7 +90,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -101,7 +100,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fr.forumhfr.redface2.core.domain.author.isRf2Creator
 import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
@@ -127,15 +125,15 @@ import fr.forumhfr.redface2.core.model.write.QuoteSelection
 import fr.forumhfr.redface2.core.ui.RedfacePlaceholderScreen
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
 import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
-import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
-import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
 import fr.forumhfr.redface2.core.ui.post.PostActionRow
 import fr.forumhfr.redface2.core.ui.post.PostActions
+import fr.forumhfr.redface2.core.ui.post.PostAuthorPseudo
 import fr.forumhfr.redface2.core.ui.post.PostCardShellFlatBottomEdge
 import fr.forumhfr.redface2.core.ui.post.PostHeaderActions
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
@@ -149,6 +147,7 @@ import fr.forumhfr.redface2.core.ui.post.PostQuoteLongPress
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCard
 import fr.forumhfr.redface2.core.ui.post.ReadingPostCardPresentation
 import fr.forumhfr.redface2.core.ui.post.collectPostMediaUrls
+import fr.forumhfr.redface2.core.ui.post.highlightedPostHeaderColors
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.richQuoteSelectionActions
@@ -347,12 +346,17 @@ fun TopicScreen(
      * [immersiveNavBarRevealActive] and only on a change.
      */
     onImmersiveNavBarScroll: (atBottom: Boolean, scrollingUp: Boolean) -> Unit = { _, _ -> },
-) {
-    val viewModel = hiltViewModel<TopicViewModel, TopicViewModel.Factory>(
+    viewModel: TopicViewModel = hiltViewModel<TopicViewModel, TopicViewModel.Factory>(
         creationCallback = { factory -> factory.create(request) },
-    )
+    ),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val routeCurrent = isCurrentRoute()
+    ActivePageEffects(routeCurrent, viewModel::setPageActive) {
+        if (state.canRevalidate && pendingSubmitResult == null) {
+            LaunchedEffect(viewModel, state.sessionGeneration) { viewModel.revalidateIfNeeded() }
+        }
+    }
     LaunchedEffect(viewModel, routeCurrent) {
         // The outgoing entry can stay composed throughout a navigation animation.
         if (!routeCurrent) viewModel.onTopicRouteLeft()
@@ -1146,10 +1150,10 @@ internal fun TopicLandingAlignmentEffect(
  * page's position under the new page, and a page abandoned while still Loading must not clobber
  * the real position saved by an earlier visit.
  */
-@Suppress("LongParameterList") // Private effect holder: the params are TopicScreen's own
+@Suppress("LongParameterList") // Effect holder: the params are TopicScreen's own
 // restoration inputs threaded as-is; grouping them into a holder type would only add indirection.
 @Composable
-private fun TopicScrollRestorationEffects(
+internal fun TopicScrollRestorationEffects(
     state: StateFlow<TopicUiState>,
     lazyListState: LazyListState,
     request: TopicRequest,
@@ -1157,11 +1161,15 @@ private fun TopicScrollRestorationEffects(
     alignment: TopicListAlignment,
     onScrollAnchorSaved: (page: Int, anchor: TopicScrollAnchor) -> Unit,
 ) {
+    // #1034 — a returning entry already has its own saved LazyListState. The session cache
+    // may now describe another tab reading the same page. Only use it on the first landing.
+    var entryAligned by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        val entryAnchor = restoreScrollAnchor.takeUnless { entryAligned }
         val landed = state.first {
             val loaded = it.mode as? TopicUiState.Mode.Loaded
             it.request.page != request.page || loaded?.let { mode ->
-                restoreScrollAnchor?.canRestoreOn(mode.topic.posts, terminal = !mode.provisional) != false
+                entryAnchor?.canRestoreOn(mode.topic.posts, terminal = !mode.provisional) != false
             } == true
         }
         if (landed.request.page == request.page && landed.mode is TopicUiState.Mode.Loaded &&
@@ -1171,8 +1179,8 @@ private fun TopicScrollRestorationEffects(
                 // Gate r1/r2 — aligned AFTER the restore scroll ran. The resolver never hands an
                 // anchor when the route carries a scrollTo (FollowScrollTo wins), so this branch
                 // and the ScrollToPost landing are mutually exclusive.
-                restoreScrollAnchor != null -> {
-                    val anchor = restoreScrollAnchor.resolve(landed.mode.topic.posts)
+                entryAnchor != null -> {
+                    val anchor = entryAnchor.resolve(landed.mode.topic.posts)
                     lazyListState.scrollToItem(anchor.index, anchor.offset)
                     alignment.onLandingApplied(request.page)
                 }
@@ -1182,7 +1190,12 @@ private fun TopicScrollRestorationEffects(
                 // after its own application instead.
                 request.scrollTo == null -> alignment.onLandingApplied(request.page)
             }
+            entryAligned = alignment.alignedPage == request.page
             // An abandoned entry never aligns here — the switched page's own landing effect will.
+        } else {
+            // The engine owns this landing, or the reader already left the entry page. Either way
+            // the entry anchor is spent: a later return must not replay another tab's position.
+            entryAligned = true
         }
     }
     DisposableEffect(request.cat, request.post) {
@@ -3663,22 +3676,15 @@ internal fun TopicPostCard(
         onGoToCitedPost = onGoToCitedPost,
         onImageLongPress = onImageLongPress,
         onOpenImageViewer = onOpenImageViewer,
-        // Identity band — the avatar/pseudo/date header gets its own tinted strip across the full card
-        // width (forum idiom, dogfooding v109): secondaryContainer over the neutral card. #104 follow-up
-        // (XaTriX): the scroll-anchor post tints ONLY this band with tertiaryContainer (the left rail was
-        // dropped as ugly) — a single tertiary band, not the old card+band double tint. The shared
-        // PostIdentityBand (#351) receives both roles explicitly; the enclosing Card clips the strip
-        // to its rounded corners. The #104 tint logic stays the topic's decision.
+        // #104 — the scroll-anchor post tints ONLY this band, never the whole card. Moderation comes
+        // first, then the anchor, then the header style chosen by the user.
         identity = { moderationOverride ->
             val normalHeaderColors = postHeaderColors(postHeaderEmphasis)
             val bandColors = when {
                 // #1112 (retour device XaTriX) : un post de modération garde son header rouge même
                 // quand il est la cible d'ancrage — le rouge persistant prime sur la teinte d'ancrage transitoire.
                 moderationOverride != null -> moderationOverride
-                highlighted -> normalHeaderColors.copy(
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
+                highlighted -> highlightedPostHeaderColors()
                 else -> normalHeaderColors
             }
             val supportingContentColorOverride = when {
@@ -3708,6 +3714,7 @@ internal fun TopicPostCard(
                     onOpenProfile = onOpenProfile,
                     onOpenMenu = onOpenMenu,
                     supportingContentColorOverride = supportingContentColorOverride,
+                    pseudoColorOverride = moderationOverride?.contentColor,
                     actions = actions.forHeader(postActions),
                     // #1070 — share the body gutter while keeping the band's own vertical spacing.
                     modifier = Modifier.padding(
@@ -3753,8 +3760,7 @@ internal const val TOPIC_POST_IDENTITY_BAND_TAG = "TopicPostIdentityBand"
  * [PostIdentityHeader]. A thin adapter: it maps the [Post] fields to the primitive's slots and reinjects
  * the topic's header padding via [modifier] (densities stay feature-owned). The neutral shape — avatar,
  * pseudo, date, optional `⋯` trailing — lives in `:core:ui`; the topic-specific bits stay here:
- *  - `pseudo` slot — the pseudo (gold-sheen [CreatorPseudoText] for an RF2 creator #221, plain
- *    ellipsised text otherwise), tappable to open the profile (#208);
+ *  - `pseudo` slot — the shared [PostAuthorPseudo], tappable to open the profile (#208);
  *  - `moodIcon` and `editedLabel` — the mood icon (#340) and the edit marker (#483);
  *  - `trailing` slot — the per-post `⋯` contextual-menu glyph (#362).
  * Profile-tap labels/min-size and the pseudo's no-min-size convention come from the primitive.
@@ -3769,6 +3775,7 @@ private fun TopicPostIdentityHeader(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     supportingContentColorOverride: Color? = null,
+    pseudoColorOverride: Color? = null,
     actions: PostHeaderActions? = null,
 ) {
     // Phase 2 finish (#208) — tapping the avatar OR the author pseudo opens the profile bottom sheet
@@ -3792,50 +3799,13 @@ private fun TopicPostIdentityHeader(
         // #208 — the avatar carries the 48dp-compliant tap target; the pseudo is a convenience tap at
         // its natural text height (the primitive omits the min-size box on the supplied pseudo slot).
         pseudo = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // #884 a11y (vague 3) — heading() rides on the REAL pseudo text node (both variants
-                // below share this modifier), so TalkBack heading navigation jumps post to post on
-                // the pseudo itself. The shared PostIdentityHeader adds NO wrapper heading around a
-                // supplied slot — this node is the post's single heading.
-                val pseudoModifier = (
-                    if (onOpenProfile != null) {
-                        Modifier
-                            .weight(weight = 1f, fill = false)
-                            .clickable(
-                                onClick = onOpenProfile,
-                                role = Role.Button,
-                                onClickLabel = openProfileLabel,
-                            )
-                    } else {
-                        Modifier.weight(weight = 1f, fill = false)
-                    }
-                    ).semantics { heading() }
-                // #221 — the RF2 creator's pseudo gets the gold sheen easter egg. remember() keyed on
-                // the author so canonicalizePseudo (NFC + char walk) runs once per author, not on every
-                // recomposition of this hot list row — same off-the-render-path stance as #509.
-                val isCreator = remember(post.author) { isRf2Creator(post.author) }
-                if (isCreator) {
-                    CreatorPseudoText(
-                        author = post.author,
-                        modifier = pseudoModifier,
-                        colorOverride = supportingContentColorOverride,
-                    )
-                } else {
-                    Text(
-                        text = post.author,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = pseudoModifier,
-                    )
-                }
-                authorRole?.let { AuthorRolePill(role = it) }
-            }
+            PostAuthorPseudo(
+                author = post.author,
+                role = authorRole,
+                onClick = onOpenProfile,
+                onClickLabel = openProfileLabel,
+                sheenOverride = pseudoColorOverride,
+            )
         },
         moodIcon = post.msgIcon,
         editedLabel = if (post.editedAt != null) stringResource(R.string.topic_post_edited_inline) else null,

@@ -15,7 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * #884 — catalogue contract of the « Posts en pleine largeur » toggle: the row lives in the
+ * #884 — catalogue contract of the « Messages en pleine largeur » toggle: the row lives in the
  * « Sujet et lecture » section right after the fold-long-quotes toggle, the settings SEARCH finds
  * it through the real (resolved-strings) index, tapping the switch dispatches
  * [SettingsIntent.FullWidthPostsChanged], and the in-flight write gate disables the switch.

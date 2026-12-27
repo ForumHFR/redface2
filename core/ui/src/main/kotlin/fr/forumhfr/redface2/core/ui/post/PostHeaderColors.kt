@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
 import fr.forumhfr.redface2.core.ui.theme.SweaterYarn
+import fr.forumhfr.redface2.core.ui.theme.VividFir
 
 /**
  * Author/date identity-band colours for reading post cards.
@@ -33,7 +34,16 @@ internal fun SweaterYarn.postHeaderColors(emphasis: PostHeaderEmphasis): Reading
     PostHeaderEmphasis.VIVID -> ReadingPostHeaderColors(containerColor = VividFir, contentColor = Color.White)
 }
 
-private val VividFir = Color(0xFF1B6B3F)
+/**
+ * Band of the post the reader landed on (last read, quote or link target). Keeps the slate tertiary
+ * pair, except in season: slate looked like a header the green had missed.
+ */
+@Composable
+fun highlightedPostHeaderColors(): ReadingPostHeaderColors {
+    LocalChristmasSweater.current?.let { yarn -> return ReadingPostHeaderColors(yarn.moss, yarn.onMoss) }
+    val scheme = MaterialTheme.colorScheme
+    return ReadingPostHeaderColors(scheme.tertiaryContainer, scheme.onTertiaryContainer)
+}
 
 /** Pure overload used by colour-contract tests. */
 internal fun postHeaderColors(

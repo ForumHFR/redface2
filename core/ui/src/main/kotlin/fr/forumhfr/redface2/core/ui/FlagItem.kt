@@ -18,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,6 +28,7 @@ import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.pagesToRead
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.forumRowTextColors
 
 /**
  * #603 — GLOBAL « single-line topic titles » preference, surfaced as a CompositionLocal so the leaf
@@ -44,13 +47,19 @@ val LocalForumRowTitleMaxLines = compositionLocalOf { 2 }
 val LocalFlagMarkerBorder = compositionLocalOf { false }
 
 /**
+ * #1824 — GLOBAL « unread titles in bold » preference (same pattern as [LocalForumRowTitleMaxLines]).
+ * Default `false`: no title is bold and the rows already read are faded. `true` brings back the bold
+ * unread titles, and nothing is faded then.
+ */
+val LocalForumRowUnreadBold = compositionLocalOf { false }
+
+/**
  * Renders one row of the user's drapeaux list.
  *
  * Visual hierarchy mirrors what HFR users have spent ~20 years training their eyes on:
  * a colored dot on the left for the flag type (cyan / red / yellow), the topic title
- * in the dominant slot, and a [metadata] footer line. When [Flag.hasUnread] is true,
- * the title is rendered in [FontWeight.SemiBold] so the row visibly pops vs read
- * entries (which the favoris view exposes too).
+ * in the dominant slot, and a [metadata] footer line. A topic already read is faded, so the
+ * unread ones stand out (#1824); [LocalForumRowUnreadBold] switches to bold unread titles instead.
  *
  * The footer string is passed in pre-formatted from the caller (`:feature:flags`)
  * because `:core:ui` has no localized resources of its own — keeping the i18n boundary
@@ -92,9 +101,9 @@ fun FlagItem(
     ForumListRow(
         title = flag.title,
         metadata = metadata.withSubcategory(subcatName),
+        readState = flag.rowReadState(),
         onClick = onClick,
         modifier = modifier,
-        emphasized = flag.hasUnread,
         longPress = longPress,
         leading = {
             FlagMarker(
@@ -123,12 +132,13 @@ fun FlagMetadata.withSubcategory(subcatName: String?): FlagMetadata {
 /**
  * The single source of truth for a forum-list row (drapeaux Cyan/Red/Favorite, DT MultiMP, and any
  * future list). It owns the visual contract — leading slot + a two-line stack (title + shared
- * [TopicMetadataLine]) — the 16 dp horizontal / density-driven vertical rhythm (#287), the tap /
+ * [TopicMetadataLine]) — the [ForumListRowGeometry] horizontal / density-driven vertical rhythm (#287), the tap /
  * long-press interaction and the `surface` colours. It is deliberately NOT coupled to [Flag] : a row
  * is `title` + [metadata] + an optional [leading] composable, so non-drapeau lists (DT) reuse it
  * without smuggling a fake [Flag] through.
  *
- * @param emphasized renders the title in [FontWeight.SemiBold] (unread state across every list).
+ * @param readState drives the look of both texts (#1824) and, unless [contentDescription] already says
+ *   it, what TalkBack announces. Without a default: a caller that does not know must say so.
  * @param longPress optional long-press affordance (#457) ; `null` keeps a plain tap with no
  *   long-press semantics advertised.
  * @param leading optional leading slot (the bucket dot for drapeaux, the inbox dot for DT).
@@ -146,9 +156,9 @@ fun FlagMetadata.withSubcategory(subcatName: String?): FlagMetadata {
 fun ForumListRow(
     title: String,
     metadata: FlagMetadata,
+    readState: RowReadState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    emphasized: Boolean = false,
     longPress: FlagItemLongPress? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -163,11 +173,17 @@ fun ForumListRow(
     } else {
         Modifier.clickable(onClick = onClick)
     }
+    val spokenState = if (contentDescription == null) readState.spokenState() else null
+    val rowState = if (spokenState != null) {
+        Modifier.semantics { stateDescription = spokenState }
+    } else {
+        Modifier
+    }
     ForumListRowContent(
         title = title,
         metadata = metadata,
-        modifier = modifier.then(rowInteraction),
-        emphasized = emphasized,
+        readState = readState,
+        modifier = modifier.then(rowInteraction).then(rowState),
         leading = leading,
         trailing = trailing,
         contentDescription = contentDescription,
@@ -180,14 +196,18 @@ fun ForumListRow(
 fun ForumListRowContent(
     title: String,
     metadata: FlagMetadata,
+    readState: RowReadState,
     modifier: Modifier = Modifier,
-    emphasized: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     contentDescription: String? = null,
 ) {
     // #287 — listing-row vertical rhythm from the density preset (Comfort = 10 dp, the lot A value).
     val m = LocalDisplayMetrics.current
+    val unreadBold = LocalForumRowUnreadBold.current
+    val faded = readState == RowReadState.READ && !unreadBold
+    val textColors = forumRowTextColors(faded, MaterialTheme.colorScheme)
+    val metadataStyle = MaterialTheme.typography.labelSmall
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -195,9 +215,9 @@ fun ForumListRowContent(
             // couleur ») span the row's content height (1- or 2-line title) instead of a fixed 32 dp
             // that fell short on 2-line titles. Per-row intrinsic pass, negligible cost.
             .height(IntrinsicSize.Min)
-            .padding(horizontal = 16.dp, vertical = m.listRowVertical),
+            .padding(horizontal = ForumListRowGeometry.Gutter, vertical = m.listRowVertical),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(ForumListRowGeometry.MarkerGap),
     ) {
         leading?.invoke()
         Column(
@@ -212,26 +232,37 @@ fun ForumListRowContent(
                 ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
-                // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
-                maxLines = LocalForumRowTitleMaxLines.current,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // #603 — the optional trailing slot (the drapeaux « pages à lire » pill) shares the title's line
+            // only: next to the whole column it also pushed the date off the right edge.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ForumListRowGeometry.MarkerGap),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = textColors.title,
+                    fontWeight = if (unreadBold && readState == RowReadState.UNREAD) {
+                        FontWeight.SemiBold
+                    } else {
+                        FontWeight.Normal
+                    },
+                    // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
+                    maxLines = LocalForumRowTitleMaxLines.current,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                trailing?.invoke()
+            }
             // #376 — shared two-segment metadata line (start truncatable + end pinned right),
             // common to the drapeaux / catégorie / recherche / DT lists.
             TopicMetadataLine(
                 metadata = metadata,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // Without the bold option titles are regular: a medium weight here would outweigh them.
+                style = if (unreadBold) metadataStyle else metadataStyle.copy(fontWeight = FontWeight.Normal),
+                color = textColors.metadata,
             )
         }
-        // #603 — optional trailing slot (the drapeaux « pages à lire » pill); pinned right after the
-        // weighted title/metadata column. Null for the other lists (DT), which keep the 2-slot layout.
-        trailing?.invoke()
     }
 }
 

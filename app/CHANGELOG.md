@@ -16,6 +16,85 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.0` — `open` (bêta) — 2026-12-27
+
+Promotion bêta du lot développé en dev de `0.77.5` à `0.77.15`, depuis la précédente bêta `0.77.4`. Le détail par version dev figure dans les entrées ci-dessous ; en cas d'écart, cette entrée fait foi. Contenu :
+
+- **Changer d'onglet** ([#1812](https://github.com/ForumHFR/redface2/pull/1812), [#1818](https://github.com/ForumHFR/redface2/pull/1818), [#1834](https://github.com/ForumHFR/redface2/pull/1834)) : la page et la position sont gardées dans un sujet ou un MP. Les listes de catégorie et la boîte MP se rafraîchissent au retour. Un sujet ou un MP ouvert garde son contenu : tirer pour voir les nouveaux messages. Après une connexion, Répondre apparaît aussi dans un sujet déjà ouvert. Les Drapeaux gardent le sous-onglet choisi (Lu, Favoris, DT…). Un changement de compte ferme les conversations privées et les éditeurs ouverts.
+- **MP** ([#1818](https://github.com/ForumHFR/redface2/pull/1818), [#1834](https://github.com/ForumHFR/redface2/pull/1834)) : un message reçu pendant une absence n'est plus marqué lu à tort au retour sur la conversation. Un DT ouvert depuis les Drapeaux redevient non lu dans Messages quand une réponse arrive. Synchronisation MPStorage : deux conversations lues en même temps gardent chacune leur position.
+- **Drapeaux, lus et non-lus** ([#1826](https://github.com/ForumHFR/redface2/pull/1826)) : les sujets lus s'estompent et les titres ne sont plus en gras. Pour retrouver le gras, activer « Non-lus en gras » dans l'affichage des drapeaux. TalkBack annonce si un sujet est lu ou non lu.
+- **Drapeaux, mise en page** ([#1831](https://github.com/ForumHFR/redface2/pull/1831)) : moins de vide à gauche, barre du haut, catégories et sujets alignés, date toujours au bord droit. L'auteur et la date passent en graisse normale, sauf avec « Non-lus en gras ». La barre du haut et l'animation de tirage demandent moins de travail au téléphone ([#1825](https://github.com/ForumHFR/redface2/pull/1825)).
+- **Réglages** ([#1822](https://github.com/ForumHFR/redface2/pull/1822), [#1828](https://github.com/ForumHFR/redface2/pull/1828), [#1829](https://github.com/ForumHFR/redface2/pull/1829)) : Réglages › Drapeaux › « Affichage des drapeaux » offre tous les réglages du menu des Drapeaux. La recherche trouve chaque réglage d'une sous-page par son nom. « Masquer les catégories sans non-lu » devient « Masquer les catégories vides ». « Utilisateurs masqués » passe dans « Sujet et lecture », et dix options « À venir » sont retirées.
+- **Forum** ([#1813](https://github.com/ForumHFR/redface2/pull/1813)) : la liste d'une catégorie affiche le dernier posteur, à la place du créateur du sujet. La recherche dans la catégorie couvre toujours le titre, le créateur et le dernier posteur.
+- **Sondages** ([#1823](https://github.com/ForumHFR/redface2/pull/1823)) : barres de résultat lisibles en clair comme en sombre, propositions longues en entier.
+- **Accessibilité** ([#1817](https://github.com/ForumHFR/redface2/pull/1817)) : les avatars sont annoncés par TalkBack même pendant leur chargement, et la date reste lisible dans l'aperçu des réglages.
+- **Retouches** ([#1814](https://github.com/ForumHFR/redface2/pull/1814), [#1819](https://github.com/ForumHFR/redface2/pull/1819), [#1831](https://github.com/ForumHFR/redface2/pull/1831)) : pseudo doré plus visible, en-tête du dernier message lu en vert avec le thème de Noël, lignes du menu du compte alignées.
+- Limites connues :
+  - La boîte MP donne l'heure à la minute : si deux réponses arrivent dans la même minute, un DT relu entre les deux peut rester lu.
+  - Un sujet quitté pour un autre onglet juste après son ouverture peut finir de se charger et être marqué lu ([#1835](https://github.com/ForumHFR/redface2/issues/1835)).
+  - Dans la recherche des réglages, le résultat ouvre la page du réglage, pas sa ligne ([#1827](https://github.com/ForumHFR/redface2/issues/1827)).
+
+## `0.77.15` — `internal` (dev) — 2026-12-27
+
+Corrections issues de la relecture de la prochaine bêta :
+- Lien vers un message : si l'on change d'onglet pendant la recherche de la bonne page, le sujet se charge au retour, au lieu d'être marqué lu pendant cette recherche.
+- MP : un DT gardé ouvert dans les Drapeaux peut redevenir non lu après une deuxième réponse, plus seulement après la première.
+- Drapeaux : l'onglet DT se met de nouveau à jour quand on y revient, au plus toutes les deux minutes.
+- Synchronisation MPStorage : deux conversations lues en même temps gardent chacune leur position.
+
+## `0.77.14` — `internal` (dev) — 2026-12-27
+
+- Drapeaux : moins de vide à gauche. La barre du haut, les catégories et les sujets s'alignent, et les titres gagnent en largeur. Les DT suivent.
+- Drapeaux : la date reste au bord droit, même quand un sujet affiche ses pages à lire (« +N »).
+- Drapeaux : l'auteur et la date ne sont plus en graisse moyenne, le titre ressort mieux. Avec « Non-lus en gras », rien ne change.
+- Menu du compte : toutes les lignes partent de la même marge.
+
+## `0.77.13` — `internal` (dev) — 2026-12-27
+
+- Réglages › Drapeaux › « Affichage des drapeaux » : tous les réglages du menu des Drapeaux, regroupés par portée.
+- La recherche des réglages trouve chaque réglage par son nom, dont le pull de Noël, le plein écran et l'en-tête des messages.
+- Textes des réglages corrigés et simplifiés. « Masquer les catégories sans non-lu » devient « Masquer les catégories vides », ce que le réglage fait vraiment.
+
+## `0.77.12` — `internal` (dev) — 2026-12-27
+
+- Drapeaux : les titres ne sont plus en gras, et ce sont les sujets déjà lus qui s'estompent. Pour retrouver le gras, activer « Non-lus en gras » dans l'affichage des drapeaux.
+- Accessibilité : TalkBack annonce si un sujet des Drapeaux est lu ou non lu.
+
+## `0.77.11` — `internal` (dev) — 2026-12-27
+
+- Sondages : les barres de résultat se voient enfin, en thème clair comme en sombre, et les propositions longues s'affichent en entier.
+- Réglages : « Utilisateurs masqués » passe dans « Sujet et lecture ».
+- Réglages : dix options marquées « À venir » mais déjà couvertes par l'application sont retirées.
+- Drapeaux : la barre du haut et l'animation de tirage demandent moins de travail au téléphone.
+
+## `0.77.10` — `internal` (dev) — 2026-12-27
+
+- En thème clair, le pseudo doré est plus chaud et son reflet se voit.
+
+## `0.77.9` — `internal` (dev) — 2026-12-27
+
+- Revenir sur un onglet remet son contenu à jour : les listes du forum se rafraîchissent, et Répondre apparaît dans un sujet ouvert avant de se connecter.
+- MP : un message reçu pendant une absence n'est plus marqué lu à tort au retour sur la conversation.
+- Un DT ouvert depuis les Drapeaux redevient non lu quand une réponse arrive.
+- Accessibilité : les avatars sont annoncés par TalkBack même pendant leur chargement, et la date reste lisible dans l'aperçu des réglages.
+
+## `0.77.8` — `internal` (dev) — 2026-12-26
+
+- Le pseudo doré reste visible quand l'en-tête des messages est sur « Vif ».
+- Thème de Noël : l'en-tête du dernier message lu passe du gris au vert.
+
+## `0.77.7` — `internal` (dev) — 2026-12-26
+
+- Forum : la liste d'une catégorie affiche le dernier posteur, comme les drapeaux.
+
+## `0.77.6` — `internal` (dev) — 2026-12-26
+
+- Changer d'onglet ne fait plus perdre la page et la position dans un sujet ou un MP.
+
+## `0.77.5` — `internal` (dev) — 2026-12-24
+
+- Une petite surprise temporaire.
+
 ## `0.77.4` — `internal` (dev), puis `open` (bêta) — 2026-12-24
 
 Candidate à la bêta suivante, après la bêta `0.77.0` : elle apporte aussi le contenu de `0.77.1` à `0.77.3`.

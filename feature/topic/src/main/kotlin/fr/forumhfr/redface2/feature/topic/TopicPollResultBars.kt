@@ -13,15 +13,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.model.Poll
+import fr.forumhfr.redface2.core.ui.theme.PollResultRole
+import fr.forumhfr.redface2.core.ui.theme.pollResultColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -53,7 +53,7 @@ internal fun TopicPollResultBars(resultBars: PollResultBars) {
                 votes = option.votes,
                 percentage = option.percentage,
                 widthFraction = option.widthFraction,
-                role = if (option.isLeading) PollResultRowRole.LEADING else PollResultRowRole.REGULAR,
+                role = if (option.isLeading) PollResultRole.LEADING else PollResultRole.REGULAR,
             )
         }
         resultBars.blankVote?.let { blankVote ->
@@ -62,14 +62,11 @@ internal fun TopicPollResultBars(resultBars: PollResultBars) {
                 votes = blankVote.votes,
                 percentage = blankVote.percentage,
                 widthFraction = blankVote.widthFraction,
-                role = PollResultRowRole.BLANK,
+                role = PollResultRole.BLANK,
             )
         }
     }
 }
-
-/** Role used to select Material color roles for a poll result row. */
-private enum class PollResultRowRole { LEADING, REGULAR, BLANK }
 
 @Composable
 private fun TopicPollResultBarRow(
@@ -77,7 +74,7 @@ private fun TopicPollResultBarRow(
     votes: Int,
     percentage: String,
     widthFraction: Float,
-    role: PollResultRowRole,
+    role: PollResultRole,
 ) {
     val votesLabel = pluralStringResource(R.plurals.topic_poll_result_votes, votes, votes)
     val percentageLabel = stringResource(R.string.topic_poll_result_percentage, percentage)
@@ -87,7 +84,7 @@ private fun TopicPollResultBarRow(
         votesLabel,
         percentageLabel,
     )
-    val rowColors = pollResultRowColors(role)
+    val rowColors = pollResultColors(role)
 
     Column(
         modifier = Modifier
@@ -103,20 +100,18 @@ private fun TopicPollResultBarRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodySmall,
-                color = rowColors.contentColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                color = rowColors.content,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = votesLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = rowColors.contentColor,
+                color = rowColors.content,
             )
             Text(
                 text = percentageLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = rowColors.contentColor,
+                color = rowColors.content,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -125,42 +120,18 @@ private fun TopicPollResultBarRow(
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(rowColors.track),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(widthFraction)
                     .height(8.dp)
                     .clip(MaterialTheme.shapes.extraSmall)
-                    .background(rowColors.fillColor),
+                    .background(rowColors.fill),
             )
         }
     }
 }
-
-@Composable
-private fun pollResultRowColors(role: PollResultRowRole): PollResultRowColors {
-    val colors = MaterialTheme.colorScheme
-    return when (role) {
-        PollResultRowRole.BLANK -> PollResultRowColors(
-            fillColor = colors.outline,
-            contentColor = colors.onSurfaceVariant,
-        )
-        PollResultRowRole.LEADING -> PollResultRowColors(
-            fillColor = colors.primaryContainer,
-            contentColor = colors.onSurface,
-        )
-        PollResultRowRole.REGULAR -> PollResultRowColors(
-            fillColor = colors.tertiaryContainer,
-            contentColor = colors.onSurfaceVariant,
-        )
-    }
-}
-
-private data class PollResultRowColors(
-    val fillColor: Color,
-    val contentColor: Color,
-)
 
 /** HFR exposes poll option percentages directly; use them before any defensive recomputation. */
 internal fun calculatePollResultBars(poll: Poll): PollResultBars {
@@ -230,7 +201,7 @@ private fun formatPercentage(value: Float): String {
     return if (roundedToTenth == roundedInteger.toFloat()) {
         roundedInteger.toString()
     } else {
-        String.format(Locale.ROOT, "%.1f", roundedToTenth)
+        String.format(Locale.FRANCE, "%.1f", roundedToTenth)
     }
 }
 

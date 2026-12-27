@@ -105,8 +105,9 @@ stable par catégorie** (clé = identité catégorie, pas un index fragile).
 - `FlagsViewSettings` est **étendu** (DataStore, champs versionnés, **defaults conservateurs**). Champs
   GLOBAUX réellement livrés (#603, non soumis à l'override per-onglet) : `markerStyle` (défaut
   **STRIPE**), `singleLineTitle`, `categoryBandStyle` (défaut **MINIMAL**), `markerBorder`,
-  `plusLusIndicatorStyle` (défaut **Ring**, cf. #661/#721), `flagGlyphStyle` (défaut **Flag**) et
-  `showLoadingBar` (défaut **on**, cf. #728). Les champs existants (`groupByCategory`,
+  `plusLusIndicatorStyle` (défaut **Ring**, cf. #661/#721), `flagGlyphStyle` (défaut **Flag**),
+  `showLoadingBar` (défaut **on**, cf. #728) et `unreadBold` (défaut **off** : les sujets lus sont
+  estompés et aucun titre n'est en gras, cf. #1824). Les champs existants (`groupByCategory`,
   `hideReadCategories`, `unreadOnly`) sont conservés.
 - **Note (audit 2026-06-29)** : la **densité** d'affichage envisagée initialement ici n'a finalement
   **pas** été intégrée à `FlagsViewSettings` ; elle vit comme préférence **globale séparée**

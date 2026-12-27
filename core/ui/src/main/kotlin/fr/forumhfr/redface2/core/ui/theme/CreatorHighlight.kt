@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
 
@@ -20,9 +21,8 @@ import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
  * [fr.forumhfr.redface2.core.domain.author.isRf2Creator]). A metallic base gold with a brighter band
  * that slowly sweeps across the text — the "doré étincelant" easter egg.
  *
- * Two palettes keep the pseudo legible on every theme: a deeper gold on light surfaces (so it does not
- * wash out on white) and a brighter gold on dark / AMOLED. Dark is detected from the surface luminance
- * so it follows AMOLED too, not just the system dark flag.
+ * The palette follows [background], the colour really painted behind the pseudo: a deeper gold on light
+ * ones, a brighter gold on dark ones. A vivid header can be dark in a light theme, and the reverse.
  *
  * Accessibility (#221 §5 "réduire les animations") : when the OS animator scale is 0
  * ([rememberAnimationsEnabled], same source Compose's own animations honour) the sweep is dropped and a
@@ -33,11 +33,17 @@ import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
  * per-frame animation invalidates only that text node, never the enclosing post card.
  */
 @Composable
-fun rememberCreatorPseudoBrush(): Brush {
-    val gold = creatorGoldColors(MaterialTheme.colorScheme.surface)
+fun rememberCreatorPseudoBrush(
+    sheen: PseudoSheen = PseudoSheen.GOLD,
+    background: Color = MaterialTheme.colorScheme.surface,
+): Brush {
+    val moving = rememberAnimationsEnabled()
+    val metal = remember(sheen, background, moving) {
+        if (moving) movingSheenColors(sheen, background) else pseudoSheenColors(sheen, background)
+    }
 
-    if (!rememberAnimationsEnabled()) {
-        return remember(gold) { Brush.linearGradient(listOf(gold.base, gold.highlight, gold.base)) }
+    if (!moving) {
+        return remember(metal) { Brush.linearGradient(listOf(metal.base, metal.highlight, metal.base)) }
     }
 
     val transition = rememberInfiniteTransition(label = "creator_gold")
@@ -50,19 +56,74 @@ fun rememberCreatorPseudoBrush(): Brush {
         ),
         label = "creator_gold_sheen",
     )
-    return creatorSheenBrush(travel, gold.base, gold.highlight)
+    return creatorSheenBrush(travel, metal.base, metal.highlight)
 }
 
-internal fun creatorGoldColors(surface: Color): CreatorGoldColors =
-    if (surface.luminance() < DARK_SURFACE_LUMINANCE) {
-        CreatorGoldColors(base = CreatorGoldBaseDark, highlight = CreatorGoldHighlightDark)
-    } else {
-        CreatorGoldColors(base = CreatorGoldBaseLight, highlight = CreatorGoldHighlightLight)
+/**
+ * The [sheen] palette of the sweep. On a dark background both ends read as text. On a light one only
+ * the base does: a glint held to that limit is too dark to shine. It is narrow and passes, so it only
+ * has to stay darker than [background], enough for the letters under it not to vanish.
+ */
+internal fun movingSheenColors(sheen: PseudoSheen, background: Color): PseudoSheenColors {
+    if (isDark(background)) return pseudoSheenColors(sheen, background)
+    val metal = when (sheen) {
+        PseudoSheen.GOLD -> GoldLightMoving
+        PseudoSheen.SILVER -> SilverLightMoving
     }
+    val highlight = metal.highlight.towards(Color.Black) {
+        it.luminance() < background.luminance() && contrast(it, background) >= GLINT_CONTRAST
+    }
+    val base = metal.base.towards(Color.Black) {
+        contrast(it, background) >= SHEEN_CONTRAST && contrast(it, highlight) >= SWEEP_CONTRAST
+    }
+    return PseudoSheenColors(base, highlight)
+}
+
+/** Whether white reads better than black on [background]. */
+private fun isDark(background: Color): Boolean =
+    contrast(Color.White, background) >= contrast(Color.Black, background)
+
+/**
+ * The [sheen] palette for [background], moved towards white or black just enough for both of its ends,
+ * hence every shade of the sweep, to read as text. The accent of a vivid header can be any colour.
+ *
+ * The end nearest that limit then moves on until the sweep shows: corrected alone, both ends could
+ * land on the same shade. On a mid-tone background legibility leaves less room, and comes first.
+ */
+internal fun pseudoSheenColors(sheen: PseudoSheen, background: Color): PseudoSheenColors {
+    val onDark = isDark(background)
+    val metal = when (sheen) {
+        PseudoSheen.GOLD -> if (onDark) GoldDark else GoldLight
+        PseudoSheen.SILVER -> if (onDark) SilverDark else SilverLight
+    }
+    val limit = if (onDark) Color.White else Color.Black
+    val base = metal.base.towards(limit) { contrast(it, background) >= SHEEN_CONTRAST }
+    val highlight = metal.highlight.towards(limit) { contrast(it, background) >= SHEEN_CONTRAST }
+    return if (onDark) {
+        PseudoSheenColors(base, highlight.towards(limit) { contrast(it, base) >= SWEEP_CONTRAST })
+    } else {
+        PseudoSheenColors(base.towards(limit) { contrast(it, highlight) >= SWEEP_CONTRAST }, highlight)
+    }
+}
+
+/** First shade on the way to [limit] that is [enough], else [limit], which reads at 4.5:1 on any background. */
+private inline fun Color.towards(limit: Color, enough: (Color) -> Boolean): Color {
+    for (step in 0..CONTRAST_STEPS) {
+        val shade = lerp(this, limit, step.toFloat() / CONTRAST_STEPS)
+        if (enough(shade)) return shade
+    }
+    return limit
+}
+
+private fun contrast(first: Color, second: Color): Float {
+    val a = first.luminance() + CONTRAST_OFFSET
+    val b = second.luminance() + CONTRAST_OFFSET
+    return maxOf(a, b) / minOf(a, b)
+}
 
 /**
  * A base-gold gradient carrying a narrow [highlight] band centred at the swept position. [travel] in
- * [0, 1] moves the band from off-left to off-right (it sits outside the text most of the period, so the
+ * [0, 1] moves the band from off-left to off-right (it is wholly off the text at both ends, so the
  * pseudo rests as plain gold between sweeps).
  */
 private fun creatorSheenBrush(travel: Float, base: Color, highlight: Color): Brush =
@@ -95,18 +156,26 @@ private const val SHEEN_BAND = 0.22f
 /** One full sweep. Slow enough to read as a gentle shimmer, not a strobe. */
 private const val CREATOR_SHEEN_PERIOD_MS = 2600
 
-/** Surfaces darker than this read as a dark/AMOLED theme → brighter gold palette. */
-private const val DARK_SURFACE_LUMINANCE = 0.5f
+/** WCAG AA text is 4.5:1. The margin covers the shades between both ends, slightly darker than either. */
+private const val SHEEN_CONTRAST = 4.7f
 
-// Deeper gold on light surfaces so the SemiBold pseudo keeps enough contrast on white. BOTH the base
-// and the highlight stay dark golds that clear WCAG: the base ≈6.2:1, and the highlight is kept dark
-// enough to stay ≥3:1 (large-bold threshold) on a light surface even at the sweep's brightest pass —
-// it also sits at the centre of the STATIC reduce-motion gradient, so it must be legible there too.
-// A pale gold (#FFD700 / the earlier #C8901A ≈2.7:1) is inherently low-contrast on white, so on light
-// we trade sparkle for readability (#221 §5); the full brilliance lives on the dark palette below.
-private val CreatorGoldBaseLight = Color(0xFF7A5C00)
-private val CreatorGoldHighlightLight = Color(0xFF946E00)
+/** Gap between both ends below which the sweep cannot be seen. */
+private const val SWEEP_CONTRAST = 1.3f
+
+/** Least contrast of the passing glint with a light background. */
+private const val GLINT_CONTRAST = 1.25f
+private const val CONTRAST_OFFSET = 0.05f
+private const val CONTRAST_STEPS = 20
+
+// Without motion the highlight stays at the centre of the text, so both ends are dark enough to read on
+// white (#221 §5). The hue leans to orange: a dark yellow turns olive.
+private val GoldLight = PseudoSheenColors(base = Color(0xFF5C3600), highlight = Color(0xFFA05F00))
+private val GoldLightMoving = PseudoSheenColors(base = Color(0xFF8F5600), highlight = Color(0xFFFFC233))
 
 // Brighter gold on dark / AMOLED where a deep gold would be muddy.
-private val CreatorGoldBaseDark = Color(0xFFD4AF37)
-private val CreatorGoldHighlightDark = Color(0xFFFFE9A8)
+private val GoldDark = PseudoSheenColors(base = Color(0xFFD4AF37), highlight = Color(0xFFFFE9A8))
+
+// Cool greys.
+private val SilverLight = PseudoSheenColors(base = Color(0xFF2A3642), highlight = Color(0xFF5F7183))
+private val SilverLightMoving = PseudoSheenColors(base = Color(0xFF52606E), highlight = Color(0xFFB9C8D6))
+private val SilverDark = PseudoSheenColors(base = Color(0xFFB4C0CC), highlight = Color(0xFFFFFFFF))

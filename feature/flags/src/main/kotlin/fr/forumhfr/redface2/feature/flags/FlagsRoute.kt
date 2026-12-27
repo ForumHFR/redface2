@@ -40,22 +40,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -64,10 +59,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -102,12 +97,9 @@ import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
-import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
-import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
-import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.model.AuthState
@@ -121,25 +113,26 @@ import fr.forumhfr.redface2.core.ui.FlagItemDivider
 import fr.forumhfr.redface2.core.ui.FlagItemLongPress
 import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.ForumListRow
+import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
 import fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder
 import fr.forumhfr.redface2.core.ui.LocalForumRowTitleMaxLines
+import fr.forumhfr.redface2.core.ui.LocalForumRowUnreadBold
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.formatLastReplyTimestamp
 import fr.forumhfr.redface2.core.ui.loader.RedfacePullPuck
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
-import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
-import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
 import fr.forumhfr.redface2.core.ui.theme.ChristmasFirBand
 import fr.forumhfr.redface2.core.ui.theme.ChristmasSweaterBand
+import fr.forumhfr.redface2.core.ui.theme.isChristmasSweaterOn
 import fr.forumhfr.redface2.core.ui.theme.topBarBackground
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -150,6 +143,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * threading a `contentTopPadding` param through AuthenticatedBody → 3 lists + empty states.
  */
 internal val LocalFlagsContentTopPadding = compositionLocalOf { 0.dp }
+
+/** Marker of the rows (GLOBAL pref): the category headers line up with it. */
+internal val LocalFlagsMarkerStyle = compositionLocalOf { MarkerStyle.STRIPE }
 
 /**
  * Home tab entry point.
@@ -191,7 +187,8 @@ fun FlagsRoute(
     // route. `page` is the conversation's last inbox page (web parity, #430). `wasUnread` lets the
     // host decrement the MP unread badge on first read, mirroring the Messages tab's onOpenThread
     // (badge regression: the DT path never reported it, so the badge stayed stuck high).
-    onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit = { _, _, _ -> },
+    onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean, openedAt: Instant?) -> Unit =
+        { _, _, _, _ -> },
     // #603 PR6 — bumped by the host on each re-tap of the already-selected Drapeaux bottom-bar icon;
     // opens the quick-config sheet (LaunchedEffect below).
     quickConfigRequest: Int = 0,
@@ -263,7 +260,7 @@ fun FlagsRoute(
 
     // #6 — trigger the DT scan only when the DT tab is OPENED (a stable LaunchedEffect, not the raw
     // composition): fetchStorage scans the inbox and must stay off the per-category auto-refresh.
-    // The ViewModel guards it to once per session, so re-selecting DT reuses the loaded list.
+    // The ViewModel reuses the loaded list for two minutes, then reads it again on the next arrival.
     // Gated on showDtTab (a stale `selectedTab == Dt` while the toggle is off must NOT scan) and
     // keyed on the auth session pseudo so an account switch — which resets the DT state to Loading
     // without changing selectedTab — re-runs the effect and re-scans for the new session (Codex
@@ -443,7 +440,6 @@ fun FlagsRoute(
             // statusBarsPadding moved from this root onto the bar Row (FlagsTopBar).
             val density = LocalDensity.current
             var barHeightPx by remember { mutableIntStateOf(with(density) { ESTIMATED_BAR_HEIGHT.roundToPx() }) }
-            val barScrim = flagsBarScrimBrush(elevated = barElevated)
             PullPuckHost(
                 modifier = Modifier
                     .fillMaxSize()
@@ -456,7 +452,7 @@ fun FlagsRoute(
                         .align(Alignment.TopCenter)
                         .zIndex(1f)
                         .onSizeChanged { barHeightPx = it.height }
-                        .topBarBackground(barScrim),
+                        .flagsBarScrim(elevated = barElevated),
                 ) {
                 FlagsTopBar(
                     state = FlagsAppBarState(
@@ -545,6 +541,10 @@ fun FlagsRoute(
                                 // #690 — marker outline (GLOBAL pref); the leaf FlagMarker reads this local,
                                 // same no-threading pattern as the single-line titles above.
                                 LocalFlagMarkerBorder provides flagsViewSettings.markerBorder,
+                                // #1824 — bold unread titles instead of faded read rows (GLOBAL pref),
+                                // same no-threading pattern; the swipe previews read it too.
+                                LocalForumRowUnreadBold provides flagsViewSettings.unreadBold,
+                                LocalFlagsMarkerStyle provides flagsViewSettings.markerStyle,
                             ) {
                                 AuthenticatedBody(
                                     motion = swipe,
@@ -586,9 +586,9 @@ fun FlagsRoute(
                                         onLoginRequested = onLoginRequested,
                                         onLongPressFlag = { sheetFlag = it },
                                         onOpenCategory = onOpenCategory,
-                                        onOpenMultiMp = { threadId, page, wasUnread ->
+                                        onOpenMultiMp = { threadId, page, wasUnread, openedAt ->
                                             viewModel.onFlagOpened()
-                                            onOpenMultiMp(threadId, page, wasUnread)
+                                            onOpenMultiMp(threadId, page, wasUnread, openedAt)
                                         },
                                         onRefreshDt = viewModel::refreshDt,
                                     ),
@@ -608,10 +608,12 @@ fun FlagsRoute(
     // so they land on the right scope; the sheet stays open so the user sees the list re-render live.
     if (showViewSettingsSheet && canConfigureView) {
         FlagsViewSettingsSheet(
-            selectedTab = selectedTab,
-            settings = flagsViewSettings,
-            perTabOverride = flagsPerTabOverride,
-            avatarAppearance = avatarAppearance,
+            values = FlagsViewSettingsValues(
+                tab = selectedTab,
+                settings = flagsViewSettings,
+                perTabOverride = flagsPerTabOverride,
+                avatarAppearance = avatarAppearance,
+            ),
             actions = FlagsViewSettingsActions(
                 onPerTabOverrideChange = viewModel::setFlagsPerTabOverride,
                 onGroupByCategoryChange = viewModel::setFlagsGroupByCategory,
@@ -620,13 +622,14 @@ fun FlagsRoute(
                 onMarkerStyleChange = viewModel::setFlagsMarkerStyle,
                 onMarkerBorderChange = viewModel::setFlagsMarkerBorder,
                 onSingleLineTitleChange = viewModel::setFlagsSingleLineTitle,
+                onUnreadBoldChange = viewModel::setFlagsUnreadBold,
                 onCategoryBandStyleChange = viewModel::setFlagsCategoryBandStyle,
                 onPlusLusIndicatorStyleChange = viewModel::setFlagsPlusLusIndicatorStyle,
                 onGlyphStyleChange = viewModel::setFlagsGlyphStyle,
                 onShowLoadingBarChange = viewModel::setFlagsShowLoadingBar,
                 onAvatarBorderChange = viewModel::setAvatarBorder,
-                onDismiss = { showViewSettingsSheet = false },
             ),
+            onDismiss = { showViewSettingsSheet = false },
         )
     }
 
@@ -715,343 +718,7 @@ private fun flagTypeLabel(type: FlagType): Int = when (type) {
     FlagType.FAVORITE -> R.string.flags_tab_favorite
 }
 
-/**
- * Display-settings bottom sheet (#309 + #317). The first three switches edit the active LAYOUT
- * scope: the per-tab override master switch, then « grouper par catégorie » and « masquer les
- * catégories sans non-lu » (the latter disabled in the flat view, mirroring Settings). A caption
- * spells out the current scope so the user knows whether a layout flip touches every tab or only
- * [selectedTab]. The last switch, « non-lus uniquement » (#317), is ALWAYS per-tab (independent of
- * the scope caption) — its description says so. Writes route through the ViewModel
- * ([onPerTabOverrideChange]/[onGroupByCategoryChange]/[onHideReadCategoriesChange]/[onUnreadOnlyChange])
- * so they land on the right key; the sheet stays open so the list re-renders live underneath.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FlagsViewSettingsSheet(
-    selectedTab: FlagTab,
-    settings: FlagsViewSettings,
-    perTabOverride: Boolean,
-    avatarAppearance: AvatarAppearance,
-    actions: FlagsViewSettingsActions,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    ModalBottomSheet(
-        onDismissRequest = actions.onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                // #673 — the sheet grew (override + grouper + masquer lues + non-lus + marqueur + titre
-                // 1 ligne + style de bande + Fermer) and overflowed without scrolling, hiding the bottom
-                // options (band-style selector) on short screens. Make the content scrollable so every
-                // option stays reachable; navigationBarsPadding scrolls with it so the last row clears
-                // the system bar.
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                val scope = when {
-                    selectedTab == FlagTab.Super -> stringResource(R.string.flags_view_settings_scope_super_global)
-                    perTabOverride -> {
-                        stringResource(
-                            R.string.flags_view_settings_scope_per_tab,
-                            stringResource(flagTabLabel(selectedTab)),
-                        )
-                    }
-                    else -> stringResource(R.string.flags_view_settings_scope_global)
-                }
-                Text(
-                    text = scope,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_per_tab_title),
-                description = stringResource(R.string.flags_view_settings_per_tab_description),
-                checked = perTabOverride,
-                enabled = true,
-                onCheckedChange = actions.onPerTabOverrideChange,
-            )
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_group_title),
-                description = stringResource(R.string.flags_view_settings_group_description),
-                checked = settings.groupByCategory,
-                enabled = true,
-                onCheckedChange = actions.onGroupByCategoryChange,
-            )
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_hide_read_title),
-                description = stringResource(R.string.flags_view_settings_hide_read_description),
-                checked = settings.hideReadCategories,
-                // Hiding read categories is only meaningful in the grouped view (mirrors Settings).
-                enabled = settings.groupByCategory,
-                onCheckedChange = actions.onHideReadCategoriesChange,
-            )
-            // #317 — « non-lus uniquement ». Always per-tab (not governed by the override above), but
-            // Super has no FlagType/unread oracle, so the ViewModel no-ops and the switch is disabled.
-            val unreadOnlyEnabled = selectedTab.flagType != null
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_unread_only_title),
-                description = stringResource(R.string.flags_view_settings_unread_only_description),
-                checked = settings.unreadOnly,
-                enabled = unreadOnlyEnabled,
-                onCheckedChange = actions.onUnreadOnlyChange,
-            )
-
-            // #603 PR6 — GLOBAL marker shape selector (segmented). Shown regardless of the per-tab
-            // override (the shape is global); the write routes through the ViewModel and the list
-            // re-renders live underneath.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_marker_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_marker_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            MarkerStyle.STRIPE,
-                            stringResource(R.string.flags_view_settings_marker_stripe),
-                        ),
-                        RedfaceSettingsChoice(
-                            MarkerStyle.PASTILLE,
-                            stringResource(R.string.flags_view_settings_marker_pastille),
-                        ),
-                        RedfaceSettingsChoice(
-                            MarkerStyle.DOT,
-                            stringResource(R.string.flags_view_settings_marker_dot),
-                        ),
-                    ),
-                    selected = settings.markerStyle,
-                    onSelected = actions.onMarkerStyleChange,
-                )
-            }
-
-            // #690 — GLOBAL « marker outline » toggle (not per-tab, like the marker shape). A thin
-            // 0.5 dp dark border so the amber FAVORITE reads cleanly on a light background.
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_marker_border_title),
-                description = stringResource(R.string.flags_view_settings_marker_border_description),
-                checked = settings.markerBorder,
-                enabled = true,
-                onCheckedChange = actions.onMarkerBorderChange,
-            )
-
-            // #661 — GLOBAL « +lus » indicator style selector (segmented). The shape of the read-items
-            // cue in the top-bar tab picker: an eye glyph (default) or the flag dot drawn as a ring.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_pluslus_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_pluslus_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            PlusLusIndicatorStyle.Ring,
-                            stringResource(R.string.flags_view_settings_pluslus_ring),
-                        ),
-                        RedfaceSettingsChoice(
-                            PlusLusIndicatorStyle.Eye,
-                            stringResource(R.string.flags_view_settings_pluslus_eye),
-                        ),
-                    ),
-                    selected = settings.plusLusIndicatorStyle,
-                    onSelected = actions.onPlusLusIndicatorStyleChange,
-                )
-            }
-
-            // #603/#665 — GLOBAL left-container glyph style selector (segmented). The shape of the
-            // active-type glyph in the top-bar flag zone: the section's coloured flag icon (default) or
-            // a minimal coloured pastille dot.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_glyph_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_glyph_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            FlagGlyphStyle.Flag,
-                            stringResource(R.string.flags_view_settings_glyph_flag),
-                        ),
-                        RedfaceSettingsChoice(
-                            FlagGlyphStyle.Dot,
-                            stringResource(R.string.flags_view_settings_glyph_dot),
-                        ),
-                    ),
-                    selected = settings.flagGlyphStyle,
-                    onSelected = actions.onGlyphStyleChange,
-                )
-            }
-
-            // #603 — GLOBAL « single-line topic titles » toggle (not per-tab, like the marker shape).
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_single_line_title_title),
-                description = stringResource(R.string.flags_view_settings_single_line_title_description),
-                checked = settings.singleLineTitle,
-                enabled = true,
-                onCheckedChange = actions.onSingleLineTitleChange,
-            )
-
-            // #603 — GLOBAL grouped-view category band style selector (segmented). Only takes visual
-            // effect in the grouped view (the band is the per-category sticky header); it's disabled
-            // while « grouper par catégorie » is off so the control reflects when it actually applies.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_band_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_band_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.MINIMAL,
-                            stringResource(R.string.flags_view_settings_band_minimal),
-                        ),
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.SOFT,
-                            stringResource(R.string.flags_view_settings_band_soft),
-                        ),
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.ACCENT,
-                            stringResource(R.string.flags_view_settings_band_accent),
-                        ),
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.BULLET,
-                            stringResource(R.string.flags_view_settings_band_bullet),
-                        ),
-                    ),
-                    selected = settings.categoryBandStyle,
-                    onSelected = actions.onCategoryBandStyleChange,
-                    enabled = settings.groupByCategory,
-                )
-            }
-
-            // #728 — GLOBAL « afficher la barre de chargement » toggle (not per-tab, like the marker
-            // shape). When off, the thin top bar never shows on auto / cold loads; the redface puck stays
-            // the manual pull-to-refresh cue.
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_loading_bar_title),
-                description = stringResource(R.string.flags_view_settings_loading_bar_description),
-                checked = settings.showLoadingBar,
-                enabled = true,
-                onCheckedChange = actions.onShowLoadingBarChange,
-            )
-
-            // #718 (XaTriX) — GLOBAL account-avatar option (top-bar « PP » badge): an optional thin
-            // outline (default off). Applies everywhere the badge shows (every screen's top bar) — this
-            // sheet is only the editing point. The former « fond transparent » toggle was removed (#718):
-            // it was a no-op in the nested top-bar layout, and the badge now always sits on the container
-            // colour (which is what fixed the « avatar transparent → fond blanc » bug).
-            HorizontalDivider()
-            Text(
-                text = stringResource(R.string.flags_view_settings_avatar_section),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_avatar_border_title),
-                description = stringResource(R.string.flags_view_settings_avatar_border_description),
-                checked = avatarAppearance.border,
-                enabled = true,
-                onCheckedChange = actions.onAvatarBorderChange,
-            )
-
-            TextButton(
-                // Animate the sheet out (M3 stable pattern) before removing it from composition,
-                // instead of an abrupt `if`-driven teardown. Swipe/scrim dismissals already animate
-                // via onDismissRequest.
-                onClick = {
-                    scope.launch { sheetState.hide() }.invokeOnCompletion {
-                        if (!sheetState.isVisible) actions.onDismiss()
-                    }
-                },
-                modifier = Modifier.align(Alignment.End),
-            ) {
-                Text(stringResource(R.string.flags_view_settings_done))
-            }
-        }
-    }
-}
-
-/** One label + description + Material 3 [Switch] row for the display-settings sheet (#309). */
-@Composable
-private fun ViewSettingsSwitchRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange,
-        )
-    }
-}
-
-/**
- * Human label for a real [FlagTab], used in the display-settings sheet scope caption (#309). RED
- * uses the full « Lus uniquement » (not the cramped « Lu » tab label) since the caption has room.
- * [FlagTab.Super] renders a fixed global-scope caption instead of going through this helper.
- */
+/** Full name of a tab. RED uses « Lus uniquement », not the short « Lu » of the tab itself. */
 internal fun flagTabLabel(tab: FlagTab): Int = when (tab) {
     FlagTab.Cyan -> R.string.flags_tab_my_topics
     FlagTab.Red -> R.string.flags_type_read_only
@@ -1226,21 +893,19 @@ private val ESTIMATED_BAR_HEIGHT = 96.dp
  * The colour is the page `surface` (the very background the list rows sit on), so a row melts seamlessly
  * into the bar in every theme — incl. AMOLED, where surface is pure black. Fully transparent when not
  * [elevated] (content is below the bar, nothing to cover); [animateFloatAsState] eases the transition on
- * the scroll-off-top boundary and on tab switches. Extracted off FlagsRoute to keep it under the detekt
- * cyclomatic-complexity threshold.
+ * the scroll-off-top boundary and on tab switches. #738 — the gradient itself is fixed and the animated
+ * alpha is read while drawing: reading it here would recompose the bar and the body on every frame. The
+ * seasonal bar is opaque and hides the scrim, so nothing is animated then.
  */
 @Composable
-private fun flagsBarScrimBrush(elevated: Boolean): Brush {
+private fun Modifier.flagsBarScrim(elevated: Boolean): Modifier {
     val scrimColor = MaterialTheme.colorScheme.surface
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (elevated) 1f else 0f,
-        label = "flagsBarScrim",
-    )
-    return Brush.verticalGradient(
-        0.0f to scrimColor.copy(alpha = scrimAlpha),
-        0.5f to scrimColor.copy(alpha = scrimAlpha),
-        1.0f to scrimColor.copy(alpha = 0f),
-    )
+    val scrim = remember(scrimColor) {
+        Brush.verticalGradient(0.0f to scrimColor, 0.5f to scrimColor, 1.0f to scrimColor.copy(alpha = 0f))
+    }
+    if (isChristmasSweaterOn()) return topBarBackground(scrim)
+    val alpha = animateFloatAsState(targetValue = if (elevated) 1f else 0f, label = "flagsBarScrim")
+    return topBarBackground(scrim) { alpha.value }
 }
 
 @Composable
@@ -1461,9 +1126,13 @@ private fun FlagsPullIndicator(
     settling: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (shouldShowPullIndicator(state.distanceFraction, isRefreshing, manualRefresh, settling)) {
+    // #738 — the distance changes on every frame of the gesture, the visibility only at its ends.
+    val visible by remember(state, isRefreshing, manualRefresh, settling) {
+        derivedStateOf { shouldShowPullIndicator(state.distanceFraction, isRefreshing, manualRefresh, settling) }
+    }
+    if (visible) {
         RedfacePullPuck(
-            progress = state.distanceFraction,
+            progress = { state.distanceFraction },
             refreshing = isRefreshing && manualRefresh,
             modifier = modifier,
         )
@@ -1822,7 +1491,7 @@ private fun CategorySectionedFlagList(
                         text = stringResource(emptySectionLabel(selectedTab)),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                        modifier = Modifier.emptySectionPadding(),
                     )
                 }
             } else {
@@ -1847,6 +1516,35 @@ private fun CategorySectionedFlagList(
                 }
             }
         }
+    }
+}
+
+private val CATEGORY_ICON_SIZE = 18.dp
+
+private val ACCENT_BAR_WIDTH = 3.dp
+private val BULLET_PADDING = 8.dp
+private val BULLET_ICON_SIZE = 16.dp
+
+/** Where a category header draws its icon and its name, from the edge of the screen. */
+private data class CategoryHeaderInsets(val iconStart: Dp, val nameStart: Dp) {
+    val nameGap: Dp get() = nameStart - iconStart - CATEGORY_ICON_SIZE
+}
+
+/**
+ * Follows the marker of the rows. The icon is centred over a pastille and starts on the edge of a slimmer
+ * marker. The name starts level with the titles, except above a stripe: the icon needs that room, and
+ * gets as much of it on its right as on its left.
+ */
+@Composable
+private fun categoryHeaderInsets(): CategoryHeaderInsets {
+    val gutter = ForumListRowGeometry.Gutter
+    return when (val marker = LocalFlagsMarkerStyle.current) {
+        MarkerStyle.PASTILLE -> CategoryHeaderInsets(
+            iconStart = gutter + (ForumListRowGeometry.PastilleSize - CATEGORY_ICON_SIZE) / 2,
+            nameStart = ForumListRowGeometry.titleStart(marker),
+        )
+        MarkerStyle.DOT -> CategoryHeaderInsets(gutter, ForumListRowGeometry.titleStart(marker))
+        MarkerStyle.STRIPE -> CategoryHeaderInsets(gutter, nameStart = gutter + CATEGORY_ICON_SIZE + gutter)
     }
 }
 
@@ -1876,6 +1574,15 @@ internal fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandSt
     }
 }
 
+/** The « nothing here » line of a category starts where its titles would. */
+@Composable
+internal fun Modifier.emptySectionPadding(): Modifier = padding(
+    start = ForumListRowGeometry.titleStart(LocalFlagsMarkerStyle.current),
+    end = ForumListRowGeometry.Gutter,
+    top = 12.dp,
+    bottom = 12.dp,
+)
+
 /** Passive category bands keep the exact row geometry without a click or focus action. */
 @Composable
 private fun Modifier.categoryClick(onClick: (() -> Unit)?): Modifier =
@@ -1899,6 +1606,7 @@ private fun CategoryBandChevron(tint: Color = MaterialTheme.colorScheme.onSurfac
  */
 @Composable
 private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)?) {
+    val insets = categoryHeaderInsets()
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1906,13 +1614,13 @@ private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)
                 .fillMaxWidth()
                 .heightIn(min = 38.dp)
                 .categoryClick(onClick)
-                .padding(horizontal = 24.dp, vertical = 5.dp),
+                .padding(start = insets.iconStart, end = ForumListRowGeometry.Gutter, top = 5.dp, bottom = 5.dp),
         ) {
             RedfaceVectorIcon(
                 resId = categoryIcon(catId),
                 tint = MaterialTheme.colorScheme.primary,
-                size = 18.dp,
-                modifier = Modifier.padding(end = 10.dp),
+                size = CATEGORY_ICON_SIZE,
+                modifier = Modifier.padding(end = insets.nameGap),
             )
             Text(
                 // #603 audit fix — explicit Locale.ROOT: an implicit-locale uppercase() mangles
@@ -1934,6 +1642,7 @@ private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)
  */
 @Composable
 private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) {
+    val insets = categoryHeaderInsets()
     val colors = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1942,13 +1651,13 @@ private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) 
             .background(colors.secondaryContainer)
             .heightIn(min = 38.dp)
             .categoryClick(onClick)
-            .padding(horizontal = 24.dp, vertical = 5.dp),
+            .padding(start = insets.iconStart, end = ForumListRowGeometry.Gutter, top = 5.dp, bottom = 5.dp),
     ) {
         RedfaceVectorIcon(
             resId = categoryIcon(catId),
             tint = colors.onSecondaryContainer,
-            size = 18.dp,
-            modifier = Modifier.padding(end = 10.dp),
+            size = CATEGORY_ICON_SIZE,
+            modifier = Modifier.padding(end = insets.nameGap),
         )
         Text(
             text = label,
@@ -1967,6 +1676,7 @@ private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) 
  */
 @Composable
 private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?) {
+    val insets = categoryHeaderInsets()
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1978,7 +1688,7 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(3.dp)
+                    .width(ACCENT_BAR_WIDTH)
                     .background(MaterialTheme.colorScheme.primary),
             )
             Row(
@@ -1986,13 +1696,18 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 38.dp)
-                    .padding(horizontal = 20.dp, vertical = 5.dp),
+                    .padding(
+                        start = insets.iconStart - ACCENT_BAR_WIDTH,
+                        end = ForumListRowGeometry.Gutter,
+                        top = 5.dp,
+                        bottom = 5.dp,
+                    ),
             ) {
                 RedfaceVectorIcon(
                     resId = categoryIcon(catId),
                     tint = MaterialTheme.colorScheme.primary,
-                    size = 18.dp,
-                    modifier = Modifier.padding(end = 10.dp),
+                    size = CATEGORY_ICON_SIZE,
+                    modifier = Modifier.padding(end = insets.nameGap),
                 )
                 Text(
                     // #603 audit fix — explicit Locale.ROOT: an implicit-locale uppercase() mangles
@@ -2017,6 +1732,13 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
 @Composable
 private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
+    // The chip itself sits on the edge of the marker, so its icon is already indented: only above
+    // pastilles does the name reach for the titles.
+    val nameGap = if (LocalFlagsMarkerStyle.current == MarkerStyle.PASTILLE) {
+        categoryHeaderInsets().nameStart - ForumListRowGeometry.Gutter - BULLET_PADDING - BULLET_ICON_SIZE
+    } else {
+        8.dp
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2025,7 +1747,7 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?
             .background(MaterialTheme.colorScheme.surface)
             .heightIn(min = 38.dp)
             .categoryClick(onClick)
-            .padding(horizontal = 20.dp, vertical = 5.dp),
+            .padding(horizontal = ForumListRowGeometry.Gutter, vertical = 5.dp),
     ) {
         Surface(
             color = colors.secondaryContainer,
@@ -2038,13 +1760,13 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(start = BULLET_PADDING, end = 12.dp, top = 6.dp, bottom = 6.dp),
             ) {
                 RedfaceVectorIcon(
                     resId = categoryIcon(catId),
                     tint = colors.onSecondaryContainer,
-                    size = 16.dp,
-                    modifier = Modifier.padding(end = 8.dp),
+                    size = BULLET_ICON_SIZE,
+                    modifier = Modifier.padding(end = nameGap),
                 )
                 Text(
                     text = label,
@@ -2398,8 +2120,8 @@ private fun DtTabFallbackEffect(
  * Keyed on the tab, [showDtTab], AND [authSessionKey] (the authenticated pseudo). The session key is
  * load-bearing: an account switch resets the DT state back to Loading without changing
  * `selectedTab`, so a Unit/tab-only key would never re-fire and the screen would stay stuck on the
- * spinner while sitting on the DT tab (Codex review). The ViewModel guards the actual fetch to once
- * per session, so a benign re-key (returning to DT) reuses the loaded list.
+ * spinner while sitting on the DT tab (Codex review). The ViewModel decides whether a return to DT
+ * reuses the loaded list or reads it again.
  *
  * Extracted so its branch stays out of [FlagsRoute]'s cyclomatic-complexity budget.
  */
@@ -2585,7 +2307,10 @@ private fun DtListContentRows(
  * the page the « reprise p.N » badge advertises (clamped ≥ 1).
  */
 @Composable
-private fun DtRow(item: DtListItem, onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit) {
+private fun DtRow(
+    item: DtListItem,
+    onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean, openedAt: Instant?) -> Unit,
+) {
     when (item) {
         is DtListItem.InboxBacked -> DtConversationRow(
             item = item,
@@ -2598,7 +2323,8 @@ private fun DtRow(item: DtListItem, onOpenMultiMp: (threadId: Int, page: Int, wa
             // badge never self-corrects on re-fetch).
             onClick = {
                 val target = (item.resumePage ?: item.conversation.lastPage).coerceAtLeast(1)
-                onOpenMultiMp(item.threadId, target, dtRowWasUnread(item))
+                // The date lets a later reply show the row unread again, like in the Messages tab.
+                onOpenMultiMp(item.threadId, target, dtRowWasUnread(item), item.conversation.date)
             },
         )
 
@@ -2607,7 +2333,10 @@ private fun DtRow(item: DtListItem, onOpenMultiMp: (threadId: Int, page: Int, wa
             // No lastPage for an orphan: open on the MPStorage resume page (clamped ≥ 1), else page 1.
             // The read/unread state of an orphan is unknown off inbox PAGE 1, so wasUnread = false
             // (dtRowWasUnread) — never speculatively decrement the badge for an unknown state.
-            onClick = { onOpenMultiMp(item.threadId, (item.resumePage ?: 1).coerceAtLeast(1), dtRowWasUnread(item)) },
+            onClick = {
+                val target = (item.resumePage ?: 1).coerceAtLeast(1)
+                onOpenMultiMp(item.threadId, target, dtRowWasUnread(item), null)
+            },
         )
     }
 }
@@ -2670,10 +2399,10 @@ private fun DtErrorBody(cause: Throwable, actions: AuthenticatedActions) {
  * MPStorage badge. The badge is a reading POSITION, never a read/unread state (#361/ADR-013).
  */
 @Composable
-private fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit) {
+internal fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit) {
     val conversation = item.conversation
     // DT renders through the shared [ForumListRow]: the inbox dot is the leading slot, the subject is
-    // the title (unread → SemiBold), and the « Interlocuteurs multiples » caption + the « reprise p.N »
+    // the title, and the « Interlocuteurs multiples » caption + the « reprise p.N »
     // MPStorage badge become the two-segment metadata line (badge in `end`, never truncated — Codex).
     // The badge is a reading POSITION, never a read/unread state (#361/ADR-013).
     val multiLabel = stringResource(R.string.flags_dt_multi_recipient)
@@ -2696,8 +2425,8 @@ private fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit)
     ForumListRow(
         title = conversation.subject,
         metadata = FlagMetadata(start = multiLabel, end = resumeBadge),
+        readState = item.rowReadState(),
         onClick = onClick,
-        emphasized = conversation.hasUnread,
         leading = { DtUnreadDot(unread = conversation.hasUnread) },
         contentDescription = contentDescription,
     )
@@ -2710,7 +2439,7 @@ private fun DtConversationRow(item: DtListItem.InboxBacked, onClick: () -> Unit)
  * « Lu ». The « reprise p.N » badge ([DtListItem.StorageOnly.resumePage]) is shown when present.
  */
 @Composable
-private fun DtStorageOnlyRow(item: DtListItem.StorageOnly, onClick: () -> Unit) {
+internal fun DtStorageOnlyRow(item: DtListItem.StorageOnly, onClick: () -> Unit) {
     val title = stringResource(R.string.flags_dt_storage_only_title, item.threadId)
     val multiLabel = stringResource(R.string.flags_dt_multi_recipient)
     val resumeBadge = item.resumePage?.let { stringResource(R.string.flags_dt_resume_badge, it) }.orEmpty()
@@ -2730,8 +2459,8 @@ private fun DtStorageOnlyRow(item: DtListItem.StorageOnly, onClick: () -> Unit) 
     ForumListRow(
         title = title,
         metadata = FlagMetadata(start = multiLabel, end = resumeBadge),
+        readState = item.rowReadState(),
         onClick = onClick,
-        emphasized = false,
         leading = { DtUnreadDot(unread = false) },
         contentDescription = contentDescription,
     )
@@ -2811,7 +2540,8 @@ internal data class AuthenticatedActions(
     /** #414 — tap on a category band opens that category's topic listing. */
     val onOpenCategory: (Int) -> Unit,
     /** #6 — open a DT conversation (threadId, last inbox page, unread-on-open for the badge). */
-    val onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean) -> Unit = { _, _, _ -> },
+    val onOpenMultiMp: (threadId: Int, page: Int, wasUnread: Boolean, openedAt: Instant?) -> Unit =
+        { _, _, _, _ -> },
     /** #6 — explicit user reload of the DT list (retry). */
     val onRefreshDt: () -> Unit = {},
     val observePreview: (String, FlagTab) -> Flow<FlagTabPreview> = { _, tab -> flowOf(FlagTabPreview(tab)) },
@@ -2820,28 +2550,6 @@ internal data class AuthenticatedActions(
         onAdmitted()
         onRefresh()
     },
-)
-
-/**
- * Callback bundle for [FlagsViewSettingsSheet] (#309 + #317), grouped so the sheet stays under the
- * detekt parameter-count threshold. The layout `*Change` writes route through the ViewModel (which
- * decides global vs per-type scope); [onUnreadOnlyChange] is always per-type (#317); [onDismiss]
- * closes the sheet.
- */
-private data class FlagsViewSettingsActions(
-    val onPerTabOverrideChange: (Boolean) -> Unit,
-    val onGroupByCategoryChange: (Boolean) -> Unit,
-    val onHideReadCategoriesChange: (Boolean) -> Unit,
-    val onUnreadOnlyChange: (Boolean) -> Unit,
-    val onMarkerStyleChange: (MarkerStyle) -> Unit,
-    val onMarkerBorderChange: (Boolean) -> Unit,
-    val onSingleLineTitleChange: (Boolean) -> Unit,
-    val onCategoryBandStyleChange: (CategoryBandStyle) -> Unit,
-    val onPlusLusIndicatorStyleChange: (PlusLusIndicatorStyle) -> Unit,
-    val onGlyphStyleChange: (FlagGlyphStyle) -> Unit,
-    val onShowLoadingBarChange: (Boolean) -> Unit,
-    val onAvatarBorderChange: (Boolean) -> Unit,
-    val onDismiss: () -> Unit,
 )
 
 /**

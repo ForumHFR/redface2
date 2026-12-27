@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -95,6 +96,42 @@ class FlagItemRefonteRoborazziTest {
         }
     }
 
+    /** #1824 — default look: unread, read, then a stale position, which must not look read. */
+    @Composable
+    private fun ReadStates() {
+        Column(Modifier.fillMaxSize()) {
+            listOf(
+                SAMPLE_CYAN_UNREAD,
+                SAMPLE_CYAN_READ,
+                SAMPLE_FAVORITE,
+                SAMPLE_FAVORITE.copy(
+                    hasUnread = false,
+                    title = "Favori lu, titre assez long pour tenir sur deux lignes",
+                ),
+                SAMPLE_FAVORITE.copy(hasUnread = false, isPositionStale = true, title = "Favori déplacé, état inconnu"),
+            ).forEach { flag ->
+                FlagRow(flag, MarkerStyle.STRIPE)
+                FlagItemDivider()
+            }
+        }
+    }
+
+    /** The widest marker, on one-line and two-line titles, with and without the « +N » pill. */
+    @Composable
+    private fun PastilleRows() {
+        Column(Modifier.fillMaxSize()) {
+            listOf(
+                SAMPLE_CYAN_UNREAD.copy(totalPages = 429),
+                SAMPLE_CYAN_READ,
+                SAMPLE_FAVORITE,
+                SAMPLE_RED_MANYPAGES,
+            ).forEach { flag ->
+                FlagRow(flag, MarkerStyle.PASTILLE)
+                FlagItemDivider()
+            }
+        }
+    }
+
     @Composable
     private fun FlagRow(flag: Flag, style: MarkerStyle) {
         FlagItem(
@@ -118,6 +155,36 @@ class FlagItemRefonteRoborazziTest {
     @Test
     fun flagListRefonteAmoled() {
         capture(darkTheme = true, amoled = true, name = "flags_pr3_row_amoled")
+    }
+
+    @Test
+    fun readRowsFadeLight() {
+        capture(darkTheme = false, amoled = false, name = "flags_read_faded_light", content = { ReadStates() })
+    }
+
+    @Test
+    fun readRowsFadeDark() {
+        capture(darkTheme = true, amoled = false, name = "flags_read_faded_dark", content = { ReadStates() })
+    }
+
+    @Test
+    fun readRowsFadeAmoled() {
+        capture(darkTheme = true, amoled = true, name = "flags_read_faded_amoled", content = { ReadStates() })
+    }
+
+    @Test
+    fun pastilleRowsLight() {
+        capture(darkTheme = false, amoled = false, name = "flags_pastille_row_light", content = { PastilleRows() })
+    }
+
+    @Test
+    fun pastilleRowsDark() {
+        capture(darkTheme = true, amoled = false, name = "flags_pastille_row_dark", content = { PastilleRows() })
+    }
+
+    @Test
+    fun pastilleRowsAmoled() {
+        capture(darkTheme = true, amoled = true, name = "flags_pastille_row_amoled", content = { PastilleRows() })
     }
 
     @Test
@@ -153,10 +220,18 @@ class FlagItemRefonteRoborazziTest {
         composeTestRule.onNodeWithText(flag.title, useUnmergedTree = true).assertExists()
     }
 
-    private fun capture(darkTheme: Boolean, amoled: Boolean, name: String) {
+    private fun capture(
+        darkTheme: Boolean,
+        amoled: Boolean,
+        name: String,
+        // #1824 — these references predate the fading: they pin the « unread in bold » option.
+        content: @Composable () -> Unit = {
+            CompositionLocalProvider(LocalForumRowUnreadBold provides true) { Showcase() }
+        },
+    ) {
         composeTestRule.setContent {
             RedfaceTheme(darkTheme = darkTheme, amoledTheme = amoled, dynamicColor = false) {
-                Surface(color = MaterialTheme.colorScheme.surface) { Showcase() }
+                Surface(color = MaterialTheme.colorScheme.surface) { content() }
             }
         }
         composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/$name.png")

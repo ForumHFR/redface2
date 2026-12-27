@@ -1,3 +1,7 @@
-Redface 2 v0.77.4 — beta.
-- A little seasonal surprise. To turn it off: Réglages › Affichage › Couleurs.
-- Réglages › Couleurs: tapping too early at startup no longer resets your colours.
+Redface 2 v0.78.0 — beta.
+- Switching tabs now keeps your page and reading position in a topic or private conversation, and refreshes categories and the inbox.
+- Private messages received while away are no longer marked read by mistake.
+- Forum: category lists now show the last poster, like the flags list.
+- Polls: readable result bars, and long options are shown in full.
+- Flags: read topics are faded and titles are no longer bold (optional).
+- Settings: search now covers sub-pages.

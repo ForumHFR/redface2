@@ -99,7 +99,7 @@ Quand `docs/specs/roadmap.md` tranche explicitement une phase, cette page s'alig
 
 ### Personnalisation (suite) — Blacklist
 
-- **Blacklist** — masquer les posts d'un utilisateur (placeholder « afficher quand même »). **Livrée** (bêta 0.15.0, #509) — DataStore JSON, écran Réglages > Blacklist, masquage côté lecture topic. Anticipée avant la Phase 4 (cf. [Extensions]({{ site.baseurl }}/specs/extensions#blacklist--livrée)).
+- **Blacklist** — masquer les posts d'un utilisateur (placeholder « afficher quand même »). **Livrée** (bêta 0.15.0, #509) — DataStore JSON, écran Réglages > Sujet et lecture > Utilisateurs masqués, masquage côté lecture topic. Anticipée avant la Phase 4 (cf. [Extensions]({{ site.baseurl }}/specs/extensions#blacklist--livrée)).
 
 ### Extensions communautaires (Phase 4)
 

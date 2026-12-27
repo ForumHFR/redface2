@@ -34,6 +34,12 @@ import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.testing.captureRoboImage
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -52,6 +58,35 @@ class ForumCategoryCollapseTest {
     @get:Rule val compose = createComposeRule()
 
     private var state by mutableStateOf(contentState())
+
+    @Test
+    fun `the category screen forwards tab arrivals only while current`() {
+        val model = mockk<CategoryViewModel>(relaxUnitFun = true) {
+            every { uiState } returns MutableStateFlow(contentState())
+            every { favoriteAction } returns MutableStateFlow(CategoryFavoriteAction.Idle)
+            every { favoriteFeedback } returns emptyFlow()
+        }
+        var current by mutableStateOf(false)
+        var arrival by mutableStateOf(7L)
+        compose.setContent {
+            RedfaceTheme {
+                ForumCategoryScreen(
+                    CategoryRequest(CAT, null), {}, { _, _ -> },
+                    tabArrival = arrival, isCurrentRoute = { current }, viewModel = model,
+                )
+            }
+        }
+        compose.runOnIdle {
+            coVerify(exactly = 0) { model.onCategoryOpened(any()) }
+            current = true
+        }
+        compose.runOnIdle { arrival = 9L }
+        compose.runOnIdle { current = false }
+        compose.waitForIdle()
+        coVerify(exactly = 1) { model.onCategoryOpened(7L) }
+        coVerify(exactly = 1) { model.onCategoryOpened(9L) }
+        verify(exactly = 1) { model.setPrefetchActive(false) }
+    }
 
     @Test
     fun `four layouts gain real list height and keep a single header before sticky topics`() {

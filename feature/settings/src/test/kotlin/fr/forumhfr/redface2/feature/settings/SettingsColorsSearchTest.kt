@@ -9,7 +9,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** #595 — search keywords exposed by the Affichage nav row must route to the colours sub-page. */
+/** #595 — colour keywords open the colours page itself, post action keywords open Affichage. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SettingsColorsSearchTest {
@@ -18,7 +18,7 @@ class SettingsColorsSearchTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `colour keywords find the display row through the real catalogue`() {
+    fun `colour keywords find the colours row through the real catalogue`() {
         val searchable = buildCatalogue().map { it.toSearchable() }
         val queries = listOf("couleurs", "accent", "hexa", "Material You", "AMOLED", "fond", "blanc", "gris")
 
@@ -27,7 +27,7 @@ class SettingsColorsSearchTest {
                 .flatMap { it.items }
                 .map { it.id }
 
-            assertTrue("query=$query", "display_nav" in resultIds)
+            assertTrue("query=$query", "colors_nav" in resultIds)
         }
     }
 

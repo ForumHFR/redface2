@@ -10,6 +10,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -160,14 +162,10 @@ val PostCardShellBorderColorKey =
  * the [content] (a [PostIdentityHeader]). Extracted as its own primitive (per the Codex framing)
  * instead of a flag on [PostCardShell], so each reading host opts into the strip and owns its tint.
  *
- * The tint is the call-site's decision, not `:core:ui`'s: [containerColor] is passed in (the topic
- * supplies `tertiaryContainer` for the scroll-anchor post #104 — quote link / deep link / last-read
- * landing — and `secondaryContainer` otherwise; the MP always supplies `secondaryContainer`). That
- * semantics lives in the feature, not here. Both [containerColor] and [contentColor] are explicit:
- * moderation uses RF1 red + white while neutral/anchor hosts pass Material's
- * `contentColorFor(containerColor)`. The enclosing `Card` clips the strip to its shape (rounded
- * inset card or rectangle in full-width mode). The strip's inner padding is the call-site's job, so
- * the band adds none.
+ * The tint is the call-site's decision, not `:core:ui`'s: both [containerColor] and [contentColor] are
+ * explicit, and the pseudo inside adapts to them through [LocalPostBandColor]. The enclosing `Card`
+ * clips the strip to its shape (rounded inset card or rectangle in full-width mode). The strip's inner
+ * padding is the call-site's job, so the band adds none.
  */
 @Composable
 fun PostIdentityBand(
@@ -186,9 +184,12 @@ fun PostIdentityBand(
         color = containerColor,
         contentColor = contentColor,
     ) {
-        content()
+        CompositionLocalProvider(LocalPostBandColor provides containerColor, content = content)
     }
 }
+
+/** Colour painted behind the identity header, for a pseudo that must adapt to it; unspecified outside a band. */
+internal val LocalPostBandColor = compositionLocalOf { Color.Unspecified }
 
 /**
  * Compose-test diagnostic ignored by accessibility services.

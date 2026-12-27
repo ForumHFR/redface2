@@ -1,3 +1,7 @@
-Redface 2 v0.77.4 — bêta.
-- Une petite surprise de saison. Pour la couper : Réglages › Affichage › Couleurs.
-- Réglages › Couleurs : un appui trop rapide au démarrage ne remet plus les couleurs par défaut.
+Redface 2 v0.78.0 — bêta.
+- Changer d'onglet garde la page et la position dans un sujet ou un MP, et rafraîchit les catégories et la boîte MP.
+- MP : un message reçu pendant une absence n'est plus marqué lu à tort.
+- Forum : la liste d'une catégorie affiche le dernier posteur, comme les drapeaux.
+- Sondages : barres de résultat lisibles et propositions longues en entier.
+- Drapeaux : sujets lus estompés, titres sans gras (réglable).
+- Réglages : recherche étendue aux sous-pages.

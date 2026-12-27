@@ -251,9 +251,29 @@ class RedfaceColorSchemeTest {
                 assertContrast("$name moderation link", moderation.linkColor, container, MIN_ACCENT_CONTRAST)
             }
 
-            val creator = creatorGoldColors(surface)
+            val creator = pseudoSheenColors(PseudoSheen.GOLD, surface)
             assertContrast("$name creator base", creator.base, surface, MIN_LARGE_BOLD_CONTRAST)
             assertContrast("$name creator highlight", creator.highlight, surface, MIN_LARGE_BOLD_CONTRAST)
+        }
+    }
+
+    @Test
+    fun `both metals read as text on every post header, seasonal ones included`() {
+        allSchemes().forEach { (name, scheme) ->
+            val yarn = if (scheme.surface.luminance() < HALF) SweaterYarn.DARK else SweaterYarn.LIGHT
+            val seasonal = PostHeaderEmphasis.entries.map { yarn.postHeaderColors(it).containerColor } + yarn.moss
+            val headers = PostHeaderEmphasis.entries.map { postHeaderColors(it, scheme).containerColor } +
+                scheme.tertiaryContainer + seasonal
+            for (header in headers) for (sheen in PseudoSheen.entries) {
+                val metal = pseudoSheenColors(sheen, header)
+                assertContrast("$name $sheen base", metal.base, header, MIN_TEXT_CONTRAST)
+                assertContrast("$name $sheen highlight", metal.highlight, header, MIN_TEXT_CONTRAST)
+                val moving = movingSheenColors(sheen, header)
+                assertContrast("$name moving $sheen base", moving.base, header, MIN_TEXT_CONTRAST)
+                assertContrast("$name moving $sheen glint", moving.highlight, header, MIN_GLINT_CONTRAST)
+            }
+            assertContrast("$name moss pseudo", yarn.onMoss, yarn.moss, MIN_TEXT_CONTRAST)
+            assertContrast("$name moss date", scheme.onSurfaceVariant, yarn.moss, MIN_TEXT_CONTRAST)
         }
     }
 
@@ -414,7 +434,9 @@ class RedfaceColorSchemeTest {
         val SlateTertiaryContainerLight = Color(0xFFDAE5F1)
         val SlateTertiaryContainerDark = Color(0xFF3E4854)
 
+        const val HALF = 0.5f
         const val MIN_TEXT_CONTRAST = 4.5f
+        const val MIN_GLINT_CONTRAST = 1.2f
         const val MIN_ACCENT_CONTRAST = 3f
         const val MIN_LINK_CONTRAST = 3f
         const val MIN_MARKER_CONTRAST = 1.5f

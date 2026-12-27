@@ -1,5 +1,9 @@
 package fr.forumhfr.redface2.feature.messages
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -13,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.model.AuthorRole
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
@@ -22,6 +28,7 @@ import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.CREATOR_PSEUDO_TEXT_TAG
 import fr.forumhfr.redface2.core.ui.post.POST_CARD_SHELL_DIVIDER_TAG
 import java.time.Instant
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -82,7 +89,7 @@ class MessageCardShellSmokeTest {
 
         composeTestRule.onNodeWithTag(CREATOR_PSEUDO_TEXT_TAG).assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Rôle : Administrateur").assertIsDisplayed()
-        assertPseudoBrush("XaTriX", expectedGold = true)
+        assertPseudoBrush("XaTriX", expectedSheen = true)
         assertSingleHeadingOnPseudo("XaTriX")
     }
 
@@ -95,7 +102,7 @@ class MessageCardShellSmokeTest {
         }
 
         composeTestRule.onNodeWithTag(CREATOR_PSEUDO_TEXT_TAG).assertDoesNotExist()
-        assertPseudoBrush("Lt Ripley", expectedGold = false)
+        assertPseudoBrush("Lt Ripley", expectedSheen = false)
         assertSingleHeadingOnPseudo("Lt Ripley")
     }
 
@@ -114,7 +121,41 @@ class MessageCardShellSmokeTest {
 
         composeTestRule.onNodeWithTag(CREATOR_PSEUDO_TEXT_TAG).assertDoesNotExist()
         composeTestRule.onNodeWithContentDescription("Rôle : Super Administrateur").assertIsDisplayed()
-        assertPseudoBrush("Lt Ripley", expectedGold = false)
+        assertPseudoBrush("Lt Ripley", expectedSheen = false)
+        assertSingleHeadingOnPseudo("Lt Ripley")
+        composeTestRule.onNodeWithText("Lt Ripley").performClick()
+        assertEquals(1, profileTaps)
+    }
+
+    @Test
+    fun `gold stays on a vivid header and gives way to moderation white`() {
+        var moderation by mutableStateOf(false)
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                MessageCard(
+                    message = sampleMessage().copy(isModerationPost = moderation),
+                    postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+                )
+            }
+        }
+
+        assertPseudoBrush("XaTriX", expectedSheen = true)
+        moderation = true
+        composeTestRule.waitForIdle()
+        assertEquals(Color.White, assertPseudoBrush("XaTriX", expectedSheen = false).color)
+    }
+
+    @Test
+    fun `regular gets the silver leaf with the profile tap and a single heading`() {
+        var profileTaps = 0
+        composeTestRule.setContent {
+            RedfaceTheme(today = LocalDate.of(2026, 12, 24)) {
+                MessageCard(message = sampleMessage(author = "Lt Ripley"), onOpenProfile = { profileTaps++ })
+            }
+        }
+
+        composeTestRule.onNodeWithTag(CREATOR_PSEUDO_TEXT_TAG).assertIsDisplayed()
+        assertPseudoBrush("Lt Ripley", expectedSheen = true)
         assertSingleHeadingOnPseudo("Lt Ripley")
         composeTestRule.onNodeWithText("Lt Ripley").performClick()
         assertEquals(1, profileTaps)
@@ -162,19 +203,21 @@ class MessageCardShellSmokeTest {
             .assertCountEquals(1)
     }
 
-    private fun assertPseudoBrush(author: String, expectedGold: Boolean) {
+    private fun assertPseudoBrush(author: String, expectedSheen: Boolean): TextStyle {
         val layouts = mutableListOf<TextLayoutResult>()
         val pseudo = composeTestRule.onNodeWithText(author, useUnmergedTree = true)
         val readLayout = requireNotNull(
             pseudo.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action,
         )
         assertTrue("the pseudo Text layout must be readable", readLayout(layouts))
-        val brush = layouts.single().layoutInput.style.brush
-        if (expectedGold) {
-            assertNotNull("creator pseudo must carry the gold-sheen brush", brush)
+        val style = layouts.single().layoutInput.style
+        val brush = style.brush
+        if (expectedSheen) {
+            assertNotNull("creator pseudo must carry the sheen brush", brush)
         } else {
             assertNull("plain pseudo must keep the neutral text style", brush)
         }
+        return style
     }
 
     private fun sampleMessage(author: String = "XaTriX"): Post = Post(

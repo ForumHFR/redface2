@@ -51,6 +51,8 @@ class MessagesViewModel @Inject constructor(
     private var loadJob: Job? = null
     private var authenticatedPseudo: String? = null
     private var presentedLoadGeneration = 0
+    private var lastTabArrival: Long? = null
+    private var lastSentSignal: Long? = null
 
     // One-shot guard for the MPStorage DT seed (#6, ADR-014). Reset whenever the active pseudo
     // changes so a re-login / account switch re-seeds for the new account, never carries the
@@ -68,7 +70,10 @@ class MessagesViewModel @Inject constructor(
                             clearPrivateState()
                         }
                         is AuthState.Authenticated -> {
-                            if (authenticatedPseudo != authState.pseudo) dtSeedAttempted = false
+                            if (authenticatedPseudo != null && authenticatedPseudo != authState.pseudo) {
+                                clearPrivateState()
+                                dtSeedAttempted = false
+                            }
                             authenticatedPseudo = authState.pseudo
                             load(page = 1)
                             maybeSeedDtReadPositions()
@@ -118,6 +123,20 @@ class MessagesViewModel @Inject constructor(
         load(page = 1, refreshing = _state.value.page == 1)
     }
 
+    /** The auth collector owns the first load. Only a new tab visit needs a soft refresh. */
+    internal fun onInboxOpened(tabArrival: Long, sentSignal: Long?) {
+        val firstOpen = lastTabArrival == null
+        val returning = lastTabArrival != tabArrival
+        val sent = sentSignal != null && sentSignal != lastSentSignal
+        lastTabArrival = tabArrival
+        lastSentSignal = sentSignal
+        if (firstOpen || authenticatedPseudo == null) return
+        when {
+            sent -> showFreshInbox()
+            returning && loadJob?.isActive != true -> refresh()
+        }
+    }
+
     internal fun onInboxPresented(generation: Int, isCurrentRoute: Boolean) {
         if (!isCurrentRoute) return
         val current = _state.value
@@ -133,6 +152,8 @@ class MessagesViewModel @Inject constructor(
         authenticatedPseudo = null
         loadJob?.cancel()
         presentedLoadGeneration = 0
+        lastTabArrival = null
+        lastSentSignal = null
         _state.value = MessagesUiState(mode = MessagesUiState.Mode.RequiresLogin)
     }
 

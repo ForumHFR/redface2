@@ -28,7 +28,8 @@ import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
  *
  * - **pull (amorce)** — [refreshing] == `false`: the puck EMERGES (rises + scales + fades in) and the
  *   redface ROLLS as a pure function of [progress] (the pull distance fraction). No timeline, fully
- *   deterministic, so it stops the instant the user stops pulling.
+ *   deterministic, so it stops the instant the user stops pulling. [progress] is a lambda read only by
+ *   the layers: following the finger does not recompose the puck (#738).
  * - **refresh (hero)** — [refreshing] == `true`: the puck is fully present, the redface is held still,
  *   and an indeterminate [CircularProgressIndicator] ring spins around it to signal the refresh
  *   activity. It stays in view for the whole manual refresh (M3 « keep the indicator in view until the
@@ -40,18 +41,11 @@ import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
  */
 @Composable
 fun RedfacePullPuck(
-    progress: Float,
+    progress: () -> Float,
     modifier: Modifier = Modifier,
     refreshing: Boolean = false,
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
-    val pull = progress.coerceIn(0f, 1f)
-    // While refreshing the puck is the fully-present hero; during the pull it emerges with the gesture.
-    val puckAlpha = if (refreshing) 1f else (pull * ALPHA_RAMP).coerceIn(0f, 1f)
-    val puckScale = if (refreshing) 1f else MIN_SCALE + (1f - MIN_SCALE) * pull
-    // Held still during the refresh; rolls with the pull distance otherwise (over-pull keeps rolling).
-    val rollDegrees =
-        if (refreshing || !animationsEnabled) 0f else progress.coerceAtLeast(0f) * MAX_ROLL_DEGREES
 
     // Audit #4 — announce the refresh to TalkBack. During a MANUAL refresh the thin top loading bar is
     // suppressed, so this puck is the SOLE activity indicator (the face has no contentDescription and the
@@ -75,7 +69,11 @@ fun RedfacePullPuck(
             .then(refreshSemantics)
             .size(PUCK_SIZE)
             .graphicsLayer {
-                alpha = puckAlpha
+                val pull = progress().coerceIn(0f, 1f)
+                // While refreshing the puck is the fully-present hero; during the pull it emerges with
+                // the gesture.
+                val puckScale = if (refreshing) 1f else MIN_SCALE + (1f - MIN_SCALE) * pull
+                alpha = if (refreshing) 1f else (pull * ALPHA_RAMP).coerceIn(0f, 1f)
                 scaleX = puckScale
                 scaleY = puckScale
                 // Drops in from behind the bar during the pull; settled (0) once refreshing.
@@ -99,7 +97,14 @@ fun RedfacePullPuck(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            RedfaceFace(modifier = Modifier.size(FACE_SIZE), rotationDegrees = rollDegrees)
+            RedfaceFace(
+                modifier = Modifier.size(FACE_SIZE),
+                // Held still during the refresh; rolls with the pull distance otherwise (over-pull keeps
+                // rolling).
+                rotationDegrees = {
+                    if (refreshing || !animationsEnabled) 0f else progress().coerceAtLeast(0f) * MAX_ROLL_DEGREES
+                },
+            )
         }
     }
 }

@@ -2172,8 +2172,9 @@ class FlagsViewModelTest {
             // data-class default. A user who picked glyph = Dot (#603/#665) and turned the loading bar OFF
             // (#728) then saw the flag glyph and the bar reappear the moment they landed on DT/Super. The
             // fix resolves the appearance fields via observeFlagsViewSettings(CYAN) and only overwrites the
-            // group/hide pair + an inert unreadOnly. This pins that the 7 globals (here: flagGlyphStyle +
-            // showLoadingBar) survive, while group/hide mirror the globals and unreadOnly is false.
+            // group/hide pair + an inert unreadOnly. This pins that the globals (here: flagGlyphStyle,
+            // showLoadingBar and #1824 unreadBold) survive, while group/hide mirror the globals and
+            // unreadOnly is false.
             val flags = FakeFlagRepository()
             val forum = FakeForumRepository(catIds = listOf(1))
             val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
@@ -2184,6 +2185,7 @@ class FlagsViewModelTest {
                 flagGlyphStyle = FlagGlyphStyle.Dot,
                 showLoadingBar = false,
             )
+            prefs.setFlagsUnreadBold(true)
             val vm = viewModel(auth, flags, forum, prefs)
 
             // Read the RESOLVED current value after the scheduler settles rather than awaiting
@@ -2194,12 +2196,14 @@ class FlagsViewModelTest {
             val cyan = vm.flagsViewSettings.value
             assertEquals(FlagGlyphStyle.Dot, cyan.flagGlyphStyle)
             assertEquals(false, cyan.showLoadingBar)
+            assertTrue(cyan.unreadBold)
 
             vm.selectTab(FlagTab.Dt)
             advanceUntilIdle()
             val dt = vm.flagsViewSettings.value
             assertEquals("DT must keep glyph = Dot, not reset to Flag", FlagGlyphStyle.Dot, dt.flagGlyphStyle)
             assertEquals("DT must keep the loading bar OFF, not reappear", false, dt.showLoadingBar)
+            assertTrue("DT must keep bold unread titles", dt.unreadBold)
             assertFalse("DT mirrors the global flat layout", dt.groupByCategory)
             assertTrue("DT mirrors the global hide-read", dt.hideReadCategories)
             assertFalse("DT carries an inert unreadOnly (no list to filter)", dt.unreadOnly)
@@ -2209,6 +2213,7 @@ class FlagsViewModelTest {
             val sup = vm.flagsViewSettings.value
             assertEquals("Super must keep glyph = Dot", FlagGlyphStyle.Dot, sup.flagGlyphStyle)
             assertEquals("Super must keep the loading bar OFF", false, sup.showLoadingBar)
+            assertTrue("Super must keep bold unread titles", sup.unreadBold)
             assertFalse("Super mirrors the global flat layout", sup.groupByCategory)
             assertTrue("Super mirrors the global hide-read", sup.hideReadCategories)
             assertFalse("Super carries an inert unreadOnly", sup.unreadOnly)
@@ -2848,7 +2853,7 @@ class FlagsViewModelTest {
     }
 
     @Test
-    fun `onDtTabOpened fetches once per session then reuses the loaded list`() = runTest {
+    fun `onDtTabOpened reuses the list it has just loaded`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
         val messages = FakeMessagesRepository(
@@ -2860,8 +2865,159 @@ class FlagsViewModelTest {
         vm.onDtTabOpened()
         vm.onDtTabOpened() // re-selecting DT must NOT re-scan (the MPStorage scan is expensive)
 
-        assertEquals("only one inbox scan per session", 1, messages.getListCalls)
-        assertEquals("only one MPStorage scan per session", 1, mpStorage.fetchCalls)
+        assertEquals("only one inbox scan", 1, messages.getListCalls)
+        assertEquals("only one MPStorage scan", 1, mpStorage.fetchCalls)
+    }
+
+    @Test
+    fun `coming back to DT reads the list again once the window has passed, without blanking it`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(10, isMultiRecipient = true, hasUnread = true))),
+        )
+        val storage = FakeMpStorageRepository(
+            result = MpStorageResult.Found(
+                mpDoc(MpStorageFlagEntry(threadId = 99, page = 2, numreponse = 555, uri = null)),
+            ),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages, mpStorage = storage,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        val loaded = vm.dtListState.value
+        messages.inboxResult = Result.success(
+            inboxPage(stubSummary(10, isMultiRecipient = true), stubSummary(11, isMultiRecipient = true)),
+        )
+
+        now = Duration.ofSeconds(119)
+        vm.onDtTabOpened()
+        assertEquals("inside the window the list is reused", 1, messages.getListCalls)
+
+        now = Duration.ofMinutes(2)
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        vm.onDtTabOpened()
+        vm.onDtTabOpened()
+        assertEquals("one read per arrival past the window", 2, messages.getListCalls)
+        assertEquals("the rows stay on screen meanwhile", loaded, vm.dtListState.value)
+        gate.complete(Unit)
+        assertEquals(listOf(10, 11, 99), (vm.dtListState.value as DtListUiState.Content).items.map { it.threadId })
+        assertEquals("finding the MPStorage document can cost 50 pages: once is enough", 1, storage.fetchCalls)
+        vm.refreshDt()
+        assertEquals("a pull reads it again", 2, storage.fetchCalls)
+    }
+
+    @Test
+    fun `coming back to DT never restarts a load still running`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+
+        now = Duration.ofMinutes(3)
+        vm.onDtTabOpened()
+        assertEquals(1, messages.getListCalls)
+
+        gate.complete(Unit)
+        assertTrue(vm.dtListState.value is DtListUiState.Content)
+    }
+
+    @Test
+    fun `a failed read on return keeps the DT list`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        val loaded = vm.dtListState.value
+
+        messages.inboxResult = Result.failure(IllegalStateException("net"))
+        now = Duration.ofMinutes(2)
+        vm.onDtTabOpened()
+
+        assertEquals(2, messages.getListCalls)
+        assertEquals(loaded, vm.dtListState.value)
+        vm.refreshDt()
+        assertTrue("a pull still reports the failure", vm.dtListState.value is DtListUiState.Error)
+    }
+
+    @Test
+    fun `a pull takes over a DT read already running on return`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        now = Duration.ofMinutes(2)
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        messages.inboxResult = Result.failure(IllegalStateException("net"))
+        vm.onDtTabOpened()
+        assertFalse("a read on return shows nothing", vm.dtIsRefreshing.value)
+
+        vm.refreshDt()
+        assertTrue("the pull keeps its indicator", vm.dtIsRefreshing.value)
+        gate.complete(Unit)
+
+        assertFalse(vm.dtIsRefreshing.value)
+        assertTrue("the pull keeps its error", vm.dtListState.value is DtListUiState.Error)
+    }
+
+    @Test
+    fun `an account switch during a DT read on return drops its result`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        val storage = FakeMpStorageRepository(
+            result = MpStorageResult.Found(
+                mpDoc(MpStorageFlagEntry(threadId = 99, page = 2, numreponse = 555, uri = null)),
+            ),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages, mpStorage = storage,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        now = Duration.ofMinutes(2)
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        vm.onDtTabOpened()
+
+        auth.emit(AuthState.Authenticated("other"))
+        gate.complete(Unit)
+        assertEquals(DtListUiState.Loading, vm.dtListState.value)
+
+        messages.inboxResult = Result.success(inboxPage(stubSummary(threadId = 20, isMultiRecipient = true)))
+        storage.result = MpStorageResult.NotFound
+        vm.onDtTabOpened()
+        assertEquals(listOf(20), (vm.dtListState.value as DtListUiState.Content).items.map { it.threadId })
     }
 
     @Test
@@ -2876,7 +3032,7 @@ class FlagsViewModelTest {
         vm.onDtTabOpened()
         vm.refreshDt()
 
-        assertEquals("explicit refresh bypasses the once-per-session guard", 2, messages.getListCalls)
+        assertEquals("explicit refresh bypasses the reuse guard", 2, messages.getListCalls)
     }
 
     @Test
@@ -3552,6 +3708,7 @@ class FlagsViewModelTest {
         externalScope: CoroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
         diagnostics: DiagnosticsLog = DiagnosticsLog(),
         networkActions: NetworkActionRecorder = NetworkActionRecorder.None,
+        refreshClock: FlagRefreshClock = FlagRefreshClock { Duration.between(start, fixedClock.instant()).toNanos() },
     ): FlagsViewModel =
         FlagsViewModel(
             authRepository = auth,
@@ -3562,9 +3719,7 @@ class FlagsViewModelTest {
             superFavoriteListMapper = SuperFavoriteListMapper(flags, forum, prefs),
             messagesRepository = messages,
             mpStorageRepository = mpStorage,
-            refreshCadence = FlagRefreshCadence(FlagRefreshClock {
-                Duration.between(start, fixedClock.instant()).toNanos()
-            }),
+            refreshCadence = FlagRefreshCadence(refreshClock),
             flagTopicReturn = FlagTopicReturn(),
             externalScope = externalScope,
             refreshDiagnostics = FlagRefreshDiagnostics(diagnostics, networkActions = networkActions),
@@ -3932,7 +4087,7 @@ class FlagsViewModelTest {
         ): Flow<ForumResult<TopicListPage>> =
             MutableSharedFlow<ForumResult<TopicListPage>>(replay = 1).asSharedFlow()
 
-        override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int) = Unit
+        override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int, silent: Boolean) = Unit
 
         override suspend fun prefetchTopicList(cat: Int, subcat: Int?, page: Int) = Unit
 
@@ -3980,6 +4135,7 @@ class FlagsViewModelTest {
         private val funnyEmpty = MutableStateFlow(funnyEmptyState)
         private val glyphStyle = MutableStateFlow(flagGlyphStyle)
         private val loadingBar = MutableStateFlow(showLoadingBar)
+        private val unreadBold = MutableStateFlow(false)
         private val perTypeGroup: Map<FlagType, MutableStateFlow<Boolean?>> =
             FlagType.entries.associateWith { MutableStateFlow<Boolean?>(null) }
         private val perTypeHide: Map<FlagType, MutableStateFlow<Boolean?>> =
@@ -4039,21 +4195,23 @@ class FlagsViewModelTest {
                 }
             }
             // #603 audit — fold in the GLOBAL appearance fields the DT/Super path must preserve.
-            val appearance = combine(markerStyle, glyphStyle, loadingBar) { marker, glyph, bar ->
-                Triple(marker, glyph, bar)
+            val appearance = combine(markerStyle, glyphStyle, loadingBar, unreadBold) { marker, glyph, bar, bold ->
+                FlagsViewSettings(
+                    markerStyle = marker,
+                    flagGlyphStyle = glyph,
+                    showLoadingBar = bar,
+                    unreadBold = bold,
+                )
             }
             return combine(
                 layout,
                 perTypeUnread.getValue(type),
                 appearance,
-            ) { (group, hide), unread, (marker, glyph, bar) ->
-                FlagsViewSettings(
+            ) { (group, hide), unread, globals ->
+                globals.copy(
                     groupByCategory = group,
                     hideReadCategories = hide,
                     unreadOnly = unread ?: defaultUnreadOnly(type),
-                    markerStyle = marker,
-                    flagGlyphStyle = glyph,
-                    showLoadingBar = bar,
                 )
             }
         }
@@ -4090,6 +4248,9 @@ class FlagsViewModelTest {
         override suspend fun setFlagsSingleLineTitle(enabled: Boolean) = Unit
         override suspend fun setFlagsCategoryBandStyle(style: CategoryBandStyle) = Unit
         override suspend fun setFlagsMarkerBorder(enabled: Boolean) = Unit
+        override suspend fun setFlagsUnreadBold(enabled: Boolean) {
+            unreadBold.value = enabled
+        }
         override suspend fun setFlagsShowLoadingBar(enabled: Boolean) {
             loadingBar.value = enabled
         }

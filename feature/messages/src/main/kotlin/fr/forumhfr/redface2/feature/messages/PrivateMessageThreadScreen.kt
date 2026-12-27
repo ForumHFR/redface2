@@ -74,17 +74,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.compose.currentStateAsState
-import fr.forumhfr.redface2.core.domain.author.isRf2Creator
 import fr.forumhfr.redface2.core.domain.author.resolveAuthorRolePill
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.domain.editor.PendingInlineQuoteRequest
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
-import fr.forumhfr.redface2.core.domain.messages.PrivateMessageThreadPage
 import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.model.AuthorRole
@@ -99,15 +94,15 @@ import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.feedback.showAcknowledgement
 import fr.forumhfr.redface2.core.ui.icon.RedfaceIconDefaults
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.core.ui.pager.PageFab
 import fr.forumhfr.redface2.core.ui.pager.PageFabDefaults
 import fr.forumhfr.redface2.core.ui.pager.PageNavigation
 import fr.forumhfr.redface2.core.ui.pager.PageNavigationActions
-import fr.forumhfr.redface2.core.ui.post.AuthorRolePill
-import fr.forumhfr.redface2.core.ui.post.CreatorPseudoText
 import fr.forumhfr.redface2.core.ui.post.HiddenPostCard
 import fr.forumhfr.redface2.core.ui.post.PostActionRow
 import fr.forumhfr.redface2.core.ui.post.PostActions
+import fr.forumhfr.redface2.core.ui.post.PostAuthorPseudo
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBand
 import fr.forumhfr.redface2.core.ui.post.PostIdentityHeader
 import fr.forumhfr.redface2.core.ui.post.PostImageActions
@@ -157,6 +152,7 @@ fun PrivateMessageThreadScreen(
     isMultiRecipientHint: Boolean,
     onLoaded: () -> Unit,
     onBack: () -> Unit,
+    isCurrentRoute: () -> Boolean = { true },
     pendingSubmitResult: PrivateMessageSubmitResult? = null,
     onSubmitResultConsumed: (PrivateMessageSubmitResult) -> Unit = {},
     onReply: (threadId: Int, page: Int) -> Unit,
@@ -182,18 +178,20 @@ fun PrivateMessageThreadScreen(
     /** #182 — opens the fullscreen viewer while preserving the MP no-disk-cache policy. */
     onOpenImageViewer: (ImageViewerRequest) -> Unit = {},
     topBarActions: @Composable (() -> Unit)? = null,
-) {
-    val viewModel = hiltViewModel<PrivateMessageThreadViewModel, PrivateMessageThreadViewModel.Factory>(
+    viewModel: PrivateMessageThreadViewModel = hiltViewModel<
+        PrivateMessageThreadViewModel, PrivateMessageThreadViewModel.Factory
+    >(
         creationCallback = { factory -> factory.create(request) },
-    )
+    ),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val mode = state.mode
-    val networkLoadedThread = mode.networkLoadedThreadOrNull()
+    val source = (mode as? PrivateMessageThreadUiState.Mode.Content)?.source
 
-    PrivateMessageThreadPrefetchLifecycleGate(viewModel::setPrefetchActive)
-
-    LaunchedEffect(networkLoadedThread) {
-        if (networkLoadedThread != null) onLoaded()
+    ActivePageEffects(isCurrentRoute(), viewModel::setPageActive) {
+        LaunchedEffect(viewModel, state.pageGeneration, source) {
+            if (isCurrentRoute() && viewModel.consumeNetworkLoad(state.pageGeneration)) onLoaded()
+        }
     }
 
     // #1040 lot 6 — editor→retained-ViewModel handoff. The event id keys one consumption even when
@@ -332,29 +330,6 @@ internal fun PrivateMessageSubmitResultEffect(
         }
     }
 }
-
-/**
- * ADR-013 foreground gate. The ViewModel may outlive this composition in the navigation back stack,
- * so authenticated prefetch is enabled only while the owning entry is composed and RESUMED.
- */
-@Composable
-internal fun PrivateMessageThreadPrefetchLifecycleGate(onActiveChanged: (Boolean) -> Unit) {
-    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val currentOnActiveChanged by rememberUpdatedState(onActiveChanged)
-    val active = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
-    DisposableEffect(active) {
-        if (active) currentOnActiveChanged(true)
-        onDispose {
-            if (active) currentOnActiveChanged(false)
-        }
-    }
-}
-
-/** Cache content is display-only; navigation/badge callbacks belong to the network revalidation. */
-internal fun PrivateMessageThreadUiState.Mode.networkLoadedThreadOrNull() =
-    (this as? PrivateMessageThreadUiState.Mode.Content)
-        ?.takeIf { it.source == PrivateMessageThreadPage.Source.NETWORK }
-        ?.thread
 
 /**
  * Host-owned basket snapshot for [PrivateMessageThreadContent], including the last blacklist
@@ -1982,16 +1957,12 @@ internal fun MessageCard(
         null
     }
     // #1050 — same #874 P1 gesture as the topic card: the EgoPost a11y marker is a StateDescription
-    // on the identity node (TalkBack traverses it first), never a heading. The fallback pseudo or
-    // creator slot stays the card's exactly-one heading (#884, pinned by MessageCardShellSmokeTest).
+    // on the identity node (TalkBack traverses it first), never a heading. The pseudo
+    // stays the card's exactly-one heading (#884, pinned by MessageCardShellSmokeTest).
     val egoPostStateDescription = stringResource(R.string.messages_post_ego_state_description)
     val moderationPostStateDescription =
         stringResource(R.string.messages_post_moderation_state_description)
     val citedCount = message.citedCount ?: 0
-    // #221 — canonical creator detection (case / format-char / NBSP insensitive) runs once per
-    // author, not on every recomposition of this hot list row. Creators and staff need a pseudo
-    // slot (gold leaf or neutral Text + role pill); everyone else keeps the neutral fallback.
-    val isCreator = remember(message.author) { isRf2Creator(message.author) }
     val authorRole = remember(message.author, message.isModerationPost, staffByPseudo) {
         resolveAuthorRolePill(
             author = message.author,
@@ -2046,9 +2017,6 @@ internal fun MessageCard(
                 containerColor = bandColors.containerColor,
                 contentColor = bandColors.contentColor,
             ) {
-                // A creator supplies the shared gold pseudo leaf; a non-creator staff supplies a
-                // neutral Text beside its pill; everyone else uses the neutral fallback. Per the
-                // slot contract, the real pseudo node owns the profile tap and exactly one heading.
                 PostIdentityHeader(
                     author = message.author,
                     avatarUrl = message.avatarUrl,
@@ -2059,51 +2027,16 @@ internal fun MessageCard(
                     ),
                     onAvatarClick = onOpenProfile,
                     onAvatarClickLabel = openProfileLabel,
-                    onAuthorClick = onOpenProfile,
-                    onAuthorClickLabel = openProfileLabel,
                     supportingContentColorOverride = supportingContentColorOverride,
                     actions = actions.forHeader(postActions),
-                    pseudo = if (isCreator || authorRole != null) {
-                        {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val pseudoModifier = (
-                                    if (onOpenProfile != null) {
-                                        Modifier
-                                            .weight(weight = 1f, fill = false)
-                                            .clickable(
-                                                onClick = onOpenProfile,
-                                                role = Role.Button,
-                                                onClickLabel = openProfileLabel,
-                                            )
-                                    } else {
-                                        Modifier.weight(weight = 1f, fill = false)
-                                    }
-                                    ).semantics { heading() }
-                                if (isCreator) {
-                                    CreatorPseudoText(
-                                        author = message.author,
-                                        modifier = pseudoModifier,
-                                        colorOverride = supportingContentColorOverride,
-                                    )
-                                } else {
-                                    Text(
-                                        text = message.author,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = pseudoModifier,
-                                    )
-                                }
-                                authorRole?.let { AuthorRolePill(role = it) }
-                            }
-                        }
-                    } else {
-                        null
+                    pseudo = {
+                        PostAuthorPseudo(
+                            author = message.author,
+                            role = authorRole,
+                            onClick = onOpenProfile,
+                            onClickLabel = openProfileLabel,
+                            sheenOverride = moderationOverride?.contentColor,
+                        )
                     },
                     // #1117 — strict topic parity: one explicit 48.dp menu target in the header,
                     // and no competing card-wide long press that can collide with text selection.

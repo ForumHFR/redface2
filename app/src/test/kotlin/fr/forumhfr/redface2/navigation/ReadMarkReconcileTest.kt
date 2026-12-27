@@ -234,6 +234,31 @@ class ReadMarkReconcileTest {
     }
 
     @Test
+    fun `a conversation kept open in another tab turns unread again after a second reply`() {
+        // Opened from Drapeaux, then read again there after the inbox dropped its first mark.
+        var openDates = mapOf(10 to opened)
+        var marks = emptyMap<Int, Instant>().withReadMark(10, openDates)
+        openDates = openDates - 10
+
+        // The inbox gives dates to the minute.
+        val firstReply = opened.plusSeconds(60)
+        val first = reconcilePass(
+            marks, lastReconciled = 0, generation = 1,
+            freshConversations = listOf(conversation(threadId = 10, date = firstReply, hasUnread = true)),
+        )
+        assertTrue("the first reply drops the mark", first.marks.isEmpty())
+        openDates = openDates + first.newerDates
+
+        marks = first.marks.withReadMark(10, openDates)
+        assertEquals("the new mark keeps the date of the reply just read", firstReply, marks[10])
+
+        val echo = listOf(conversation(threadId = 10, date = firstReply, hasUnread = true))
+        assertEquals(marks, reconcilePass(marks, 1, generation = 2, freshConversations = echo).marks)
+        val secondReply = listOf(conversation(threadId = 10, date = firstReply.plusSeconds(60), hasUnread = true))
+        assertTrue(reconcilePass(marks, 2, generation = 3, freshConversations = secondReply).marks.isEmpty())
+    }
+
+    @Test
     fun `C1 - a re-open does not re-decrement the badge once the unread-on-open flag is consumed`() {
         // (C1, 4-flavor MAJOR) — unreadOnOpenThreadIds is a PER-OPEN pending : onThreadLoaded consumes
         // it once the decrement decision is made. Without that, after #531 drops the read mark a re-open

@@ -280,8 +280,11 @@ class FlagsViewModel @Inject constructor(
     val dtDisplayState: StateFlow<DtListUiState> = dtDisplaySnapshot.map { it.state }
         .stateIn(viewModelScope, SharingStarted.Eagerly, DtListUiState.Loading)
 
-    /** One-shot guard so re-entering the composition (recomposition, ON_RESUME) does not re-scan. */
-    private var dtFetchStarted = false
+    /** When the DT list was last asked for; null when the next opening has to load it. */
+    private var dtFetchedAt: Long? = null
+
+    /** MPStorage entries of the last full load, joined again to the inbox when coming back to DT. */
+    private var dtStorageEntries: List<MpStorageFlagEntry> = emptyList()
 
     /**
      * #6 Codex review — the in-flight DT fetch and a monotonic generation counter, together guarding
@@ -367,9 +370,9 @@ class FlagsViewModel @Inject constructor(
     val flagsViewSettings: StateFlow<FlagsViewSettings> = selectedTab
         .flatMapLatest { tab ->
             when (val type = tab.flagType) {
-                // #603 audit fix — DT/Super (no real FlagType) must KEEP the 7 GLOBAL appearance
+                // #603 audit fix — DT/Super (no real FlagType) must KEEP the 8 GLOBAL appearance
                 // fields (markerStyle, flagGlyphStyle, plusLusIndicatorStyle, showLoadingBar,
-                // markerBorder, singleLineTitle, categoryBandStyle). Resolving via CYAN carries them
+                // markerBorder, singleLineTitle, categoryBandStyle, unreadBold). Resolving via CYAN carries them
                 // verbatim (they are type-agnostic on every resolution path); the per-type triplet
                 // is then overwritten with the GLOBAL group/hide and an inert unreadOnly. Without
                 // this, a user who turned the loading bar OFF (#728) or picked glyph=Dot / +lus=Eye
@@ -613,7 +616,7 @@ class FlagsViewModel @Inject constructor(
         val filteredFlags = combine(flags, unreadOnlyFlow) { result, unreadOnly ->
             FilteredFlags(
                 result = filterUnreadOnly(result, unreadOnly),
-                // The « +lus » override: under « masquer les catégories sans non-lu », keep the
+                // The « +lus » override: under « masquer les catégories vides », keep the
                 // fully-read categories whenever the tab shows read topics (unreadOnly off). Showing
                 // read topics is an explicit user choice on EVERY real type since the #751 re-tap
                 // shortcut, so this filter must not hide them right back. It used to be CYAN-only
@@ -901,27 +904,19 @@ class FlagsViewModel @Inject constructor(
      * an independent cold flow that can race the still-in-flight master write).
      */
     fun setFlagsGroupByCategory(enabled: Boolean) {
-        val type = _selectedTab.value.flagType
+        val tab = _selectedTab.value
         viewModelScope.launch {
-            if (type != null && flagsPerTabOverride.value) {
-                userPreferencesRepository.setFlagsGroupByCategoryForType(type, enabled)
-            } else {
-                userPreferencesRepository.setFlagsGroupByCategory(enabled)
-            }
+            userPreferencesRepository.setGroupByCategory(tab, flagsPerTabOverride.value, enabled)
         }
     }
 
-    /** Bottom-sheet write for « masquer les catégories sans non-lu » (#309). Same routing as
+    /** Bottom-sheet write for « masquer les catégories vides » (#309). Same routing as
      * [setFlagsGroupByCategory]: per-type when [flagsPerTabOverride] is on and the tab is real, else
      * global. */
     fun setFlagsHideReadCategories(enabled: Boolean) {
-        val type = _selectedTab.value.flagType
+        val tab = _selectedTab.value
         viewModelScope.launch {
-            if (type != null && flagsPerTabOverride.value) {
-                userPreferencesRepository.setFlagsHideReadCategoriesForType(type, enabled)
-            } else {
-                userPreferencesRepository.setFlagsHideReadCategories(enabled)
-            }
+            userPreferencesRepository.setHideReadCategories(tab, flagsPerTabOverride.value, enabled)
         }
     }
 
@@ -958,6 +953,11 @@ class FlagsViewModel @Inject constructor(
     /** Bottom-sheet write for the GLOBAL « marker outline » toggle (#690) — one value for every tab. */
     fun setFlagsMarkerBorder(enabled: Boolean) {
         viewModelScope.launch { userPreferencesRepository.setFlagsMarkerBorder(enabled) }
+    }
+
+    /** Bottom-sheet write for the GLOBAL « unread titles in bold » toggle (#1824). */
+    fun setFlagsUnreadBold(enabled: Boolean) {
+        viewModelScope.launch { userPreferencesRepository.setFlagsUnreadBold(enabled) }
     }
 
     /** Bottom-sheet write for the GLOBAL « afficher la barre de chargement » toggle (#728). */
@@ -1516,25 +1516,30 @@ class FlagsViewModel @Inject constructor(
 
     /**
      * #6 — the screen calls this when the « DT » tab is OPENED (a stable [LaunchedEffect], not the
-     * raw composition). Loads the MultiMP conversations once per session: re-entering the
-     * composition reuses the already-loaded state ([dtFetchStarted] guard). The fan-out (inbox page
-     * + MPStorage scan) is deliberately kept off the per-category auto-refresh path. Use
-     * [refreshDt] for an explicit user re-pull.
+     * raw composition). Coming back reuses the loaded list for the automatic window of the other
+     * tabs, then reads the inbox page again behind the rows on screen: this ViewModel outlives a tab
+     * switch, so nothing else would. MPStorage is left alone there, since finding its document can
+     * cost 50 inbox pages, and a load still running is never restarted. The full fan-out stays on the
+     * first opening and on [refreshDt], the explicit user re-pull.
      */
     fun onDtTabOpened() {
         updateFlagsSession(authState.value)
-        if (dtFetchStarted) return
-        loadDt(isRefresh = false)
+        val fetchedAt = dtFetchedAt
+        when {
+            fetchedAt == null -> loadDt(DtLoad.COLD)
+            dtFetchJob?.isActive == true -> Unit
+            !refreshCadence.isWithinAutomaticWindow(fetchedAt) -> loadDt(DtLoad.SILENT)
+        }
     }
 
     /**
      * Explicit user-driven reload of the DT list (pull-to-refresh / retry), bypassing the guard.
-     * [isRefresh] keeps the current content visible under the `PullToRefreshBox` indicator instead of
+     * [DtLoad.PULL] keeps the current content visible under the `PullToRefreshBox` indicator instead of
      * blanking it to a cold spinner (#546 directive XaTriX) — the retry CTA path also lands here, so
      * the (already-Error) state is simply re-loaded; only a refresh-over-content needs the no-blank.
      */
     fun refreshDt() {
-        loadDt(isRefresh = true)
+        loadDt(DtLoad.PULL)
     }
 
     /**
@@ -1561,8 +1566,8 @@ class FlagsViewModel @Inject constructor(
      * DT » settings toggle description (`settings_flags_show_dt_section_description`, #662), and the
      * empty-state copy (`flags_dt_empty_subtitle`) assumes that semantics.
      */
-    private fun loadDt(isRefresh: Boolean) {
-        dtFetchStarted = true
+    private fun loadDt(mode: DtLoad) {
+        dtFetchedAt = refreshCadence.nowNanos()
         // Latest-wins: cancel any in-flight DT fetch and out-generation it so a previous load's
         // late completion is ignored (two rapid refreshDt, or a refresh racing a still-running open).
         dtFetchJob?.cancel()
@@ -1570,15 +1575,15 @@ class FlagsViewModel @Inject constructor(
         val account = observedPseudo
         // #546 — a user refresh keeps the current content visible (the PullToRefreshBox indicator
         // anchors over it); a cold open shows the centered spinner. So only the cold path writes
-        // Loading, and the refresh path raises [_dtIsRefreshing] instead.
-        if (isRefresh) {
-            _dtIsRefreshing.value = true
-        } else {
-            _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
+        // Loading, and the refresh path raises [_dtIsRefreshing] instead. A return shows neither.
+        when (mode) {
+            DtLoad.COLD -> _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
+            DtLoad.PULL -> _dtIsRefreshing.value = true
+            DtLoad.SILENT -> Unit
         }
         dtFetchJob = viewModelScope.launch {
             try {
-                loadDtBody(generation, account)
+                loadDtBody(generation, account, mode)
             } finally {
                 // Clear the refresh indicator only for the LIVE generation: a load cancelled by a
                 // newer refreshDt or an account switch (resetDtState bumped the generation and already
@@ -1589,13 +1594,13 @@ class FlagsViewModel @Inject constructor(
     }
 
     /**
-     * Body of [loadDt], extracted so the [isRefresh] indicator bookkeeping (the `try`/`finally`) stays
+     * Body of [loadDt], extracted so the [_dtIsRefreshing] indicator bookkeeping (the `try`/`finally`) stays
      * out of the fetch logic and the cyclomatic budget. Publishes only for the still-live [generation]
      * (stale-write guard, cf. [loadDt] KDoc): a fetch invalidated by an account switch or a newer
      * refresh never overwrites the current session's state.
      */
     @Suppress("ReturnCount") // The stale-write generation guards are the natural shape of this fetch.
-    private suspend fun loadDtBody(generation: Int, account: String?) {
+    private suspend fun loadDtBody(generation: Int, account: String?, mode: DtLoad) {
         val inboxMulti = try {
             messagesRepository.getPrivateMessageList(page = DT_INBOX_PAGE)
                 .items
@@ -1606,8 +1611,9 @@ class FlagsViewModel @Inject constructor(
             // Reset the guard so a retry can re-run; the inbox is the list's only hard source.
             // Only the live generation may publish — a fetch invalidated by an account switch
             // (resetDtState bumped the generation) must not overwrite the new session's Loading.
-            if (generation == dtGeneration) {
-                dtFetchStarted = false
+            // A silent read keeps the rows it could not replace, and tries again after the window.
+            if (generation == dtGeneration && mode != DtLoad.SILENT) {
+                dtFetchedAt = null
                 _dtListState.value = DtSnapshot(account, DtListUiState.Error(error))
             }
             return
@@ -1617,10 +1623,11 @@ class FlagsViewModel @Inject constructor(
         // union degrades to the inbox rows alone (no resume badge, no orphan rows). The list is
         // never blocked. NOTE: no early-return on an empty inbox — orphan MPStorage entries may
         // still populate the list (a page-1 box without any MultiMP is NOT necessarily Empty).
-        val entries = fetchStorageEntries()
+        val entries = if (mode == DtLoad.SILENT) dtStorageEntries else fetchStorageEntries()
         // Re-check the generation AFTER the (suspending) storage scan too: the account may have
         // switched while the scan was in flight, so the stale result must not republish.
         if (generation != dtGeneration) return
+        dtStorageEntries = entries
 
         val items = buildDtItems(inboxMulti, entries)
         if (items.isEmpty()) {
@@ -1795,7 +1802,8 @@ class FlagsViewModel @Inject constructor(
         dtFetchJob?.cancel()
         dtFetchJob = null
         dtGeneration++
-        dtFetchStarted = false
+        dtFetchedAt = null
+        dtStorageEntries = emptyList()
         _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
         // Clear any in-flight refresh indicator (the cancelled fetch's finally is out-generationed
         // and won't). KEEP [_dtUnreadOnly] — it is a display preference, not session data, so an
@@ -1990,6 +1998,9 @@ sealed interface RemoveFlagEvent {
  * MPStorage scan) — see the rapport / follow-up note.
  */
 private const val DT_INBOX_PAGE = 1
+
+/** What a DT load shows: a spinner on an empty tab, the pull indicator, or nothing on a return. */
+private enum class DtLoad { COLD, PULL, SILENT }
 
 /** Stamp the scan at launch so a delayed display emission cannot cross an account change. */
 internal data class DtSnapshot(val account: String?, val state: DtListUiState) {

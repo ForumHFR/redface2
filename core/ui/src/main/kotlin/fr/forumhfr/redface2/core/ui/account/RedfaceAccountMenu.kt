@@ -128,7 +128,7 @@ fun RedfaceAccountMenu(
                 text = stringResource(R.string.account_menu_version_footer, versionName, versionCode),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(MENU_TEXT_PADDING),
             )
         }
     }
@@ -260,7 +260,7 @@ private fun AccountStatusHeader(authState: AuthState?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(HEADER_PADDING),
+            .padding(MENU_TEXT_PADDING),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
     ) {
@@ -295,4 +295,6 @@ private val AVATAR_BORDER_WIDTH = 1.dp
 // minimum without changing the painted badge — `Surface(onClick = ...)` does NOT inject that minimum
 // on its own (cf. M3 docs, Codex rereview on PR #207).
 private val BADGE_SIZE = 32.dp
-private val HEADER_PADDING = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+
+/** The two inert lines of the menu start with its actions: 12 dp is [DropdownMenuItem]'s own padding. */
+private val MENU_TEXT_PADDING = PaddingValues(horizontal = 12.dp, vertical = 8.dp)

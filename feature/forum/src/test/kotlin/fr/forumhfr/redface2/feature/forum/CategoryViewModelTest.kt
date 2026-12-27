@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -1476,6 +1477,85 @@ class CategoryViewModelTest {
     }
 
     @Test
+    fun `tab return refreshes the current listing once and keeps the rows until the new anchor arrives`() = runTest {
+        val repo = FakeForumRepository()
+        val vm = categoryVm(repo, request = CategoryRequest(23, 550))
+        val old = topicSummary(42, "Topic").copy(
+            totalPages = 2, hasUnread = true, lastReadPage = 1, lastPostReadId = 10L,
+        )
+        val fresh = old.copy(hasUnread = false, lastReadPage = 2, lastPostReadId = 20L, lastReplyAuthor = "new")
+        val listing = EMPTY_PAGE.copy(page = 2, totalTopics = 60, topics = listOf(old))
+        vm.uiState.test {
+            vm.onCategoryOpened(1)
+            vm.selectPage(2)
+            vm.updateSearchQuery("Topic")
+            repo.emitTopicList(23, 550, 2, ForumResult.Success(listing))
+            awaitContent { it.filteredTopics == listOf(old) }
+            vm.onCategoryOpened(1)
+            val passingThrough = launch { vm.onCategoryOpened(2) }
+            testScheduler.runCurrent()
+            passingThrough.cancel()
+            assertTrue(repo.refreshTopicListCalls.isEmpty())
+            // Popping a topic does not increment the tab arrival.
+            vm.onCategoryOpened(2)
+            vm.onCategoryOpened(2)
+            assertEquals(listOf(Triple(23, 550, 2)), repo.refreshTopicListCalls)
+            assertTrue(repo.refreshSubcategoriesCalls.isEmpty())
+            repo.emitTopicList(23, 550, 2, ForumResult.Loading)
+            assertEquals(listOf(old), vm.uiState.value.filteredTopics)
+            repo.emitTopicList(23, 550, 2, ForumResult.Success(listing.copy(topics = listOf(fresh))))
+            val returned = awaitContent { it.filteredTopics == listOf(fresh) }
+            assertEquals(2, returned.page)
+            assertEquals("Topic", returned.searchQuery)
+            vm.onCategoryOpened(4)
+            assertTrue(repo.lastRefreshSilent)
+            assertEquals(listOf(fresh), vm.uiState.value.filteredTopics)
+            vm.refresh()
+            assertFalse(repo.lastRefreshSilent)
+            repo.emitTopicList(23, 550, 2, ForumResult.Failure(IOException()))
+            awaitContent { it.topics is TopicsUiState.Error }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `leaving a category before its first resume still refreshes it on return`() = runTest {
+        val repo = FakeForumRepository()
+        val vm = categoryVm(repo)
+        vm.uiState.test {
+            vm.recordFirstArrival(1)
+            repo.emitTopicList(23, null, 1, ForumResult.Success(EMPTY_PAGE))
+            awaitContent { it.topics is TopicsUiState.Content }
+            vm.recordFirstArrival(2)
+            vm.onCategoryOpened(2)
+            assertEquals(listOf(Triple(23, null, 1)), repo.refreshTopicListCalls)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `tab return refreshes only the visible flag bucket and skips an in-flight fetch`() = runTest {
+        val repo = FakeForumRepository()
+        val vm = categoryVm(repo, auth = FakeAuthRepository(AuthState.Authenticated("reader")))
+        vm.uiState.test {
+            vm.onCategoryOpened(1)
+            vm.selectFlagFilter(CategoryFlagFilter.READ)
+            awaitContent { it.flagFilterTopics is TopicsUiState.Content }
+            val gate = CompletableDeferred<Unit>()
+            repo.suspendNextFlagFetchUntil = gate
+            vm.onCategoryOpened(2)
+            vm.onCategoryOpened(3)
+            assertEquals(List(2) { Triple(23, null, FlagFilterBucket.READ) }, repo.getFlagFilteredTopicsCalls)
+            assertTrue(repo.refreshTopicListCalls.isEmpty())
+            assertTrue(vm.uiState.value.flagFilterTopics is TopicsUiState.Content)
+            repo.flagFilterResponder = { _, _, _ -> ForumResult.Failure(IOException()) }
+            gate.complete(Unit)
+            assertTrue(vm.uiState.value.flagFilterTopics is TopicsUiState.Content)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `isRefreshing flips true during refresh and false after`() = runTest {
         val repo = FakeForumRepository()
         val vm = newCategoryViewModel(
@@ -1770,12 +1850,7 @@ class CategoryViewModelTest {
     }
 
     @Test
-    fun `prefetch is cancelled when the screen is left (issue #108)`() = runTest {
-        // The prefetch coroutine lives on `viewModelScope`. Issue #108's acceptance
-        // criterion is "le prefetch est annulé quand l'utilisateur quitte la page".
-        // We simulate that by calling `ViewModel.clear()` (the API the framework
-        // uses on screen leave) and verifying the in-flight prefetch sees a
-        // [CancellationException].
+    fun `leaving a retained category cancels prefetch and defers late content until visible (#108)`() = runTest {
         val cancelObserved = kotlinx.coroutines.CompletableDeferred<Unit>()
         val repo = FakeForumRepository().apply {
             prefetchHook = { _, _, _ ->
@@ -1805,23 +1880,25 @@ class CategoryViewModelTest {
         // Prefetch must have launched and be suspended on awaitCancellation().
         assertEquals(listOf(Triple(23, 550, 2)), repo.prefetchTopicListCalls)
 
-        // Simulate the screen leaving by routing the existing ViewModel through a
-        // ViewModelStore. `ViewModelStore.clear()` is the public API the framework
-        // uses on screen leave : it walks every stored ViewModel and triggers the
-        // internal clear path that cancels `viewModelScope` and calls `onCleared()`.
-        val store = androidx.lifecycle.ViewModelStore()
-        androidx.lifecycle.ViewModelProvider(
-            store,
-            object : androidx.lifecycle.ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = vm as T
-            },
-        ).get(CategoryViewModel::class.java)
-        store.clear()
-
+        vm.setPrefetchActive(false)
         kotlinx.coroutines.withTimeout(AWAIT_CONTENT_TIMEOUT_MS) {
             cancelObserved.await()
         }
+        repo.prefetchHook = null
+        vm.setPrefetchActive(true)
+        vm.setPrefetchActive(false)
+        vm.setPrefetchActive(true)
+        assertEquals(1, repo.prefetchTopicListCalls.size)
+        testScheduler.advanceTimeBy(301)
+        assertEquals(2, repo.prefetchTopicListCalls.size)
+        vm.setPrefetchActive(false)
+        repo.emitTopicList(23, 550, 1, ForumResult.Success(multiPage.copy(totalTopics = 180)))
+        assertEquals(2, repo.prefetchTopicListCalls.size)
+        vm.setPrefetchActive(true)
+        assertEquals(3, repo.prefetchTopicListCalls.size)
+        vm.setPrefetchActive(false)
+        vm.setPrefetchActive(true)
+        assertEquals(3, repo.prefetchTopicListCalls.size)
     }
 
     @Test
@@ -2388,7 +2465,7 @@ class CategoryViewModelTest {
         userPreferencesRepository = userPreferencesRepository,
         favorites = CategoryFavoriteDependencies(favoritePositionResolver, flagRepository, externalScope),
         networkActions = networkActions,
-    )
+    ).also { it.setPrefetchActive(true) }
 
     private companion object {
         val FAVORITE_CONTEXT = FlagAddContext(23, 550, 42, 1, 200, 1, postIndex = 1)
@@ -2517,7 +2594,11 @@ class CategoryViewModelTest {
             return topicListFlow(cat, subcat, page).asSharedFlow()
         }
 
-        override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int) {
+        var lastRefreshSilent = false
+            private set
+
+        override suspend fun refreshTopicList(cat: Int, subcat: Int?, page: Int, silent: Boolean) {
+            lastRefreshSilent = silent
             refreshTopicListCalls = refreshTopicListCalls + Triple(cat, subcat, page)
         }
 

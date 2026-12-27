@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -33,11 +34,15 @@ internal val LocalChristmasSweater = staticCompositionLocalOf<SweaterYarn?> { nu
 @ReadOnlyComposable
 fun isChristmasSweaterOn(): Boolean = LocalChristmasSweater.current != null
 
-/** Background of a floating top bar: plain wool in season, else the screen's own [brush]. */
+/**
+ * Background of a floating top bar: plain wool in season, else the screen's own [brush]. [alpha] is read
+ * while drawing, so animating it redraws the bar without recomposing its content.
+ */
 @Composable
 @ReadOnlyComposable
-fun Modifier.topBarBackground(brush: Brush): Modifier =
-    LocalChristmasSweater.current?.let { yarn -> background(yarn.bar) } ?: background(brush)
+fun Modifier.topBarBackground(brush: Brush, alpha: () -> Float = { 1f }): Modifier =
+    LocalChristmasSweater.current?.let { yarn -> background(yarn.bar) }
+        ?: drawBehind { drawRect(brush, alpha = alpha()) }
 
 const val CHRISTMAS_SWEATER_BAND_TAG = "christmas_sweater_band"
 const val CHRISTMAS_STATUS_BAR_TAG = "christmas_status_bar"

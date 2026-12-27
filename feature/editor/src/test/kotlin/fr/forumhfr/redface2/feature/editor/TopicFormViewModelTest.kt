@@ -4576,6 +4576,7 @@ class TopicFormViewModelTest {
         override suspend fun setFlagsSingleLineTitle(enabled: Boolean) = Unit
         override suspend fun setFlagsCategoryBandStyle(style: CategoryBandStyle) = Unit
         override suspend fun setFlagsMarkerBorder(enabled: Boolean) = Unit
+        override suspend fun setFlagsUnreadBold(enabled: Boolean) = Unit
         override suspend fun setFlagsShowLoadingBar(enabled: Boolean) = Unit
         override fun observeAvatarAppearance(): Flow<AvatarAppearance> = MutableStateFlow(AvatarAppearance())
         override suspend fun setAvatarBorder(enabled: Boolean) = Unit

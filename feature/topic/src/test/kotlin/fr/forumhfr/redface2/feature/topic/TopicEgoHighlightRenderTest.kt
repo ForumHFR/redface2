@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import fr.forumhfr.redface2.core.domain.ego.deriveEgoCanonicalPseudo
 import fr.forumhfr.redface2.core.domain.ego.isEgoPost
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
@@ -33,6 +34,9 @@ import fr.forumhfr.redface2.core.ui.post.PostIdentityBandContainerColorKey
 import fr.forumhfr.redface2.core.ui.post.PostIdentityBandContentColorKey
 import fr.forumhfr.redface2.core.ui.theme.RedfaceLightColorScheme
 import java.time.Instant
+import java.time.LocalDate
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -101,6 +105,36 @@ class TopicEgoHighlightRenderTest {
         assertIdentityBandContentColor(RedfaceLightColorScheme.onPrimary)
         assertTextColor("01/01/70 01:00", RedfaceLightColorScheme.onPrimary)
         assertTextColor("⋯", RedfaceLightColorScheme.onPrimary)
+    }
+
+    @Test
+    fun `creator pseudo keeps its brush on a vivid header`() {
+        setCard(post = samplePost().copy(author = "XaTriX"), postHeaderEmphasis = PostHeaderEmphasis.VIVID)
+
+        assertNotNull(textStyle("XaTriX").brush)
+    }
+
+    @Test
+    fun `the landing post gets its own green in season, even with vivid headers`() {
+        setCard(
+            post = samplePost().copy(author = "XaTriX"),
+            highlighted = true,
+            postHeaderEmphasis = PostHeaderEmphasis.VIVID,
+            today = LocalDate.of(2026, 12, 25),
+        )
+
+        assertIdentityBandColor(Color(0xFFDDE8B0))
+        assertIdentityBandContentColor(Color(0xFF2A3408))
+        assertNotNull(textStyle("XaTriX").brush)
+    }
+
+    @Test
+    fun `creator pseudo is plain white on a moderation header`() {
+        val post = samplePost(isModerationPost = true).copy(author = "XaTriX")
+        setCard(post = post, postHeaderEmphasis = PostHeaderEmphasis.VIVID)
+
+        assertNull(textStyle("XaTriX").brush)
+        assertTextColor("XaTriX", Color.White)
     }
 
     @Test
@@ -314,9 +348,10 @@ class TopicEgoHighlightRenderTest {
         flat: Boolean = false,
         postHeaderEmphasis: PostHeaderEmphasis = PostHeaderEmphasis.SUBTLE,
         staffByPseudo: Map<String, AuthorRole> = emptyMap(),
+        today: LocalDate? = null,
     ) {
         composeTestRule.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false, today = today) {
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     TopicPostCard(
                         post = post,
@@ -353,13 +388,17 @@ class TopicEgoHighlightRenderTest {
     }
 
     private fun assertTextColor(text: String, expected: Color) {
+        org.junit.Assert.assertEquals(expected, textStyle(text).color)
+    }
+
+    private fun textStyle(text: String): TextStyle {
         val layouts = mutableListOf<TextLayoutResult>()
         val action = requireNotNull(
             composeTestRule.onNodeWithText(text, useUnmergedTree = true)
                 .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action,
         )
         assertTrue(action(layouts))
-        org.junit.Assert.assertEquals(expected, layouts.single().layoutInput.style.color)
+        return layouts.single().layoutInput.style
     }
 
     private fun assertStateCount(description: String, expected: Int) {

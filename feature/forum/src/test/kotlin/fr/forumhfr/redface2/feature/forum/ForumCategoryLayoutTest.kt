@@ -84,6 +84,14 @@ class ForumCategoryLayoutTest {
         assertFalse(onlyRegular.shouldShowStickyHeader(filterActive = true))
     }
 
+    @Test
+    fun `rows name the last poster and fall back to the creator when HFR omits it`() {
+        val topic = topic(topicId = 1, isSticky = false)
+
+        assertEquals("last author", topic.listedPseudo())
+        assertEquals("author", topic.copy(lastReplyAuthor = " ").listedPseudo())
+    }
+
     private fun topic(
         topicId: Int,
         isSticky: Boolean,

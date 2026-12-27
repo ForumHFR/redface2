@@ -1,16 +1,25 @@
 package fr.forumhfr.redface2.feature.flags
 
+import android.graphics.Bitmap
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
@@ -24,11 +33,14 @@ import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "fr-rFR-w360dp-h780dp-xxhdpi")
@@ -75,7 +87,7 @@ class FlagsRoutePickerTest {
             RedfaceTheme {
                 FlagsRoute(
                     onOpenFlag = { _, _, _ -> },
-                    onOpenMultiMp = { threadId, _, _ ->
+                    onOpenMultiMp = { threadId, _, _, _ ->
                         verify(exactly = 1) { vm.onFlagOpened() }
                         assertEquals(22, threadId)
                         isCurrentRoute.value = false
@@ -122,6 +134,97 @@ class FlagsRoutePickerTest {
         compose.runOnIdle { payload.value = flagSnapshot(1) }
 
         assertEquals(beforeRefresh, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 0f)
+    }
+
+    // #738 — the fade under the bar is a draw-time change: it must not re-run the bar nor the list.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the bar fade recomposes neither the bar nor the rows`() {
+        val bodies = listOf(".FlagsTopBar (", ".FlagListBody (", ".ForumListRowContent (")
+        payload.value = flagSnapshot(1)
+        val vm = routeViewModel()
+        val mounted = countCompositions(bodies) {
+            compose.setContent {
+                RedfaceTheme { FlagsRoute(onOpenFlag = { _, _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+            }
+            compose.waitForIdle()
+        }
+        assertAllSeen(mounted)
+        compose.mainClock.autoAdvance = false
+
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(20)
+        // The scroll flips the elevation once: that composition starts the fade and is expected.
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        val before = topOfScreen()
+        val counts = countCompositions(bodies) {
+            repeat(FADE_FRAMES) { compose.mainClock.advanceTimeByFrame() }
+        }
+
+        assertFalse("the fade must be running while compositions are counted", before.sameAs(topOfScreen()))
+        assertEquals(bodies.associateWith { 0 }, counts)
+    }
+
+    // #738 — once the puck is out, following the finger only moves its layer.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `dragging the pull puck does not recompose it at each step`() {
+        val bodies = listOf(".FlagsPullIndicator (", ".RedfacePullPuck (", ".RedfaceFace (")
+        payload.value = flagSnapshot(1)
+        val vm = routeViewModel()
+        compose.setContent {
+            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+        }
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val pulledOut = countCompositions(bodies) {
+            list.performTouchInput {
+                down(center)
+                repeat(3) { moveBy(Offset(0f, 30f)) }
+            }
+            compose.waitForIdle()
+        }
+        assertAllSeen(pulledOut)
+
+        val before = topOfScreen()
+        val counts = countCompositions(bodies) {
+            repeat(PULL_STEPS) {
+                list.performTouchInput { moveBy(Offset(0f, 12f)) }
+                compose.waitForIdle()
+            }
+        }
+        val after = topOfScreen()
+        list.performTouchInput { cancel() }
+
+        assertFalse("the puck must follow the finger while compositions are counted", before.sameAs(after))
+        assertEquals(bodies.associateWith { 0 }, counts)
+    }
+
+    /** The tracer does report these bodies when they run, so a later zero is a real zero. */
+    private fun assertAllSeen(counts: Map<String, Int>) =
+        assertTrue("bodies never traced: $counts", counts.values.all { it > 0 })
+
+    /** The strip that holds the bar and the puck. */
+    private fun topOfScreen(): Bitmap {
+        val screen = compose.onRoot().captureToImage().asAndroidBitmap()
+        return Bitmap.createBitmap(screen, 0, 0, screen.width, screen.height / 4)
+    }
+
+    /** Counts how many times each composable body whose trace name contains a key of [names] runs. */
+    @OptIn(InternalComposeTracingApi::class)
+    private fun countCompositions(names: List<String>, block: () -> Unit): Map<String, Int> {
+        val counts = names.associateWith { 0 }.toMutableMap()
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventEnd() = Unit
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                names.filter { it in info }.forEach { counts[it] = counts.getValue(it) + 1 }
+            }
+        })
+        try {
+            block()
+        } finally {
+            Composer.setTracer(null)
+        }
+        return counts
     }
 
     private fun conversation(id: Int) = compose.onNodeWithContentDescription("Conversation #$id.", substring = true)
@@ -184,5 +287,11 @@ class FlagsRoutePickerTest {
             selected.value = firstArg()
             payload.value = FlagsTabListUiState(selected.value, null, "alice")
         }
+    }
+
+    private companion object {
+        /** Shorter than the fade itself, so every sampled frame is an animated one. */
+        const val FADE_FRAMES = 6
+        const val PULL_STEPS = 5
     }
 }

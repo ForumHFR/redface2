@@ -15,12 +15,12 @@ Comment participer au projet.
 
 ## Où en est le projet
 
-Bêta publique **0.77.4** (24 décembre 2026, F-Droid ; soumise à Google Play) et canal dev aligné sur la bêta au 24 décembre 2026. Les phases 0 à 3 de la [roadmap]({{ site.baseurl }}/specs/roadmap) sont livrées, la refonte UI de la phase 4 aussi (Drapeaux [#603](https://github.com/ForumHFR/redface2/issues/603), Topic [#604](https://github.com/ForumHFR/redface2/issues/604), surface de lecture partagée [#1040](https://github.com/ForumHFR/redface2/issues/1040), Éditeur [#1417](https://github.com/ForumHFR/redface2/issues/1417)). Le travail courant est suivi par **milestones de vue** (*Vue · Topic 2*, *Vue · Éditeur 3*, *Vue · Drapeaux 2*, *Vue · Forum 1*, *Vue · MP 1*, *Vue · Réglages 1*, *Vue · Compte HFR 1*, *Infra & dette*). Pour contribuer :
+Bêta publique **0.78.0** (27 décembre 2026, F-Droid ; soumise à Google Play) et canal dev aligné sur la bêta au 27 décembre 2026. Les phases 0 à 3 de la [roadmap]({{ site.baseurl }}/specs/roadmap) sont livrées, la refonte UI de la phase 4 aussi (Drapeaux [#603](https://github.com/ForumHFR/redface2/issues/603), Topic [#604](https://github.com/ForumHFR/redface2/issues/604), surface de lecture partagée [#1040](https://github.com/ForumHFR/redface2/issues/1040), Éditeur [#1417](https://github.com/ForumHFR/redface2/issues/1417)). Le travail courant est suivi par **milestones de vue** (*Vue · Topic 2*, *Vue · Éditeur 3*, *Vue · Drapeaux 2*, *Vue · Forum 1*, *Vue · MP 1*, *Vue · Réglages 1*, *Vue · Compte HFR 1*, *Infra & dette*). Pour contribuer :
 
 - **Implémenter une issue** d'un milestone de vue ouvert (l'issue décrit le contrat HFR mesuré, la spec touchée et la preuve attendue)
 - **Proposer des features** : ouvrir une issue avec le label `feature`
 - **Signaler des oublis ou divergences spec/code** : skill `/spec-reality` ou commentaire d'issue
-- **Capturer des fixtures HFR réelles** via `hfr-mcp` (skill `/parse-fixture`)
+- **Capturer des fixtures HFR réelles** ([procédure](#fixtures-html-pour-le-parser), puis skill `/parse-fixture`)
 
 > Ce guide est la **source canonique du workflow opérationnel** (environnement, tests, rendu visuel, Git). La *méthode* (quoi spécifier / prototyper / TDD) vit dans [methodology.md]({{ site.baseurl }}/specs/methodology) ; la *promotion / release* dans [release.md]({{ site.baseurl }}/guides/release). Ne pas dupliquer le cycle ailleurs.
 
@@ -479,7 +479,10 @@ Mêmes règles que les fixtures HTML : capturées live, **jamais inventées**, n
 
 **Règles :**
 - Les fixtures sont capturées depuis le vrai site HFR, **jamais** fabriquées par une IA ou à la main.
-- Capture via MCP `hfr-mcp` : `hfr_read cat=X post=Y page=Z output=path/to/fixture.html` écrit le HTML brut.
+- Capture du HTML brut : dans le navigateur, ouvrir les outils de développement, onglet Réseau, recharger la page, puis copier la **réponse** de la requête du document. Ne pas utiliser « Enregistrer sous » ni l'inspecteur : le JavaScript de HFR y a déjà modifié le DOM (liens réécrits, par exemple).
+- `curl` convient aussi quand HFR répond sans défi Cloudflare. Vérifier que le fichier contient bien la page (`messagetable` pour un sujet) et non la page d'attente « Just a moment… ».
+- Retirer le script que Cloudflare ajoute parfois avant `</body>` : il ne vient pas de HFR.
+- `hfr-mcp` ne produit pas de fixture HTML : `hfr_read … output=path` écrit le texte mis en forme des messages, pas la réponse du serveur.
 - Chaque fixture est accompagnée d'un fichier `.source.txt` frère ou d'un commentaire HTML en tête précisant `cat`, `post`, `numreponse`, date de capture.
 - Les fixtures loguées ne doivent **jamais** contenir de cookies, tokens `hash_check`, emails, mots de passe, identifiants réels personnels — nettoyer avant commit (voir skill [`/parse-fixture`](https://github.com/ForumHFR/redface2/blob/main/.agents/skills/parse-fixture/SKILL.md) étape 9).
 - Exception contrôlée : les pseudos et profils des comptes de test dédiés publics (`XaTelitte` / `xatelitte`, profil HFR `1214571`) peuvent rester en clair pour conserver la fidélité parser. Ne jamais appliquer cette exception à un compte personnel non dédié.

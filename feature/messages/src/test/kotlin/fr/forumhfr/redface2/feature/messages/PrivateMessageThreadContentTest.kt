@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.selection.LocalTextClassifierCoroutineContext
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -96,8 +97,10 @@ import fr.forumhfr.redface2.core.ui.post.PostCardShellContainerColorKey
 import fr.forumhfr.redface2.core.ui.zoom.rememberPinchZoomState
 import fr.forumhfr.redface2.feature.messages.NoopShadowMagnifier
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.time.Instant
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -849,6 +852,8 @@ class PrivateMessageThreadContentTest {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(
+                    // Otherwise the menu waits for Dispatchers.IO, which waitForIdle() does not (#1646).
+                    LocalTextClassifierCoroutineContext provides EmptyCoroutineContext,
                     LocalTextContextMenuToolbarProvider provides toolbar,
                     LocalQuoteSelectionPreviewParser provides previewParser,
                 ) {
@@ -867,7 +872,7 @@ class PrivateMessageThreadContentTest {
         body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val point = layouts.single().getBoundingBox(0).center
         body.performTouchInput { longClick(point) }
-        compose.waitUntil(timeoutMillis = 5_000) { menu != null }
+        compose.waitForIdle()
 
         fun quoteAction(): TextContextMenuItem? = checkNotNull(menu).data().components
             .filterIsInstance<TextContextMenuItem>().singleOrNull { it.label == "Citer" }
@@ -2012,6 +2017,53 @@ class PrivateMessageThreadContentTest {
         val target = if (back) 2 else 4
         assertEquals(listOf(3, target), selected)
         compose.onNodeWithText("Body $target").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the conversation screen reads again on return after a hidden response`() {
+        val repository = mockk<MessagesRepository>()
+        val thread = (contentState(listOf(message(1, "Alice", "First"))).mode as
+            PrivateMessageThreadUiState.Mode.Content).thread
+        val network = PrivateMessageThreadPage(thread, PrivateMessageThreadPage.Source.NETWORK)
+        coEvery { repository.getPrivateMessageThread(THREAD_ID, 1, null) } returns flowOf(network)
+        val model = PrivateMessageThreadViewModelTest.threadViewModel(repository)
+        val request = model.state.value.request
+        val visible = mutableStateOf(true)
+        var reads = 0
+        try {
+            compose.setContent {
+                if (visible.value) {
+                    RedfaceTheme {
+                        PrivateMessageThreadScreen(
+                            request = request, isMultiRecipientHint = false,
+                            onLoaded = { reads++ }, onBack = {}, onReply = { _, _ -> },
+                            onQuote = { _, _, _ -> }, viewModel = model,
+                        )
+                    }
+                }
+            }
+            val gate = CompletableDeferred<Unit>()
+            coEvery { repository.getPrivateMessageThread(THREAD_ID, 1, null) } returns flow {
+                gate.await()
+                emit(network)
+            }
+            compose.runOnIdle {
+                assertEquals(1, reads)
+                model.refresh()
+                visible.value = false
+            }
+            compose.runOnIdle { gate.complete(Unit) }
+            compose.runOnIdle {
+                assertEquals(1, reads)
+                visible.value = true
+            }
+            compose.runOnIdle {
+                assertEquals(2, reads)
+                coVerify(exactly = 3) { repository.getPrivateMessageThread(THREAD_ID, 1, null) }
+            }
+        } finally {
+            model.viewModelScope.cancel()
+        }
     }
 
     @Test

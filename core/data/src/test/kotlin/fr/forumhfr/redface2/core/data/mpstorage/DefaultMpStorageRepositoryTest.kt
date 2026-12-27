@@ -25,12 +25,19 @@ import io.mockk.mockk
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -75,6 +82,7 @@ class DefaultMpStorageRepositoryTest {
         storageParser: MpStorageParser = MpStorageParser(),
         replyFormParser: ReplyFormParser = ReplyFormParser(),
         authState: AuthState = AuthState.Authenticated(OWNER),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ): DefaultMpStorageRepository {
         val okHttp = OkHttpClient.Builder().build()
         val client = HfrClient(
@@ -82,7 +90,7 @@ class DefaultMpStorageRepositoryTest {
             anonymous = okHttp,
             mutation = okHttp.newBuilder().retryOnConnectionFailure(false).build(),
             baseUrl = server.url("/"),
-            ioDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = ioDispatcher,
         )
         return DefaultMpStorageRepository(
             hfrClient = client,
@@ -99,7 +107,7 @@ class DefaultMpStorageRepositoryTest {
             },
             userPreferencesRepository = preferences,
             diagnostics = DiagnosticsLog(),
-            ioDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = ioDispatcher,
         )
     }
 
@@ -549,6 +557,45 @@ class DefaultMpStorageRepositoryTest {
         assertEquals(MpStorageWriteResult.Success(verified = false), result)
         // GET + POST + RE-GET only — NO restore POST.
         assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `two conversations saving at once both keep their position`() = runTest {
+        var document = """{ "data": [ { "version": "0.1", "mpFlags": { "list": [
+            { "post": 42, "page": 1, "href": "t1", "uri": "/a" },
+            { "post": 43, "page": 1, "href": "t1", "uri": "/b" }
+        ] } } ] }"""
+        // Holds the first read until a second one joins it: unserialized writers both start from the
+        // same document. Serialized ones never meet, so the first read gives up waiting.
+        val bothRead = CountDownLatch(2)
+        val lock = Any()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "POST") {
+                    val body = formFields(request.body.readUtf8()).getValue("content_form")
+                    synchronized(lock) { document = body }
+                    return MockResponse().setBody("<html><body>ok</body></html>")
+                }
+                val read = synchronized(lock) { document }
+                bothRead.countDown()
+                bothRead.await(300, TimeUnit.MILLISECONDS)
+                return MockResponse().setBody(storageEditFormHtml(read.replace("&", "&amp;")))
+            }
+        }
+        repository = buildRepository(ioDispatcher = Dispatchers.IO)
+        preferences.enabled.value = true
+        locationStore.saved[OWNER] = STORAGE_LOCATION
+
+        val results = listOf(42 to 7, 43 to 9).map { (thread, page) ->
+            async {
+                val entry = MpStorageFlagEntry(threadId = thread, page = page, numreponse = 5, uri = "/t$thread")
+                repository.writeBackFlagIfPresent(entry, expectedPseudo = OWNER)
+            }
+        }.awaitAll()
+
+        assertEquals(List(2) { MpStorageWriteResult.Success(verified = true) }, results)
+        val pages = Regex(""""page":\s*(\d+)""").findAll(document).map { it.groupValues[1].toInt() }.toList()
+        assertEquals(listOf(7, 9), pages)
     }
 
     /** The exact mutated body the real path would build, so a test can script the RE-GET to match it. */

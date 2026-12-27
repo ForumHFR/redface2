@@ -298,6 +298,15 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         }
     }
 
+    override suspend fun setFlagsUnreadBold(enabled: Boolean) {
+        // #1824 — GLOBAL toggle, a single key (mirrors the marker outline toggle).
+        persist {
+            dataStore.edit { prefs ->
+                prefs[KEY_FLAGS_UNREAD_BOLD] = enabled
+            }
+        }
+    }
+
     override suspend fun setFlagsShowLoadingBar(enabled: Boolean) {
         // #728 — GLOBAL toggle, a single key (mirrors the marker outline toggle).
         persist {
@@ -1399,6 +1408,8 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val flagGlyphStyle = readFlagGlyphStyle(prefs)
         // #728 — GLOBAL « afficher la barre de chargement » toggle: resolved once, added to both paths.
         val showLoadingBar = prefs[KEY_FLAGS_SHOW_LOADING_BAR] ?: true
+        // #1824 — GLOBAL « unread titles in bold » toggle: resolved once, added to both return paths.
+        val unreadBold = prefs[KEY_FLAGS_UNREAD_BOLD] ?: false
         if (prefs[KEY_FLAGS_PER_TAB_OVERRIDE] != true) {
             return FlagsViewSettings(
                 groupByCategory = globalGroup,
@@ -1411,6 +1422,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                 plusLusIndicatorStyle = plusLusIndicatorStyle,
                 flagGlyphStyle = flagGlyphStyle,
                 showLoadingBar = showLoadingBar,
+                unreadBold = unreadBold,
             )
         }
         return FlagsViewSettings(
@@ -1424,6 +1436,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             plusLusIndicatorStyle = plusLusIndicatorStyle,
             flagGlyphStyle = flagGlyphStyle,
             showLoadingBar = showLoadingBar,
+            unreadBold = unreadBold,
         )
     }
 
@@ -1500,6 +1513,8 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val KEY_FLAGS_CATEGORY_BAND_STYLE = stringPreferencesKey("flags_category_band_style")
         // #690 — GLOBAL « marker outline » toggle (thin dark border around the marker).
         val KEY_FLAGS_MARKER_BORDER = booleanPreferencesKey("flags_marker_border")
+        // #1824 — GLOBAL « unread titles in bold » toggle for the Drapeaux rows.
+        val KEY_FLAGS_UNREAD_BOLD = booleanPreferencesKey("flags_unread_bold")
         // #728 — GLOBAL « afficher la barre de chargement » toggle (thin top bar on auto / cold loads).
         val KEY_FLAGS_SHOW_LOADING_BAR = booleanPreferencesKey("flags_show_loading_bar")
         // #718 — GLOBAL account-avatar border toggle (thin outline around the top-bar « PP » badge).

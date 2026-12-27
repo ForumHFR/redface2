@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.selection.LocalTextClassifierCoroutineContext
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -220,7 +222,11 @@ class MessageCardReadingParityTest {
         val fullWidth = mutableStateOf(false)
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
+                CompositionLocalProvider(
+                    // Otherwise the toolbar waits for Dispatchers.IO, which waitForIdle() does not (#1646).
+                    LocalTextClassifierCoroutineContext provides EmptyCoroutineContext,
+                    LocalTextContextMenuToolbarProvider provides toolbar,
+                ) {
                     MessageCard(
                         message = sampleMessage(),
                         presentation = ReadingPostCardPresentation(flat = fullWidth.value),
@@ -254,6 +260,7 @@ class MessageCardReadingParityTest {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 CompositionLocalProvider(
                     LocalDisplayMetrics provides metrics.value,
+                    LocalTextClassifierCoroutineContext provides EmptyCoroutineContext,
                     LocalTextContextMenuToolbarProvider provides toolbar,
                 ) {
                     MessageCard(

@@ -645,6 +645,34 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `unreadBold defaults to false on an empty store`() = runTest(dispatcher) {
+        repository.observeFlagsViewSettings(FlagType.CYAN).test {
+            assertEquals(false, awaitItem().unreadBold)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `setFlagsUnreadBold holds for every tab, per-tab settings included`() = runTest(dispatcher) {
+        // #1824 GLOBAL: written once, observed on any tab type and on both resolution paths.
+        repository.setFlagsUnreadBold(true)
+        repository.observeFlagsViewSettings(FlagType.RED).test {
+            assertEquals(true, awaitItem().unreadBold)
+            cancelAndIgnoreRemainingEvents()
+        }
+        repository.setFlagsPerTabOverride(true)
+        repository.observeFlagsViewSettings(FlagType.FAVORITE).test {
+            assertEquals(true, awaitItem().unreadBold)
+            cancelAndIgnoreRemainingEvents()
+        }
+        repository.setFlagsUnreadBold(false)
+        repository.observeFlagsViewSettings(FlagType.CYAN).test {
+            assertEquals(false, awaitItem().unreadBold)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `markerBorder defaults to false on an empty store`() = runTest(dispatcher) {
         repository.observeFlagsViewSettings(FlagType.CYAN).test {
             assertEquals(false, awaitItem().markerBorder)

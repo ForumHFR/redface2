@@ -8,6 +8,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,7 +31,7 @@ class PrivateMessageThreadPrefetchLifecycleTest {
         val activations = mutableListOf<Boolean>()
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                PrivateMessageThreadPrefetchLifecycleGate(activations::add)
+                ActivePageEffects(true, activations::add)
             }
         }
 
@@ -47,6 +48,46 @@ class PrivateMessageThreadPrefetchLifecycleTest {
     }
 
     @Test
+    fun `losing the route or disposing the tab before first resume both end the visit`() {
+        val owner = TestLifecycleOwner(Lifecycle.State.STARTED)
+        val current = mutableStateOf(true)
+        val composed = mutableStateOf(true)
+        val activations = mutableListOf<Boolean>()
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                if (composed.value) ActivePageEffects(current.value, activations::add)
+            }
+        }
+
+        compose.runOnIdle {
+            assertEquals(emptyList<Boolean>(), activations)
+            current.value = false
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(false), activations)
+            current.value = true
+        }
+        compose.runOnIdle { composed.value = false }
+        compose.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        assertEquals(listOf(false, false), activations)
+    }
+
+    @Test
+    fun `stopping the app before the first resume ends the visit`() {
+        val owner = TestLifecycleOwner(Lifecycle.State.STARTED)
+        val activations = mutableListOf<Boolean>()
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                ActivePageEffects(true, activations::add)
+            }
+        }
+        compose.runOnIdle { owner.registry.currentState = Lifecycle.State.CREATED }
+        compose.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        compose.runOnIdle { assertEquals(listOf(false, true), activations) }
+    }
+
+    @Test
     fun `disposing a resumed conversation stops prefetch and lifecycle changes cannot restart it`() {
         val owner = TestLifecycleOwner(Lifecycle.State.RESUMED)
         val composed = mutableStateOf(true)
@@ -54,7 +95,7 @@ class PrivateMessageThreadPrefetchLifecycleTest {
         compose.setContent {
             if (composed.value) {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                    PrivateMessageThreadPrefetchLifecycleGate(activations::add)
+                    ActivePageEffects(true, activations::add)
                 }
             }
         }

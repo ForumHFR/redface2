@@ -16,13 +16,12 @@ mermaid: true
 
 ## Bottom Navigation
 
-L'application utilise une barre de navigation en bas avec 4 onglets principaux + les réglages accessibles depuis chaque écran.
+La barre de navigation donne accès à cinq onglets. Chacun conserve sa pile et sa position de lecture pendant la session (#1034).
 
 ```
-┌───────────┬───────────┬───────────┬───────────┐
-│  Drapeaux │  Forum    │  Recherche│  Messages  │
-│  (accueil)│           │           │            │
-└───────────┴───────────┴───────────┴────────────┘
+┌───────────┬───────────┬───────────┬───────────┬───────────┐
+│ Drapeaux  │   Forum   │ Recherche │ Messages  │ Réglages  │
+└───────────┴───────────┴───────────┴───────────┴───────────┘
 ```
 
 **Drapeaux** est l'écran d'accueil. C'est le point d'entrée principal — la plupart des utilisateurs HFR ouvrent l'app pour vérifier "quoi de neuf sur mes topics suivis".
@@ -40,11 +39,13 @@ graph TB
         FORUM[Forum]
         SEARCH[Recherche]
         MSGS[Messages]
+        SETTINGS[Réglages]
     end
 
     FLAGS -->|"onglets: cyan / lu / favoris / super / DT (conditionnel)"| FLAGS
     FLAGS -->|"groupé par catégorie (#179)"| FLAGS
     FLAGS --> TOPIC
+    FLAGS -->|DT| CONV
 
     FORUM --> CATS[Catégories]
     CATS --> SUBCATS[Sous-catégories]
@@ -77,7 +78,7 @@ graph TB
     style TOPIC fill:#e74c3c,color:#fff
 ```
 
-> **Lecture du graphe** : ce diagramme décrit le **flow utilisateur**, pas le découpage en `NavKey`. Les routes typées réelles sont `FlagsListRoute`, `ForumRoute`, `CategoryRoute`, `TopicRoute`, `SearchRoute`, `MessagesRoute`, `PrivateMessageThreadRoute`, `PostEditorRoute`, `TopicFormRoute`, `ProfileFullRoute` (Phase 2 finish #208) (cf. § Implémentation ci-dessous). Plusieurs nœuds du graphe sont des **states internes au screen** plutôt que des routes distinctes : `INBOX` est la boîte de réception MP **mono-onglet** (MP classiques et MultiMP confondus ; l'onglet « DT » dédié vit dans les Drapeaux, pas dans Messages) ; `CATS` / `SUBCATS` / `TOPICLIST` sont couverts par la même `CategoryRoute(cat, subcat?, page)`. Le mapping flow → routes typées est explicite dans le code de `entryProvider` plus bas.
+> **Lecture du graphe** : ce diagramme décrit le **flow utilisateur**, pas le découpage en `NavKey`. Les routes typées réelles sont `FlagsListRoute`, `ForumRoute`, `CategoryRoute`, `TopicRoute`, `SearchRoute`, `MessagesRoute`, `SettingsRoute`, `PrivateMessageThreadRoute`, `PostEditorRoute`, `TopicFormRoute`, `ProfileFullRoute` (Phase 2 finish #208) (cf. § Implémentation ci-dessous). Plusieurs nœuds du graphe sont des **states internes au screen** plutôt que des routes distinctes : `INBOX` est la boîte de réception MP **mono-onglet** (MP classiques et MultiMP confondus ; l'onglet « DT » dédié vit dans les Drapeaux, pas dans Messages) ; `CATS` / `SUBCATS` / `TOPICLIST` sont couverts par la même `CategoryRoute(cat, subcat?, page)`. Le mapping flow → routes typées est explicite dans le `entryProvider` de `RedfaceNavHost`.
 
 ---
 
@@ -109,15 +110,15 @@ L'écran le plus important de l'app. Affiche les topics suivis par l'utilisateur
 
 **Préférences d'affichage (#179, persistées via `UserPreferencesRepository` / DataStore)** :
 - **Grouper par catégorie** (défaut : activé) : désactivé, l'écran rend la **liste à plat** héritée (tous les drapeaux d'un coup, ordre dernière réponse, sans bandes de catégorie). Permet de conserver la lecture à plat des drapeaux.
-- **Masquer les catégories sans message non lu** (défaut : désactivé = parité web) : en vue groupée, cache les catégories qui n'ont aucun drapeau non lu. Le toggle cyan « +lus » **prime** sur ce filtre : afficher les sujets participés déjà lus garde leurs catégories visibles (sinon les deux réglages se contrediraient). Sans effet en vue à plat. Si le filtre vide toutes les sections, un placeholder « Aucune catégorie avec un message non lu » est affiché (corps jamais blanc, ancre pull-to-refresh préservée #229).
+- **Masquer les catégories vides** (défaut : désactivé = parité web) : en vue groupée, cache les catégories sans sujet visible avec le filtre courant. Dans une liste limitée aux non-lus, il ne reste que les catégories qui ont un non-lu ; avec « +lus », les catégories entièrement lues restent visibles (#825). Sans effet en vue à plat. Si le filtre vide toutes les sections, un placeholder « Aucune catégorie avec un message non lu » est affiché (corps jamais blanc, ancre pull-to-refresh préservée #229).
 
-**Réglages par type de drapeau (#309)** : un master **« Réglages différents par onglet »** (défaut : désactivé) contrôle la portée des deux préférences ci-dessus :
+**Réglages par type de drapeau (#309)** : un interrupteur **« Regroupement différent par onglet »** (défaut : désactivé) contrôle la portée des deux préférences ci-dessus :
 - **désactivé** : un réglage **global** unique partagé par tous les onglets ;
 - **activé** : chaque type de drapeau (cyan / rouge / favoris) garde ses propres valeurs, avec **repli sur la valeur globale toggle par toggle** (`UserPreferencesRepository.observeFlagsViewSettings(type)` résout global vs per-type). Les clés per-type sont **sticky** : désactiver le master ne les efface pas, le réactiver restaure le réglage par onglet précédent.
 
-**Deux surfaces de réglage** (miroir) :
-- un **bottom sheet M3** (`ModalBottomSheet`, « Affichage des drapeaux ») ouvert depuis la top bar Drapeaux ou via la « config rapide » (tap sur la barre de navigation basse, #603) — masqué en anonyme (gate `canConfigureView`) ; il édite la portée courante (globale, ou l'onglet sélectionné quand le master est activé) et affiche un libellé de portée explicite ;
-- le miroir dans **Réglages > Drapeaux** (master « Réglages différents par onglet » + les deux toggles globaux qui servent de valeurs par défaut/repli).
+**Deux accès, un seul contenu (#1827)** : les contrôles vivent dans `FlagsViewSettingsContent` (`:feature:flags`), groupés par portée (filtre et regroupement, apparence de la liste, barre du haut, avatar du compte). Un réglage ajouté là apparaît aux deux endroits.
+- **Écran Drapeaux** : un **bottom sheet M3** (« Affichage des drapeaux »), ouvert depuis le menu de l'onglet ou en retouchant Drapeaux dans la barre du bas (#603). Il règle l'onglet courant. Absent en anonyme et sur DT (gate `canConfigureView`).
+- **Réglages › Drapeaux › Affichage des drapeaux** : une page (`SettingsFlagsViewRoute`) où l'on choisit l'onglet à régler. Elle ne demande pas de session et ne charge aucune liste (`FlagsViewSettingsViewModel`, distinct de `FlagsViewModel`). `:app` relie les deux modules et transmet les libellés à la recherche des réglages.
 
 **Pastille « pages à lire » (#814)** : en fin de ligne, `+N` est teinté selon le **retard** et non selon la couleur du drapeau — 1-2 pages neutre (`surfaceVariant`), 3-9 accentué (`tertiaryContainer`), ≥ 10 alerte (`error`) ; paliers dans `lagTone` (`:core:model`), couleurs dans `lagToneColors` (`:core:ui`, rôles M3 canoniques, donc suivis en light / dark / AMOLED / accent). Demande de thibw (fil DEV).
 Depuis [#1025](https://github.com/ForumHFR/redface2/issues/1025), `+N` compte les pages restantes **après la page ouverte par le tap**, celle-ci exclue, et `LagTone` suit cette même valeur ; aucun badge si le tap ouvre la dernière page, même s'il reste des messages non lus (règle et exemples dans [ADR-017 § 4]({{ site.baseurl }}/adr/017-refonte-vue-drapeaux)).
@@ -231,6 +232,8 @@ Catégories
 
 Chaque catégorie affiche le nombre de topics et l'activité récente.
 
+Au retour d’un autre onglet, la catégorie actualise uniquement la page courante ou le filtre de drapeaux actif après 300 ms de visibilité continue. Si l’utilisateur ouvre un sujet avant ce délai, le décompte reprend à zéro au retour du sujet. Une rotation ou un rafraîchissement déjà en cours ne doublent pas la demande. La liste garde sa position, même en cas d’échec.
+
 Dans une catégorie, deux commandes de densité indépendantes sont disponibles (#1303) :
 
 - **Menus** : le chevron de la ligne de titre replie ensemble les sous-catégories, leur
@@ -339,6 +342,7 @@ par un état « connexion requise ».
 Inbox **mono-onglet** : `MessagesScreen` (`feature/messages/.../MessagesScreen.kt`, KDoc « the private-message inbox ») affiche la boîte de réception MP, MP classiques 1-to-1 et conversations de groupe (MultiMP / DT) confondus dans la même liste. Il n'y a **pas** d'onglet « MultiMPs » distinct dans Messages : les MultiMP apparaissent dans l'inbox (drapeau « Interlocuteurs multiples », `isMultiRecipient`) et disposent d'un **onglet « DT » conditionnel dans les Drapeaux** (cf. § Drapeaux > Onglets ci-dessus), pas d'une surface dédiée ici.
 
 - **Inbox** : liste des conversations triées par date (`forum1.php?cat=prive`). Chaque entrée affiche sujet, correspondant, date, indicateur lu/non-lu (dot binaire serveur, cf. [ADR-018]({{ site.baseurl }}/adr/018-mp-cache-disque-opt-in)/#361 — **pas** d'état MPStorage/Room en lieu et place du drapeau serveur), et un marqueur « Interlocuteurs multiples » pour les MultiMP. Sur chaque page, des en-têtes non collants séparent par défaut les conversations par mois pour l’année en cours (dates futures incluses) et par année pour les années précédentes, selon le fuseau `Europe/Paris`.
+- **Retour dans Messages** (#1034) — si une conversation est ouverte, elle reprend à la page et à la position quittées. Lorsque la boîte de réception redevient visible après un changement d’onglet, elle actualise la page courante en gardant la liste affichée. Un envoi de nouvelle conversation ou une vérification demandée depuis le signalement donne priorité à la page 1. Une rotation ou un simple retour de conversation ne répète pas la demande.
 - **Lecture d'une conversation** : `forum2.php?cat=prive&post={threadId}&page={page}`, même rendu `PostRenderer` que les posts de topic. Swipe de pages in-place + ascenseur + pull-to-refresh (#351 a/b, ADR-018 décision 1).
   - Pour le **swipe Astra D** (#1712), le lecteur prépare au repos les données des voisines dans la seule RAM de session. Le volet découvert par le geste affiche la liste de lecture avec ses médias, selon la [décision 1 de l’ADR-018]({{ site.baseurl }}/adr/018-mp-cache-disque-opt-in). Une voisine encore absente peut apparaître pendant le geste. Une fois visible, elle reste figée jusqu’au repos, sauf révocation immédiate pour confidentialité. Le défilement vertical, le rebond de liste, l'ascenseur et la loupe gardent la priorité.
   - La **sélection** intervient une seule fois, au lever du doigt, avec un retour haptique de confirmation si le système l’autorise. Les deux volets glissent ensemble. Sans animations, une indication fixe accompagne le geste. Comme dans le sujet, le swipe suivant part de la page sélectionnée, même avant sa première réponse. Un retour immédiat à la page encore affichée annule la demande en cours. Si la page affichée provient encore du cache, le lecteur relance sa revalidation et conserve toute arrivée en attente. Les boutons et le sélecteur suivent la page effectivement reçue. L'aperçu et le lecteur utilisent la même arrivée, à l'index et au décalage mémorisés dans la session, ou **en haut pour toute page inédite**, y compris la précédente. Si les données manquent, un squelette de conversation prend le relais.
@@ -472,6 +476,7 @@ Implémentation via **Compose Navigation 3** (1.1.0+, stable depuis 08/04/2026).
 @Serializable data object ForumRoute : RedfaceNavKey
 @Serializable data object SearchRoute : RedfaceNavKey
 @Serializable data object MessagesRoute : RedfaceNavKey
+@Serializable data object SettingsRoute : RedfaceNavKey
 @Serializable data class ImageViewerRoute(
     val sourceUrl: String,                  // source plein format, non vide
     val previewUrl: String,                 // image déjà rendue, placeholder mémoire Coil
@@ -506,19 +511,12 @@ Implémentation via **Compose Navigation 3** (1.1.0+, stable depuis 08/04/2026).
     val post: Int,
     val page: Int = 1,
     val scrollTo: Int? = null,            // numreponse cible pour #t{numreponse}
-    val moderationAlertFor: Int? = null,  // #293 — ouverture de l’alerte, une seule fois à l’entrée
-    val submitSignal: Long? = null,       // Phase 2 (#200) — bumpé à System.currentTimeMillis() par le
-                                          // navigation host quand l'éditeur pop après un submit réussi.
-                                          // Invalide la route key, force la rebuild du ViewModel, et fait
-                                          // appeler `refreshTopicPage` (skip cache) pour que le post
-                                          // fraîchement publié soit visible. Reste null sur tous les autres
-                                          // chemins (deep link, pagination, retour Flags/Forum).
-    val postSubmitOverflowLanding: Boolean = false, // #226 — true seulement sur la route re-poussée
-                                          // après qu'une réponse simple a débordé sur une nouvelle
-                                          // dernière page. Couplé à un submitSignal frais (force-fetch,
-                                          // jamais de cache stale) ; signale au ViewModel que c'est
-                                          // l'atterrissage d'overflow : scroller en bas SANS re-rediriger
-                                          // (anti-chase si un post concurrent pousse encore totalPages).
+    val submitSignal: Long? = null,       // Legacy field for older saved stacks.
+    val forceRefresh: Boolean = false,
+    val postSubmitOverflowLanding: Boolean = false, // Legacy field, also ignored.
+    val resolveScrollToPage: Boolean = false,
+    val moderationAlertFor: Int? = null,
+    val resumeFlagReading: Boolean = false,
 ) : RedfaceNavKey
 @Serializable data class PostEditorRoute(
     val mode: PostEditorMode,
@@ -527,8 +525,7 @@ Implémentation via **Compose Navigation 3** (1.1.0+, stable depuis 08/04/2026).
     val numreponse: Int? = null,          // requis à terme pour Edit
     val page: Int? = null,                // page topic en cours, requis Reply (#145)
     val subcat: Int? = null,              // sous-cat HFR de POST, requis Reply (#145). subcat=0 valide (cat sans sous-cat, #213). TopicScreen ne pousse PostEditorRoute que si topic.canReply (présence du formulaire bddpost)
-    val quotedNumreponse: Int? = null,    // Phase 2C (#146) : null = reply simple ; non-null = quote (numreponse du post cité)
-    val quoteRef: Int? = null,            // Phase 2C (#146/#227/#986) : rang 1-based dans la page (`0` pour le récapitulatif), transmis sans recalcul ; null accepté côté topic (HFR cite via `numrep`)
+    val resumeSharedDraft: Boolean = false,
 ) : RedfaceNavKey
 
 @Serializable data class TopicFormRoute(
@@ -544,181 +541,23 @@ Implémentation via **Compose Navigation 3** (1.1.0+, stable depuis 08/04/2026).
 @Serializable enum class TopicFormMode { New, EditFirstPost }
 ```
 
-Chaque onglet de bottom nav a son propre back stack (`rememberNavBackStack`), partagé via une `Map<TopLevelDestination, NavBackStack<NavKey>>` côté `RedfaceApp`. Le rendu se fait via l'API stable `NavDisplay(backStack, onBack, entryDecorators, entryProvider)` — pas besoin du couple `rememberDecoratedNavEntries` + `rememberSceneState` pour le cas single-pane :
+### État des onglets (#1034)
 
-```kotlin
-@Composable
-private fun RedfaceNavHost(backStack: NavBackStack<NavKey>) {
-    NavDisplay(
-        backStack = backStack,
-        onBack = {
-            if (backStack.size > 1) {
-                backStack.removeAt(backStack.lastIndex)
-            }
-        },
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-        ),
-        entryProvider = entryProvider {
-            entry<FlagsListRoute> {
-                FlagsRoute(
-                    onOpenFlag = { flag -> /* ... */ },
-                    onLoginRequested = { /* ... */ },
-                    topBarActions = accountMenu,
-                )
-            }
-            entry<ForumRoute> { ForumScreen(onOpenCategory = { /* ... */ }, topBarActions = accountMenu) }
-            entry<SearchRoute> { SearchScreen(onOpenTopic = { /* ... */ }, topBarActions = accountMenu) }
-            entry<MessagesRoute> {
-                MessagesScreen(
-                    readThreadIds = readPrivateMessageThreadIds,
-                    onOpenThread = { threadId, isMultiRecipient ->
-                        if (isMultiRecipient) {
-                            multiRecipientThreadIds = multiRecipientThreadIds + threadId
-                        }
-                        backStack.add(PrivateMessageThreadRoute(threadId))
-                    },
-                    topBarActions = accountMenu,
-                )
-            }
-            entry<PrivateMessageThreadRoute> { route ->
-                PrivateMessageThreadScreen(
-                    request = PrivateMessageThreadRequest(
-                        threadId = route.threadId,
-                        page = route.page,
-                    ),
-                    isMultiRecipientHint = route.threadId in multiRecipientThreadIds,
-                    onLoaded = { onPrivateMessageThreadLoaded(route.threadId) },
-                    onBack = { backStack.removeAt(backStack.lastIndex) },
-                    topBarActions = accountMenu,
-                )
-            }
-            entry<ImageViewerRoute> { route ->
-                val imageActionsViewModel: PostImageActionsViewModel = hiltViewModel()
-                ImageViewerScreen(
-                    request = ImageViewerRequest(
-                        sourceUrl = route.sourceUrl,
-                        previewUrl = route.previewUrl,
-                        externalUrl = route.externalUrl,
-                        description = route.description,
-                        diskCache = route.diskCache,
-                    ),
-                    onClose = { backStack.removeAt(backStack.lastIndex) },
-                    onSave = imageActionsViewModel::saveImage,
-                )
-            }
-            entry<CategoryRoute> { route ->
-                ForumCategoryScreen(
-                    request = CategoryRequest(
-                        cat = route.cat,
-                        initialSubcat = route.subcat,
-                        initialPage = route.page,
-                    ),
-                    onOpenTopic = { topic ->
-                        backStack.add(
-                            TopicRoute(
-                                cat = topic.cat,
-                                post = topic.topicId,
-                                page = topic.lastReadPage ?: 1,
-                                scrollTo = topic.lastPostReadId,
-                            ),
-                        )
-                    },
-                )
-            }
-            entry<TopicRoute> { route ->
-                TopicScreen(
-                    request = TopicRequest(route.cat, route.post, route.page, route.scrollTo),
-                    // #213: TopicScreen exposes subcat from the parsed topic page; the
-                    // reply button is disabled when `topic.canReply` is false (no bddpost
-                    // reply form on the page: logged-out / prefetch anon row, locked topic,
-                    // or a cached row from before the v7 Room migration). subcat=0 (cat
-                    // without sub-category) is a valid, postable value.
-                    onReply = { subcat, page ->
-                        backStack.add(
-                            PostEditorRoute(
-                                PostEditorMode.Reply,
-                                route.cat,
-                                topicId = route.post,
-                                page = page,
-                                subcat = subcat,
-                            ),
-                        )
-                    },
-                    // Phase 2D (#147): edit uses `PostEditorMode.Edit` and routes
-                    // through `EditPostRepository` (bdd.php) ; success refreshes
-                    // the topic and scrolls to the edited post.
-                    onEdit = { subcat, page, numreponse ->
-                        backStack.add(
-                            PostEditorRoute(
-                                PostEditorMode.Edit,
-                                route.cat,
-                                topicId = route.post,
-                                numreponse = numreponse,
-                                page = page,
-                                subcat = subcat,
-                            ),
-                        )
-                    },
-                    // Phase 2C (#146): quote shares the destination with reply ; the
-                    // editor switches behavior based on `quotedNumreponse != null`.
-                    onQuote = { subcat, page, quotedNumreponse, quoteRef ->
-                        backStack.add(
-                            PostEditorRoute(
-                                PostEditorMode.Reply,
-                                route.cat,
-                                topicId = route.post,
-                                page = page,
-                                subcat = subcat,
-                                quotedNumreponse = quotedNumreponse,
-                                quoteRef = quoteRef,
-                            ),
-                        )
-                    },
-                    onOpenPage = { targetPage ->
-                        backStack.removeAt(backStack.lastIndex)
-                        backStack.add(route.copy(page = targetPage, scrollTo = null))
-                    },
-                )
-            }
-            entry<PostEditorRoute> { route ->
-                PostEditorScreen(
-                    request = PostEditorRequest(
-                        route.mode,
-                        route.cat,
-                        route.topicId,
-                        route.numreponse,
-                        route.page,
-                        route.subcat,
-                    ),
-                    // Phase 2C (#145): pop editor + replace topic entry to refresh the
-                    // target page (defaults to the page the user replied from when HFR
-                    // does not surface a different one in the meta refresh URL).
-                    onSubmitSucceeded = { targetPage ->
-                        backStack.removeAt(backStack.lastIndex)
-                        val topicEntry = backStack.lastOrNull() as? TopicRoute
-                        if (topicEntry != null) {
-                            backStack.removeAt(backStack.lastIndex)
-                            backStack.add(topicEntry.copy(page = targetPage ?: topicEntry.page, scrollTo = null))
-                        }
-                    },
-                )
-            }
-            entry<TopicFormRoute> { route ->
-                TopicFormScreen(
-                    mode = route.mode,
-                    cat = route.cat,
-                    subcat = route.subcat,
-                    topicId = route.topicId,
-                )
-            }
-        },
-    )
-}
-```
+`RedfaceApp` conserve cinq piles avec `rememberNavBackStack`. Dans `RedfaceNavHost`, `TabNavDisplay` décore en permanence les entrées de **chaque pile** avec ses propres décorateurs de sauvegarde et de ViewModel. Seules les entrées de l’onglet actif sont passées à `NavDisplay(entries = …)`. Un changement d’onglet laisse ainsi en place le ViewModel et l’état `rememberSaveable` de chaque entrée. Un dépilement les libère, même dans une pile masquée.
 
-`NavigationSuiteScaffold` (Material 3 Adaptive) commute la `currentDestination` (état `rememberSaveable`) et passe le back stack actif à `RedfaceNavHost`. Les autres back stacks restent en mémoire — quand l'utilisateur revient sur l'onglet Forum, il retombe à l'écran où il l'a quitté.
+La clé sauvegardable de chaque entrée combine l’onglet, la version de sa pile, son rang et sa route. Le même sujet peut donc être ouvert à deux positions différentes dans deux onglets. La route reste disponible dans les métadonnées pour la transition de la visionneuse. Les actions d’une entrée utilisent sa propre pile, y compris pendant une transition. Seul le sommet de l’onglet actif est courant.
+
+Au retour, le lecteur retrouve sa liste et sa page sans rejouer la demande d’ouverture du sujet. Le contenu lit les paramètres actuels de l’hôte, notamment le signal `fromTabSwitch` des Drapeaux. La réponse rapide retrouve le même brouillon et le même envoi en cours. Après une mort du processus, les piles et l’état sauvegardable sont restaurés, les ViewModels sont recréés.
+
+Après une connexion, chaque sujet ouvert en anonyme revalide sa page lorsqu’il redevient courant. Les commandes de réponse et de citation attendent les droits renvoyés par HFR. Une lecture réseau réussie lancée depuis la connexion suffit, y compris après « Réessayer » ou en quittant la recherche. Si la revalidation automatique du sujet échoue, le contenu reste affiché sans notification. Le lecteur attend la prochaine activation pour réessayer.
+
+Une écriture n’actualise que le lecteur d’où elle part. Un autre onglet ouvert sur le même fil garde son contenu jusqu’à son prochain chargement.
+
+En MP et DT, le lecteur signale une lecture au plus une fois par succès réseau. Quitter la conversation, ou l’application, pendant un chargement annule ce chargement : il reprend au retour, une seule fois, et c’est cette lecture qui compte. Aucune lecture connectée ne démarre écran caché, car HFR marquerait la conversation lue : elle attend le retour. Une réponse partie avant l’absence ne marque donc pas un nouveau message comme lu au retour. Les marques de lecture de la boîte survivent à une rotation, en mémoire seulement.
+
+Les préchargements des pages voisines et les observations Room associées s’arrêtent dès que la route quitte le premier plan. Au retour, le sujet reprend ses observations. Le sujet et la catégorie peuvent reprendre un préchargement interrompu ou différé sans répéter ceux déjà terminés.
+
+Une déconnexion ou un changement de compte renouvelle les clés des entrées. Les conversations privées et les éditeurs sont retirés de toutes les piles, y compris les DT ouverts depuis Drapeaux. Le retour de connexion vers un signalement reste possible.
 
 **Retour à la racine d'un onglet (#667)** : à la racine d'un onglet **secondaire** (≠ Drapeaux, back stack de taille 1), le `BackHandler` interne de `NavDisplay` est désactivé et le retour fermait l'application (bug #667). `RedfaceApp` intercepte ce cas via un `BackHandler` parent (`enabled = currentDestination != Flags && activeBackStack.size == 1`) qui **revient à l'onglet précédemment visité**, à défaut Drapeaux. L'historique d'onglets est un **MRU** (`tabHistory`, `rememberSaveable`) alimenté par un point d'entrée unique (`switchTab`, partagé par le tap de barre, le deep link et le retour-racine) ; les helpers purs `tabHistoryOnSwitch` / `tabBackTarget` (testés, `TabBackStackTest`) garantissent l'absence d'oscillation (le retour **dépile** sans réempiler). À la racine de **Drapeaux** (accueil), le retour garde le comportement par défaut (quitter/mettre en arrière-plan). `RedfaceNavHost.onRootBack` double le mécanisme par sécurité si une future version de nav3 invoquait `onBack` à la racine. Le FAB de retour immersif (#518) passe par le même `OnBackPressedDispatcher`, donc il est couvert.
 
@@ -726,56 +565,12 @@ private fun RedfaceNavHost(backStack: NavBackStack<NavKey>) {
 - Le back stack est du **state observable standard** — facile à persister/restaurer, à inspecter pour debug, à manipuler dans des tests
 - Plusieurs back stacks indépendants (un par onglet) sans avoir à hiérarchiser un nav graph
 - Intégration directe avec `ListDetailPaneScaffold` (Material 3 Adaptive 1.2+) — la liste et le détail vivent dans le même back stack mais s'affichent en parallèle sur tablette
-- API stable simple : `NavDisplay(backStack, onBack, entryDecorators, entryProvider { entry<…> })`, pas de DSL graph à apprendre
 
 ### Cas particulier : lien vers un post spécifique
 
 Nav 3 (comme Nav 2.x) **ne gère pas les fragments URI** (`#t{numreponse}`) nativement : on résout l'URI dans `RedfaceApp`, on identifie l'**onglet cible** (drapeaux, forum, …) et on **réinitialise** le back stack de cet onglet pour que le bouton retour ramène à la racine de l'onglet plutôt qu'à un état antérieur arbitraire. Le parseur legacy et le parseur d'URLs jolies appliquent la même règle d'ancre : une ancre sur une page 1 potentiellement mensongère demande d'abord la résolution serveur de la page réelle ; une page explicite supérieure à 1 est conservée.
 
-```kotlin
-// app/.../navigation/RedfaceNavigation.kt — extrait
-@Composable
-internal fun RedfaceApp(intentDelivery: IntentDelivery?) {
-    val context = LocalContext.current
-    val flagsBackStack = rememberNavBackStack(FlagsListRoute)
-    val forumBackStack = rememberNavBackStack(ForumRoute)
-    val searchBackStack = rememberNavBackStack(SearchRoute)
-    val messagesBackStack = rememberNavBackStack(MessagesRoute)
-    var currentDestination by rememberSaveable { mutableStateOf(TopLevelDestination.Flags) }
-
-    val backStacks = mapOf(
-        TopLevelDestination.Flags to flagsBackStack,
-        TopLevelDestination.Forum to forumBackStack,
-        TopLevelDestination.Search to searchBackStack,
-        TopLevelDestination.Messages to messagesBackStack,
-    )
-
-    var lastResolvedDeepLinkDeliveryId by rememberSaveable { mutableStateOf<Long?>(null) }
-    LaunchedEffect(intentDelivery?.id) {
-        val delivery = intentDelivery ?: return@LaunchedEffect
-        if (!shouldApplyDeepLinkDelivery(delivery.id, lastResolvedDeepLinkDeliveryId)) {
-            return@LaunchedEffect
-        }
-        lastResolvedDeepLinkDeliveryId = delivery.id // avant tout effet externe
-
-        when (val resolution = resolveHfrDeepLink(delivery.intent)) {
-            is HfrDeepLinkResolution.Route -> {
-                val parsed = resolution.parsed
-                switchTab(parsed.destination)
-                resetStack(
-                    backStack = backStacks.getValue(parsed.destination),
-                    root = parsed.destination.rootRoute,
-                    route = parsed.route,
-                )
-            }
-            is HfrDeepLinkResolution.BrowserFallback -> {
-                openUrlInExternalBrowser(context, resolution.uri)
-            }
-            HfrDeepLinkResolution.Ignore -> Unit
-        }
-    }
-}
-```
+Sur un lien externe résolu, `applyDeepLinkResolution` appelle `resetStack` et renouvelle les clés du seul onglet cible. Ouvrir à nouveau le même lien crée donc une nouvelle entrée, même si les routes avant et après le remplacement sont identiques.
 
 Pour #1203, `MainActivity` attribue à chaque livraison un identifiant monotone, initialisé à `0`.
 Dans `onCreate`, l'identifiant présent dans `savedInstanceState` est restauré tel quel et le suivant
@@ -897,7 +692,7 @@ Phase 1B.4 a livré `FlagsRoute` (dans `:feature:flags`) avec le vrai modèle `F
 
 Nav 3 expose le back stack comme un `NavBackStack<NavKey>` observable, puis `NavDisplay` le rend directement entry par entry. Règles Redface 2 :
 
-- **Bottom nav** : chaque onglet conserve son propre back stack (un `rememberNavBackStack(...)` par onglet, le `NavDisplay` actif reçoit celui de la `currentDestination`). Quand l'utilisateur change d'onglet, le back stack précédent reste en mémoire et reprend où il en était.
+- **Bottom nav** : chaque onglet conserve son propre back stack (un `rememberNavBackStack(...)` par onglet, `NavDisplay` reçoit les entrées décorées de la `currentDestination`). Quand l'utilisateur change d'onglet, le back stack précédent reste en mémoire et reprend où il en était.
 - **Retour depuis un topic** : retour à la liste (drapeaux, forum, recherche) à la même position de scroll — l'entrée précédente est conservée dans la liste tant qu'elle est dans le back stack.
 - **Retour depuis reply/edit** : retour au topic à la même page.
 - **Deep link** : on identifie l'onglet cible et on **réinitialise** son back stack via `resetStack(root, route)` (cf. § Cas particulier : lien vers un post spécifique). Conséquence prévisible : back depuis le deep link ramène à la racine de l'onglet (drapeaux, forum, …), pas à un état pré-deep-link arbitraire.

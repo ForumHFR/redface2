@@ -1,5 +1,5 @@
 <resources>
-    <string name="settings_title">Paramètres</string>
+    <string name="settings_title">Réglages</string>
     <!-- #288 — « menu vitrine » : intro distinguant prefs locales vs compte HFR, sections par aire,
          et catalogue des réglages futurs (grisés, avec tag d’issue ou de phase). -->
     <string name="settings_intro">La plupart des réglages sont enregistrés sur cet appareil. Ceux du compte HFR (section dédiée) seront synchronisés depuis votre profil et arriveront plus tard. Les réglages à venir sont affichés en grisé avec leur étiquette.</string>
@@ -60,19 +60,19 @@
     <string name="settings_family_content">Contenu</string>
     <string name="settings_family_system">Système</string>
     <string name="settings_category_subtitle_display">Thème, couleurs, densité, police</string>
-    <string name="settings_category_subtitle_flags">Regroupement, masquer lus, auto-refresh</string>
-    <string name="settings_category_subtitle_topic">Barre, sondages, navigation</string>
+    <string name="settings_category_subtitle_flags">Affichage de la liste, actualisation, DT</string>
+    <string name="settings_category_subtitle_topic">Barre, sondages, citations, signatures</string>
     <string name="settings_category_subtitle_mp">Badge de non-lus, cache disque global</string>
-    <string name="settings_category_subtitle_editing">Confirmation avant envoi, sélecteur d\'images</string>
+    <string name="settings_category_subtitle_editing">Surface d\'écriture, confirmation, sélecteur d\'images</string>
     <string name="settings_category_subtitle_images">Hébergeur, Client-ID, insertion</string>
     <string name="settings_category_subtitle_start">Écran ouvert au lancement</string>
-    <string name="settings_category_subtitle_network">Proxy, vider les caches</string>
-    <string name="settings_category_subtitle_account">Compte HFR, version, diagnostics</string>
+    <string name="settings_category_subtitle_network">Proxy, liens HFR, vider les caches</string>
+    <string name="settings_category_subtitle_account">Version, diagnostic, sanctions</string>
     <!-- #494 — famille « À venir » : 3 catégories distinctes (Notifications, Accessibilité, Extensions). -->
     <string name="settings_family_upcoming">À venir</string>
     <string name="settings_category_subtitle_notifications">Push, MP, relève, Ne pas déranger</string>
     <string name="settings_category_subtitle_accessibility">Contraste, animations, langue</string>
-    <string name="settings_category_subtitle_extensions">Ignorés, filtres, Blacklist, Qualitay</string>
+    <string name="settings_category_subtitle_extensions">Filtres, Color Tag, Qualitay, Redflag</string>
     <!-- #494 — badge texte affiché en trailing des lignes « à venir » (désactivées mais cherchables). -->
     <string name="settings_future_badge">À venir</string>
 
@@ -92,13 +92,15 @@
     <string name="settings_hfr_links_firefox_title">Firefox</string>
     <string name="settings_hfr_links_firefox_help">Sous Firefox, réglez « Ouvrir les liens dans les applications » sur « Ne jamais » pour lire dans le navigateur, ou activez « Toujours demander quelle app » ci-dessus pour choisir l’application à chaque fois.</string>
     <string name="settings_nav_display">Affichage</string>
-    <string name="settings_nav_display_description">Thème, couleurs, densité et taille de police.</string>
+    <string name="settings_nav_display_description">Thème, couleurs, police, images, plein écran et barre du bas.</string>
     <string name="settings_nav_colors">Couleurs</string>
-    <string name="settings_nav_colors_description">Accent, couleur personnalisée, fonds et couleurs du système.</string>
+    <string name="settings_nav_colors_description">Accent, couleur personnalisée, fonds et en-tête des messages.</string>
+    <string name="settings_nav_flags_view">Affichage des drapeaux</string>
+    <string name="settings_nav_flags_view_description">Non-lus, regroupement, titres, marqueurs, barre du haut et bordure de l\'avatar.</string>
     <string name="settings_nav_images">Images</string>
     <string name="settings_nav_images_description">Hébergeur d\'images, insertion, mes images uploadées.</string>
     <string name="settings_nav_account">Compte HFR et à propos</string>
-    <string name="settings_nav_account_description">Réglages du compte HFR, version de l\'app, diagnostic.</string>
+    <string name="settings_nav_account_description">Version de l\'app, signalement d\'un contenu ou d\'un problème.</string>
 
     <!-- #494 — sous-page « Compte HFR et à propos » : version de l'app et raccourcis. -->
     <string name="settings_account_title">Compte HFR et à propos</string>
@@ -108,15 +110,7 @@
     <string name="settings_about_diagnostics_description">Informations techniques pour le support.</string>
     <string name="settings_about_report">Signaler un contenu ou un problème</string>
     <string name="settings_diagnostics_open">Ouvrir le diagnostic</string>
-    <string name="settings_phase_future">À venir</string>
-    <string name="settings_phase_future_far">Plus tard</string>
-    <string name="settings_phase_planned">Planifié</string>
-    <string name="settings_phase_5">Phase 5</string>
-    <!-- Pastille de tag d'un réglage à venir rattaché à une issue GitHub (identifiant technique). -->
-    <string name="settings_future_issue_tag">#%1$d</string>
     <string name="settings_future_classic_theme">Thème HFR Classique</string>
-    <string name="settings_future_flags_on_listing">Poser les drapeaux en listant une catégorie</string>
-    <string name="settings_future_prefetch">Préchargement de la page suivante</string>
     <string name="settings_future_data_saver">Mode économie de données</string>
     <!-- Toujours utilisée par SettingsAccountAboutScreen (sous-page Compte). -->
     <string name="settings_future_hfr_profile">Avatars, signatures, messages par page</string>
@@ -139,27 +133,21 @@
     <!-- #494 — catalogue exhaustif des options à venir (toggles désactivés mais cherchables).
          Une string par option du draft drafts/claude-settings-catalogue-v2-options.md. -->
     <!-- §1 Affichage -->
-    <string name="settings_future_amoled_auto_night">AMOLED automatique la nuit</string>
     <string name="settings_future_smiley_size">Taille des smileys</string>
     <string name="settings_future_show_avatars">Afficher les avatars dans les sujets</string>
-    <string name="settings_future_show_signatures">Afficher les signatures</string>
     <!-- §2 Drapeaux -->
     <string name="settings_future_flags_sort">Tri des drapeaux</string>
     <string name="settings_future_flags_mark_read_on_scroll">Marquer lu au survol / défilement</string>
     <string name="settings_future_flags_by_subcategory">Drapeaux par sous-catégorie</string>
     <!-- §3 Sujet et lecture -->
-    <string name="settings_future_restore_read_position">Restaurer la position de lecture</string>
-    <string name="settings_future_swipe_page">Changer de page au glissement</string>
     <string name="settings_future_open_external_in_app">Ouvrir les liens externes dans l\'app</string>
     <string name="settings_future_autoplay_animations">Lecture auto des images animées</string>
-    <string name="settings_future_fullscreen_reading">Plein écran en lecture</string>
     <!-- §4 Messages privés -->
     <string name="settings_future_mp_push">Notifications de MP</string>
     <string name="settings_future_mp_preview">Aperçu du message dans la liste</string>
     <string name="settings_future_mp_read_receipt">Accusé de lecture</string>
     <!-- §5 Édition et publication -->
     <string name="settings_future_auto_signature">Signature automatique</string>
-    <string name="settings_future_auto_drafts">Brouillons automatiques</string>
     <string name="settings_future_recent_smileys">Smileys : effacer les favoris de l\'appareil et le Top d\'usage</string>
     <string name="settings_future_spell_check">Correcteur orthographique</string>
     <string name="settings_future_custom_bbcode_toolbar">Barre d\'outils BBCode personnalisable</string>
@@ -170,7 +158,6 @@
     <!-- §7 Démarrage -->
     <string name="settings_future_resume_last_topic">Reprendre le dernier sujet ouvert</string>
     <!-- §8 Réseau et cache -->
-    <string name="settings_future_prefetch_wifi_only">Préchargement Wi-Fi uniquement</string>
     <string name="settings_future_image_cache_size">Taille max du cache images</string>
     <string name="settings_future_clear_cache_on_start">Vider le cache au démarrage</string>
     <string name="settings_future_offline_mode">Mode hors-ligne</string>
@@ -192,17 +179,7 @@
     <string name="settings_future_a11y_timezone">Fuseau horaire d\'affichage</string>
     <string name="settings_future_a11y_language">Langue de l\'interface</string>
     <!-- §12 Extensions et filtrage -->
-    <string name="settings_future_ext_ignore_list">Liste d\'ignorés</string>
     <string name="settings_future_ext_keyword_filters">Filtres par mots-clés</string>
-    <string name="settings_future_ext_blacklist">Utilisateurs masqués</string>
-    <!-- #509 — sous-page de gestion de la blacklist (liste + ajout/retrait). -->
-    <string name="settings_blacklist_title">Utilisateurs masqués</string>
-    <string name="settings_blacklist_description">Masquer les posts de certains utilisateurs.</string>
-    <string name="settings_blacklist_intro">Les posts des utilisateurs ajoutés ici sont repliés dans les sujets (« post masqué »). Vous pouvez toujours les afficher au cas par cas.</string>
-    <string name="settings_blacklist_add_label">Pseudo à masquer</string>
-    <string name="settings_blacklist_add_button">Ajouter</string>
-    <string name="settings_blacklist_remove_button">Retirer</string>
-    <string name="settings_blacklist_empty">Aucun utilisateur masqué pour le moment.</string>
     <string name="settings_future_ext_color_tag">Color Tag</string>
     <string name="settings_future_ext_qualitay">Qualitay</string>
     <string name="settings_future_ext_redflag">Redflag</string>
@@ -219,7 +196,7 @@
     <string name="settings_proxy_saved">Proxy enregistré. Redémarrez l’app pour appliquer le changement aux clients réseau déjà créés.</string>
     <string name="settings_proxy_invalid">Renseignez un hôte et un port entre 1 et 65535, ou désactivez le proxy.</string>
     <string name="settings_proxy_persist_failed">Impossible d’enregistrer le proxy. Vérifiez le stockage de l’app puis réessayez.</string>
-    <string name="settings_proxy_scope">MVP Phase 2H : proxy HTTP classique appliqué uniquement aux domaines HFR (hardware.fr / *.hardware.fr) ; HTTPS via CONNECT. Les images externes restent en direct. Pas de proxy embarqué, PAC, bypass list ou SOCKS dans cette version.</string>
+    <string name="settings_proxy_scope">Proxy HTTP, utilisé seulement pour les sites hardware.fr. Les images externes restent en connexion directe. Les proxys SOCKS et les fichiers PAC ne sont pas pris en charge.</string>
 
     <!-- Phase 2 finish — alpha maintenance action ("Vider le cache des topics"). Used when a
          parser / AST evolution makes the locally persisted PostContent stale ; forces a
@@ -250,13 +227,13 @@
     <string name="settings_clear_image_cache_success">Cache des images vidé. Les images seront retéléchargées à leur prochain affichage.</string>
     <string name="settings_clear_image_cache_failure">Impossible de vider le cache des images. Réessayez depuis cette page.</string>
 
-    <!-- Phase 2 finish — alpha toggle "Ignorer le cache topic". Bypasses the topic Room cache
+    <!-- Phase 2 finish — alpha toggle « Ignorer le cache des sujets ». Bypasses the topic Room cache
          read path and turns the anonymous topic prefetch into a no-op, so a parser/renderer
          change is observed on the next topic open without manually clearing the cache. Strictly
          an alpha dogfood tool — flags, auth, proxy preferences are untouched. -->
-    <string name="settings_ignore_topic_cache_title">Ignorer le cache topic</string>
-    <string name="settings_ignore_topic_cache_description">Force le retéléchargement et le reparse des pages de topic. Utile après un changement de parser/rendu. Désactive le prefetch topic pour éviter de remplir Room inutilement.</string>
-    <string name="settings_ignore_topic_cache_persist_failed">Impossible de mémoriser le réglage « Ignorer le cache topic ». Réessayez.</string>
+    <string name="settings_ignore_topic_cache_title">Ignorer le cache des sujets</string>
+    <string name="settings_ignore_topic_cache_description">Recharge chaque page depuis HFR au lieu de la copie gardée sur l\'appareil, et suspend le préchargement des pages. Sert à diagnostiquer un affichage ; plus lent au quotidien.</string>
+    <string name="settings_ignore_topic_cache_persist_failed">Impossible de mémoriser le réglage « Ignorer le cache des sujets ». Réessayez.</string>
 
     <!-- #445 — Overlay de debug qui surligne les bounds des composants. Réglage dev uniquement
          (la ligne n'est affichée que sur le canal dev), désactivé par défaut. -->
@@ -264,38 +241,20 @@
     <string name="settings_debug_bounds_overlay_description">Dessine par-dessus l\'app un calque qui entoure les composants affichés (issus de l\'arbre sémantique Compose). Outil de debug du layout, canal dev uniquement.</string>
     <string name="settings_debug_bounds_overlay_persist_failed">Impossible de mémoriser le réglage « Surligner les bounds des composants ». Réessayez.</string>
 
-    <!-- #179 follow-up — Préférences d'affichage de l'écran Drapeaux. Persistées (DataStore) et
-         observées en direct par l'écran Drapeaux : un changement ici se reflète sans refetch. -->
-    <string name="settings_flags_title">Drapeaux</string>
-    <string name="settings_flags_group_by_category_title">Grouper par catégorie</string>
-    <string name="settings_flags_group_by_category_description">En-tête par catégorie ; sinon liste à plat.</string>
-    <string name="settings_flags_group_by_category_persist_failed">Impossible de mémoriser l\'affichage des drapeaux. Réessayez.</string>
-    <string name="settings_flags_hide_read_categories_title">Masquer les catégories sans non-lu</string>
-    <string name="settings_flags_hide_read_categories_description">Cache les catégories sans message non lu. Sans effet en vue à plat.</string>
-    <string name="settings_flags_hide_read_categories_persist_failed">Impossible de mémoriser le filtre des catégories. Réessayez.</string>
-    <string name="settings_flags_global_layout_disabled_by_per_tab_override">L\'affichage se règle par onglet depuis l\'écran Drapeaux, dans la feuille de configuration rapide.</string>
-
-    <!-- #309 — Réglages d'affichage différents par type de drapeau (onglet). Quand activé, les deux
-         réglages ci-dessus servent de valeurs par défaut et chaque onglet (Mes sujets / Lu / Favoris)
-         garde son propre affichage, ajustable depuis le menu d'affichage de l'écran Drapeaux. -->
-    <string name="settings_flags_per_tab_override_title">Réglages différents par onglet</string>
-    <string name="settings_flags_per_tab_override_description">Chaque onglet (Mes sujets, Lu, Favoris) garde son propre affichage ; les réglages ci-dessus servent de valeurs par défaut.</string>
-    <string name="settings_flags_per_tab_override_persist_failed">Impossible de mémoriser le réglage par onglet. Réessayez.</string>
-
     <!-- Onglet « DT » opt-in dans l'écran Drapeaux (#6). La description porte le caveat de balayage,
          déplacé ici depuis la vue DT (#662, demande XaTriX : le texte explicatif vit au niveau du réglage
          d'activation, pas dans la vue). -->
-    <string name="settings_flags_show_dt_section_title">Section DT</string>
+    <string name="settings_flags_show_dt_section_title">Onglet DT</string>
     <string name="settings_flags_show_dt_section_description">Affiche un onglet « DT » dans l\'écran Drapeaux : vos discussions à interlocuteurs multiples (MultiMP). Seules les conversations de la première page de la boîte de réception et celles connues de la synchro DT sont listées — les pages plus anciennes ne sont pas balayées.</string>
-    <string name="settings_flags_show_dt_section_persist_failed">Impossible de mémoriser la section DT. Réessayez.</string>
+    <string name="settings_flags_show_dt_section_persist_failed">Impossible de mémoriser l\'affichage de l\'onglet DT. Réessayez.</string>
 
     <!-- #378 — auto-refresh des listes de drapeaux à l'arrivée sur l'écran (ouverture de l'app,
          retour d'un sujet). Activé par défaut ; ce réglage est l'opt-out. -->
     <string name="settings_flags_auto_refresh_title">Actualisation automatique</string>
-    <string name="settings_flags_auto_refresh_description">Rafraîchit la liste à l\'ouverture de l\'app et au retour d\'un sujet.</string>
+    <string name="settings_flags_auto_refresh_description">Actualise Mes sujets, Lu ou Favoris quand vous arrivez sur l\'onglet ou revenez dans l\'app, au plus toutes les deux minutes, sauf si vous venez de lire un sujet. Désactivé : tirez la liste pour l\'actualiser.</string>
     <string name="settings_flags_auto_refresh_persist_failed">Impossible de mémoriser l\'actualisation automatique. Réessayez.</string>
     <string name="settings_flags_scroll_top_on_topic_return_title">Revenir en haut au retour d\'un sujet</string>
-    <string name="settings_flags_scroll_top_on_topic_return_description">En quittant un sujet, la liste repart du premier sujet au lieu de garder votre position.</string>
+    <string name="settings_flags_scroll_top_on_topic_return_description">En quittant un sujet, la liste repart du haut au lieu de garder votre position.</string>
     <string name="settings_flags_scroll_top_on_topic_return_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
     <!-- #662 — états vides humoristiques (smiley perso au lieu de l'icône sobre). Opt-in. -->
     <string name="settings_flags_funny_empty_state_title">États vides humoristiques</string>
@@ -352,7 +311,7 @@
     <string name="settings_colors_preview_flag">Drapeau</string>
     <string name="settings_colors_preview_button">Répondre</string>
     <string name="settings_colors_christmas_title">Pull moche de Noël</string>
-    <string name="settings_colors_christmas_description">Barres rouges tricotées, accent rouge, bonnet pour la Redface et quelques flocons, jusqu\'au 6 janvier inclus. Actif tout seul du 24 au 26 décembre. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
+    <string name="settings_colors_christmas_description">Barres rouges tricotées, accent rouge, en-têtes vert sapin, bonnet pour la Redface et quelques flocons. Proposé du 21 décembre au 6 janvier ; sans choix de votre part, actif du 24 au 26 décembre. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
     <string name="settings_colors_system_title">Couleurs du système</string>
     <string name="settings_colors_system_description">Utilise les couleurs Android 12+ issues du fond d\'écran. L\'accent Redface est désactivé, les tons de fond restent appliqués.</string>
     <string name="settings_colors_accent_title">Accent</string>
@@ -401,19 +360,19 @@
 
     <!-- #991 — largeur maximale fImage des images de contenu. -->
     <string name="settings_display_post_image_max_width_title">Largeur maximale des images</string>
-    <string name="settings_img_width_intro_start">Limite la largeur des images affichées dans les messages.</string>
+    <string name="settings_img_width_intro_start">Limite la largeur des images affichées dans les messages (95&#160;% par défaut).</string>
     <string name="settings_img_width_b">Indépendant du mode pleine largeur.</string>
     <string name="settings_display_post_image_max_width_90">90&#160;%</string>
-    <string name="settings_display_post_image_max_width_95">95&#160;% (défaut)</string>
+    <string name="settings_display_post_image_max_width_95">95&#160;%</string>
     <string name="settings_display_post_image_max_width_99">99&#160;%</string>
     <string name="settings_display_post_image_max_width_100">100&#160;%</string>
     <string name="settings_img_width_persist_failed">Impossible de mémoriser la largeur des images. Réessayez.</string>
     <!-- #985 — rayon des coins des images de contenu ; 8 dp conserve le rendu historique. -->
     <string name="settings_display_post_image_corners_title">Coins des images</string>
-    <string name="settings_display_post_image_corners_intro">Choisissez le rayon des images affichées dans les messages.</string>
-    <string name="settings_display_post_image_corners_rounded">Arrondis (8 dp, défaut)</string>
-    <string name="settings_display_post_image_corners_soft">Légers (4 dp)</string>
-    <string name="settings_display_post_image_corners_square">Carrés (0 dp)</string>
+    <string name="settings_display_post_image_corners_intro">Choisissez la forme des coins des images dans les messages (arrondis par défaut).</string>
+    <string name="settings_display_post_image_corners_rounded">Arrondis</string>
+    <string name="settings_display_post_image_corners_soft">Légers</string>
+    <string name="settings_display_post_image_corners_square">Carrés</string>
     <string name="settings_display_post_image_corners_persist_failed">Impossible de mémoriser les coins des images. Réessayez.</string>
     <!-- #989 — délimiteur des cellules du picker de smileys. « Aucun » par défaut : le délimiteur
          aide à repérer chaque vignette sur un corpus très hétérogène, il ne change PAS la taille des
@@ -425,9 +384,9 @@
     <string name="settings_display_smiley_decoration_separators">Quadrillage</string>
     <string name="settings_display_smiley_decoration_persist_failed">Impossible de mémoriser le délimiteur. Réessayez.</string>
     <!-- #518 — plein écran immersif : masquer la barre de navigation système Android (boutons ou barre gestuelle). -->
-    <!-- #666 — afficher/masquer les libellés sous les icônes de la barre de navigation du bas. -->
-    <string name="settings_display_nav_bar_section_title">Barre de navigation</string>
-    <string name="settings_display_nav_bar_labels_title">Afficher les libellés</string>
+    <!-- #666 — afficher/masquer le nom des onglets sous les icônes de la barre du bas. -->
+    <string name="settings_display_nav_bar_section_title">Barre du bas</string>
+    <string name="settings_display_nav_bar_labels_title">Afficher le nom des onglets</string>
     <string name="settings_display_nav_bar_labels_description">Affiche le texte sous les icônes de la barre du bas (Drapeaux, Forum…). Désactivez pour une barre à icônes seules, plus compacte.</string>
     <string name="settings_display_nav_bar_labels_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
     <string name="settings_display_fullscreen_title">Plein écran</string>
@@ -448,8 +407,8 @@
     <!-- Build 89 follow-up — Lecture des sujets. Masquer la barre du haut (titre + numéro de page)
          en défilant vers le bas pour libérer de la place ; persisté en DataStore et appliqué en direct. -->
     <string name="settings_topic_title">Lecture des sujets</string>
-    <string name="settings_topic_topbar_auto_hide_title">Masquer la barre en défilant</string>
-    <string name="settings_topic_topbar_auto_hide_description">La barre du haut disparaît en défilant vers le bas, réapparaît en remontant.</string>
+    <string name="settings_topic_topbar_auto_hide_title">Masquer la barre du haut en défilant</string>
+    <string name="settings_topic_topbar_auto_hide_description">Elle disparaît en défilant vers le bas et réapparaît en remontant.</string>
     <string name="settings_topic_topbar_auto_hide_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
     <!-- #383/#1040 — opt-out commun des boutons flottants ‹/› sur les deux surfaces de lecture.
@@ -471,13 +430,13 @@
     <string name="settings_topic_signatures_description">Signature de l\'auteur sous chaque post, en plus discret.</string>
     <string name="settings_topic_signatures_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
-    <!-- #332 — Lecture. Replier les longues citations sur une ligne (dépliables au clic). -->
+    <!-- #332/#784 — Lecture. Replier les longues citations en un aperçu de cinq lignes (dépliables au clic). -->
     <string name="settings_fold_long_quotes_title">Replier les longues citations</string>
-    <string name="settings_fold_long_quotes_description">Les longues citations sont repliées sur une ligne, dépliables au clic ; sinon elles restent affichées en entier.</string>
+    <string name="settings_fold_long_quotes_description">Les longues citations sont réduites à un aperçu de quelques lignes ; touchez-les pour les déplier. Désactivé : elles s\'affichent en entier.</string>
     <string name="settings_fold_long_quotes_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
-    <!-- #884 — Lecture. Posts en pleine largeur (bord à bord, sans l'encart historique). -->
-    <string name="settings_full_width_posts_title">Posts en pleine largeur</string>
+    <!-- #884 — Lecture. Messages en pleine largeur (bord à bord, sans l'encart historique). -->
+    <string name="settings_full_width_posts_title">Messages en pleine largeur</string>
     <string name="settings_full_width_posts_description">Affiche les messages bord à bord, sans encart.</string>
     <string name="settings_full_width_posts_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
@@ -493,13 +452,22 @@
     <string name="settings_show_scrollbar_description">Affiche l\'ascenseur de défilement sur le bord droit lors de la lecture d\'un sujet ou d\'un message privé.</string>
     <string name="settings_show_scrollbar_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
 
+    <!-- #509 — sous-page de gestion de la blacklist (liste + ajout/retrait). -->
+    <string name="settings_blacklist_title">Utilisateurs masqués</string>
+    <string name="settings_blacklist_description">Masquer les posts de certains utilisateurs.</string>
+    <string name="settings_blacklist_intro">Les posts des utilisateurs ajoutés ici sont repliés dans les sujets (« post masqué »). Vous pouvez toujours les afficher au cas par cas.</string>
+    <string name="settings_blacklist_add_label">Pseudo à masquer</string>
+    <string name="settings_blacklist_add_button">Ajouter</string>
+    <string name="settings_blacklist_remove_button">Retirer</string>
+    <string name="settings_blacklist_empty">Aucun utilisateur masqué pour le moment.</string>
+
     <!-- #312 — Publication. Confirmation avant chaque envoi (réponse/édition de message, sujet,
          message privé) ; persisté en DataStore et lu en direct par les éditeurs.
          `settings_future_submit_confirm` (catalogue vitrine #288) renommé selon la convention des
          toggles actifs. -->
     <string name="settings_editing_title">Publication</string>
     <string name="settings_confirm_before_posting_title">Confirmation avant publication</string>
-    <string name="settings_confirm_before_posting_description">Avant chaque réponse, sujet ou MP envoyé.</string>
+    <string name="settings_confirm_before_posting_description">Demande confirmation avant chaque envoi ou modification : message, sujet, MP ou signalement.</string>
     <string name="settings_confirm_before_posting_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
     <!-- #806 — surface d'écriture : quelle surface s'ouvre quand on répond ou cite depuis un sujet
          (feuille de réponse rapide ou éditeur plein écran). Le réglage choisit la SURFACE seulement ;
@@ -524,7 +492,7 @@
     <string name="settings_image_picker_photo">Sélecteur de photos</string>
     <string name="settings_image_picker_photo_description">Le sélecteur de photos d\'Android (défaut). Ne montre que les photos déjà remontées par la galerie.</string>
     <string name="settings_image_picker_photo_get_content">Sélecteur de photos avec Parcourir</string>
-    <string name="settings_image_picker_photo_get_content_description">Le même sélecteur, ouvert par le mécanisme d\'import d\'Android (GET_CONTENT) : le menu ⋮ propose « Parcourir » vers l\'explorateur. À l\'essai : selon le constructeur, une galerie ou un choix d\'applications peut s\'ouvrir à la place.</string>
+    <string name="settings_image_picker_photo_get_content_description">Le même sélecteur, avec « Parcourir » vers l\'explorateur dans le menu ⋮. À l\'essai : selon le constructeur, une galerie ou un choix d\'applications peut s\'ouvrir à la place.</string>
     <string name="settings_image_picker_documents">Explorateur de fichiers</string>
     <string name="settings_image_picker_documents_description">L\'explorateur de fichiers d\'Android, comme Redface 1. Voit aussi les photos pas encore remontées par la galerie.</string>
     <string name="settings_image_picker_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
@@ -568,7 +536,7 @@
     <!-- #459 PR3 — écran « Mes images uploadées » (liste + suppression). -->
     <string name="my_images_title">Mes images uploadées</string>
     <string name="my_images_back">Retour</string>
-    <string name="my_images_requires_login">Connecte-toi pour voir tes images uploadées.</string>
+    <string name="my_images_requires_login">Connectez-vous pour voir vos images uploadées.</string>
     <string name="my_images_empty">Aucune image uploadée pour le moment.</string>
     <string name="my_images_thumbnail_description">Aperçu de l\'image uploadée</string>
     <string name="my_images_uploaded_at">Envoyée le %1$s</string>

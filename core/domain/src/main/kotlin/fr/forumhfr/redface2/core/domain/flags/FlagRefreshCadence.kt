@@ -15,6 +15,10 @@ class FlagRefreshCadence @Inject constructor(private val clock: FlagRefreshClock
 
     fun nowNanos(): Long = clock.nowNanos()
 
+    /** Same window for a list that keeps its own history, such as the DT tab. */
+    fun isWithinAutomaticWindow(attemptedAt: Long): Boolean =
+        clock.nowNanos() - attemptedAt < AUTOMATIC_WINDOW.toNanos()
+
     @Synchronized
     fun isAutomaticThrottled(pseudo: String, type: FlagType, landedAt: Long): Boolean {
         val attemptedAt = attempts[pseudo.lowercase() to type]?.automaticAt ?: return false

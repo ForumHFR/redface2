@@ -328,6 +328,63 @@ class MessagesViewModelTest {
     }
 
     @Test
+    fun `returning to the tab refreshes the current page once without clearing it`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageList(1) } returns PrivateMessageListPage(1, 2, emptyList())
+        val initial = PrivateMessageListPage(2, 2, listOf(summary(1)))
+        coEvery { repository.getPrivateMessageList(2) } returns initial
+        val model = viewModel(repository)
+        model.onInboxOpened(tabArrival = 1, sentSignal = null)
+        model.selectPage(2)
+        val refresh = CompletableDeferred<PrivateMessageListPage>()
+        coEvery { repository.getPrivateMessageList(2) } coAnswers { refresh.await() }
+
+        model.onInboxOpened(tabArrival = 2, sentSignal = null)
+        assertTrue(model.state.value.isRefreshing)
+        assertEquals(initial.items, (model.state.value.mode as MessagesUiState.Mode.Content).conversations)
+        refresh.complete(PrivateMessageListPage(2, 2, listOf(summary(2))))
+        model.onInboxOpened(tabArrival = 2, sentSignal = null) // Rotation or thread pop.
+
+        assertEquals(2, model.state.value.page)
+        assertEquals(2, (model.state.value.mode as MessagesUiState.Mode.Content).conversations.single().threadId)
+        coVerify(exactly = 1) { repository.getPrivateMessageList(1) }
+        coVerify(exactly = 2) { repository.getPrivateMessageList(2) }
+    }
+
+    @Test
+    fun `a pending send wins over a tab refresh and cannot replay on remount`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        coEvery { repository.getPrivateMessageList(1) } returns PrivateMessageListPage(1, 2, emptyList())
+        coEvery { repository.getPrivateMessageList(2) } returns PrivateMessageListPage(2, 2, emptyList())
+        val model = viewModel(repository)
+        model.onInboxOpened(tabArrival = 1, sentSignal = null)
+        model.selectPage(2)
+        model.onInboxOpened(tabArrival = 2, sentSignal = 1)
+        assertEquals(1, model.state.value.page)
+        model.selectPage(2)
+        model.onInboxOpened(tabArrival = 2, sentSignal = 1)
+        assertEquals(2, model.state.value.page)
+        coVerify(exactly = 2) { repository.getPrivateMessageList(1) }
+        coVerify(exactly = 2) { repository.getPrivateMessageList(2) }
+    }
+
+    @Test
+    fun `direct account switch clears the hidden inbox before the new load completes`() = runTest {
+        val repository = mockk<MessagesRepository>()
+        val auth = FakeAuthRepository()
+        coEvery { repository.getPrivateMessageList(1) } returns PrivateMessageListPage(1, 3, listOf(summary(1)))
+        val model = viewModel(repository, auth)
+        val next = CompletableDeferred<PrivateMessageListPage>()
+        coEvery { repository.getPrivateMessageList(1) } coAnswers { next.await() }
+
+        auth.emit(AuthState.Authenticated("other"))
+        assertEquals(MessagesUiState(), model.state.value)
+        next.complete(PrivateMessageListPage(1, 1, listOf(summary(2))))
+        assertEquals(1, model.state.value.networkLoadGeneration)
+        assertEquals(2, (model.state.value.mode as MessagesUiState.Mode.Content).conversations.single().threadId)
+    }
+
+    @Test
     fun `inbox never prefetches conversations during loads or authentication transitions`() = runTest {
         val repository = mockk<MessagesRepository>()
         coEvery { repository.getPrivateMessageList(page = 1) } returns

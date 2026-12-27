@@ -31,10 +31,10 @@
     <string name="flags_search_open">Rechercher</string>
     <!-- a11y du container gauche : état (onglet courant + « +lus ») via contentDescription, action via onClickLabel. %1$s = nom complet de l'onglet. -->
     <string name="flags_appbar_current_tab">Onglet : %1$s</string>
-    <string name="flags_appbar_current_tab_pluslus">Onglet : %1$s, messages lus affichés</string>
+    <string name="flags_appbar_current_tab_pluslus">Onglet : %1$s, sujets lus affichés</string>
     <string name="flags_appbar_open_menu">Ouvrir le menu des drapeaux</string>
     <!-- #661 — entrées de découvrabilité du menu déroulant du sélecteur d'onglet. -->
-    <string name="flags_appbar_menu_display_settings">Réglages d\'affichage</string>
+    <string name="flags_appbar_menu_display_settings">Affichage des drapeaux</string>
     <string name="flags_appbar_menu_show_read">Afficher les lus</string>
     <string name="flags_appbar_menu_hide_read">Masquer les lus</string>
     <!-- a11y : action d'effacement du champ de recherche. -->
@@ -140,10 +140,10 @@
          onglet vide (il peut rester des sujets lus, juste aucun non-lu). On garde donc un état vide
          distinct, factuel, plutôt que le « Aucun favori » trompeur. -->
     <string name="flags_no_unread_category">Aucune catégorie avec un message non lu</string>
-    <!-- #753 (Dintr-un lemn) — l'ancien texte prescrivait « Masquer les catégories sans non-lu »,
+    <!-- #753 (Dintr-un lemn) — l'ancien texte prescrivait seulement « Masquer les catégories vides »,
          qui ne réaffiche que les bandeaux de catégories vides : l'action qui réaffiche les SUJETS lus
          est la bascule « +lus » (pilule d'onglet). Les deux actions sont nommées avec leur effet réel. -->
-    <string name="flags_no_unread_category_subtitle">Appuyez sur la pilule de l\'onglet pour afficher aussi les sujets lus (« +lus »), ou désactivez « Masquer les catégories sans non-lu » pour voir les catégories vides.</string>
+    <string name="flags_no_unread_category_subtitle">Appuyez sur le nom de l\'onglet en haut pour afficher aussi les sujets lus (« +lus »), ou désactivez « Masquer les catégories vides » pour voir toutes les catégories.</string>
     <string name="flags_error">Impossible de récupérer les drapeaux. Vérifiez votre connexion ou réessayez.</string>
     <string name="flags_session_expired">Session HFR expirée. Reconnectez-vous pour actualiser vos drapeaux.</string>
     <plurals name="flags_partially_updated">
@@ -186,7 +186,7 @@
     <string name="flags_dialog_close">Fermer</string>
     <string name="flags_global_limits_menu">Limites de la requête unique</string>
     <string name="flags_global_limits_title">Requête unique : ce qui n’est pas actualisé</string>
-    <string name="flags_global_limits_body">L’actualisation par requête unique (réglage expérimental) allège la charge sur HFR, mais HFR ne renvoie pas tout par cette voie : les sujets épinglés gardent leur dernier état connu, et un drapeau retiré ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR et à propos › Ouvrir le diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».</string>
+    <string name="flags_global_limits_body">L’actualisation par requête unique (réglage expérimental) allège la charge sur HFR, mais HFR ne renvoie pas tout par cette voie : les sujets épinglés gardent leur dernier état connu, et un drapeau retiré ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR › Diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».</string>
     <string name="flags_manual_refresh">Actualisation manuelle</string>
     <string name="flags_manual_refresh_at">Actualisation manuelle · dernière à %1$s</string>
     <string name="flags_manual_refresh_on">Actualisation manuelle · dernière le %1$s</string>
@@ -211,56 +211,66 @@
     <!-- #309 — Menu d'affichage des drapeaux (bottom sheet M3 ouvert via re-tap de l'onglet
          Drapeaux de la barre du bas, #603 PR6). -->
     <string name="flags_view_settings_title">Affichage des drapeaux</string>
-    <!-- Portée affichée sous le titre : globale, ou onglet courant. %1$s = libellé de l'onglet. -->
-    <string name="flags_view_settings_scope_global">S\'applique à tous les onglets</string>
-    <string name="flags_view_settings_scope_per_tab">S\'applique à l\'onglet « %1$s »</string>
-    <string name="flags_view_settings_scope_super_global">Réglages globaux</string>
-    <string name="flags_view_settings_per_tab_title">Réglages différents par onglet</string>
-    <string name="flags_view_settings_per_tab_description">Chaque onglet garde son propre affichage. Sinon, un réglage unique partagé par tous les onglets.</string>
+    <string name="flags_view_settings_back">Retour</string>
+    <string name="flags_view_settings_save_failed">Impossible d\'enregistrer ce réglage. Réessayez.</string>
+    <string name="flags_view_settings_filter_section">Filtre et regroupement</string>
+    <string name="flags_view_settings_tab_title">Onglet à régler</string>
+    <!-- Portée du regroupement, dite sous l\'interrupteur qui la change. %1$s = nom de l\'onglet. -->
+    <string name="flags_view_settings_scope_common">Les deux réglages suivants valent pour Mes sujets, Lu, Favoris et Super.</string>
+    <string name="flags_view_settings_scope_tab">Les deux réglages suivants valent pour l\'onglet « %1$s ».</string>
+    <string name="flags_view_settings_scope_super">Les deux réglages suivants valent pour « %1$s », et pour les autres onglets tant que vous ne les y avez pas changés.</string>
+    <string name="flags_view_settings_list_section">Apparence de la liste</string>
+    <string name="flags_view_settings_list_section_description">Commune à tous les onglets.</string>
+    <string name="flags_view_settings_top_bar_section">Barre du haut</string>
+    <string name="flags_view_settings_per_tab_title">Regroupement différent par onglet</string>
     <string name="flags_view_settings_group_title">Grouper par catégorie</string>
-    <string name="flags_view_settings_group_description">Regroupe les drapeaux par catégorie de forum. Désactivé : liste à plat triée par dernière réponse.</string>
-    <string name="flags_view_settings_hide_read_title">Masquer les catégories sans non-lu</string>
-    <string name="flags_view_settings_hide_read_description">Cache les catégories sans message non lu. Sans effet en vue à plat.</string>
+    <string name="flags_view_settings_group_description">Un en-tête par catégorie. Désactivé : une seule liste.</string>
+    <string name="flags_view_settings_hide_read_title">Masquer les catégories vides</string>
+    <string name="flags_view_settings_hide_read_description">Cache les catégories sans sujet à afficher.</string>
+    <string name="flags_view_settings_hide_read_super">Cache les catégories sans sujet à afficher. « %1$s » les cache toujours.</string>
     <!-- #317 — Filtre « non-lus uniquement », toujours propre à l'onglet (indépendant de « par
          onglet » ci-dessus). Activé par défaut sur « Mes sujets », désactivé sur Lu et Favoris. -->
     <string name="flags_view_settings_unread_only_title">Non-lus uniquement</string>
-    <string name="flags_view_settings_unread_only_description">N\'affiche que les sujets avec un message non lu. Propre à cet onglet.</string>
+    <string name="flags_view_settings_unread_only_description">Cache les sujets déjà lus de l\'onglet « %1$s ».</string>
+    <string name="flags_view_settings_unread_only_unavailable">Sans effet dans « %1$s ».</string>
     <!-- #603 PR6 — Forme du marqueur de gauche (barre / pastille / point). Réglage GLOBAL (tous onglets). -->
-    <string name="flags_view_settings_marker_title">Marqueur</string>
-    <string name="flags_view_settings_marker_description">Forme de l\'indicateur de couleur à gauche de chaque drapeau. S\'applique à tous les onglets.</string>
+    <string name="flags_view_settings_marker_title">Marqueur de couleur</string>
+    <string name="flags_view_settings_marker_description">Forme du repère à gauche de chaque sujet. DT garde le sien.</string>
     <!-- #603 — bascule GLOBALE : titre des sujets sur une seule ligne (tronqué) plutôt que deux. -->
     <string name="flags_view_settings_single_line_title_title">Titre sur une seule ligne</string>
-    <string name="flags_view_settings_single_line_title_description">Tronque le titre des sujets à une ligne au lieu de deux. S\'applique à tous les onglets.</string>
+    <string name="flags_view_settings_single_line_title_description">Coupe les titres longs à une ligne au lieu de deux.</string>
+    <string name="flags_view_settings_unread_bold_title">Non-lus en gras</string>
+    <string name="flags_view_settings_unread_bold_description">Met en gras le titre des sujets non lus, au lieu d\'estomper les sujets lus.</string>
     <string name="flags_view_settings_marker_stripe">Barre</string>
     <string name="flags_view_settings_marker_pastille">Pastille</string>
     <string name="flags_view_settings_marker_dot">Point</string>
     <!-- #690 — bascule GLOBALE : fin contour sombre (0,5 dp) autour du marqueur, pour que l\'ambre
          des favoris ressorte mieux sur fond clair. -->
     <string name="flags_view_settings_marker_border_title">Contour du marqueur</string>
-    <string name="flags_view_settings_marker_border_description">Ajoute un fin liseré sombre autour de l\'indicateur de couleur, pour mieux le détacher du fond clair. S\'applique à tous les onglets.</string>
+    <string name="flags_view_settings_marker_border_description">Ajoute un fin liseré sombre, pour mieux le détacher d\'un fond clair.</string>
     <!-- #728 — bascule GLOBALE : afficher la fine barre de chargement en haut lors des rechargements
          automatiques. Le pull-to-refresh manuel reste signalé par le redface quoi qu\'il arrive. -->
     <string name="flags_view_settings_loading_bar_title">Barre de chargement</string>
-    <string name="flags_view_settings_loading_bar_description">Affiche la fine barre de progression en haut lors des rechargements automatiques. Le tirer-pour-rafraîchir reste signalé par le redface. S\'applique à tous les onglets.</string>
+    <string name="flags_view_settings_loading_bar_description">Fine barre affichée pendant les actualisations automatiques. Le tirage garde la tête Redface.</string>
     <!-- #661 — Style de l\'indicateur « +lus » dans le sélecteur d\'onglet de la barre du haut :
-         œil (par défaut) ou drapal dessiné en anneau coloré. Réglage GLOBAL (tous onglets). -->
-    <string name="flags_view_settings_pluslus_title">Indicateur « +lus »</string>
-    <string name="flags_view_settings_pluslus_description">Repère affiché quand les sujets lus sont visibles : un anneau autour du drapeau, ou un œil à droite du nom. S\'applique à tous les onglets.</string>
+         anneau coloré autour du symbole (par défaut) ou œil. Réglage GLOBAL (tous onglets). -->
+    <string name="flags_view_settings_pluslus_title">Repère des sujets lus affichés</string>
+    <string name="flags_view_settings_pluslus_description">Un anneau autour du symbole, ou un œil à côté du nom de l\'onglet.</string>
     <string name="flags_view_settings_pluslus_eye">Œil</string>
     <string name="flags_view_settings_pluslus_ring">Anneau</string>
     <!-- #603/#665 — Forme du repère de type actif dans le container gauche de la top bar : drapeau / pastille -->
-    <string name="flags_view_settings_glyph_title">Repère du type actif</string>
-    <string name="flags_view_settings_glyph_description">Forme du repère du type de drapeau dans la barre du haut : l\'icône drapeau colorée ou une pastille. S\'applique à tous les onglets.</string>
+    <string name="flags_view_settings_glyph_title">Symbole de l\'onglet</string>
+    <string name="flags_view_settings_glyph_description">Affiché à côté du nom de l\'onglet.</string>
     <string name="flags_view_settings_glyph_flag">Drapeau</string>
     <string name="flags_view_settings_glyph_dot">Pastille</string>
     <!-- #718 — options GLOBALES de l'avatar du compte (badge « PP » de la barre du haut, tous écrans) -->
     <string name="flags_view_settings_avatar_section">Avatar du compte</string>
     <string name="flags_view_settings_avatar_border_title">Bordure de l\'avatar</string>
-    <string name="flags_view_settings_avatar_border_description">Affiche un fin liseré autour du badge avatar de la barre du haut. S\'applique à tous les écrans.</string>
+    <string name="flags_view_settings_avatar_border_description">Fin liseré autour de votre avatar, dans la barre du haut de tous les écrans.</string>
     <!-- #603 — Style de la bande de catégorie (vue groupée) : sous-titre sobre / bloc tonal /
          accent latéral / pastille en puce. Réglage GLOBAL (tous onglets), sans effet en vue à plat. -->
-    <string name="flags_view_settings_band_title">Bande de catégorie</string>
-    <string name="flags_view_settings_band_description">Style de l\'en-tête de catégorie dans la vue groupée. S\'applique à tous les onglets.</string>
+    <string name="flags_view_settings_band_title">En-têtes de catégorie</string>
+    <string name="flags_view_settings_band_description">Leur style quand la liste est groupée par catégorie.</string>
     <string name="flags_view_settings_band_minimal">Sobre</string>
     <string name="flags_view_settings_band_soft">Bloc</string>
     <string name="flags_view_settings_band_accent">Accent</string>

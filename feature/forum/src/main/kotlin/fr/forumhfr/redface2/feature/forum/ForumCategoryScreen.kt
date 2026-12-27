@@ -70,6 +70,7 @@ import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.TopicMetadataLine
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.formatLastReplyTimestamp
+import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 
@@ -86,15 +87,22 @@ import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
  * - Per-row flag badge driven by the auth-only `flag_owntopic` REST field.
  */
 @Composable
+@Suppress("LongParameterList") // Screen host: route, navigation callbacks and assisted ViewModel.
 fun ForumCategoryScreen(
     request: CategoryRequest,
     onOpenTopic: (TopicSummary) -> Unit,
     onCreateTopic: (cat: Int, subcat: Int?) -> Unit,
-) {
-    val viewModel = hiltViewModel<CategoryViewModel, CategoryViewModel.Factory>(
+    tabArrival: Long,
+    isCurrentRoute: () -> Boolean,
+    viewModel: CategoryViewModel = hiltViewModel<CategoryViewModel, CategoryViewModel.Factory>(
         creationCallback = { factory -> factory.create(request) },
-    )
+    ),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(viewModel) { viewModel.recordFirstArrival(tabArrival) }
+    ActivePageEffects(isCurrentRoute(), viewModel::setPrefetchActive) {
+        LaunchedEffect(viewModel, tabArrival) { viewModel.onCategoryOpened(tabArrival) }
+    }
     val favoriteAction by viewModel.favoriteAction.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
@@ -614,14 +622,14 @@ private fun TopicRow(
                 fontWeight = if (topic.hasUnread == true) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 2,
             )
-            // #376 — common two-segment metadata line: `par <auteur> · N rép. · N p.` (left,
+            // #376/#1811 — common two-segment metadata line: `<dernier posteur> · N rép. · N p.` (left,
             // truncatable) + the last-reply timestamp pinned right and never truncated. Matches
             // the drapeaux template; the search list uses the same TopicMetadataLine.
             TopicMetadataLine(
                 metadata = FlagMetadata(
                     start = stringResource(
                         R.string.category_topic_metadata,
-                        topic.author,
+                        topic.listedPseudo(),
                         topic.replyCount,
                         topic.totalPages,
                     ),
@@ -633,6 +641,9 @@ private fun TopicRow(
         }
     }
 }
+
+/** #1811 — the last poster, as in the flags list. The creator only stands in when HFR omits the last author. */
+internal fun TopicSummary.listedPseudo(): String = lastReplyAuthor.ifBlank { author }
 
 /** #1129 — tonal status badge shown before a sticky and/or locked topic title. */
 @Composable

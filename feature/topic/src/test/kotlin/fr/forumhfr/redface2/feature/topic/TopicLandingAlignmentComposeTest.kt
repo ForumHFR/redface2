@@ -26,6 +26,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -64,6 +65,7 @@ import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.domain.media.PostImageSaver
 import fr.forumhfr.redface2.core.domain.topic.TopicPageEmission
 import fr.forumhfr.redface2.core.domain.topic.TopicRepository
+import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Poll
 import fr.forumhfr.redface2.core.model.PollOption
 import fr.forumhfr.redface2.core.model.Post
@@ -80,6 +82,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -138,6 +141,44 @@ class TopicLandingAlignmentComposeTest {
     fun tearDown() {
         models.forEach { it.viewModelScope.cancel() }
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `returning to a retained list ignores a newer session anchor from another tab`() {
+        val topic = fakeTopic(page = 2, totalPages = 4)
+        val request = TopicRequest(topic.cat, topic.post, topic.page, scrollTo = null)
+        val state = MutableStateFlow(TopicUiState.initial(request).copy(mode = TopicUiState.Mode.Loaded(topic)))
+        val visible = mutableStateOf(true)
+        var sharedAnchor = TopicScrollAnchor(2, 17)
+        lateinit var list: LazyListState
+        lateinit var alignment: TopicListAlignment
+
+        compose.setContent {
+            val holder = rememberSaveableStateHolder()
+            if (visible.value) {
+                holder.SaveableStateProvider("reader") {
+                    list = rememberLazyListState()
+                    alignment = remember { TopicListAlignment() }
+                    TopicScrollRestorationEffects(state, list, request, sharedAnchor, alignment) { _, _ -> }
+                    LazyColumn(state = list, modifier = Modifier.height(200.dp)) {
+                        items(10) { Box(Modifier.fillMaxWidth().height(80.dp)) }
+                    }
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(2, list.firstVisibleItemIndex)
+            visible.value = false
+        }
+        compose.runOnIdle {
+            sharedAnchor = TopicScrollAnchor(5, 0)
+            visible.value = true
+        }
+        compose.runOnIdle {
+            assertEquals(2, list.firstVisibleItemIndex)
+            assertEquals(17, list.firstVisibleItemScrollOffset)
+            assertTrue(alignment.shouldPersist(state.value))
+        }
     }
 
     private class Reader(val model: TopicViewModel) {
@@ -1204,6 +1245,38 @@ class TopicLandingAlignmentComposeTest {
 
     @Test
     @Config(shadows = [ImageMenuFactory::class])
+    fun `the topic screen restores posting rights after login only when current again`() {
+        val auth = FakeAuthRepository(AuthState.Anonymous)
+        val refreshed = fakeTopic(2, 4)
+        val model = submitFeedbackTestViewModel(
+            SwipeTopicRepository(source = refreshed.copy(canReply = false)).apply { refresh = refreshed },
+            authRepository = auth,
+        ).also { models += it }
+        val current = mutableStateOf(false)
+        val request = model.state.value.request
+        compose.setContent {
+            SeedImageMenu()
+            RedfaceTheme {
+                TopicScreen(
+                    request = request,
+                    onReply = { _, _, _ -> }, onEdit = { _, _, _ -> }, onEditFirstPost = { _, _, _ -> },
+                    onBack = {}, isCurrentRoute = { current.value }, viewModel = model,
+                )
+            }
+        }
+        compose.runOnIdle { auth.emit(AuthState.Authenticated("reader")) }
+        compose.runOnIdle {
+            assertTrue(model.state.value.needsRevalidation)
+            current.value = true
+        }
+        compose.runOnIdle {
+            assertEquals(refreshed, (model.state.value.mode as TopicUiState.Mode.Loaded).topic)
+            assertFalse(model.state.value.needsRevalidation)
+        }
+    }
+
+    @Test
+    @Config(shadows = [ImageMenuFactory::class])
     fun `pinch after 5 dp and 50 ms`() = replayPinch(5, 50)
 
     @Test
@@ -1260,6 +1333,15 @@ class TopicLandingAlignmentComposeTest {
         }
     }
 
+    @Composable
+    private fun SeedImageMenu() {
+        viewModel {
+            PostImageActionsViewModel(object : PostImageSaver {
+                override suspend fun save(url: String) = error("Unexpected image action")
+            })
+        }
+    }
+
     private fun mountTopicContent(pages: MutableList<Int>): MutableState<TopicUiState> {
         val topic = fakeTopic(page = 2, totalPages = 4)
         fun loaded(page: Int) = TopicUiState(
@@ -1269,11 +1351,7 @@ class TopicLandingAlignmentComposeTest {
         )
         val state = mutableStateOf(loaded(2))
         compose.setContent {
-            viewModel {
-                PostImageActionsViewModel(object : PostImageSaver {
-                    override suspend fun save(url: String) = error("Unexpected image action")
-                })
-            }
+            SeedImageMenu()
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
                 TopicContent(
                     state.value, rememberLazyListState(), onIntent = {}, onBack = {}, onReply = { _, _, _ -> },
