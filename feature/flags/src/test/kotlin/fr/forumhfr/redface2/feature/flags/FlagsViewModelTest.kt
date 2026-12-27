@@ -2960,6 +2960,67 @@ class FlagsViewModelTest {
     }
 
     @Test
+    fun `a pull takes over a DT read already running on return`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        now = Duration.ofMinutes(2)
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        messages.inboxResult = Result.failure(IllegalStateException("net"))
+        vm.onDtTabOpened()
+        assertFalse("a read on return shows nothing", vm.dtIsRefreshing.value)
+
+        vm.refreshDt()
+        assertTrue("the pull keeps its indicator", vm.dtIsRefreshing.value)
+        gate.complete(Unit)
+
+        assertFalse(vm.dtIsRefreshing.value)
+        assertTrue("the pull keeps its error", vm.dtListState.value is DtListUiState.Error)
+    }
+
+    @Test
+    fun `an account switch during a DT read on return drops its result`() = runTest {
+        val flags = FakeFlagRepository()
+        val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
+        val messages = FakeMessagesRepository(
+            inboxResult = Result.success(inboxPage(stubSummary(threadId = 10, isMultiRecipient = true))),
+        )
+        val storage = FakeMpStorageRepository(
+            result = MpStorageResult.Found(
+                mpDoc(MpStorageFlagEntry(threadId = 99, page = 2, numreponse = 555, uri = null)),
+            ),
+        )
+        var now = Duration.ZERO
+        val vm = viewModel(
+            auth, flags, FakeForumRepository(), messages = messages, mpStorage = storage,
+            refreshClock = FlagRefreshClock { now.toNanos() },
+        )
+        vm.onDtTabOpened()
+        now = Duration.ofMinutes(2)
+        val gate = CompletableDeferred<Unit>()
+        messages.blockInboxUntil = gate
+        vm.onDtTabOpened()
+
+        auth.emit(AuthState.Authenticated("other"))
+        gate.complete(Unit)
+        assertEquals(DtListUiState.Loading, vm.dtListState.value)
+
+        messages.inboxResult = Result.success(inboxPage(stubSummary(threadId = 20, isMultiRecipient = true)))
+        storage.result = MpStorageResult.NotFound
+        vm.onDtTabOpened()
+        assertEquals(listOf(20), (vm.dtListState.value as DtListUiState.Content).items.map { it.threadId })
+    }
+
+    @Test
     fun `refreshDt re-runs the scan even after a successful load`() = runTest {
         val flags = FakeFlagRepository()
         val auth = FakeAuthRepository(AuthState.Authenticated("xaat"), flagRepository = flags)
