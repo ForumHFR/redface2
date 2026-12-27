@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.feature.settings
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.forumhfr.redface2.core.domain.preferences.isChristmasSeason
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
 import fr.forumhfr.redface2.core.ui.browser.HfrLinkHandlingStatus
@@ -48,6 +50,8 @@ import fr.forumhfr.redface2.core.ui.browser.openAppDefaultLinkSettings
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsListItem
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsSearchTopBar
 import fr.forumhfr.redface2.core.ui.settings.shell.SettingsHomeScreen
+import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
+import java.time.LocalDate
 
 /**
  * #494 — root of the redesigned settings catalogue.
@@ -79,6 +83,9 @@ fun SettingsScreen(
     onOpenBlacklist: () -> Unit,
     onOpenCategory: (String) -> Unit,
     onOpenAppIcon: () -> Unit = {},
+    onOpenColors: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    debugOverlayAvailable: Boolean = false,
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     modifier: Modifier = Modifier,
@@ -97,6 +104,9 @@ fun SettingsScreen(
         onOpenMaintenance = onOpenMaintenance,
         onOpenDisplay = onOpenDisplay,
         onOpenAppIcon = onOpenAppIcon,
+        onOpenColors = onOpenColors,
+        onOpenDiagnostics = onOpenDiagnostics,
+        debugOverlayAvailable = debugOverlayAvailable,
         onOpenImages = onOpenImages,
         onOpenAccountAbout = onOpenAccountAbout,
         onOpenSanctions = onOpenSanctions,
@@ -127,6 +137,9 @@ internal fun SettingsRoot(
     onOpenBlacklist: () -> Unit,
     onOpenCategory: (String) -> Unit,
     onOpenAppIcon: () -> Unit = {},
+    onOpenColors: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    debugOverlayAvailable: Boolean = false,
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     modifier: Modifier = Modifier,
@@ -173,6 +186,9 @@ internal fun SettingsRoot(
         onOpenMaintenance = onOpenMaintenance,
         onOpenDisplay = onOpenDisplay,
         onOpenAppIcon = onOpenAppIcon,
+        onOpenColors = onOpenColors,
+        onOpenDiagnostics = onOpenDiagnostics,
+        debugOverlayAvailable = debugOverlayAvailable,
         onOpenImages = onOpenImages,
         onOpenAccountAbout = onOpenAccountAbout,
         onOpenSanctions = onOpenSanctions,
@@ -329,10 +345,14 @@ internal fun buildSettingsCatalogue(
     onOpenAccountAbout: () -> Unit,
     onOpenBlacklist: () -> Unit,
     onOpenAppIcon: () -> Unit = {},
+    onOpenColors: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    debugOverlayAvailable: Boolean = false,
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     hfrLinkStatus: HfrLinkHandlingStatus = HfrLinkHandlingStatus.UNKNOWN,
     onOpenHfrLinkSettings: () -> Unit = {},
+    today: LocalDate = rememberForumToday(),
 ): List<SettingsCatalogueSection> = listOf(
     // Réseau et cache.
     SettingsCatalogueSection(
@@ -343,33 +363,21 @@ internal fun buildSettingsCatalogue(
                 id = "proxy",
                 title = stringResource(R.string.settings_nav_proxy),
                 description = stringResource(R.string.settings_nav_proxy_description),
-                // A nav row is opaque to search: it must carry the labels actually shown inside the
-                // sub-page (e.g. « Hôte »), or searching them hits the empty state (#494 Codex P2).
-                keywords = listOf(
-                    "proxy",
-                    "réseau",
-                    "host",
-                    "port",
-                    stringResource(R.string.settings_proxy_host),
-                    stringResource(R.string.settings_proxy_port),
-                    stringResource(R.string.settings_proxy_username),
-                    stringResource(R.string.settings_proxy_password),
-                ),
+                keywords = searchTerms(PROXY_LABELS, PROXY_SYNONYMS),
                 onClick = onOpenProxy,
             ),
             navRow(
                 id = "maintenance",
                 title = stringResource(R.string.settings_nav_maintenance),
                 description = stringResource(R.string.settings_nav_maintenance_description),
-                keywords = buildList {
-                    addAll(listOf("cache", "vider", "images", "topics", "diagnostic", "debug"))
-                    add(stringResource(R.string.settings_clear_topic_cache_button))
-                    add(stringResource(R.string.settings_clear_image_cache_button))
-                    add(stringResource(R.string.settings_ignore_topic_cache_title))
-                    // The MPStorage inspector only exists in this page when the DT section is on,
-                    // so only surface its label to search in that case (avoids a dead-end result).
-                    if (state.showDtSection) add(stringResource(R.string.settings_mpstorage_inspector_title))
-                },
+                // The MPStorage inspector only exists in this page when the DT section is on, so only
+                // surface its label to search in that case (avoids a dead-end result).
+                keywords = searchTerms(
+                    MAINTENANCE_LABELS +
+                        listOf(R.string.settings_mpstorage_inspector_title).filter { state.showDtSection } +
+                        listOf(R.string.settings_debug_bounds_overlay_title).filter { debugOverlayAvailable },
+                    MAINTENANCE_SYNONYMS,
+                ),
                 onClick = onOpenMaintenance,
             ),
             navRow(
@@ -431,7 +439,7 @@ internal fun buildSettingsCatalogue(
                     id = "start_screen",
                     title = stringResource(R.string.settings_start_screen_title),
                     description = stringResource(R.string.settings_start_screen_intro),
-                    keywords = listOf("démarrage", "écran", "onglet", "lancement", "catégorie"),
+                    keywords = searchTerms(START_SCREEN_LABELS, START_SCREEN_SYNONYMS),
                 ),
                 render = { StartScreenPreferencesCard(state = startScreenState, onIntent = onStartScreenIntent) },
             ),
@@ -450,87 +458,22 @@ internal fun buildSettingsCatalogue(
                 id = "display_nav",
                 title = stringResource(R.string.settings_nav_display),
                 description = stringResource(R.string.settings_nav_display_description),
-                keywords = listOf(
-                    "thème",
-                    "couleurs",
-                    "accent",
-                    "hexa",
-                    "hexadécimal",
-                    "Material You",
-                    "amoled",
-                    "fond",
-                    "blanc",
-                    "gris",
-                    "sombre",
-                    "clair",
-                    "densité",
-                    "police",
-                    "taille",
-                    "image",
-                    "images",
-                    "largeur",
-                    "coins",
-                    "arrondis",
-                    "carrés",
-                    "rayon",
-                    "90",
-                    "95",
-                    "99",
-                    "100",
-                    stringResource(R.string.settings_theme_title),
-                    stringResource(R.string.settings_nav_colors),
-                    stringResource(R.string.settings_post_actions_search_buttons),
-                    stringResource(R.string.settings_post_actions_search_actions),
-                    stringResource(R.string.settings_post_actions_placement),
-                    stringResource(R.string.settings_post_actions_format),
-                    stringResource(R.string.settings_post_actions_description),
-                    stringResource(R.string.settings_post_actions_top),
-                    stringResource(R.string.settings_post_actions_bottom),
-                    stringResource(R.string.settings_post_actions_both),
-                    stringResource(R.string.settings_post_actions_text),
-                    stringResource(R.string.settings_post_actions_icons),
-                    stringResource(R.string.settings_quotes_replace_reply_title),
-                    stringResource(R.string.settings_quotes_replace_reply_description),
-                    stringResource(R.string.settings_colors_accent_title),
-                    stringResource(R.string.settings_colors_custom_label),
-                    stringResource(R.string.settings_colors_system_title),
-                    stringResource(R.string.settings_colors_surface_title),
-                    stringResource(R.string.settings_colors_surface_amoled),
-                    stringResource(R.string.settings_colors_surface_white),
-                    stringResource(R.string.settings_colors_surface_redface1_gray),
-                    stringResource(R.string.settings_display_title),
-                    // Visible choice labels (theme / density / font scale) so e.g. « Système »,
-                    // « Confort », « Compact » route to this page instead of the empty state.
-                    stringResource(R.string.settings_theme_light),
-                    stringResource(R.string.settings_theme_system),
-                    stringResource(R.string.settings_theme_dark),
-                    stringResource(R.string.settings_display_density_comfort),
-                    stringResource(R.string.settings_display_density_compact),
-                    stringResource(R.string.settings_display_font_scale_small),
-                    stringResource(R.string.settings_display_font_scale_medium),
-                    stringResource(R.string.settings_display_font_scale_large),
-                    stringResource(R.string.settings_neighbour_images_title),
-                    stringResource(R.string.settings_neighbour_images_hint),
-                    stringResource(R.string.settings_neighbour_images_never),
-                    stringResource(R.string.settings_neighbour_images_wifi),
-                    stringResource(R.string.settings_neighbour_images_always),
-                    stringResource(R.string.settings_display_post_image_max_width_title),
-                    stringResource(R.string.settings_display_post_image_max_width_90),
-                    stringResource(R.string.settings_display_post_image_max_width_95),
-                    stringResource(R.string.settings_display_post_image_max_width_99),
-                    stringResource(R.string.settings_display_post_image_max_width_100),
-                    stringResource(R.string.settings_display_post_image_corners_title),
-                    stringResource(R.string.settings_display_post_image_corners_rounded),
-                    stringResource(R.string.settings_display_post_image_corners_soft),
-                    stringResource(R.string.settings_display_post_image_corners_square),
-                ),
+                keywords = searchTerms(DISPLAY_LABELS, DISPLAY_SYNONYMS),
                 onClick = onOpenDisplay,
+            ),
+            // Its own row, so that a colour or the Christmas look opens the page that holds it.
+            navRow(
+                id = "colors_nav",
+                title = stringResource(R.string.settings_nav_colors),
+                description = stringResource(R.string.settings_nav_colors_description),
+                keywords = colorsSearchTerms(today),
+                onClick = onOpenColors,
             ),
             navRow(
                 id = "display_launcher_icon",
                 title = stringResource(R.string.settings_display_launcher_icon_title),
                 description = stringResource(R.string.settings_display_launcher_icon_help),
-                keywords = listOf("icône", "lanceur", "launcher", "logo", "application", "RF1", "Redface 1"),
+                keywords = searchTerms(APP_ICON_LABELS, APP_ICON_SYNONYMS),
                 onClick = onOpenAppIcon,
             ),
             futureRow(
@@ -658,6 +601,7 @@ internal fun buildSettingsCatalogue(
                 errorRes = R.string.settings_topic_topbar_auto_hide_persist_failed
                     .takeIf { state.topicTopBarAutoHideError },
                 onCheckedChange = { onIntent(SettingsIntent.TopicTopBarAutoHideChanged(it)) },
+                keywords = listOf("masquer la barre en défilant"),
             ),
             toggleRow(
                 id = "topic_page_fabs",
@@ -719,6 +663,7 @@ internal fun buildSettingsCatalogue(
                 errorRes = R.string.settings_full_width_posts_persist_failed
                     .takeIf { state.fullWidthPostsError },
                 onCheckedChange = { onIntent(SettingsIntent.FullWidthPostsChanged(it)) },
+                keywords = listOf("posts en pleine largeur"),
             ),
             toggleRow(
                 id = "ego_quote",
@@ -755,10 +700,7 @@ internal fun buildSettingsCatalogue(
                 id = "ext_blacklist",
                 title = stringResource(R.string.settings_blacklist_title),
                 description = stringResource(R.string.settings_blacklist_description),
-                keywords = listOf(
-                    "blacklist", "ignoré", "ignorer", "liste d'ignorés", "masquer", "masqués", "utilisateurs",
-                    "liste noire",
-                ),
+                keywords = searchTerms(BLACKLIST_LABELS, BLACKLIST_SYNONYMS),
                 onClick = onOpenBlacklist,
             ),
             futureRow(
@@ -863,7 +805,7 @@ internal fun buildSettingsCatalogue(
                 id = "image_picker_photo_get_content",
                 title = stringResource(R.string.settings_image_picker_photo_get_content),
                 description = stringResource(R.string.settings_image_picker_photo_get_content_description),
-                keywords = imagePickerKeywords(),
+                keywords = imagePickerKeywords() + "GET_CONTENT",
                 selected = state.imagePickerMode == ImagePickerMode.PHOTO_PICKER_GET_CONTENT,
                 enabled = state.canChangeImagePickerMode,
                 onSelect = { onIntent(SettingsIntent.SetImagePickerMode(ImagePickerMode.PHOTO_PICKER_GET_CONTENT)) },
@@ -906,24 +848,7 @@ internal fun buildSettingsCatalogue(
                 id = "images_nav",
                 title = stringResource(R.string.settings_nav_images),
                 description = stringResource(R.string.settings_nav_images_description),
-                keywords = listOf(
-                    "images",
-                    "hébergeur",
-                    "imgur",
-                    "diberie",
-                    "upload",
-                    "insertion",
-                    stringResource(R.string.settings_upload_provider_title),
-                    stringResource(R.string.settings_upload_provider_diberie),
-                    stringResource(R.string.settings_upload_provider_imgur),
-                    stringResource(R.string.settings_upload_imgur_client_id_label),
-                    stringResource(R.string.settings_image_insert_title),
-                    // Visible image-insert choice labels so they route here, not to the empty state.
-                    stringResource(R.string.settings_image_insert_full),
-                    stringResource(R.string.settings_image_insert_linked),
-                    stringResource(R.string.settings_image_insert_reduced),
-                    stringResource(R.string.settings_my_images_title),
-                ),
+                keywords = searchTerms(IMAGES_LABELS, IMAGES_SYNONYMS),
                 onClick = onOpenImages,
             ),
             futureRow(
@@ -990,22 +915,21 @@ internal fun buildSettingsCatalogue(
                 id = "account_nav",
                 title = stringResource(R.string.settings_nav_account),
                 description = stringResource(R.string.settings_nav_account_description),
-                keywords = listOf(
-                    "compte",
-                    "hfr",
-                    "profil",
-                    "version",
-                    "à propos",
-                    "diagnostic",
-                    stringResource(R.string.settings_about_diagnostics),
-                    stringResource(R.string.settings_about_report),
-                ),
+                keywords = searchTerms(ACCOUNT_LABELS, ACCOUNT_SYNONYMS),
                 onClick = onOpenAccountAbout,
+            ),
+            navRow(
+                id = "diagnostics",
+                title = stringResource(R.string.settings_about_diagnostics),
+                description = stringResource(R.string.settings_about_diagnostics_description),
+                keywords = DIAGNOSTICS_SYNONYMS,
+                onClick = onOpenDiagnostics,
             ),
             sanctionsRow(isAuthenticated = isAuthenticated, onClick = onOpenSanctions),
             futureRow(
                 id = "future_hfr_profile_settings",
                 title = stringResource(R.string.settings_future_hfr_profile_settings),
+                keywords = listOf(stringResource(R.string.settings_future_hfr_profile)),
             ),
             futureRow(
                 id = "future_multi_account",
@@ -1157,8 +1081,9 @@ private fun toggleRow(
     enabled: Boolean,
     errorRes: Int?,
     onCheckedChange: (Boolean) -> Unit,
+    keywords: List<String> = emptyList(),
 ): SettingsCatalogueRow = SettingsCatalogueRow(
-    searchable = SettingsSearchableItem(id = id, title = title, description = description),
+    searchable = SettingsSearchableItem(id = id, title = title, description = description, keywords = keywords),
     render = {
         Column(modifier = Modifier.fillMaxWidth()) {
             RedfaceSettingsListItem(
@@ -1269,6 +1194,21 @@ private fun privateMessageContentCacheRow(
     )
 }
 
+/** Same conditions as the colours page: a result must never lead to a control that is not there. */
+@Composable
+private fun colorsSearchTerms(today: LocalDate): List<String> {
+    val hasSystemColors = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val isChristmas = isChristmasSeason(today)
+    return searchTerms(
+        labels = COLORS_LABELS +
+            listOf(R.string.settings_colors_system_title).filter { hasSystemColors } +
+            listOf(R.string.settings_colors_christmas_title).filter { isChristmas },
+        synonyms = COLORS_SYNONYMS +
+            listOf("Material You").filter { hasSystemColors } +
+            listOf("vert sapin").filter { isChristmas },
+    )
+}
+
 /** #1128 — all three selector rows remain discoverable through the same search terms. */
 @Composable
 private fun imagePickerKeywords(): List<String> = listOf(
@@ -1342,8 +1282,9 @@ private fun radioRow(
 private fun futureRow(
     id: String,
     title: String,
+    keywords: List<String> = emptyList(),
 ): SettingsCatalogueRow = SettingsCatalogueRow(
-    searchable = SettingsSearchableItem(id = id, title = title, enabled = false),
+    searchable = SettingsSearchableItem(id = id, title = title, keywords = keywords, enabled = false),
     render = {
         RedfaceSettingsListItem(
             title = title,

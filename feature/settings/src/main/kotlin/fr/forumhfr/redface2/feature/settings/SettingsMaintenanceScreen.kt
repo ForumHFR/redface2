@@ -32,7 +32,7 @@ import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsListItem
 
 /**
  * #494 — « Maintenance » sub-page. Extracts the cache actions (topics + #314 images), the
- * « Ignorer le cache topic » toggle and the two confirm dialogs from the former root catalogue, and
+ * « Ignorer le cache des sujets » toggle and the two confirm dialogs from the former root catalogue, and
  * adds navigation rows to Diagnostics and (gated on [SettingsState.showDtSection]) the MPStorage
  * inspector. Binds its own [SettingsViewModel] instance (DataStore is the source of truth — same
  * trade-off documented on `SettingsProxyScreen`).

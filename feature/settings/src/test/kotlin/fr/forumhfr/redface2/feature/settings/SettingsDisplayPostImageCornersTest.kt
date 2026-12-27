@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.settings
 
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,16 +46,18 @@ class SettingsDisplayPostImageCornersTest {
         mount()
 
         composeTestRule.onNodeWithText("Coins des images").performScrollTo().assertExists()
-        composeTestRule.onNodeWithText("Arrondis (8 dp, défaut)").assertExists()
-        composeTestRule.onNodeWithText("Légers (4 dp)").assertExists()
-        composeTestRule.onNodeWithText("Carrés (0 dp)").assertExists()
+        composeTestRule.onNodeWithText("Arrondis").assertExists()
+        composeTestRule.onNodeWithText("Légers").assertExists()
+        composeTestRule.onNodeWithText("Carrés").assertExists()
+        composeTestRule.onNodeWithText("arrondis par défaut", substring = true).assertExists()
+        composeTestRule.onNodeWithText("Arrondis").assertIsSelected()
     }
 
     @Test
     fun `tapping square dispatches PostImageCornersChanged`() {
         mount()
 
-        composeTestRule.onNodeWithText("Carrés (0 dp)").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Carrés").performScrollTo().performClick()
 
         assertEquals(
             listOf<SettingsIntent>(SettingsIntent.PostImageCornersChanged(PostImageCorners.SQUARE)),
@@ -66,6 +69,6 @@ class SettingsDisplayPostImageCornersTest {
     fun `the group is disabled while the write is in flight`() {
         mount(SettingsState(isUpdatingPostImageCorners = true))
 
-        composeTestRule.onNodeWithText("Arrondis (8 dp, défaut)").performScrollTo().assertIsNotEnabled()
+        composeTestRule.onNodeWithText("Arrondis").performScrollTo().assertIsNotEnabled()
     }
 }
