@@ -12,6 +12,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
+import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
+import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.model.Poll
 import fr.forumhfr.redface2.core.model.PollOption
 import fr.forumhfr.redface2.core.model.write.PollVoteChoice
@@ -27,8 +30,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * #779/#1170 — screenshot verification and visual review of poll card states in the three static colour schemes.
- * The 24 PNG files are versioned references.
+ * #779/#1170 — screenshot verification and visual review of poll card states in the three static colour schemes,
+ * plus the results in the generated blue scheme (#1399). The 29 PNG files are versioned references.
  *
  *     ./scripts/docker-dev.sh ./gradlew :feature:topic:testDebugUnitTest \
  *         --tests '*TopicPollVoteRoborazziTest*' --console=plain --no-daemon
@@ -51,12 +54,38 @@ class TopicPollVoteRoborazziTest {
     @Test
     fun pollVoteAmoled() = captureTheme(darkTheme = true, amoledTheme = true, suffix = "amoled")
 
-    private fun captureTheme(darkTheme: Boolean, amoledTheme: Boolean, suffix: String) {
-        val scenario = mutableStateOf(PollScenario.MonoIdle)
+    // #1399 — a generated scheme: its roles do not come from the hand-written palettes above.
+    @Test
+    fun pollResultsBlueLight() = captureTheme(
+        darkTheme = false,
+        amoledTheme = false,
+        suffix = "blue_light",
+        accent = AccentPreset.BLUE,
+        scenarios = listOf(PollScenario.ManyOptions),
+    )
+
+    @Test
+    fun pollResultsBlueDark() = captureTheme(
+        darkTheme = true,
+        amoledTheme = false,
+        suffix = "blue_dark",
+        accent = AccentPreset.BLUE,
+        scenarios = listOf(PollScenario.ManyOptions),
+    )
+
+    private fun captureTheme(
+        darkTheme: Boolean,
+        amoledTheme: Boolean,
+        suffix: String,
+        accent: AccentPreset? = null,
+        scenarios: List<PollScenario> = PollScenario.entries,
+    ) {
+        val scenario = mutableStateOf(scenarios.first())
         compose.setContent {
             RedfaceTheme(
                 darkTheme = darkTheme,
                 amoledTheme = amoledTheme,
+                themeColorPreferences = accent?.let { ThemeColorPreferences(accent = ThemeAccent.Preset(it)) },
                 dynamicColor = false,
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -73,7 +102,7 @@ class TopicPollVoteRoborazziTest {
             }
         }
 
-        PollScenario.entries.forEach { next ->
+        scenarios.forEach { next ->
             compose.runOnIdle { scenario.value = next }
             compose.waitForIdle()
             compose.onRoot().captureRoboImage(
@@ -167,6 +196,36 @@ class TopicPollVoteRoborazziTest {
             ),
             pollVote = null,
         )
+        PollScenario.ManyOptions -> PollContent(
+            poll = Poll(
+                question = "Quels sont vos trois langages préférés en 2026 ?",
+                options = listOf(
+                    PollOption("1. Ada", votes = 4, percentage = 8f),
+                    PollOption("2. C", votes = 4, percentage = 8f),
+                    PollOption("3. Kotlin", votes = 12, percentage = 24f),
+                    PollOption("4. Go", votes = 5, percentage = 10f),
+                    PollOption(
+                        "5. Un langage maison dont le nom est si long qu'il ne tient pas sur deux lignes " +
+                            "dans un téléphone tenu à la verticale, même en écrivant petit",
+                        votes = 7,
+                        percentage = 14f,
+                    ),
+                    PollOption("6. Java", votes = 2, percentage = 4f),
+                    PollOption("7. Python", votes = 5, percentage = 10f),
+                    PollOption("8. Rust", votes = 8, percentage = 16f),
+                    PollOption("9. Swift", votes = 2, percentage = 4f),
+                    PollOption("10. Zig", votes = 1, percentage = 2f),
+                ),
+                multipleChoice = true,
+                totalVotes = 55,
+                hasVoted = true,
+                resultsAvailable = true,
+                maxSelections = 3,
+                expiresAt = EXPIRATION,
+                blankVotes = 5,
+            ),
+            pollVote = null,
+        )
         PollScenario.WithoutToken -> {
             val form = pollForm(multipleChoice = false).copy(hashCheck = "")
             PollContent(poll = votingPoll(form), pollVote = PollVoteUiState(form))
@@ -214,6 +273,7 @@ class TopicPollVoteRoborazziTest {
         Results("results_read_only"),
         ResultsWithBlank("results_bars_blank"),
         ClosedResults("closed_results"),
+        ManyOptions("results_many_options"),
         WithoutToken("without_token_read_only"),
     }
 

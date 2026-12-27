@@ -16,7 +16,12 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.10` — `local` — 2026-12-27
+## `0.77.11` — `local` — 2026-12-27
+
+- Sondages : les barres de résultat se voient enfin, en thème clair comme en sombre, et les propositions longues s'affichent en entier.
+- Réglages : cinq options marquées « À venir » alors qu'elles existent déjà sont retirées.
+
+## `0.77.10` — `internal` (dev) — 2026-12-27
 
 - En thème clair, le pseudo doré est plus chaud et son reflet se voit.
 

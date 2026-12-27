@@ -28,8 +28,8 @@ class TopicPollResultBarsTest {
         assertEquals(0.207f, bars.options[0].widthFraction, FLOAT_DELTA)
         assertEquals(0.201f, bars.options[1].widthFraction, FLOAT_DELTA)
         assertEquals(12f / 176f, blankVote.widthFraction, FLOAT_DELTA)
-        assertEquals(listOf("20.7", "20.1"), bars.options.map { option -> option.percentage })
-        assertEquals("6.8", blankVote.percentage)
+        assertEquals(listOf("20,7", "20,1"), bars.options.map { option -> option.percentage })
+        assertEquals("6,8", blankVote.percentage)
         assertTrue(bars.options[0].isLeading)
         assertFalse(bars.options[1].isLeading)
     }
@@ -47,7 +47,7 @@ class TopicPollResultBarsTest {
             ),
         )
 
-        assertEquals(listOf("20.1", "79.9"), bars.options.map { option -> option.percentage })
+        assertEquals(listOf("20,1", "79,9"), bars.options.map { option -> option.percentage })
         assertEquals(33f / 164f, bars.options[0].widthFraction, FLOAT_DELTA)
         assertEquals(131f / 164f, bars.options[1].widthFraction, FLOAT_DELTA)
     }
@@ -86,7 +86,7 @@ class TopicPollResultBarsTest {
             ),
         )
 
-        assertEquals(listOf("33.3", "33.3", "33.3"), bars.options.map { option -> option.percentage })
+        assertEquals(listOf("33,3", "33,3", "33,3"), bars.options.map { option -> option.percentage })
     }
 
     @Test
