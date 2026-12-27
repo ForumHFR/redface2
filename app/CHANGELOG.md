@@ -16,7 +16,24 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.15` — `local` — 2026-12-27
+## `0.78.0` — `open` (bêta) — 2026-12-27
+
+Promotion bêta du lot développé en dev de `0.77.5` à `0.77.15`, depuis la précédente bêta `0.77.4`. Le détail par version dev figure dans les entrées ci-dessous ; en cas d'écart, cette entrée fait foi. Contenu :
+
+- **Changer d'onglet** ([#1812](https://github.com/ForumHFR/redface2/pull/1812), [#1818](https://github.com/ForumHFR/redface2/pull/1818), [#1834](https://github.com/ForumHFR/redface2/pull/1834)) : la page et la position sont gardées dans un sujet ou un MP. Les listes de sujets et la boîte MP se rafraîchissent au retour. Un sujet ou un MP ouvert garde son contenu : tirer pour voir les nouveaux messages. Les Drapeaux gardent le sous-onglet choisi (Lu, Favoris, DT…). Un changement de compte remet tous les onglets à zéro.
+- **MP** ([#1818](https://github.com/ForumHFR/redface2/pull/1818), [#1834](https://github.com/ForumHFR/redface2/pull/1834)) : un message reçu pendant une absence n'est plus marqué lu à tort au retour sur la conversation. Un DT ouvert depuis les Drapeaux redevient non lu dans Messages quand une réponse arrive.
+- **Drapeaux, lus et non-lus** ([#1826](https://github.com/ForumHFR/redface2/pull/1826)) : les sujets lus s'estompent et les titres ne sont plus en gras. Pour retrouver le gras, activer « Non-lus en gras » dans l'affichage des drapeaux. TalkBack annonce si un sujet est lu ou non lu.
+- **Drapeaux, mise en page** ([#1825](https://github.com/ForumHFR/redface2/pull/1825), [#1831](https://github.com/ForumHFR/redface2/pull/1831)) : moins de vide à gauche, barre du haut, catégories et sujets alignés, date toujours au bord droit. L'auteur et la date sont en graisse normale.
+- **Réglages** ([#1822](https://github.com/ForumHFR/redface2/pull/1822), [#1828](https://github.com/ForumHFR/redface2/pull/1828), [#1829](https://github.com/ForumHFR/redface2/pull/1829)) : Réglages › Drapeaux › « Affichage des drapeaux » offre tous les réglages du menu des Drapeaux. La recherche trouve chaque réglage d'une sous-page par son nom. « Masquer les catégories sans non-lu » devient « Masquer les catégories vides ». « Utilisateurs masqués » passe dans « Sujet et lecture », et dix options « À venir » sont retirées.
+- **Forum** ([#1813](https://github.com/ForumHFR/redface2/pull/1813)) : la liste d'une catégorie affiche le dernier posteur, à la place du créateur du sujet. La recherche dans la catégorie porte toujours sur le créateur.
+- **Sondages** ([#1823](https://github.com/ForumHFR/redface2/pull/1823)) : barres de résultat lisibles en clair comme en sombre, propositions longues en entier.
+- **Accessibilité** ([#1817](https://github.com/ForumHFR/redface2/pull/1817)) : les avatars sont annoncés par TalkBack même pendant leur chargement.
+- Limites connues :
+  - L'heure d'un MP est donnée à la minute : si deux réponses arrivent dans la même minute, un DT relu entre les deux peut rester lu.
+  - Un sujet quitté pour un autre onglet juste après son ouverture peut finir de se charger et être marqué lu ([#1835](https://github.com/ForumHFR/redface2/issues/1835)).
+  - Dans la recherche des réglages, le résultat ouvre la page du réglage, pas sa ligne ([#1827](https://github.com/ForumHFR/redface2/issues/1827)).
+
+## `0.77.15` — `internal` (dev) — 2026-12-27
 
 Corrections issues de la relecture de la prochaine bêta :
 - Lien vers un message : si l'on change d'onglet pendant la recherche de la bonne page, le sujet se charge au retour, au lieu d'être marqué lu pendant cette recherche.
