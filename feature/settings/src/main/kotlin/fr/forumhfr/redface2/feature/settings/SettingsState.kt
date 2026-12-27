@@ -70,26 +70,6 @@ data class SettingsState(
     val isUpdatingDebugBoundsOverlay: Boolean = false,
     val debugBoundsOverlayError: Boolean = false,
     val debugBoundsOverlayTouchedLocally: Boolean = false,
-    // Drapeaux view preferences (#179 follow-up). Same optimistic-flip machinery as
-    // ignoreTopicCache: the field is the displayed value, `isUpdating*` gates the switch while
-    // DataStore writes, `*Error` surfaces a persist failure, and `*TouchedLocally` is a legacy
-    // write marker (no longer consulted — #788, cf. ignoreTopicCacheTouchedLocally). Defaults
-    // match the DataStore defaults (grouped on, hide-read off).
-    val flagsGroupByCategory: Boolean = true,
-    val isUpdatingFlagsGroupByCategory: Boolean = false,
-    val flagsGroupByCategoryError: Boolean = false,
-    val flagsGroupByCategoryTouchedLocally: Boolean = false,
-    val flagsHideReadCategories: Boolean = false,
-    val isUpdatingFlagsHideReadCategories: Boolean = false,
-    val flagsHideReadCategoriesError: Boolean = false,
-    val flagsHideReadCategoriesTouchedLocally: Boolean = false,
-    // #309 — per-tab display override master switch. Same optimistic-flip machinery; when on, each
-    // Drapeaux tab keeps its own view settings (tuned from the Drapeaux bottom sheet), the two
-    // toggles above acting as the shared fallback. Default false (global view for every tab).
-    val flagsPerTabOverride: Boolean = false,
-    val isUpdatingFlagsPerTabOverride: Boolean = false,
-    val flagsPerTabOverrideError: Boolean = false,
-    val flagsPerTabOverrideTouchedLocally: Boolean = false,
     // Theme preferences (#286 / #595 / #883). `themeMode` stays independent from the colour bundle:
     // the mode decides light/dark, while `themeColorPreferences` carries accent presets/custom RGB,
     // light/dark surface tones and Android 12+ dynamic colours. The bundle is written atomically so
@@ -348,17 +328,6 @@ data class SettingsState(
     val canToggleDebugBoundsOverlay: Boolean
         get() = !isUpdatingDebugBoundsOverlay
 
-    val canToggleFlagsGroupByCategory: Boolean
-        get() = !flagsPerTabOverride && !isUpdatingFlagsGroupByCategory
-
-    // When per-tab override is on, the readable editing point is the Drapeaux quick config sheet.
-    // The global value remains a persisted fallback, but Settings no longer exposes it as editable.
-    val canToggleFlagsHideReadCategories: Boolean
-        get() = !flagsPerTabOverride && flagsGroupByCategory && !isUpdatingFlagsHideReadCategories
-
-    val canToggleFlagsPerTabOverride: Boolean
-        get() = !isUpdatingFlagsPerTabOverride
-
     // #286 — theme controls are gated only by their own in-flight write.
     val canChangeThemeMode: Boolean
         get() = !isUpdatingThemeMode
@@ -557,14 +526,6 @@ sealed interface SettingsIntent {
     // #445 — debug bounds overlay toggle (dev only). Same optimistic-flip contract: the boolean is
     // the desired post-flip state.
     data class DebugBoundsOverlayChanged(val enabled: Boolean) : SettingsIntent
-
-    // Drapeaux view preferences (#179 follow-up). Same optimistic-flip contract as
-    // IgnoreTopicCacheChanged: the boolean is the desired post-flip state.
-    data class FlagsGroupByCategoryChanged(val enabled: Boolean) : SettingsIntent
-    data class FlagsHideReadCategoriesChanged(val enabled: Boolean) : SettingsIntent
-
-    // #309 — per-tab display override master switch.
-    data class FlagsPerTabOverrideChanged(val enabled: Boolean) : SettingsIntent
 
     // #286 — theme mode. Colour details live in the complete bundle below.
     data class ThemeModeChanged(val mode: ThemeMode) : SettingsIntent

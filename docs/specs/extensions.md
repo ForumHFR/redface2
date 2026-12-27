@@ -258,7 +258,7 @@ Poster un GIF sur HFR demande aujourd'hui de quitter l'app, chercher le GIF aill
 **Implémentation réelle livrée** :
 - **Modèle** : `BlacklistDocument` / `BlacklistEntry` (`:core:model/blacklist/Blacklist.kt`), avec canonicalisation des pseudos via `PseudoCanonicalizer` (`:core:domain/blacklist`).
 - **Persistance** : DataStore **JSON versionné** (`BlacklistDataStore`, `:core:data/blacklist`) — **pas** de table Room. `BlacklistRepository` est défini dans `:core:domain/blacklist` (impl `DefaultBlacklistRepository` dans `:core:data`).
-- **Réglages** : écran **Réglages > Blacklist** (`:feature:settings`, `SettingsBlacklistScreen` / `SettingsBlacklistViewModel`) pour ajouter/retirer des pseudos.
+- **Réglages** : écran **Réglages > Sujet et lecture > Utilisateurs masqués** (`:feature:settings`, `SettingsBlacklistScreen` / `SettingsBlacklistViewModel`) pour ajouter/retirer des pseudos.
 - **Rendu** : masquage des posts des pseudos bloqués côté `:feature:topic` — placeholder repliable avec « afficher quand même ».
 
 **Non encore livré (backlog)** : filtrage fin par catégorie/topic, notes sur les pseudos bloqués, gestion des citations de bloqués dans les posts d'autrui.

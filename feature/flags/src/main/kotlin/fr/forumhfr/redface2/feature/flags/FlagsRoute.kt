@@ -40,22 +40,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -68,7 +63,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -103,12 +97,8 @@ import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.core.domain.auth.SessionExpiredException
 import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
-import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
-import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
-import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
-import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.model.AuthState
@@ -131,8 +121,6 @@ import fr.forumhfr.redface2.core.ui.formatLastReplyTimestamp
 import fr.forumhfr.redface2.core.ui.loader.RedfacePullPuck
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
-import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
-import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
 import fr.forumhfr.redface2.core.ui.theme.ChristmasFirBand
@@ -143,7 +131,6 @@ import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -615,10 +602,12 @@ fun FlagsRoute(
     // so they land on the right scope; the sheet stays open so the user sees the list re-render live.
     if (showViewSettingsSheet && canConfigureView) {
         FlagsViewSettingsSheet(
-            selectedTab = selectedTab,
-            settings = flagsViewSettings,
-            perTabOverride = flagsPerTabOverride,
-            avatarAppearance = avatarAppearance,
+            values = FlagsViewSettingsValues(
+                tab = selectedTab,
+                settings = flagsViewSettings,
+                perTabOverride = flagsPerTabOverride,
+                avatarAppearance = avatarAppearance,
+            ),
             actions = FlagsViewSettingsActions(
                 onPerTabOverrideChange = viewModel::setFlagsPerTabOverride,
                 onGroupByCategoryChange = viewModel::setFlagsGroupByCategory,
@@ -633,8 +622,8 @@ fun FlagsRoute(
                 onGlyphStyleChange = viewModel::setFlagsGlyphStyle,
                 onShowLoadingBarChange = viewModel::setFlagsShowLoadingBar,
                 onAvatarBorderChange = viewModel::setAvatarBorder,
-                onDismiss = { showViewSettingsSheet = false },
             ),
+            onDismiss = { showViewSettingsSheet = false },
         )
     }
 
@@ -723,352 +712,7 @@ private fun flagTypeLabel(type: FlagType): Int = when (type) {
     FlagType.FAVORITE -> R.string.flags_tab_favorite
 }
 
-/**
- * Display-settings bottom sheet (#309 + #317). The first three switches edit the active LAYOUT
- * scope: the per-tab override master switch, then « grouper par catégorie » and « masquer les
- * catégories sans non-lu » (the latter disabled in the flat view, mirroring Settings). A caption
- * spells out the current scope so the user knows whether a layout flip touches every tab or only
- * [selectedTab]. The last switch, « non-lus uniquement » (#317), is ALWAYS per-tab (independent of
- * the scope caption) — its description says so. Writes route through the ViewModel
- * ([onPerTabOverrideChange]/[onGroupByCategoryChange]/[onHideReadCategoriesChange]/[onUnreadOnlyChange])
- * so they land on the right key; the sheet stays open so the list re-renders live underneath.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FlagsViewSettingsSheet(
-    selectedTab: FlagTab,
-    settings: FlagsViewSettings,
-    perTabOverride: Boolean,
-    avatarAppearance: AvatarAppearance,
-    actions: FlagsViewSettingsActions,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    ModalBottomSheet(
-        onDismissRequest = actions.onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                // #673 — the sheet grew (override + grouper + masquer lues + non-lus + marqueur + titre
-                // 1 ligne + style de bande + Fermer) and overflowed without scrolling, hiding the bottom
-                // options (band-style selector) on short screens. Make the content scrollable so every
-                // option stays reachable; navigationBarsPadding scrolls with it so the last row clears
-                // the system bar.
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                val scope = when {
-                    selectedTab == FlagTab.Super -> stringResource(R.string.flags_view_settings_scope_super_global)
-                    perTabOverride -> {
-                        stringResource(
-                            R.string.flags_view_settings_scope_per_tab,
-                            stringResource(flagTabLabel(selectedTab)),
-                        )
-                    }
-                    else -> stringResource(R.string.flags_view_settings_scope_global)
-                }
-                Text(
-                    text = scope,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_per_tab_title),
-                description = stringResource(R.string.flags_view_settings_per_tab_description),
-                checked = perTabOverride,
-                enabled = true,
-                onCheckedChange = actions.onPerTabOverrideChange,
-            )
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_group_title),
-                description = stringResource(R.string.flags_view_settings_group_description),
-                checked = settings.groupByCategory,
-                enabled = true,
-                onCheckedChange = actions.onGroupByCategoryChange,
-            )
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_hide_read_title),
-                description = stringResource(R.string.flags_view_settings_hide_read_description),
-                checked = settings.hideReadCategories,
-                // Hiding read categories is only meaningful in the grouped view (mirrors Settings).
-                enabled = settings.groupByCategory,
-                onCheckedChange = actions.onHideReadCategoriesChange,
-            )
-            // #317 — « non-lus uniquement ». Always per-tab (not governed by the override above), but
-            // Super has no FlagType/unread oracle, so the ViewModel no-ops and the switch is disabled.
-            val unreadOnlyEnabled = selectedTab.flagType != null
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_unread_only_title),
-                description = stringResource(R.string.flags_view_settings_unread_only_description),
-                checked = settings.unreadOnly,
-                enabled = unreadOnlyEnabled,
-                onCheckedChange = actions.onUnreadOnlyChange,
-            )
-
-            // #603 PR6 — GLOBAL marker shape selector (segmented). Shown regardless of the per-tab
-            // override (the shape is global); the write routes through the ViewModel and the list
-            // re-renders live underneath.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_marker_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_marker_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            MarkerStyle.STRIPE,
-                            stringResource(R.string.flags_view_settings_marker_stripe),
-                        ),
-                        RedfaceSettingsChoice(
-                            MarkerStyle.PASTILLE,
-                            stringResource(R.string.flags_view_settings_marker_pastille),
-                        ),
-                        RedfaceSettingsChoice(
-                            MarkerStyle.DOT,
-                            stringResource(R.string.flags_view_settings_marker_dot),
-                        ),
-                    ),
-                    selected = settings.markerStyle,
-                    onSelected = actions.onMarkerStyleChange,
-                )
-            }
-
-            // #690 — GLOBAL « marker outline » toggle (not per-tab, like the marker shape). A thin
-            // 0.5 dp dark border so the amber FAVORITE reads cleanly on a light background.
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_marker_border_title),
-                description = stringResource(R.string.flags_view_settings_marker_border_description),
-                checked = settings.markerBorder,
-                enabled = true,
-                onCheckedChange = actions.onMarkerBorderChange,
-            )
-
-            // #661 — GLOBAL « +lus » indicator style selector (segmented). The shape of the read-items
-            // cue in the top-bar tab picker: an eye glyph (default) or the flag dot drawn as a ring.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_pluslus_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_pluslus_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            PlusLusIndicatorStyle.Ring,
-                            stringResource(R.string.flags_view_settings_pluslus_ring),
-                        ),
-                        RedfaceSettingsChoice(
-                            PlusLusIndicatorStyle.Eye,
-                            stringResource(R.string.flags_view_settings_pluslus_eye),
-                        ),
-                    ),
-                    selected = settings.plusLusIndicatorStyle,
-                    onSelected = actions.onPlusLusIndicatorStyleChange,
-                )
-            }
-
-            // #603/#665 — GLOBAL left-container glyph style selector (segmented). The shape of the
-            // active-type glyph in the top-bar flag zone: the section's coloured flag icon (default) or
-            // a minimal coloured pastille dot.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_glyph_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_glyph_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            FlagGlyphStyle.Flag,
-                            stringResource(R.string.flags_view_settings_glyph_flag),
-                        ),
-                        RedfaceSettingsChoice(
-                            FlagGlyphStyle.Dot,
-                            stringResource(R.string.flags_view_settings_glyph_dot),
-                        ),
-                    ),
-                    selected = settings.flagGlyphStyle,
-                    onSelected = actions.onGlyphStyleChange,
-                )
-            }
-
-            // #603 — GLOBAL « single-line topic titles » toggle (not per-tab, like the marker shape).
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_single_line_title_title),
-                description = stringResource(R.string.flags_view_settings_single_line_title_description),
-                checked = settings.singleLineTitle,
-                enabled = true,
-                onCheckedChange = actions.onSingleLineTitleChange,
-            )
-
-            // #1824 — GLOBAL « unread titles in bold » toggle: off, the rows already read are faded.
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_unread_bold_title),
-                description = stringResource(R.string.flags_view_settings_unread_bold_description),
-                checked = settings.unreadBold,
-                enabled = true,
-                onCheckedChange = actions.onUnreadBoldChange,
-            )
-
-            // #603 — GLOBAL grouped-view category band style selector (segmented). Only takes visual
-            // effect in the grouped view (the band is the per-category sticky header); it's disabled
-            // while « grouper par catégorie » is off so the control reflects when it actually applies.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.flags_view_settings_band_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.flags_view_settings_band_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                RedfaceSettingsChoiceGroup(
-                    options = listOf(
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.MINIMAL,
-                            stringResource(R.string.flags_view_settings_band_minimal),
-                        ),
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.SOFT,
-                            stringResource(R.string.flags_view_settings_band_soft),
-                        ),
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.ACCENT,
-                            stringResource(R.string.flags_view_settings_band_accent),
-                        ),
-                        RedfaceSettingsChoice(
-                            CategoryBandStyle.BULLET,
-                            stringResource(R.string.flags_view_settings_band_bullet),
-                        ),
-                    ),
-                    selected = settings.categoryBandStyle,
-                    onSelected = actions.onCategoryBandStyleChange,
-                    enabled = settings.groupByCategory,
-                )
-            }
-
-            // #728 — GLOBAL « afficher la barre de chargement » toggle (not per-tab, like the marker
-            // shape). When off, the thin top bar never shows on auto / cold loads; the redface puck stays
-            // the manual pull-to-refresh cue.
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_loading_bar_title),
-                description = stringResource(R.string.flags_view_settings_loading_bar_description),
-                checked = settings.showLoadingBar,
-                enabled = true,
-                onCheckedChange = actions.onShowLoadingBarChange,
-            )
-
-            // #718 (XaTriX) — GLOBAL account-avatar option (top-bar « PP » badge): an optional thin
-            // outline (default off). Applies everywhere the badge shows (every screen's top bar) — this
-            // sheet is only the editing point. The former « fond transparent » toggle was removed (#718):
-            // it was a no-op in the nested top-bar layout, and the badge now always sits on the container
-            // colour (which is what fixed the « avatar transparent → fond blanc » bug).
-            HorizontalDivider()
-            Text(
-                text = stringResource(R.string.flags_view_settings_avatar_section),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ViewSettingsSwitchRow(
-                title = stringResource(R.string.flags_view_settings_avatar_border_title),
-                description = stringResource(R.string.flags_view_settings_avatar_border_description),
-                checked = avatarAppearance.border,
-                enabled = true,
-                onCheckedChange = actions.onAvatarBorderChange,
-            )
-
-            TextButton(
-                // Animate the sheet out (M3 stable pattern) before removing it from composition,
-                // instead of an abrupt `if`-driven teardown. Swipe/scrim dismissals already animate
-                // via onDismissRequest.
-                onClick = {
-                    scope.launch { sheetState.hide() }.invokeOnCompletion {
-                        if (!sheetState.isVisible) actions.onDismiss()
-                    }
-                },
-                modifier = Modifier.align(Alignment.End),
-            ) {
-                Text(stringResource(R.string.flags_view_settings_done))
-            }
-        }
-    }
-}
-
-/** One label + description + Material 3 [Switch] row for the display-settings sheet (#309). */
-@Composable
-private fun ViewSettingsSwitchRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange,
-        )
-    }
-}
-
-/**
- * Human label for a real [FlagTab], used in the display-settings sheet scope caption (#309). RED
- * uses the full « Lus uniquement » (not the cramped « Lu » tab label) since the caption has room.
- * [FlagTab.Super] renders a fixed global-scope caption instead of going through this helper.
- */
+/** Full name of a tab. RED uses « Lus uniquement », not the short « Lu » of the tab itself. */
 internal fun flagTabLabel(tab: FlagTab): Int = when (tab) {
     FlagTab.Cyan -> R.string.flags_tab_my_topics
     FlagTab.Red -> R.string.flags_type_read_only
@@ -2847,29 +2491,6 @@ internal data class AuthenticatedActions(
         onAdmitted()
         onRefresh()
     },
-)
-
-/**
- * Callback bundle for [FlagsViewSettingsSheet] (#309 + #317), grouped so the sheet stays under the
- * detekt parameter-count threshold. The layout `*Change` writes route through the ViewModel (which
- * decides global vs per-type scope); [onUnreadOnlyChange] is always per-type (#317); [onDismiss]
- * closes the sheet.
- */
-private data class FlagsViewSettingsActions(
-    val onPerTabOverrideChange: (Boolean) -> Unit,
-    val onGroupByCategoryChange: (Boolean) -> Unit,
-    val onHideReadCategoriesChange: (Boolean) -> Unit,
-    val onUnreadOnlyChange: (Boolean) -> Unit,
-    val onMarkerStyleChange: (MarkerStyle) -> Unit,
-    val onMarkerBorderChange: (Boolean) -> Unit,
-    val onSingleLineTitleChange: (Boolean) -> Unit,
-    val onUnreadBoldChange: (Boolean) -> Unit,
-    val onCategoryBandStyleChange: (CategoryBandStyle) -> Unit,
-    val onPlusLusIndicatorStyleChange: (PlusLusIndicatorStyle) -> Unit,
-    val onGlyphStyleChange: (FlagGlyphStyle) -> Unit,
-    val onShowLoadingBarChange: (Boolean) -> Unit,
-    val onAvatarBorderChange: (Boolean) -> Unit,
-    val onDismiss: () -> Unit,
 )
 
 /**

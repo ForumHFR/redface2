@@ -26,7 +26,7 @@ Liste de référence des limitations connues de Redface 2 et des compromis **ass
 - **Fraîcheur du cache de drapeaux.** Le compteur de réponses et le dernier posteur affichés peuvent être périmés jusqu'au prochain rafraîchissement (cache REST + Room). Le rafraîchissement automatique (#378/#421) couvre le cas ; un écart résiduel relève de la fraîcheur, pas d'un mauvais mapping (cf. #331, #501).
 - **Sujets épinglés dans les Drapeaux** (#251). Les listes REST de drapeaux de HFR omettent les sujets épinglés. L'app les récupère par une lecture supplémentaire des sujets récents de chaque catégorie ; si cette lecture échoue, un épinglé suivi peut manquer et l'écran indique « Épinglés non chargés pour… » jusqu'à l'actualisation suivante.
 - **Raccourci « +lus » des Drapeaux** (#179, #751). Un nouvel appui sur l'onglet déjà sélectionné (Mes sujets, Lu, Favoris, DT) bascule le filtre « Non-lus uniquement ». Il ne change pas le regroupement par catégorie, qui garde son propre réglage.
-- **Catégories vides en vue groupée** (#179). La vue groupée peut afficher les catégories sans sujet dans l'onglet courant. L'option « Masquer les catégories sans non-lu » permet de retirer ces sections vides.
+- **Catégories vides en vue groupée** (#179). La vue groupée peut afficher les catégories sans sujet dans l'onglet courant. L'option « Masquer les catégories vides » permet de retirer ces sections vides.
 
 ## Profil
 

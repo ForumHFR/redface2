@@ -86,6 +86,8 @@ fun SettingsScreen(
     onOpenColors: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     debugOverlayAvailable: Boolean = false,
+    onOpenFlagsView: () -> Unit = {},
+    flagsViewSearchTerms: List<String> = emptyList(),
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     modifier: Modifier = Modifier,
@@ -107,6 +109,8 @@ fun SettingsScreen(
         onOpenColors = onOpenColors,
         onOpenDiagnostics = onOpenDiagnostics,
         debugOverlayAvailable = debugOverlayAvailable,
+        onOpenFlagsView = onOpenFlagsView,
+        flagsViewSearchTerms = flagsViewSearchTerms,
         onOpenImages = onOpenImages,
         onOpenAccountAbout = onOpenAccountAbout,
         onOpenSanctions = onOpenSanctions,
@@ -140,6 +144,8 @@ internal fun SettingsRoot(
     onOpenColors: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     debugOverlayAvailable: Boolean = false,
+    onOpenFlagsView: () -> Unit = {},
+    flagsViewSearchTerms: List<String> = emptyList(),
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     modifier: Modifier = Modifier,
@@ -189,6 +195,8 @@ internal fun SettingsRoot(
         onOpenColors = onOpenColors,
         onOpenDiagnostics = onOpenDiagnostics,
         debugOverlayAvailable = debugOverlayAvailable,
+        onOpenFlagsView = onOpenFlagsView,
+        flagsViewSearchTerms = flagsViewSearchTerms,
         onOpenImages = onOpenImages,
         onOpenAccountAbout = onOpenAccountAbout,
         onOpenSanctions = onOpenSanctions,
@@ -348,6 +356,8 @@ internal fun buildSettingsCatalogue(
     onOpenColors: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     debugOverlayAvailable: Boolean = false,
+    onOpenFlagsView: () -> Unit = {},
+    flagsViewSearchTerms: List<String> = emptyList(),
     onOpenSanctions: () -> Unit = {},
     isAuthenticated: Boolean = false,
     hfrLinkStatus: HfrLinkHandlingStatus = HfrLinkHandlingStatus.UNKNOWN,
@@ -495,43 +505,13 @@ internal fun buildSettingsCatalogue(
         id = "flags",
         title = stringResource(R.string.settings_section_flags),
         items = listOf(
-            toggleRow(
-                id = "flags_group_by_category",
-                title = stringResource(R.string.settings_flags_group_by_category_title),
-                description = if (state.flagsPerTabOverride) {
-                    stringResource(R.string.settings_flags_global_layout_disabled_by_per_tab_override)
-                } else {
-                    stringResource(R.string.settings_flags_group_by_category_description)
-                },
-                checked = state.flagsGroupByCategory,
-                enabled = state.canToggleFlagsGroupByCategory,
-                errorRes = R.string.settings_flags_group_by_category_persist_failed
-                    .takeIf { state.flagsGroupByCategoryError },
-                onCheckedChange = { onIntent(SettingsIntent.FlagsGroupByCategoryChanged(it)) },
-            ),
-            toggleRow(
-                id = "flags_hide_read",
-                title = stringResource(R.string.settings_flags_hide_read_categories_title),
-                description = if (state.flagsPerTabOverride) {
-                    stringResource(R.string.settings_flags_global_layout_disabled_by_per_tab_override)
-                } else {
-                    stringResource(R.string.settings_flags_hide_read_categories_description)
-                },
-                checked = state.flagsHideReadCategories,
-                enabled = state.canToggleFlagsHideReadCategories,
-                errorRes = R.string.settings_flags_hide_read_categories_persist_failed
-                    .takeIf { state.flagsHideReadCategoriesError },
-                onCheckedChange = { onIntent(SettingsIntent.FlagsHideReadCategoriesChanged(it)) },
-            ),
-            toggleRow(
-                id = "flags_per_tab_override",
-                title = stringResource(R.string.settings_flags_per_tab_override_title),
-                description = stringResource(R.string.settings_flags_per_tab_override_description),
-                checked = state.flagsPerTabOverride,
-                enabled = state.canToggleFlagsPerTabOverride,
-                errorRes = R.string.settings_flags_per_tab_override_persist_failed
-                    .takeIf { state.flagsPerTabOverrideError },
-                onCheckedChange = { onIntent(SettingsIntent.FlagsPerTabOverrideChanged(it)) },
+            // The controls live in `:feature:flags`, shared with the quick sheet of the Drapeaux screen.
+            navRow(
+                id = "flags_view_settings",
+                title = stringResource(R.string.settings_nav_flags_view),
+                description = stringResource(R.string.settings_nav_flags_view_description),
+                keywords = flagsViewSearchTerms,
+                onClick = onOpenFlagsView,
             ),
             toggleRow(
                 id = "flags_show_dt_section",
@@ -542,6 +522,7 @@ internal fun buildSettingsCatalogue(
                 errorRes = R.string.settings_flags_show_dt_section_persist_failed
                     .takeIf { state.showDtSectionError },
                 onCheckedChange = { onIntent(SettingsIntent.ShowDtSectionChanged(it)) },
+                keywords = listOf("section DT"),
             ),
             toggleRow(
                 id = "flags_auto_refresh",

@@ -60,7 +60,7 @@
     <string name="settings_family_content">Contenu</string>
     <string name="settings_family_system">Système</string>
     <string name="settings_category_subtitle_display">Thème, couleurs, densité, police</string>
-    <string name="settings_category_subtitle_flags">Regroupement, masquer lus, auto-refresh</string>
+    <string name="settings_category_subtitle_flags">Affichage de la liste, actualisation, DT</string>
     <string name="settings_category_subtitle_topic">Barre, sondages, citations, signatures</string>
     <string name="settings_category_subtitle_mp">Badge de non-lus, cache disque global</string>
     <string name="settings_category_subtitle_editing">Surface d\'écriture, confirmation, sélecteur d\'images</string>
@@ -95,6 +95,8 @@
     <string name="settings_nav_display_description">Thème, couleurs, police, images, plein écran et barre du bas.</string>
     <string name="settings_nav_colors">Couleurs</string>
     <string name="settings_nav_colors_description">Accent, couleur personnalisée, fonds et en-tête des messages.</string>
+    <string name="settings_nav_flags_view">Affichage des drapeaux</string>
+    <string name="settings_nav_flags_view_description">Non-lus, regroupement, titres, marqueurs, barre du haut et bordure de l\'avatar.</string>
     <string name="settings_nav_images">Images</string>
     <string name="settings_nav_images_description">Hébergeur d\'images, insertion, mes images uploadées.</string>
     <string name="settings_nav_account">Compte HFR et à propos</string>
@@ -178,14 +180,6 @@
     <string name="settings_future_a11y_language">Langue de l\'interface</string>
     <!-- §12 Extensions et filtrage -->
     <string name="settings_future_ext_keyword_filters">Filtres par mots-clés</string>
-    <!-- #509 — sous-page de gestion de la blacklist (liste + ajout/retrait). -->
-    <string name="settings_blacklist_title">Utilisateurs masqués</string>
-    <string name="settings_blacklist_description">Masquer les posts de certains utilisateurs.</string>
-    <string name="settings_blacklist_intro">Les posts des utilisateurs ajoutés ici sont repliés dans les sujets (« post masqué »). Vous pouvez toujours les afficher au cas par cas.</string>
-    <string name="settings_blacklist_add_label">Pseudo à masquer</string>
-    <string name="settings_blacklist_add_button">Ajouter</string>
-    <string name="settings_blacklist_remove_button">Retirer</string>
-    <string name="settings_blacklist_empty">Aucun utilisateur masqué pour le moment.</string>
     <string name="settings_future_ext_color_tag">Color Tag</string>
     <string name="settings_future_ext_qualitay">Qualitay</string>
     <string name="settings_future_ext_redflag">Redflag</string>
@@ -247,38 +241,20 @@
     <string name="settings_debug_bounds_overlay_description">Dessine par-dessus l\'app un calque qui entoure les composants affichés (issus de l\'arbre sémantique Compose). Outil de debug du layout, canal dev uniquement.</string>
     <string name="settings_debug_bounds_overlay_persist_failed">Impossible de mémoriser le réglage « Surligner les bounds des composants ». Réessayez.</string>
 
-    <!-- #179 follow-up — Préférences d'affichage de l'écran Drapeaux. Persistées (DataStore) et
-         observées en direct par l'écran Drapeaux : un changement ici se reflète sans refetch. -->
-    <string name="settings_flags_title">Drapeaux</string>
-    <string name="settings_flags_group_by_category_title">Grouper par catégorie</string>
-    <string name="settings_flags_group_by_category_description">En-tête par catégorie ; sinon liste à plat.</string>
-    <string name="settings_flags_group_by_category_persist_failed">Impossible de mémoriser l\'affichage des drapeaux. Réessayez.</string>
-    <string name="settings_flags_hide_read_categories_title">Masquer les catégories sans non-lu</string>
-    <string name="settings_flags_hide_read_categories_description">Cache les catégories sans message non lu. Sans effet en vue à plat.</string>
-    <string name="settings_flags_hide_read_categories_persist_failed">Impossible de mémoriser le filtre des catégories. Réessayez.</string>
-    <string name="settings_flags_global_layout_disabled_by_per_tab_override">L\'affichage se règle par onglet depuis l\'écran Drapeaux, dans la feuille de configuration rapide.</string>
-
-    <!-- #309 — Réglages d'affichage différents par type de drapeau (onglet). Quand activé, les deux
-         réglages ci-dessus servent de valeurs par défaut et chaque onglet (Mes sujets / Lu / Favoris)
-         garde son propre affichage, ajustable depuis le menu d'affichage de l'écran Drapeaux. -->
-    <string name="settings_flags_per_tab_override_title">Réglages différents par onglet</string>
-    <string name="settings_flags_per_tab_override_description">Chaque onglet (Mes sujets, Lu, Favoris) garde son propre affichage ; les réglages ci-dessus servent de valeurs par défaut.</string>
-    <string name="settings_flags_per_tab_override_persist_failed">Impossible de mémoriser le réglage par onglet. Réessayez.</string>
-
     <!-- Onglet « DT » opt-in dans l'écran Drapeaux (#6). La description porte le caveat de balayage,
          déplacé ici depuis la vue DT (#662, demande XaTriX : le texte explicatif vit au niveau du réglage
          d'activation, pas dans la vue). -->
-    <string name="settings_flags_show_dt_section_title">Section DT</string>
+    <string name="settings_flags_show_dt_section_title">Onglet DT</string>
     <string name="settings_flags_show_dt_section_description">Affiche un onglet « DT » dans l\'écran Drapeaux : vos discussions à interlocuteurs multiples (MultiMP). Seules les conversations de la première page de la boîte de réception et celles connues de la synchro DT sont listées — les pages plus anciennes ne sont pas balayées.</string>
-    <string name="settings_flags_show_dt_section_persist_failed">Impossible de mémoriser la section DT. Réessayez.</string>
+    <string name="settings_flags_show_dt_section_persist_failed">Impossible de mémoriser l\'affichage de l\'onglet DT. Réessayez.</string>
 
     <!-- #378 — auto-refresh des listes de drapeaux à l'arrivée sur l'écran (ouverture de l'app,
          retour d'un sujet). Activé par défaut ; ce réglage est l'opt-out. -->
     <string name="settings_flags_auto_refresh_title">Actualisation automatique</string>
-    <string name="settings_flags_auto_refresh_description">Rafraîchit la liste à l\'ouverture de l\'app et au retour d\'un sujet.</string>
+    <string name="settings_flags_auto_refresh_description">Actualise Mes sujets, Lu ou Favoris quand vous arrivez sur l\'onglet ou revenez dans l\'app, au plus toutes les deux minutes, sauf si vous venez de lire un sujet. Désactivé : tirez la liste pour l\'actualiser.</string>
     <string name="settings_flags_auto_refresh_persist_failed">Impossible de mémoriser l\'actualisation automatique. Réessayez.</string>
     <string name="settings_flags_scroll_top_on_topic_return_title">Revenir en haut au retour d\'un sujet</string>
-    <string name="settings_flags_scroll_top_on_topic_return_description">En quittant un sujet, la liste repart du premier sujet au lieu de garder votre position.</string>
+    <string name="settings_flags_scroll_top_on_topic_return_description">En quittant un sujet, la liste repart du haut au lieu de garder votre position.</string>
     <string name="settings_flags_scroll_top_on_topic_return_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
     <!-- #662 — états vides humoristiques (smiley perso au lieu de l'icône sobre). Opt-in. -->
     <string name="settings_flags_funny_empty_state_title">États vides humoristiques</string>
@@ -475,6 +451,15 @@
     <string name="settings_show_scrollbar_title">Afficher l\'ascenseur</string>
     <string name="settings_show_scrollbar_description">Affiche l\'ascenseur de défilement sur le bord droit lors de la lecture d\'un sujet ou d\'un message privé.</string>
     <string name="settings_show_scrollbar_persist_failed">Impossible de mémoriser ce réglage. Réessayez.</string>
+
+    <!-- #509 — sous-page de gestion de la blacklist (liste + ajout/retrait). -->
+    <string name="settings_blacklist_title">Utilisateurs masqués</string>
+    <string name="settings_blacklist_description">Masquer les posts de certains utilisateurs.</string>
+    <string name="settings_blacklist_intro">Les posts des utilisateurs ajoutés ici sont repliés dans les sujets (« post masqué »). Vous pouvez toujours les afficher au cas par cas.</string>
+    <string name="settings_blacklist_add_label">Pseudo à masquer</string>
+    <string name="settings_blacklist_add_button">Ajouter</string>
+    <string name="settings_blacklist_remove_button">Retirer</string>
+    <string name="settings_blacklist_empty">Aucun utilisateur masqué pour le moment.</string>
 
     <!-- #312 — Publication. Confirmation avant chaque envoi (réponse/édition de message, sujet,
          message privé) ; persisté en DataStore et lu en direct par les éditeurs.

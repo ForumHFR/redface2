@@ -42,8 +42,8 @@ class FlagsTopBarTest {
         compose.onNodeWithText(
             "L’actualisation par requête unique (réglage expérimental) allège la charge sur HFR, mais HFR ne renvoie " +
                 "pas tout par cette voie : les sujets épinglés gardent leur dernier état connu, et un drapeau retiré " +
-                "ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR et à propos › " +
-                "Ouvrir le diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».",
+                "ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR › " +
+                "Diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».",
         ).assertIsDisplayed()
         compose.onNodeWithText("Fermer").performClick()
         compose.onNodeWithText("Requête unique : ce qui n’est pas actualisé").assertDoesNotExist()

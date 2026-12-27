@@ -72,12 +72,12 @@ class SettingsSearchCoverageTest {
         val sections = catalogue(IN_SEASON)
         mapOf(
             "taille de police" to "display_nav",
-            "barre de navigation" to "display_nav",
             "afficher les libellés" to "display_nav",
             "posts en pleine largeur" to "full_width_posts",
             "ignorer le cache topic" to "maintenance",
             "masquer la barre en défilant" to "topic_topbar_auto_hide",
             "GET_CONTENT" to "image_picker_photo_get_content",
+            "section DT" to "flags_show_dt_section",
         ).forEach { (query, rowId) ->
             assertTrue("query=$query", rowId in idsFor(sections, query))
         }
@@ -122,6 +122,14 @@ class SettingsSearchCoverageTest {
         assertEquals(emptySet<String>(), idsFor(catalogue(IN_SEASON), "surligner"))
     }
 
+    @Test
+    fun `the labels given by the flags module lead to their page`() {
+        val sections = catalogue(IN_SEASON)
+
+        assertTrue("flags_view_settings" in idsFor(sections, "titre d'une autre page"))
+        assertTrue("flags_view_settings" in idsFor(sections, "affichage des drapeaux"))
+    }
+
     private fun idsFor(sections: List<SettingsSearchableSection>, query: String): Set<String> =
         filterSettingsSections(sections, query).flatMap { it.items }.mapTo(mutableSetOf()) { it.id }
 
@@ -149,6 +157,7 @@ class SettingsSearchCoverageTest {
                 onOpenAccountAbout = {},
                 onOpenBlacklist = {},
                 debugOverlayAvailable = debugOverlayAvailable,
+                flagsViewSearchTerms = listOf("Titre d'une autre page"),
                 today = today,
             )
         }

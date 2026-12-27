@@ -33,7 +33,6 @@ internal val DISPLAY_SYNONYMS = listOf(
     "barre système",
     "onglets",
     "afficher les libellés",
-    "barre de navigation",
     "immersif",
     "citer",
     "smiley",

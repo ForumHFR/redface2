@@ -7,9 +7,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.forumhfr.redface2.core.model.FlagType
 
 internal data class FlagScrollEffectParams(
     val selectedTab: FlagTab,
@@ -72,8 +74,10 @@ internal fun FlagScrollEffects(
     onRecallConsumed: () -> Unit,
 ) {
     val ready = params.selectedTab == params.renderedTab
+    // Saved along with the list positions: Réglages can change a filter while the lists are away.
+    val seenFilters = rememberSaveable { hashMapOf<FlagType, Boolean>() }
     if (ready && listState != null && params.tabUnreadFilter.first == params.renderedTab) {
-        FilterFlipScrollResetEffect(tabUnreadFilter = params.tabUnreadFilter, listState = listState)
+        FilterFlipScrollResetEffect(params.tabUnreadFilter, seenFilters, listState)
     }
     // Consume a reversal's one-shot recall even if the payload lags behind the spring.
     // Waiting for it could replay the recall after the returning reader has been unlocked.
@@ -119,20 +123,21 @@ internal fun rememberTopicReturnTab(
  * pinned to the tab that produced it (`flatMapLatest`), so a tab switch can never be observed as
  * « new tab + stale filter » then « new tab + real filter », which this effect would misread as a
  * same-tab flip and reset the scroll on every switch (Codex review on PR #421).
+ *
+ * [seenFilters] holds the filter each list was last shown with, so a flip made in Réglages counts
+ * too when the list comes back (#1827).
  */
 @Composable
 private fun FilterFlipScrollResetEffect(
     tabUnreadFilter: Pair<FlagTab, Boolean>,
+    seenFilters: MutableMap<FlagType, Boolean>,
     listState: LazyListState,
 ) {
-    var lastFilterByTab by remember { mutableStateOf<Pair<FlagTab, Boolean>?>(null) }
     LaunchedEffect(tabUnreadFilter) {
-        val previous = lastFilterByTab
-        lastFilterByTab = tabUnreadFilter
-        if (previous != null &&
-            previous.first == tabUnreadFilter.first &&
-            previous.second != tabUnreadFilter.second
-        ) {
+        val (tab, unreadOnly) = tabUnreadFilter
+        val type = tab.flagType ?: return@LaunchedEffect
+        val previous = seenFilters.put(type, unreadOnly)
+        if (previous != null && previous != unreadOnly) {
             // #603 — pin the top across a few frames (NOT a single scrollToItem(0)): the « +lus » flip
             // re-inserts read topics ABOVE the key-anchored visible item (#385), and the re-filtered list
             // lands a frame after this effect runs (StateFlow → combine). A single, one-frame-late

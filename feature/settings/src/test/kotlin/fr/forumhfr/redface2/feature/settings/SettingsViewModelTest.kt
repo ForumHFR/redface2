@@ -672,30 +672,7 @@ class SettingsViewModelTest {
         assertEquals(TopicCacheClearResult.Success, state.topicCacheClearResult)
     }
 
-    @Test
-    fun `init hydrates flags view preferences from storage`() = runTest {
-        repository.emitFlagsGroupByCategory(false)
-        repository.emitFlagsHideReadCategories(true)
 
-        val viewModel = newViewModel()
-        val state = viewModel.state.value
-
-        assertFalse(state.flagsGroupByCategory)
-        assertTrue(state.flagsHideReadCategories)
-    }
-
-    @Test
-    fun `FlagsGroupByCategoryChanged persists the flip and clears the updating flag`() = runTest {
-        val viewModel = newViewModel()
-        assertTrue("grouped is the default", viewModel.state.value.flagsGroupByCategory)
-
-        viewModel.submit(SettingsIntent.FlagsGroupByCategoryChanged(false))
-
-        assertFalse(viewModel.state.value.flagsGroupByCategory)
-        assertFalse(viewModel.state.value.isUpdatingFlagsGroupByCategory)
-        assertFalse(viewModel.state.value.flagsGroupByCategoryError)
-        assertEquals(1, repository.flagsGroupByCategorySetCalls)
-    }
 
     @Test
     fun `FunnyEmptyStateChanged persists the flip and clears the updating flag`() = runTest {
@@ -763,7 +740,7 @@ class SettingsViewModelTest {
     @Test
     fun `NavBarLabelsChanged reverts and raises the error flag on persist failure`() = runTest {
         // The optimistic flip must roll back to the previous value and surface the error flag when
-        // the DataStore write fails (mirror of the FlagsGroupByCategory failure path).
+        // the DataStore write fails.
         repository.failOnNavBarLabelsSet = true
         val viewModel = newViewModel()
 
@@ -774,113 +751,13 @@ class SettingsViewModelTest {
         assertTrue(viewModel.state.value.navBarLabelsError)
     }
 
-    @Test
-    fun `hide-read categories switch is disabled while the flat flags view is selected`() = runTest {
-        val viewModel = newViewModel()
-        assertTrue(viewModel.state.value.canToggleFlagsHideReadCategories)
 
-        viewModel.submit(SettingsIntent.FlagsGroupByCategoryChanged(false))
 
-        assertFalse(viewModel.state.value.flagsGroupByCategory)
-        assertFalse(
-            "hide-read categories has no effect in flat view, so the Settings switch must be disabled",
-            viewModel.state.value.canToggleFlagsHideReadCategories,
-        )
 
-        viewModel.submit(SettingsIntent.FlagsGroupByCategoryChanged(true))
 
-        assertTrue(viewModel.state.value.flagsGroupByCategory)
-        assertTrue(viewModel.state.value.canToggleFlagsHideReadCategories)
-    }
 
-    @Test
-    fun `global flags layout switches are disabled under per-tab override`() = runTest {
-        repository.emitFlagsPerTabOverride(true)
-        val viewModel = newViewModel()
 
-        viewModel.submit(SettingsIntent.FlagsGroupByCategoryChanged(false))
 
-        assertFalse(viewModel.state.value.flagsGroupByCategory)
-        assertFalse(
-            "global grouped is edited from the Drapeaux quick config when per-tab override is on",
-            viewModel.state.value.canToggleFlagsGroupByCategory,
-        )
-        assertFalse(
-            "global hide-read is edited from the Drapeaux quick config when per-tab override is on",
-            viewModel.state.value.canToggleFlagsHideReadCategories,
-        )
-        assertTrue(viewModel.state.value.canToggleFlagsPerTabOverride)
-    }
-
-    @Test
-    fun `FlagsGroupByCategoryChanged reverts and raises the error flag on persist failure`() = runTest {
-        repository.failOnFlagsGroupByCategorySet = true
-        val viewModel = newViewModel()
-
-        viewModel.submit(SettingsIntent.FlagsGroupByCategoryChanged(false))
-
-        assertTrue("must revert to the previous value on failure", viewModel.state.value.flagsGroupByCategory)
-        assertFalse(viewModel.state.value.isUpdatingFlagsGroupByCategory)
-        assertTrue(viewModel.state.value.flagsGroupByCategoryError)
-    }
-
-    @Test
-    fun `FlagsHideReadCategoriesChanged persists the flip`() = runTest {
-        val viewModel = newViewModel()
-        assertFalse("hide-read is off by default (web parity)", viewModel.state.value.flagsHideReadCategories)
-
-        viewModel.submit(SettingsIntent.FlagsHideReadCategoriesChanged(true))
-
-        assertTrue(viewModel.state.value.flagsHideReadCategories)
-        assertFalse(viewModel.state.value.isUpdatingFlagsHideReadCategories)
-        assertEquals(1, repository.flagsHideReadCategoriesSetCalls)
-    }
-
-    @Test
-    fun `FlagsHideReadCategoriesChanged reverts and raises the error flag on persist failure`() = runTest {
-        repository.failOnFlagsHideReadCategoriesSet = true
-        val viewModel = newViewModel()
-
-        viewModel.submit(SettingsIntent.FlagsHideReadCategoriesChanged(true))
-
-        assertFalse("must revert to the previous value on failure", viewModel.state.value.flagsHideReadCategories)
-        assertFalse(viewModel.state.value.isUpdatingFlagsHideReadCategories)
-        assertTrue(viewModel.state.value.flagsHideReadCategoriesError)
-    }
-
-    @Test
-    fun `FlagsPerTabOverrideChanged persists the flip and clears the updating flag`() = runTest {
-        val viewModel = newViewModel()
-        assertFalse("per-tab override is off by default", viewModel.state.value.flagsPerTabOverride)
-
-        viewModel.submit(SettingsIntent.FlagsPerTabOverrideChanged(true))
-
-        assertTrue(viewModel.state.value.flagsPerTabOverride)
-        assertFalse(viewModel.state.value.isUpdatingFlagsPerTabOverride)
-        assertFalse(viewModel.state.value.flagsPerTabOverrideError)
-        assertEquals(1, repository.flagsPerTabOverrideSetCalls)
-    }
-
-    @Test
-    fun `FlagsPerTabOverrideChanged reverts and raises the error flag on persist failure`() = runTest {
-        repository.failOnFlagsPerTabOverrideSet = true
-        val viewModel = newViewModel()
-
-        viewModel.submit(SettingsIntent.FlagsPerTabOverrideChanged(true))
-
-        assertFalse("must revert to the previous value on failure", viewModel.state.value.flagsPerTabOverride)
-        assertFalse(viewModel.state.value.isUpdatingFlagsPerTabOverride)
-        assertTrue(viewModel.state.value.flagsPerTabOverrideError)
-    }
-
-    @Test
-    fun `per-tab override hydrates from the persisted value on init`() = runTest {
-        repository.emitFlagsPerTabOverride(true)
-
-        val viewModel = newViewModel()
-
-        assertTrue("init must hydrate the per-tab override from DataStore", viewModel.state.value.flagsPerTabOverride)
-    }
 
     // ──────────────────────────────────────────────────────────────────────
     // Theme preferences (#286)
@@ -2673,50 +2550,15 @@ class SettingsViewModelTest {
             ignoreTopicCache.value = enabled
         }
 
-        // Flags view preferences — same optimistic-flip seams as ignoreTopicCache so the Settings
-        // tests can gate the write and assert intermediate / revert states.
-        private val flagsGroupByCategory = MutableStateFlow(true)
-        var flagsGroupByCategorySetCalls: Int = 0
-            private set
-        var failOnFlagsGroupByCategorySet: Boolean = false
+        // Set from Réglages › Affichage des drapeaux, which has its own ViewModel.
+        override fun observeFlagsGroupByCategory(): Flow<Boolean> = MutableStateFlow(true)
+        override suspend fun setFlagsGroupByCategory(enabled: Boolean) = Unit
+        override fun observeFlagsHideReadCategories(): Flow<Boolean> = MutableStateFlow(false)
+        override suspend fun setFlagsHideReadCategories(enabled: Boolean) = Unit
+        override fun observeFlagsPerTabOverride(): Flow<Boolean> = MutableStateFlow(false)
+        override suspend fun setFlagsPerTabOverride(enabled: Boolean) = Unit
 
-        private val flagsHideReadCategories = MutableStateFlow(false)
-        var flagsHideReadCategoriesSetCalls: Int = 0
-            private set
-        var failOnFlagsHideReadCategoriesSet: Boolean = false
-
-        override fun observeFlagsGroupByCategory(): Flow<Boolean> = flagsGroupByCategory
-
-        override suspend fun setFlagsGroupByCategory(enabled: Boolean) {
-            flagsGroupByCategorySetCalls += 1
-            check(!failOnFlagsGroupByCategorySet) { "boom" }
-            flagsGroupByCategory.value = enabled
-        }
-
-        override fun observeFlagsHideReadCategories(): Flow<Boolean> = flagsHideReadCategories
-
-        override suspend fun setFlagsHideReadCategories(enabled: Boolean) {
-            flagsHideReadCategoriesSetCalls += 1
-            check(!failOnFlagsHideReadCategoriesSet) { "boom" }
-            flagsHideReadCategories.value = enabled
-        }
-
-        // #309 — per-tab override master switch. Same optimistic-flip seam as the toggles above so
-        // the Settings mirror tests can gate the write and assert the intermediate / revert states.
-        private val flagsPerTabOverride = MutableStateFlow(false)
-        var flagsPerTabOverrideSetCalls: Int = 0
-            private set
-        var failOnFlagsPerTabOverrideSet: Boolean = false
-
-        override fun observeFlagsPerTabOverride(): Flow<Boolean> = flagsPerTabOverride
-
-        override suspend fun setFlagsPerTabOverride(enabled: Boolean) {
-            flagsPerTabOverrideSetCalls += 1
-            check(!failOnFlagsPerTabOverrideSet) { "boom" }
-            flagsPerTabOverride.value = enabled
-        }
-
-        // #286/#595 — theme preferences. Same optimistic-flip seams as the flags toggles.
+        // #286/#595 — theme preferences. Same optimistic-flip seams as ignoreTopicCache.
         private val themeMode = MutableStateFlow(ThemeMode.SYSTEM)
         var themeModeSetCalls: Int = 0
             private set
@@ -3360,18 +3202,6 @@ class SettingsViewModelTest {
 
         fun emitIgnoreTopicCache(value: Boolean) {
             ignoreTopicCache.value = value
-        }
-
-        fun emitFlagsGroupByCategory(value: Boolean) {
-            flagsGroupByCategory.value = value
-        }
-
-        fun emitFlagsHideReadCategories(value: Boolean) {
-            flagsHideReadCategories.value = value
-        }
-
-        fun emitFlagsPerTabOverride(value: Boolean) {
-            flagsPerTabOverride.value = value
         }
 
         // #445 — debug bounds overlay. Same optimistic-flip seam as topicSignatures so the Settings
