@@ -56,14 +56,39 @@ class SettingsSearchCoverageTest {
             "activer le proxy" to "proxy",
             "actualisation expérimentale des drapeaux" to "diagnostics",
             "requête unique" to "diagnostics",
-            "taille de police" to "display_nav",
-            "posts en pleine largeur" to "full_width_posts",
+            "socle" to "diagnostics",
+            "reprise applicative" to "diagnostics",
+            "messages par page" to "future_hfr_profile_settings",
             "classique" to "display_launcher_icon",
             "pseudo à masquer" to "ext_blacklist",
             "catégorie à l'ouverture" to "start_screen",
         ).forEach { (query, rowId) ->
             assertTrue("query=$query", rowId in idsFor(sections, query))
         }
+    }
+
+    @Test
+    fun `a renamed setting is still found under its former name`() {
+        val sections = catalogue(IN_SEASON)
+        mapOf(
+            "taille de police" to "display_nav",
+            "barre de navigation" to "display_nav",
+            "afficher les libellés" to "display_nav",
+            "posts en pleine largeur" to "full_width_posts",
+            "ignorer le cache topic" to "maintenance",
+            "masquer la barre en défilant" to "topic_topbar_auto_hide",
+            "GET_CONTENT" to "image_picker_photo_get_content",
+        ).forEach { (query, rowId) ->
+            assertTrue("query=$query", rowId in idsFor(sections, query))
+        }
+    }
+
+    @Test
+    fun `diagnostic leads to its own page only`() {
+        val sections = catalogue(IN_SEASON)
+
+        assertEquals(setOf("diagnostics"), idsFor(sections, "diagnostic"))
+        assertEquals(setOf("diagnostics"), idsFor(sections, "diagnostics"))
     }
 
     @Test

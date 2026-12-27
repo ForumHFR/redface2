@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.settings
 
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -54,6 +55,7 @@ class SettingsDisplayPostImageMaxWidthTest {
         composeTestRule.onNodeWithText("99\u00A0%").assertExists()
         composeTestRule.onNodeWithText("100\u00A0%").assertExists()
         composeTestRule.onNodeWithText("95\u00A0% par défaut", substring = true).assertExists()
+        composeTestRule.onNodeWithText("95\u00A0%").assertIsSelected()
     }
 
     @Test

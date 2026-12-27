@@ -67,7 +67,7 @@
     <string name="settings_category_subtitle_images">Hébergeur, Client-ID, insertion</string>
     <string name="settings_category_subtitle_start">Écran ouvert au lancement</string>
     <string name="settings_category_subtitle_network">Proxy, liens HFR, vider les caches</string>
-    <string name="settings_category_subtitle_account">Compte HFR, version, diagnostics</string>
+    <string name="settings_category_subtitle_account">Version, diagnostic, sanctions</string>
     <!-- #494 — famille « À venir » : 3 catégories distinctes (Notifications, Accessibilité, Extensions). -->
     <string name="settings_family_upcoming">À venir</string>
     <string name="settings_category_subtitle_notifications">Push, MP, relève, Ne pas déranger</string>
@@ -98,7 +98,7 @@
     <string name="settings_nav_images">Images</string>
     <string name="settings_nav_images_description">Hébergeur d\'images, insertion, mes images uploadées.</string>
     <string name="settings_nav_account">Compte HFR et à propos</string>
-    <string name="settings_nav_account_description">Réglages du compte HFR, version de l\'app, diagnostic.</string>
+    <string name="settings_nav_account_description">Version de l\'app, signalement d\'un contenu ou d\'un problème.</string>
 
     <!-- #494 — sous-page « Compte HFR et à propos » : version de l'app et raccourcis. -->
     <string name="settings_account_title">Compte HFR et à propos</string>

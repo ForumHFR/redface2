@@ -601,6 +601,7 @@ internal fun buildSettingsCatalogue(
                 errorRes = R.string.settings_topic_topbar_auto_hide_persist_failed
                     .takeIf { state.topicTopBarAutoHideError },
                 onCheckedChange = { onIntent(SettingsIntent.TopicTopBarAutoHideChanged(it)) },
+                keywords = listOf("masquer la barre en défilant"),
             ),
             toggleRow(
                 id = "topic_page_fabs",
@@ -804,7 +805,7 @@ internal fun buildSettingsCatalogue(
                 id = "image_picker_photo_get_content",
                 title = stringResource(R.string.settings_image_picker_photo_get_content),
                 description = stringResource(R.string.settings_image_picker_photo_get_content_description),
-                keywords = imagePickerKeywords(),
+                keywords = imagePickerKeywords() + "GET_CONTENT",
                 selected = state.imagePickerMode == ImagePickerMode.PHOTO_PICKER_GET_CONTENT,
                 enabled = state.canChangeImagePickerMode,
                 onSelect = { onIntent(SettingsIntent.SetImagePickerMode(ImagePickerMode.PHOTO_PICKER_GET_CONTENT)) },
@@ -928,6 +929,7 @@ internal fun buildSettingsCatalogue(
             futureRow(
                 id = "future_hfr_profile_settings",
                 title = stringResource(R.string.settings_future_hfr_profile_settings),
+                keywords = listOf(stringResource(R.string.settings_future_hfr_profile)),
             ),
             futureRow(
                 id = "future_multi_account",
@@ -1280,8 +1282,9 @@ private fun radioRow(
 private fun futureRow(
     id: String,
     title: String,
+    keywords: List<String> = emptyList(),
 ): SettingsCatalogueRow = SettingsCatalogueRow(
-    searchable = SettingsSearchableItem(id = id, title = title, enabled = false),
+    searchable = SettingsSearchableItem(id = id, title = title, keywords = keywords, enabled = false),
     render = {
         RedfaceSettingsListItem(
             title = title,

@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.settings
 
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -49,6 +50,7 @@ class SettingsDisplayPostImageCornersTest {
         composeTestRule.onNodeWithText("Légers").assertExists()
         composeTestRule.onNodeWithText("Carrés").assertExists()
         composeTestRule.onNodeWithText("arrondis par défaut", substring = true).assertExists()
+        composeTestRule.onNodeWithText("Arrondis").assertIsSelected()
     }
 
     @Test

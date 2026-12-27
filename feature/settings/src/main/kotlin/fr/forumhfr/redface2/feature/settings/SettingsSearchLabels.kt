@@ -32,7 +32,8 @@ internal val DISPLAY_SYNONYMS = listOf(
     "barre du bas",
     "barre système",
     "onglets",
-    "libellés",
+    "afficher les libellés",
+    "barre de navigation",
     "immersif",
     "citer",
     "smiley",
@@ -151,7 +152,8 @@ internal val PROXY_LABELS = listOf(
     R.string.settings_proxy_password,
 )
 
-internal val MAINTENANCE_SYNONYMS = listOf("cache", "vider", "images", "topics", "debug", "trafic")
+internal val MAINTENANCE_SYNONYMS =
+    listOf("cache", "vider", "images", "topics", "ignorer le cache topic", "debug", "trafic")
 
 internal val MAINTENANCE_LABELS = listOf(
     R.string.settings_clear_topic_cache_button,
@@ -183,8 +185,13 @@ internal val ACCOUNT_LABELS = listOf(
 
 /** The page belongs to `:feature:flags`, out of reach of the coverage test. */
 internal val DIAGNOSTICS_SYNONYMS = listOf(
+    "diagnostics",
     "actualisation expérimentale des drapeaux",
-    "requête unique",
+    "socle",
+    "requête unique seule",
+    "requête unique d'abord, puis catégories",
+    "reprise applicative",
+    "tester la connexion",
     "support",
 )
 
