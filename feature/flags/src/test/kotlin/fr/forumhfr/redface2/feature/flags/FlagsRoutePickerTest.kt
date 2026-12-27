@@ -1,6 +1,10 @@
 package fr.forumhfr.redface2.feature.flags
 
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
@@ -124,6 +129,75 @@ class FlagsRoutePickerTest {
         assertEquals(beforeRefresh, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 0f)
     }
 
+    // #738 — the fade under the bar is a draw-time change: it must not re-run the bar nor the list.
+    @Test
+    fun `the bar fade recomposes neither the bar nor the rows`() {
+        payload.value = flagSnapshot(1)
+        val vm = routeViewModel()
+        compose.setContent {
+            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(20)
+        // The scroll flips the elevation once: that composition starts the fade and is expected.
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        val counts = countCompositions(".FlagsTopBar (", ".FlagListBody (", ".ForumListRowContent (") {
+            repeat(FADE_FRAMES) { compose.mainClock.advanceTimeByFrame() }
+        }
+
+        assertEquals(mapOf(".FlagsTopBar (" to 0, ".FlagListBody (" to 0, ".ForumListRowContent (" to 0), counts)
+    }
+
+    // #738 — once the puck is out, following the finger only moves its layer.
+    @Test
+    fun `dragging the pull puck does not recompose it at each step`() {
+        payload.value = flagSnapshot(1)
+        val vm = routeViewModel()
+        compose.setContent {
+            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+        }
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        list.performTouchInput {
+            down(center)
+            repeat(3) { moveBy(Offset(0f, 30f)) }
+        }
+        compose.waitForIdle()
+
+        val counts = countCompositions(".FlagsPullIndicator (", ".RedfacePullPuck (", ".RedfaceFace (") {
+            repeat(PULL_STEPS) {
+                list.performTouchInput { moveBy(Offset(0f, 12f)) }
+                compose.waitForIdle()
+            }
+        }
+        list.performTouchInput { cancel() }
+
+        assertEquals(
+            mapOf(".FlagsPullIndicator (" to 0, ".RedfacePullPuck (" to 0, ".RedfaceFace (" to 0),
+            counts,
+        )
+    }
+
+    /** Counts how many times each composable body whose trace name contains a key of [names] runs. */
+    @OptIn(InternalComposeTracingApi::class)
+    private fun countCompositions(vararg names: String, block: () -> Unit): Map<String, Int> {
+        val counts = names.associateWith { 0 }.toMutableMap()
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventEnd() = Unit
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                names.filter { it in info }.forEach { counts[it] = counts.getValue(it) + 1 }
+            }
+        })
+        try {
+            block()
+        } finally {
+            Composer.setTracer(null)
+        }
+        return counts
+    }
+
     private fun conversation(id: Int) = compose.onNodeWithContentDescription("Conversation #$id.", substring = true)
 
     private fun snapshot(first: Int) = DtSnapshot(
@@ -184,5 +258,11 @@ class FlagsRoutePickerTest {
             selected.value = firstArg()
             payload.value = FlagsTabListUiState(selected.value, null, "alice")
         }
+    }
+
+    private companion object {
+        /** Shorter than the fade itself, so every sampled frame is an animated one. */
+        const val FADE_FRAMES = 6
+        const val PULL_STEPS = 5
     }
 }

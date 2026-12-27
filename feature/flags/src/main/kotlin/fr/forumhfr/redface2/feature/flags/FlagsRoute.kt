@@ -64,6 +64,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -135,6 +136,7 @@ import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
 import fr.forumhfr.redface2.core.ui.theme.ChristmasFirBand
 import fr.forumhfr.redface2.core.ui.theme.ChristmasSweaterBand
+import fr.forumhfr.redface2.core.ui.theme.isChristmasSweaterOn
 import fr.forumhfr.redface2.core.ui.theme.topBarBackground
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -445,7 +447,6 @@ fun FlagsRoute(
             // statusBarsPadding moved from this root onto the bar Row (FlagsTopBar).
             val density = LocalDensity.current
             var barHeightPx by remember { mutableIntStateOf(with(density) { ESTIMATED_BAR_HEIGHT.roundToPx() }) }
-            val barScrim = flagsBarScrimBrush(elevated = barElevated)
             PullPuckHost(
                 modifier = Modifier
                     .fillMaxSize()
@@ -458,7 +459,7 @@ fun FlagsRoute(
                         .align(Alignment.TopCenter)
                         .zIndex(1f)
                         .onSizeChanged { barHeightPx = it.height }
-                        .topBarBackground(barScrim),
+                        .flagsBarScrim(elevated = barElevated),
                 ) {
                 FlagsTopBar(
                     state = FlagsAppBarState(
@@ -1228,21 +1229,19 @@ private val ESTIMATED_BAR_HEIGHT = 96.dp
  * The colour is the page `surface` (the very background the list rows sit on), so a row melts seamlessly
  * into the bar in every theme — incl. AMOLED, where surface is pure black. Fully transparent when not
  * [elevated] (content is below the bar, nothing to cover); [animateFloatAsState] eases the transition on
- * the scroll-off-top boundary and on tab switches. Extracted off FlagsRoute to keep it under the detekt
- * cyclomatic-complexity threshold.
+ * the scroll-off-top boundary and on tab switches. #738 — the gradient itself is fixed and the animated
+ * alpha is read while drawing: reading it here would recompose the bar and the body on every frame. The
+ * seasonal bar is opaque and hides the scrim, so nothing is animated then.
  */
 @Composable
-private fun flagsBarScrimBrush(elevated: Boolean): Brush {
+private fun Modifier.flagsBarScrim(elevated: Boolean): Modifier {
     val scrimColor = MaterialTheme.colorScheme.surface
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (elevated) 1f else 0f,
-        label = "flagsBarScrim",
-    )
-    return Brush.verticalGradient(
-        0.0f to scrimColor.copy(alpha = scrimAlpha),
-        0.5f to scrimColor.copy(alpha = scrimAlpha),
-        1.0f to scrimColor.copy(alpha = 0f),
-    )
+    val scrim = remember(scrimColor) {
+        Brush.verticalGradient(0.0f to scrimColor, 0.5f to scrimColor, 1.0f to scrimColor.copy(alpha = 0f))
+    }
+    if (isChristmasSweaterOn()) return topBarBackground(scrim)
+    val alpha = animateFloatAsState(targetValue = if (elevated) 1f else 0f, label = "flagsBarScrim")
+    return topBarBackground(scrim) { alpha.value }
 }
 
 @Composable
@@ -1463,9 +1462,13 @@ private fun FlagsPullIndicator(
     settling: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (shouldShowPullIndicator(state.distanceFraction, isRefreshing, manualRefresh, settling)) {
+    // #738 — the distance changes on every frame of the gesture, the visibility only at its ends.
+    val visible by remember(state, isRefreshing, manualRefresh, settling) {
+        derivedStateOf { shouldShowPullIndicator(state.distanceFraction, isRefreshing, manualRefresh, settling) }
+    }
+    if (visible) {
         RedfacePullPuck(
-            progress = state.distanceFraction,
+            progress = { state.distanceFraction },
             refreshing = isRefreshing && manualRefresh,
             modifier = modifier,
         )
