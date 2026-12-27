@@ -283,6 +283,9 @@ class FlagsViewModel @Inject constructor(
     /** When the DT list was last asked for; null when the next opening has to load it. */
     private var dtFetchedAt: Long? = null
 
+    /** MPStorage entries of the last full load, joined again to the inbox when coming back to DT. */
+    private var dtStorageEntries: List<MpStorageFlagEntry> = emptyList()
+
     /**
      * #6 Codex review — the in-flight DT fetch and a monotonic generation counter, together guarding
      * against STALE WRITES. A logout / account switch ([resetDtState]) cancels [dtFetchJob] AND bumps
@@ -1514,15 +1517,17 @@ class FlagsViewModel @Inject constructor(
     /**
      * #6 — the screen calls this when the « DT » tab is OPENED (a stable [LaunchedEffect], not the
      * raw composition). Coming back reuses the loaded list for the automatic window of the other
-     * tabs, then reads it again behind the rows on screen: this ViewModel outlives a tab switch, so
-     * nothing else would. The fan-out (inbox page + MPStorage scan) is deliberately kept off the
-     * per-category auto-refresh path. Use [refreshDt] for an explicit user re-pull.
+     * tabs, then reads the inbox page again behind the rows on screen: this ViewModel outlives a tab
+     * switch, so nothing else would. MPStorage is left alone there, since finding its document can
+     * cost 50 inbox pages, and a load still running is never restarted. The full fan-out stays on the
+     * first opening and on [refreshDt], the explicit user re-pull.
      */
     fun onDtTabOpened() {
         updateFlagsSession(authState.value)
         val fetchedAt = dtFetchedAt
         when {
             fetchedAt == null -> loadDt(DtLoad.COLD)
+            dtFetchJob?.isActive == true -> Unit
             !refreshCadence.isWithinAutomaticWindow(fetchedAt) -> loadDt(DtLoad.SILENT)
         }
     }
@@ -1607,8 +1612,7 @@ class FlagsViewModel @Inject constructor(
             // Only the live generation may publish — a fetch invalidated by an account switch
             // (resetDtState bumped the generation) must not overwrite the new session's Loading.
             // A silent read keeps the rows it could not replace, and tries again after the window.
-            val keepsRows = mode == DtLoad.SILENT && _dtListState.value.state != DtListUiState.Loading
-            if (generation == dtGeneration && !keepsRows) {
+            if (generation == dtGeneration && mode != DtLoad.SILENT) {
                 dtFetchedAt = null
                 _dtListState.value = DtSnapshot(account, DtListUiState.Error(error))
             }
@@ -1619,10 +1623,11 @@ class FlagsViewModel @Inject constructor(
         // union degrades to the inbox rows alone (no resume badge, no orphan rows). The list is
         // never blocked. NOTE: no early-return on an empty inbox — orphan MPStorage entries may
         // still populate the list (a page-1 box without any MultiMP is NOT necessarily Empty).
-        val entries = fetchStorageEntries()
+        val entries = if (mode == DtLoad.SILENT) dtStorageEntries else fetchStorageEntries()
         // Re-check the generation AFTER the (suspending) storage scan too: the account may have
         // switched while the scan was in flight, so the stale result must not republish.
         if (generation != dtGeneration) return
+        dtStorageEntries = entries
 
         val items = buildDtItems(inboxMulti, entries)
         if (items.isEmpty()) {
@@ -1798,6 +1803,7 @@ class FlagsViewModel @Inject constructor(
         dtFetchJob = null
         dtGeneration++
         dtFetchedAt = null
+        dtStorageEntries = emptyList()
         _dtListState.value = DtSnapshot(null, DtListUiState.Loading)
         // Clear any in-flight refresh indicator (the cancelled fetch's finally is out-generationed
         // and won't). KEEP [_dtUnreadOnly] — it is a display preference, not session data, so an

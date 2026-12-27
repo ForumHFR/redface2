@@ -2877,7 +2877,9 @@ class FlagsViewModelTest {
             inboxResult = Result.success(inboxPage(stubSummary(10, isMultiRecipient = true, hasUnread = true))),
         )
         val storage = FakeMpStorageRepository(
-            result = MpStorageResult.Found(mpDoc(MpStorageFlagEntry(threadId = 99, page = 2, numreponse = 555, uri = null))),
+            result = MpStorageResult.Found(
+                mpDoc(MpStorageFlagEntry(threadId = 99, page = 2, numreponse = 555, uri = null)),
+            ),
         )
         var now = Duration.ZERO
         val vm = viewModel(
