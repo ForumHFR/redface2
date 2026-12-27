@@ -88,7 +88,7 @@ fun FlagMarker(
             // IntrinsicSize.Min) instead of a fixed 32 dp that fell short on 2-line titles.
             modifier = modifier
                 .fillMaxHeight()
-                .width(4.dp)
+                .width(ForumListRowGeometry.StripeWidth)
                 .clip(RoundedCornerShape(2.dp))
                 .background(color)
                 .markerOutline(drawBorder, borderColor, RoundedCornerShape(2.dp)),
@@ -96,7 +96,7 @@ fun FlagMarker(
 
         MarkerStyle.DOT -> Box(
             modifier = modifier
-                .size(12.dp)
+                .size(ForumListRowGeometry.DotSize)
                 .clip(CircleShape)
                 .background(color)
                 .markerOutline(drawBorder, borderColor, CircleShape),

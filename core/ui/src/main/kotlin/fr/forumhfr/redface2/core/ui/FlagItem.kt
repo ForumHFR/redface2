@@ -232,19 +232,28 @@ fun ForumListRowContent(
                 ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = textColors.title,
-                fontWeight = if (unreadBold && readState == RowReadState.UNREAD) {
-                    FontWeight.SemiBold
-                } else {
-                    FontWeight.Normal
-                },
-                // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
-                maxLines = LocalForumRowTitleMaxLines.current,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // #603 — the optional trailing slot (the drapeaux « pages à lire » pill) shares the title's line
+            // only: next to the whole column it also pushed the date off the right edge.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ForumListRowGeometry.MarkerGap),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = textColors.title,
+                    fontWeight = if (unreadBold && readState == RowReadState.UNREAD) {
+                        FontWeight.SemiBold
+                    } else {
+                        FontWeight.Normal
+                    },
+                    // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
+                    maxLines = LocalForumRowTitleMaxLines.current,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                trailing?.invoke()
+            }
             // #376 — shared two-segment metadata line (start truncatable + end pinned right),
             // common to the drapeaux / catégorie / recherche / DT lists.
             TopicMetadataLine(
@@ -254,9 +263,6 @@ fun ForumListRowContent(
                 color = textColors.metadata,
             )
         }
-        // #603 — optional trailing slot (the drapeaux « pages à lire » pill); pinned right after the
-        // weighted title/metadata column. Null for the other lists (DT), which keep the 2-slot layout.
-        trailing?.invoke()
     }
 }
 

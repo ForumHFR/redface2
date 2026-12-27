@@ -1,7 +1,10 @@
 package fr.forumhfr.redface2.feature.flags
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -33,37 +36,36 @@ class FlagListAlignmentTest {
     val compose = createComposeRule()
 
     @Test
-    fun `a category name lines up with the titles behind a pastille in every header style`() {
-        compose.setContent {
-            RedfaceTheme(darkTheme = false) {
-                Column {
-                    CategoryBandStyle.entries.forEach { style ->
-                        // MINIMAL and ACCENT write the name in capitals.
-                        CategoryHeaderBand(catId = 5, label = style.name, style = style, onClick = {})
-                    }
-                    Row(MarkerStyle.PASTILLE)
-                }
-            }
-        }
+    fun `above pastilles every category name lines up with the titles`() {
+        mount(MarkerStyle.PASTILLE)
 
         assertStart(54.dp, title(MarkerStyle.PASTILLE))
+        assertStart(54.dp, EMPTY)
         CategoryBandStyle.entries.forEach { assertStart(54.dp, it.name) }
     }
 
     @Test
-    fun `slimmer markers leave their width to the title`() {
-        compose.setContent {
-            RedfaceTheme(darkTheme = false) {
-                Column { listOf(MarkerStyle.STRIPE, MarkerStyle.DOT).forEach { Row(it) } }
-            }
-        }
+    fun `above dots the names line up with the titles, except inside the chip`() {
+        mount(MarkerStyle.DOT)
 
-        assertStart(28.dp, title(MarkerStyle.STRIPE))
         assertStart(36.dp, title(MarkerStyle.DOT))
+        assertStart(36.dp, EMPTY)
+        FLUSH_STYLES.forEach { assertStart(36.dp, it.name) }
+        assertStart(44.dp, CategoryBandStyle.BULLET.name)
     }
 
     @Test
-    fun `dates and pills end on the same edge`() {
+    fun `above stripes the names leave room for the icon`() {
+        mount(MarkerStyle.STRIPE)
+
+        assertStart(28.dp, title(MarkerStyle.STRIPE))
+        assertStart(28.dp, EMPTY)
+        FLUSH_STYLES.forEach { assertStart(40.dp, it.name) }
+        assertStart(44.dp, CategoryBandStyle.BULLET.name)
+    }
+
+    @Test
+    fun `dates end on the right edge with or without a pill`() {
         compose.setContent {
             RedfaceTheme(darkTheme = false) {
                 Column {
@@ -77,6 +79,23 @@ class FlagListAlignmentTest {
         // The description sits inside the pill, whose own side padding is 7 dp.
         assertClose(348.dp - 7.dp, pill.getUnclippedBoundsInRoot().right)
         assertClose(348.dp, bounds(date(MarkerStyle.STRIPE)).right)
+        assertClose(348.dp, bounds(date(MarkerStyle.PASTILLE)).right)
+    }
+
+    /** The four header styles, a row and the line of an empty category, under one marker preference. */
+    private fun mount(marker: MarkerStyle) = compose.setContent {
+        RedfaceTheme(darkTheme = false) {
+            CompositionLocalProvider(LocalFlagsMarkerStyle provides marker) {
+                Column {
+                    // MINIMAL and ACCENT write the name in capitals: so are these labels.
+                    CategoryBandStyle.entries.forEach { style ->
+                        CategoryHeaderBand(catId = 5, label = style.name, style = style, onClick = {})
+                    }
+                    Row(marker)
+                    Text(EMPTY, Modifier.emptySectionPadding())
+                }
+            }
+        }
     }
 
     @Composable
@@ -99,6 +118,9 @@ class FlagListAlignmentTest {
     private fun assertClose(expected: Dp, actual: Dp) = assertEquals(expected.value, actual.value, 0.4f)
 
     private companion object {
+        const val EMPTY = "Aucun sujet"
+        val FLUSH_STYLES = CategoryBandStyle.entries - CategoryBandStyle.BULLET
+
         val flag = Flag(
             cat = 5,
             subcat = null,
