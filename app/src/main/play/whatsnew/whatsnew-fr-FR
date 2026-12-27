@@ -1,5 +1,5 @@
-Redface 2 v0.77.9 — bêta.
+Redface 2 v0.77.10 — bêta.
 - Changer d'onglet ne fait plus perdre la page et la position dans un sujet ou un MP, et le contenu se met à jour au retour.
 - MP : un message reçu pendant une absence n'est plus marqué lu à tort.
 - Forum : la liste d'une catégorie affiche le dernier posteur, comme les drapeaux.
-- Le pseudo doré reste visible avec l'en-tête des messages sur « Vif ».
+- Le pseudo doré se voit mieux en thème clair et avec l'en-tête des messages sur « Vif ».
