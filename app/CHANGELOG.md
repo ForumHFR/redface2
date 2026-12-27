@@ -16,7 +16,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.12` — `local` — 2026-12-27
+## `0.77.13` — `local` — 2026-12-27
+
+- Réglages › Drapeaux › « Affichage des drapeaux » : tous les réglages du menu des Drapeaux, regroupés par portée.
+- La recherche des réglages trouve chaque réglage par son nom, dont le pull de Noël, le plein écran et l'en-tête des messages.
+- Textes des réglages corrigés et simplifiés. « Masquer les catégories sans non-lu » devient « Masquer les catégories vides », ce que le réglage fait vraiment.
+
+## `0.77.12` — `internal` (dev) — 2026-12-27
 
 - Drapeaux : les titres ne sont plus en gras, et ce sont les sujets déjà lus qui s'estompent. Pour retrouver le gras, activer « Non-lus en gras » dans l'affichage des drapeaux.
 - Accessibilité : TalkBack annonce si un sujet des Drapeaux est lu ou non lu.

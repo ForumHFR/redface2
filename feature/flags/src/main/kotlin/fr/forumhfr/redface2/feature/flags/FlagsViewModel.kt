@@ -613,7 +613,7 @@ class FlagsViewModel @Inject constructor(
         val filteredFlags = combine(flags, unreadOnlyFlow) { result, unreadOnly ->
             FilteredFlags(
                 result = filterUnreadOnly(result, unreadOnly),
-                // The « +lus » override: under « masquer les catégories sans non-lu », keep the
+                // The « +lus » override: under « masquer les catégories vides », keep the
                 // fully-read categories whenever the tab shows read topics (unreadOnly off). Showing
                 // read topics is an explicit user choice on EVERY real type since the #751 re-tap
                 // shortcut, so this filter must not hide them right back. It used to be CYAN-only
@@ -901,27 +901,19 @@ class FlagsViewModel @Inject constructor(
      * an independent cold flow that can race the still-in-flight master write).
      */
     fun setFlagsGroupByCategory(enabled: Boolean) {
-        val type = _selectedTab.value.flagType
+        val tab = _selectedTab.value
         viewModelScope.launch {
-            if (type != null && flagsPerTabOverride.value) {
-                userPreferencesRepository.setFlagsGroupByCategoryForType(type, enabled)
-            } else {
-                userPreferencesRepository.setFlagsGroupByCategory(enabled)
-            }
+            userPreferencesRepository.setGroupByCategory(tab, flagsPerTabOverride.value, enabled)
         }
     }
 
-    /** Bottom-sheet write for « masquer les catégories sans non-lu » (#309). Same routing as
+    /** Bottom-sheet write for « masquer les catégories vides » (#309). Same routing as
      * [setFlagsGroupByCategory]: per-type when [flagsPerTabOverride] is on and the tab is real, else
      * global. */
     fun setFlagsHideReadCategories(enabled: Boolean) {
-        val type = _selectedTab.value.flagType
+        val tab = _selectedTab.value
         viewModelScope.launch {
-            if (type != null && flagsPerTabOverride.value) {
-                userPreferencesRepository.setFlagsHideReadCategoriesForType(type, enabled)
-            } else {
-                userPreferencesRepository.setFlagsHideReadCategories(enabled)
-            }
+            userPreferencesRepository.setHideReadCategories(tab, flagsPerTabOverride.value, enabled)
         }
     }
 

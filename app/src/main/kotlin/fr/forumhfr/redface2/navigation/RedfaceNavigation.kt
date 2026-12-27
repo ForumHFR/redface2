@@ -131,6 +131,8 @@ import fr.forumhfr.redface2.feature.editor.TopicFormMode
 import fr.forumhfr.redface2.feature.editor.TopicFormScreen
 import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
 import fr.forumhfr.redface2.feature.flags.FlagsRoute
+import fr.forumhfr.redface2.feature.flags.FlagsViewSettingsScreen
+import fr.forumhfr.redface2.feature.flags.flagsViewSettingsSearchTerms
 import fr.forumhfr.redface2.feature.forum.CategoryRequest
 import fr.forumhfr.redface2.feature.forum.ForumCategoryScreen
 import fr.forumhfr.redface2.feature.forum.ForumScreen
@@ -523,6 +525,10 @@ data object SettingsDisplayRoute : RedfaceNavKey
 
 @Serializable
 data object SettingsColorsRoute : RedfaceNavKey
+
+/** Drapeaux display settings, drawn by `:feature:flags` like the quick sheet of its own screen. */
+@Serializable
+data object SettingsFlagsViewRoute : RedfaceNavKey
 
 @Serializable
 data object SettingsAppIconRoute : RedfaceNavKey
@@ -2839,6 +2845,8 @@ private fun RedfaceNavHost(
                     onOpenColors = { backStack.add(SettingsColorsRoute) },
                     onOpenDiagnostics = { backStack.add(DiagnosticsRoute) },
                     debugOverlayAvailable = BuildConfig.FLAVOR == DEV_CHANNEL,
+                    onOpenFlagsView = { backStack.add(SettingsFlagsViewRoute) },
+                    flagsViewSearchTerms = flagsViewSettingsSearchTerms(),
                     onOpenImages = { backStack.add(SettingsImagesRoute) },
                     onOpenAccountAbout = { backStack.add(SettingsAccountAboutRoute) },
                     onOpenSanctions = { backStack.add(SanctionsRoute) },
@@ -2863,6 +2871,7 @@ private fun RedfaceNavHost(
                     onOpenAppIcon = { backStack.add(SettingsAppIconRoute) },
                     onOpenColors = { backStack.add(SettingsColorsRoute) },
                     onOpenDiagnostics = { backStack.add(DiagnosticsRoute) },
+                    onOpenFlagsView = { backStack.add(SettingsFlagsViewRoute) },
                     onOpenImages = { backStack.add(SettingsImagesRoute) },
                     onOpenAccountAbout = { backStack.add(SettingsAccountAboutRoute) },
                     onOpenSanctions = { backStack.add(SanctionsRoute) },
@@ -2924,6 +2933,16 @@ private fun RedfaceNavHost(
                     },
                     onOpenColors = { backStack.add(SettingsColorsRoute) },
                     onOpenAppIcon = { backStack.add(SettingsAppIconRoute) },
+                    topBarActions = accountMenu,
+                )
+            }
+            entry<SettingsFlagsViewRoute> {
+                FlagsViewSettingsScreen(
+                    onBack = {
+                        if (backStack.size > 1) {
+                            backStack.removeAt(backStack.lastIndex)
+                        }
+                    },
                     topBarActions = accountMenu,
                 )
             }

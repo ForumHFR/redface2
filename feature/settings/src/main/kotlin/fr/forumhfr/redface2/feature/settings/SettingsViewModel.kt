@@ -90,21 +90,6 @@ class SettingsViewModel @Inject constructor(
             apply = { state, value -> state.copy(debugBoundsOverlay = value) },
         )
         observePreference(
-            flow = userPreferencesRepository.observeFlagsGroupByCategory(),
-            isLocked = { it.isUpdatingFlagsGroupByCategory },
-            apply = { state, value -> state.copy(flagsGroupByCategory = value) },
-        )
-        observePreference(
-            flow = userPreferencesRepository.observeFlagsHideReadCategories(),
-            isLocked = { it.isUpdatingFlagsHideReadCategories },
-            apply = { state, value -> state.copy(flagsHideReadCategories = value) },
-        )
-        observePreference(
-            flow = userPreferencesRepository.observeFlagsPerTabOverride(),
-            isLocked = { it.isUpdatingFlagsPerTabOverride },
-            apply = { state, value -> state.copy(flagsPerTabOverride = value) },
-        )
-        observePreference(
             flow = userPreferencesRepository.observeThemeMode(),
             isLocked = { it.isUpdatingThemeMode },
             apply = { state, value -> state.copy(themeMode = value) },
@@ -408,9 +393,6 @@ class SettingsViewModel @Inject constructor(
             SettingsIntent.ClearImageCacheConfirmed -> clearImageCache()
             is SettingsIntent.IgnoreTopicCacheChanged -> updateIgnoreTopicCache(intent.enabled)
             is SettingsIntent.DebugBoundsOverlayChanged -> updateDebugBoundsOverlay(intent.enabled)
-            is SettingsIntent.FlagsGroupByCategoryChanged -> updateFlagsGroupByCategory(intent.enabled)
-            is SettingsIntent.FlagsHideReadCategoriesChanged -> updateFlagsHideReadCategories(intent.enabled)
-            is SettingsIntent.FlagsPerTabOverrideChanged -> updateFlagsPerTabOverride(intent.enabled)
             is SettingsIntent.ThemeModeChanged -> updateThemeMode(intent.mode)
             is SettingsIntent.ThemeAccentPresetChanged -> updateThemeAccentPreset(intent.preset)
             is SettingsIntent.CustomAccentHexChanged -> updateCustomAccentHex(intent.text)
@@ -662,86 +644,8 @@ class SettingsViewModel @Inject constructor(
         )
     }
 
-    private fun updateFlagsGroupByCategory(desired: Boolean) {
-        val previous = _state.value.flagsGroupByCategory
-        updateBooleanPreference(
-            desired = desired,
-            optimistic = {
-                it.copy(
-                    flagsGroupByCategory = desired,
-                    isUpdatingFlagsGroupByCategory = true,
-                    flagsGroupByCategoryError = false,
-                    flagsGroupByCategoryTouchedLocally = true,
-                )
-            },
-            onSettled = { state, result ->
-                if (result.isSuccess) {
-                    state.copy(flagsGroupByCategory = desired, isUpdatingFlagsGroupByCategory = false)
-                } else {
-                    state.copy(
-                        flagsGroupByCategory = previous,
-                        isUpdatingFlagsGroupByCategory = false,
-                        flagsGroupByCategoryError = true,
-                    )
-                }
-            },
-            persist = userPreferencesRepository::setFlagsGroupByCategory,
-        )
-    }
 
-    private fun updateFlagsHideReadCategories(desired: Boolean) {
-        val previous = _state.value.flagsHideReadCategories
-        updateBooleanPreference(
-            desired = desired,
-            optimistic = {
-                it.copy(
-                    flagsHideReadCategories = desired,
-                    isUpdatingFlagsHideReadCategories = true,
-                    flagsHideReadCategoriesError = false,
-                    flagsHideReadCategoriesTouchedLocally = true,
-                )
-            },
-            onSettled = { state, result ->
-                if (result.isSuccess) {
-                    state.copy(flagsHideReadCategories = desired, isUpdatingFlagsHideReadCategories = false)
-                } else {
-                    state.copy(
-                        flagsHideReadCategories = previous,
-                        isUpdatingFlagsHideReadCategories = false,
-                        flagsHideReadCategoriesError = true,
-                    )
-                }
-            },
-            persist = userPreferencesRepository::setFlagsHideReadCategories,
-        )
-    }
 
-    private fun updateFlagsPerTabOverride(desired: Boolean) {
-        val previous = _state.value.flagsPerTabOverride
-        updateBooleanPreference(
-            desired = desired,
-            optimistic = {
-                it.copy(
-                    flagsPerTabOverride = desired,
-                    isUpdatingFlagsPerTabOverride = true,
-                    flagsPerTabOverrideError = false,
-                    flagsPerTabOverrideTouchedLocally = true,
-                )
-            },
-            onSettled = { state, result ->
-                if (result.isSuccess) {
-                    state.copy(flagsPerTabOverride = desired, isUpdatingFlagsPerTabOverride = false)
-                } else {
-                    state.copy(
-                        flagsPerTabOverride = previous,
-                        isUpdatingFlagsPerTabOverride = false,
-                        flagsPerTabOverrideError = true,
-                    )
-                }
-            },
-            persist = userPreferencesRepository::setFlagsPerTabOverride,
-        )
-    }
 
     // #286 — theme mode is an enum, so it uses the bespoke optimistic-flip shape (like
     // updateIgnoreTopicCache) rather than updateBooleanPreference. previous is captured for revert.
