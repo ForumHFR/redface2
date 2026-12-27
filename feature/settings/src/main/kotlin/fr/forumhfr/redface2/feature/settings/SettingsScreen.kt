@@ -553,10 +553,6 @@ internal fun buildSettingsCatalogue(
                 id = "future_show_avatars",
                 title = stringResource(R.string.settings_future_show_avatars),
             ),
-            futureRow(
-                id = "future_show_signatures",
-                title = stringResource(R.string.settings_future_show_signatures),
-            ),
         ),
     ),
     // Drapeaux (inline toggles).
@@ -645,10 +641,6 @@ internal fun buildSettingsCatalogue(
             futureRow(
                 id = "future_flags_sort",
                 title = stringResource(R.string.settings_future_flags_sort),
-            ),
-            futureRow(
-                id = "future_flags_on_listing",
-                title = stringResource(R.string.settings_future_flags_on_listing),
             ),
             futureRow(
                 id = "future_flags_mark_read_on_scroll",
@@ -768,14 +760,6 @@ internal fun buildSettingsCatalogue(
             futureRow(
                 id = "future_restore_read_position",
                 title = stringResource(R.string.settings_future_restore_read_position),
-            ),
-            futureRow(
-                id = "future_swipe_page",
-                title = stringResource(R.string.settings_future_swipe_page),
-            ),
-            futureRow(
-                id = "future_prefetch",
-                title = stringResource(R.string.settings_future_prefetch),
             ),
             futureRow(
                 id = "future_open_external_in_app",
@@ -902,10 +886,6 @@ internal fun buildSettingsCatalogue(
             futureRow(
                 id = "future_auto_signature",
                 title = stringResource(R.string.settings_future_auto_signature),
-            ),
-            futureRow(
-                id = "future_auto_drafts",
-                title = stringResource(R.string.settings_future_auto_drafts),
             ),
             futureRow(
                 id = "future_recent_smileys",
