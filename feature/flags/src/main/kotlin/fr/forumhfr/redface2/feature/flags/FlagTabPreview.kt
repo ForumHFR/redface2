@@ -21,6 +21,7 @@ import fr.forumhfr.redface2.core.ui.FlagItemDivider
 import fr.forumhfr.redface2.core.ui.FlagMarker
 import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.ForumListRowContent
+import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
 import fr.forumhfr.redface2.core.ui.PagesToReadPill
 import fr.forumhfr.redface2.core.ui.RowReadState
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
@@ -109,7 +110,7 @@ private fun LazyListScope.groupedPreview(
             item {
                 Text(
                     stringResource(emptySectionLabel(tab)),
-                    Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                    Modifier.emptySectionPadding(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -163,7 +164,10 @@ private fun PreviewDtRow(item: DtListItem) {
 @Composable
 internal fun FlagTabSkeleton(tab: FlagTab) {
     Column(
-        Modifier.fillMaxSize().padding(top = LocalFlagsContentTopPadding.current).padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .padding(top = LocalFlagsContentTopPadding.current)
+            .padding(horizontal = ForumListRowGeometry.Gutter, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(flagTabLabel(tab)), style = MaterialTheme.typography.labelLarge)

@@ -116,6 +116,22 @@ class FlagItemRefonteRoborazziTest {
         }
     }
 
+    /** The widest marker, on one-line and two-line titles, with and without the « +N » pill. */
+    @Composable
+    private fun PastilleRows() {
+        Column(Modifier.fillMaxSize()) {
+            listOf(
+                SAMPLE_CYAN_UNREAD.copy(totalPages = 429),
+                SAMPLE_CYAN_READ,
+                SAMPLE_FAVORITE,
+                SAMPLE_RED_MANYPAGES,
+            ).forEach { flag ->
+                FlagRow(flag, MarkerStyle.PASTILLE)
+                FlagItemDivider()
+            }
+        }
+    }
+
     @Composable
     private fun FlagRow(flag: Flag, style: MarkerStyle) {
         FlagItem(
@@ -154,6 +170,21 @@ class FlagItemRefonteRoborazziTest {
     @Test
     fun readRowsFadeAmoled() {
         capture(darkTheme = true, amoled = true, name = "flags_read_faded_amoled", content = { ReadStates() })
+    }
+
+    @Test
+    fun pastilleRowsLight() {
+        capture(darkTheme = false, amoled = false, name = "flags_pastille_row_light", content = { PastilleRows() })
+    }
+
+    @Test
+    fun pastilleRowsDark() {
+        capture(darkTheme = true, amoled = false, name = "flags_pastille_row_dark", content = { PastilleRows() })
+    }
+
+    @Test
+    fun pastilleRowsAmoled() {
+        capture(darkTheme = true, amoled = true, name = "flags_pastille_row_amoled", content = { PastilleRows() })
     }
 
     @Test

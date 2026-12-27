@@ -16,7 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.13` — `local` — 2026-12-27
+## `0.77.14` — `local` — 2026-12-27
+
+- Drapeaux : moins de vide à gauche. La barre du haut, les catégories et les sujets s'alignent, et les titres gagnent en largeur. Les DT suivent.
+- Drapeaux : la date reste au bord droit, même quand un sujet affiche ses pages à lire (« +N »).
+- Drapeaux : l'auteur et la date ne sont plus en graisse moyenne, le titre ressort mieux. Avec « Non-lus en gras », rien ne change.
+- Menu du compte : toutes les lignes partent de la même marge.
+
+## `0.77.13` — `internal` (dev) — 2026-12-27
 
 - Réglages › Drapeaux › « Affichage des drapeaux » : tous les réglages du menu des Drapeaux, regroupés par portée.
 - La recherche des réglages trouve chaque réglage par son nom, dont le pull de Noël, le plein écran et l'en-tête des messages.

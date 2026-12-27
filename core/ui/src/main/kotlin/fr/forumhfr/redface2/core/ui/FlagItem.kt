@@ -132,7 +132,7 @@ fun FlagMetadata.withSubcategory(subcatName: String?): FlagMetadata {
 /**
  * The single source of truth for a forum-list row (drapeaux Cyan/Red/Favorite, DT MultiMP, and any
  * future list). It owns the visual contract — leading slot + a two-line stack (title + shared
- * [TopicMetadataLine]) — the 16 dp horizontal / density-driven vertical rhythm (#287), the tap /
+ * [TopicMetadataLine]) — the [ForumListRowGeometry] horizontal / density-driven vertical rhythm (#287), the tap /
  * long-press interaction and the `surface` colours. It is deliberately NOT coupled to [Flag] : a row
  * is `title` + [metadata] + an optional [leading] composable, so non-drapeau lists (DT) reuse it
  * without smuggling a fake [Flag] through.
@@ -215,9 +215,9 @@ fun ForumListRowContent(
             // couleur ») span the row's content height (1- or 2-line title) instead of a fixed 32 dp
             // that fell short on 2-line titles. Per-row intrinsic pass, negligible cost.
             .height(IntrinsicSize.Min)
-            .padding(horizontal = 16.dp, vertical = m.listRowVertical),
+            .padding(horizontal = ForumListRowGeometry.Gutter, vertical = m.listRowVertical),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(ForumListRowGeometry.MarkerGap),
     ) {
         leading?.invoke()
         Column(
@@ -232,31 +232,37 @@ fun ForumListRowContent(
                 ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = textColors.title,
-                fontWeight = if (unreadBold && readState == RowReadState.UNREAD) {
-                    FontWeight.SemiBold
-                } else {
-                    FontWeight.Normal
-                },
-                // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
-                maxLines = LocalForumRowTitleMaxLines.current,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // #603 — the optional trailing slot (the drapeaux « pages à lire » pill) shares the title's line
+            // only: next to the whole column it also pushed the date off the right edge.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ForumListRowGeometry.MarkerGap),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = textColors.title,
+                    fontWeight = if (unreadBold && readState == RowReadState.UNREAD) {
+                        FontWeight.SemiBold
+                    } else {
+                        FontWeight.Normal
+                    },
+                    // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
+                    maxLines = LocalForumRowTitleMaxLines.current,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                trailing?.invoke()
+            }
             // #376 — shared two-segment metadata line (start truncatable + end pinned right),
             // common to the drapeaux / catégorie / recherche / DT lists.
             TopicMetadataLine(
                 metadata = metadata,
-                // Its usual medium weight would make this line stand out more than the faded title.
-                style = if (faded) metadataStyle.copy(fontWeight = FontWeight.Normal) else metadataStyle,
+                // Without the bold option titles are regular: a medium weight here would outweigh them.
+                style = if (unreadBold) metadataStyle else metadataStyle.copy(fontWeight = FontWeight.Normal),
                 color = textColors.metadata,
             )
         }
-        // #603 — optional trailing slot (the drapeaux « pages à lire » pill); pinned right after the
-        // weighted title/metadata column. Null for the other lists (DT), which keep the 2-slot layout.
-        trailing?.invoke()
     }
 }
 

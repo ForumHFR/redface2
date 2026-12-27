@@ -43,6 +43,7 @@ import fr.forumhfr.redface2.core.domain.error.HfrRestBlockedException
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshIssue
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
 import fr.forumhfr.redface2.core.model.FlagFailureKind
+import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
 import java.time.Duration
@@ -236,7 +237,7 @@ private fun FlagsStatusBanner(message: BannerMessage, action: BannerAction?, det
                         // Only the stable incident description is announced. The countdown is visual.
                         liveRegion = LiveRegionMode.Polite
                     }
-                    .padding(start = 16.dp),
+                    .padding(start = ForumListRowGeometry.Gutter),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Box(Modifier.clearAndSetSemantics {}) {

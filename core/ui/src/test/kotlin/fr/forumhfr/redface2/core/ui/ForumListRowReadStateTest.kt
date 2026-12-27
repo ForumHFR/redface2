@@ -43,12 +43,12 @@ class ForumListRowReadStateTest {
 
     @Test
     fun `an unread row keeps the plain colours without bold`() {
-        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Medium), look(RowReadState.UNREAD))
+        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Normal), look(RowReadState.UNREAD))
     }
 
     @Test
     fun `an unknown row is neither faded nor bold`() {
-        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Medium), look(RowReadState.UNKNOWN))
+        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Normal), look(RowReadState.UNKNOWN))
     }
 
     @Test
@@ -91,7 +91,9 @@ class ForumListRowReadStateTest {
         val metadata = textStyle(AUTHOR)
         assertEquals(onSurface, title.color.copy(alpha = 1f))
         assertEquals(onSurfaceVariant, metadata.color.copy(alpha = 1f))
-        assertEquals("author and date share one look", metadata.color, textStyle(DATE).color)
+        val date = textStyle(DATE)
+        assertEquals("author and date share one look", metadata.color, date.color)
+        assertEquals("author and date share one weight", metadata.fontWeight, date.fontWeight)
         return RowLook(title.color.rounded(), title.fontWeight, metadata.color.rounded(), metadata.fontWeight)
     }
 

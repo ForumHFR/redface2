@@ -99,6 +99,7 @@ import fr.forumhfr.redface2.core.domain.error.HfrRestBlock
 import fr.forumhfr.redface2.core.domain.error.classifyHfrError
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.model.AuthState
@@ -112,6 +113,7 @@ import fr.forumhfr.redface2.core.ui.FlagItemDivider
 import fr.forumhfr.redface2.core.ui.FlagItemLongPress
 import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.ForumListRow
+import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
 import fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder
 import fr.forumhfr.redface2.core.ui.LocalForumRowTitleMaxLines
 import fr.forumhfr.redface2.core.ui.LocalForumRowUnreadBold
@@ -141,6 +143,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * threading a `contentTopPadding` param through AuthenticatedBody → 3 lists + empty states.
  */
 internal val LocalFlagsContentTopPadding = compositionLocalOf { 0.dp }
+
+/** Marker of the rows (GLOBAL pref): the category headers line up with it. */
+internal val LocalFlagsMarkerStyle = compositionLocalOf { MarkerStyle.STRIPE }
 
 /**
  * Home tab entry point.
@@ -539,6 +544,7 @@ fun FlagsRoute(
                                 // #1824 — bold unread titles instead of faded read rows (GLOBAL pref),
                                 // same no-threading pattern; the swipe previews read it too.
                                 LocalForumRowUnreadBold provides flagsViewSettings.unreadBold,
+                                LocalFlagsMarkerStyle provides flagsViewSettings.markerStyle,
                             ) {
                                 AuthenticatedBody(
                                     motion = swipe,
@@ -1485,7 +1491,7 @@ private fun CategorySectionedFlagList(
                         text = stringResource(emptySectionLabel(selectedTab)),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                        modifier = Modifier.emptySectionPadding(),
                     )
                 }
             } else {
@@ -1510,6 +1516,35 @@ private fun CategorySectionedFlagList(
                 }
             }
         }
+    }
+}
+
+private val CATEGORY_ICON_SIZE = 18.dp
+
+private val ACCENT_BAR_WIDTH = 3.dp
+private val BULLET_PADDING = 8.dp
+private val BULLET_ICON_SIZE = 16.dp
+
+/** Where a category header draws its icon and its name, from the edge of the screen. */
+private data class CategoryHeaderInsets(val iconStart: Dp, val nameStart: Dp) {
+    val nameGap: Dp get() = nameStart - iconStart - CATEGORY_ICON_SIZE
+}
+
+/**
+ * Follows the marker of the rows. The icon is centred over a pastille and starts on the edge of a slimmer
+ * marker. The name starts level with the titles, except above a stripe: the icon needs that room, and
+ * gets as much of it on its right as on its left.
+ */
+@Composable
+private fun categoryHeaderInsets(): CategoryHeaderInsets {
+    val gutter = ForumListRowGeometry.Gutter
+    return when (val marker = LocalFlagsMarkerStyle.current) {
+        MarkerStyle.PASTILLE -> CategoryHeaderInsets(
+            iconStart = gutter + (ForumListRowGeometry.PastilleSize - CATEGORY_ICON_SIZE) / 2,
+            nameStart = ForumListRowGeometry.titleStart(marker),
+        )
+        MarkerStyle.DOT -> CategoryHeaderInsets(gutter, ForumListRowGeometry.titleStart(marker))
+        MarkerStyle.STRIPE -> CategoryHeaderInsets(gutter, nameStart = gutter + CATEGORY_ICON_SIZE + gutter)
     }
 }
 
@@ -1539,6 +1574,15 @@ internal fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandSt
     }
 }
 
+/** The « nothing here » line of a category starts where its titles would. */
+@Composable
+internal fun Modifier.emptySectionPadding(): Modifier = padding(
+    start = ForumListRowGeometry.titleStart(LocalFlagsMarkerStyle.current),
+    end = ForumListRowGeometry.Gutter,
+    top = 12.dp,
+    bottom = 12.dp,
+)
+
 /** Passive category bands keep the exact row geometry without a click or focus action. */
 @Composable
 private fun Modifier.categoryClick(onClick: (() -> Unit)?): Modifier =
@@ -1562,6 +1606,7 @@ private fun CategoryBandChevron(tint: Color = MaterialTheme.colorScheme.onSurfac
  */
 @Composable
 private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)?) {
+    val insets = categoryHeaderInsets()
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1569,13 +1614,13 @@ private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)
                 .fillMaxWidth()
                 .heightIn(min = 38.dp)
                 .categoryClick(onClick)
-                .padding(horizontal = 24.dp, vertical = 5.dp),
+                .padding(start = insets.iconStart, end = ForumListRowGeometry.Gutter, top = 5.dp, bottom = 5.dp),
         ) {
             RedfaceVectorIcon(
                 resId = categoryIcon(catId),
                 tint = MaterialTheme.colorScheme.primary,
-                size = 18.dp,
-                modifier = Modifier.padding(end = 10.dp),
+                size = CATEGORY_ICON_SIZE,
+                modifier = Modifier.padding(end = insets.nameGap),
             )
             Text(
                 // #603 audit fix — explicit Locale.ROOT: an implicit-locale uppercase() mangles
@@ -1597,6 +1642,7 @@ private fun CategoryBandMinimal(catId: Int, label: String, onClick: (() -> Unit)
  */
 @Composable
 private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) {
+    val insets = categoryHeaderInsets()
     val colors = MaterialTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1605,13 +1651,13 @@ private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) 
             .background(colors.secondaryContainer)
             .heightIn(min = 38.dp)
             .categoryClick(onClick)
-            .padding(horizontal = 24.dp, vertical = 5.dp),
+            .padding(start = insets.iconStart, end = ForumListRowGeometry.Gutter, top = 5.dp, bottom = 5.dp),
     ) {
         RedfaceVectorIcon(
             resId = categoryIcon(catId),
             tint = colors.onSecondaryContainer,
-            size = 18.dp,
-            modifier = Modifier.padding(end = 10.dp),
+            size = CATEGORY_ICON_SIZE,
+            modifier = Modifier.padding(end = insets.nameGap),
         )
         Text(
             text = label,
@@ -1630,6 +1676,7 @@ private fun CategoryBandSoft(catId: Int, label: String, onClick: (() -> Unit)?) 
  */
 @Composable
 private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?) {
+    val insets = categoryHeaderInsets()
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1641,7 +1688,7 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(3.dp)
+                    .width(ACCENT_BAR_WIDTH)
                     .background(MaterialTheme.colorScheme.primary),
             )
             Row(
@@ -1649,13 +1696,18 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 38.dp)
-                    .padding(horizontal = 20.dp, vertical = 5.dp),
+                    .padding(
+                        start = insets.iconStart - ACCENT_BAR_WIDTH,
+                        end = ForumListRowGeometry.Gutter,
+                        top = 5.dp,
+                        bottom = 5.dp,
+                    ),
             ) {
                 RedfaceVectorIcon(
                     resId = categoryIcon(catId),
                     tint = MaterialTheme.colorScheme.primary,
-                    size = 18.dp,
-                    modifier = Modifier.padding(end = 10.dp),
+                    size = CATEGORY_ICON_SIZE,
+                    modifier = Modifier.padding(end = insets.nameGap),
                 )
                 Text(
                     // #603 audit fix — explicit Locale.ROOT: an implicit-locale uppercase() mangles
@@ -1680,6 +1732,13 @@ private fun CategoryBandAccent(catId: Int, label: String, onClick: (() -> Unit)?
 @Composable
 private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
+    // The chip itself sits on the edge of the marker, so its icon is already indented: only above
+    // pastilles does the name reach for the titles.
+    val nameGap = if (LocalFlagsMarkerStyle.current == MarkerStyle.PASTILLE) {
+        categoryHeaderInsets().nameStart - ForumListRowGeometry.Gutter - BULLET_PADDING - BULLET_ICON_SIZE
+    } else {
+        8.dp
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1688,7 +1747,7 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?
             .background(MaterialTheme.colorScheme.surface)
             .heightIn(min = 38.dp)
             .categoryClick(onClick)
-            .padding(horizontal = 20.dp, vertical = 5.dp),
+            .padding(horizontal = ForumListRowGeometry.Gutter, vertical = 5.dp),
     ) {
         Surface(
             color = colors.secondaryContainer,
@@ -1701,13 +1760,13 @@ private fun CategoryBandBullet(catId: Int, label: String, onClick: (() -> Unit)?
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(start = BULLET_PADDING, end = 12.dp, top = 6.dp, bottom = 6.dp),
             ) {
                 RedfaceVectorIcon(
                     resId = categoryIcon(catId),
                     tint = colors.onSecondaryContainer,
-                    size = 16.dp,
-                    modifier = Modifier.padding(end = 8.dp),
+                    size = BULLET_ICON_SIZE,
+                    modifier = Modifier.padding(end = nameGap),
                 )
                 Text(
                     text = label,
