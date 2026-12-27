@@ -16,7 +16,11 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.9` — `local` — 2026-12-27
+## `0.77.10` — `local` — 2026-12-27
+
+- En thème clair, le pseudo doré est plus chaud et son reflet se voit.
+
+## `0.77.9` — `internal` (dev) — 2026-12-27
 
 - Revenir sur un onglet remet son contenu à jour : les listes du forum se rafraîchissent, et Répondre apparaît dans un sujet ouvert avant de se connecter.
 - MP : un message reçu pendant une absence n'est plus marqué lu à tort au retour sur la conversation.

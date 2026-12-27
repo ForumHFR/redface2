@@ -15,8 +15,8 @@ import org.junit.Test
  */
 class CreatorHighlightTest {
 
-    private val base = Color(0xFF7A5C00)
-    private val highlight = Color(0xFF946E00)
+    private val base = Color(0xFF8F5600)
+    private val highlight = Color(0xFFFFC233)
 
     @Test
     fun `stops are strictly increasing across the whole sweep`() {
@@ -54,16 +54,50 @@ class CreatorHighlightTest {
     }
 
     @Test
-    fun `both metals read as text on any background, sweep included`() {
-        val levels = (0..RGB_STEPS).map { it.toFloat() / RGB_STEPS }
-        val backgrounds = levels.flatMap { red ->
-            levels.flatMap { green -> levels.map { blue -> Color(red, green, blue) } }
-        }
-        backgrounds.forEach { background ->
+    fun `without motion both metals read as text on any background, gradient included`() {
+        anyBackground().forEach { background ->
             PseudoSheen.entries.forEach { sheen ->
                 val worst = pseudoSheenColors(sheen, background).sweep().minOf { contrastRatio(it, background) }
                 assertTrue("$sheen on $background: $worst", worst >= MIN_TEXT_CONTRAST)
             }
+        }
+    }
+
+    @Test
+    fun `in motion the base reads as text and the glint never vanishes, on any background`() {
+        anyBackground().forEach { background ->
+            PseudoSheen.entries.forEach { sheen ->
+                val metal = movingSheenColors(sheen, background)
+                val base = contrastRatio(metal.base, background)
+                assertTrue("$sheen base on $background: $base", base >= MIN_TEXT_CONTRAST)
+                val worst = metal.sweep().minOf { contrastRatio(it, background) }
+                assertTrue("$sheen glint on $background: $worst", worst >= MIN_GLINT_CONTRAST)
+            }
+        }
+    }
+
+    @Test
+    fun `in motion the glint stands out on the light headers of the app`() {
+        listOf(Color.White, Color(0xFFFFDAD9), Color(0xFFFFDBD2)).forEach { background ->
+            PseudoSheen.entries.forEach { sheen ->
+                val metal = movingSheenColors(sheen, background)
+                val gap = contrastRatio(metal.base, metal.highlight)
+                assertTrue("$sheen on $background: $gap", gap >= MIN_LIGHT_GLINT_GAP)
+            }
+        }
+    }
+
+    @Test
+    fun `on a dark background the metal is the same with and without motion`() {
+        PseudoSheen.entries.forEach { sheen ->
+            assertEquals(pseudoSheenColors(sheen, Color.Black), movingSheenColors(sheen, Color.Black))
+        }
+    }
+
+    private fun anyBackground(): List<Color> {
+        val levels = (0..RGB_STEPS).map { it.toFloat() / RGB_STEPS }
+        return levels.flatMap { red ->
+            levels.flatMap { green -> levels.map { blue -> Color(red, green, blue) } }
         }
     }
 
@@ -79,9 +113,10 @@ class CreatorHighlightTest {
         val pink = Color(0xFFFFB3B1) // vivid header of the dark rose theme, where both golds met
         listOf(pink, Color(0xFF1B6B3F), Color(0xFFDDE8B0), Color.White, Color.Black).forEach { background ->
             PseudoSheen.entries.forEach { sheen ->
-                val metal = pseudoSheenColors(sheen, background)
-                val gap = contrastRatio(metal.base, metal.highlight)
-                assertTrue("$sheen on $background: $gap", gap >= MIN_SWEEP_CONTRAST)
+                listOf(pseudoSheenColors(sheen, background), movingSheenColors(sheen, background)).forEach { metal ->
+                    val gap = contrastRatio(metal.base, metal.highlight)
+                    assertTrue("$sheen on $background: $gap", gap >= MIN_SWEEP_CONTRAST)
+                }
             }
         }
     }
@@ -106,6 +141,8 @@ class CreatorHighlightTest {
         const val SWEEP_STEPS = 8
         const val MIN_TEXT_CONTRAST = 4.5f
         const val MIN_SWEEP_CONTRAST = 1.3f
+        const val MIN_GLINT_CONTRAST = 1.2f
+        const val MIN_LIGHT_GLINT_GAP = 3f
         const val LUMINANCE_OFFSET = 0.05f
     }
 }
