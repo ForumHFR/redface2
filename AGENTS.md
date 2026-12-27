@@ -77,7 +77,7 @@ Tests bootstrappes en Phase 0 et consommes des Phase 1 :
 
 Strategie complete (TDD/spec/prototype par sous-chantier, fixtures, couverture differenciee) definie dans `docs/specs/methodology.md` et `docs/guides/contributing.md` :
 - Couverture **hybride differenciee** : 100% sur les transformers du parser HFR (fixtures dictent l'exhaustivite), guidee par risque ailleurs (ViewModels, mappers, repositories). **Pas d'objectif 100% global.**
-- Fixtures HTML capturees depuis HFR reel via `hfr-mcp`, jamais fabriquees a la main.
+- Fixtures HTML capturees depuis HFR reel (reponse brute du serveur, voir plus bas), jamais fabriquees a la main.
 
 ## Conventions
 
@@ -197,7 +197,7 @@ Dans `AGENTS.md`, on ne garde que les conséquences opérationnelles pour les ag
 - **BBCode HFR** : `[fixed]` est un bloc (block-level), jamais inline. Pour du monospace inline, utiliser `[b]`. `[size=X]` n'existe pas. Color se ferme avec `[/#XXXXXX]` (meme code couleur).
 - **Smileys HFR** : deux syntaxes distinctes — builtin (~25, syntaxe `:code:` comme `:jap:`, `:o`, `:D`, `:bounce:`, `:pt1cable:`) et perso (centaines, syntaxe `[:smiley_name]`). Ne jamais inventer un code smiley — vérifier sur HFR réel ou laisser en placeholder.
 - **Tests exécutés, pas juste compilés** : l'IA ne claim jamais "testé" sans avoir réellement exécuté la commande de test et lu le résultat. Un test qui compile n'est pas un test qui passe. En cas d'impossibilité d'exécuter (env manquant, fixture absente, etc.), dire explicitement "tests ecrits mais non execute".
-- **Fixtures HTML** : capturees depuis HFR reel via `hfr-mcp` (`hfr_read ... output=path`), jamais inventees par une IA ou ecrites a la main. Nettoyer les donnees sensibles (cookies, hash_check, emails, identifiants) avant commit. Voir skill [`/parse-fixture`](https://github.com/ForumHFR/redface2/blob/main/.agents/skills/parse-fixture/SKILL.md).
+- **Fixtures HTML** : reponse brute du serveur HFR, copiee depuis l'onglet Reseau du navigateur, jamais inventee par une IA ou ecrite a la main. `hfr-mcp` ne convient pas : `hfr_read ... output=path` ecrit du texte mis en forme, pas le HTML. Procedure : [`contributing.md`](https://github.com/ForumHFR/redface2/blob/main/docs/guides/contributing.md#fixtures-html-pour-le-parser). Nettoyer les donnees sensibles (cookies, hash_check, emails, identifiants) avant commit. Voir skill [`/parse-fixture`](https://github.com/ForumHFR/redface2/blob/main/.agents/skills/parse-fixture/SKILL.md).
 - **Vérification API actuelle** : quand tu écris un exemple de code ou du code de prod avec une API dont tu n'es pas sûr à 100% (existe-t-elle ? est-elle dépréciée ?), vérifier via la documentation officielle actuelle. MCP recommandés : Context7 ou Docfork (cf. [#19](https://github.com/ForumHFR/redface2/issues/19)). **Toujours préciser "stable release"** dans la requête — Context7 indexe aussi les pre-release/snapshots (ex. une version `-SNAPSHOT` ou `-alpha` alors que le catalogue `gradle/libs.versions.toml` épingle la stable). Cette vérification prend 10 secondes et évite les pièges (SwipeRefresh, EncryptedSharedPreferences, APIs inexistantes).
 - **Langue** : docs en francais avec accents. Code, noms de variables, noms de classes en anglais.
 - **`numreponse`** : est unique par **categorie**, pas globalement sur le forum. Le mentionner quand pertinent.

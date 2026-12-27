@@ -170,7 +170,7 @@ Composants maintenus dans l'écosystème Redface 2 (pas des clients HFR mais des
 
 | Repo | Sujet | Langage | Dernier push | Licence | Notes |
 |---|---|---|---|---|---|
-| [XaaT/hfr-mcp](https://github.com/XaaT/hfr-mcp) | Serveur MCP + CLI pour interagir avec HFR depuis les agents LLM | Go | 2026-05-04 | aucune | Source des fixtures HTML réelles ([`hfr_read … output=path`]({{ site.baseurl }}/guides/contributing#fixtures)), des captures `write_*` Phase 2A, et de la cible des extensions MCP pour writes. |
+| [XaaT/hfr-mcp](https://github.com/XaaT/hfr-mcp) | Serveur MCP + CLI pour interagir avec HFR depuis les agents LLM | Go | 2026-05-04 | aucune | Lecture de sujets en texte mis en forme, captures `write_*` Phase 2A, et cible des extensions MCP pour writes. Ne produit pas de HTML brut : voir la [capture des fixtures]({{ site.baseurl }}/guides/contributing#fixtures-html-pour-le-parser). |
 | [XaaT/hfr-redflag](https://github.com/XaaT/hfr-redflag) | Userscript Greasemonkey + Cloudflare Worker — alertes intelligentes sur topics suivis | JS | 2026-04-06 | **MIT** | Référence pour Phase 4 « Redflag » (cf. roadmap). Worker D1 backend. |
 | [XaaT/hfr-redkit](https://github.com/XaaT/hfr-redkit) | Kit commun pour les userscripts HFR red* — UI partagée, config MPStorage, utilitaires | (TBD) | 2026-03-22 | aucune | Dépendance Phase 3 (intégration MPStorage). Cf. issue [#6](https://github.com/ForumHFR/redface2/issues/6). |
 

@@ -567,7 +567,7 @@ Contrat recapturé sur HFR réel le 2026-05-17 avec le compte de test `XaTelitte
 > - **« Modifier »** = permission **par-post** ; la **présence** du lien edit EST le signal autoritaire de HFR (own + non-locké + ban/TT). → **parsé** : `parseHasEditLink` reconnaît `message.php?…numreponse=` **ET** le slug joli `/editer-\d` (après `materialize`).
 > - **Profil** (`/hfr/profil-{id}.htm`) : ship **EN CLAIR** même en brut authentifié → `parseProfileId` n'a jamais été cassé (le décodeur ne lui sert pas).
 >
-> **⚠️ Piège fixtures** : un *browser-save* (« Enregistrer la page », ex. `write_ia_topic_page.html`) est capturé **après exécution du JS** → les liens y sont déjà déchiffrés/réécrits, **trompeur** pour raisonner sur le format brut. Toujours raisonner sur du HTML **brut sans JS** (curl/`hfr-mcp`).
+> **⚠️ Piège fixtures** : un *browser-save* (« Enregistrer la page », ex. `write_ia_topic_page.html`) est capturé **après exécution du JS** → les liens y sont déjà déchiffrés/réécrits, **trompeur** pour raisonner sur le format brut. Toujours raisonner sur la **réponse brute du serveur**, avant JS (voir la [capture des fixtures]({{ site.baseurl }}/guides/contributing#fixtures-html-pour-le-parser)).
 >
 > **Modèle de permission/erreur HFR à supporter (cf. #242)** : banni d'une section → **lecture bloquée** (HFR ne sert pas le topic) ; TT (restreint) → la **lecture passe mais le POST renvoie une erreur précise**. RF2 agit puis lit la réponse de HFR (comme antiflood/locked/token).
 
@@ -1684,9 +1684,9 @@ Les fixtures de test du parser vivent dans `core/parser/src/test/resources/fixtu
 - **Nettoyée** des données sensibles avant commit : cookies, `hash_check`, emails, identifiants réels, URLs signées
 - **Annotée** avec sa source HFR (URL ou `cat=X, post=Y, numreponse=Z`) dans un fichier `.source.txt` frère ou en commentaire en tête du HTML
 
-Catalogue complet : voir [`contributing.md#fixtures-html-pour-le-parser`](contributing.md#fixtures-html-pour-le-parser).
+Catalogue complet : voir [`contributing.md`]({{ site.baseurl }}/guides/contributing#fixtures-html-pour-le-parser).
 
-Pour capturer une fixture : utiliser le MCP `hfr-mcp` avec `hfr_read output=path/to/fixture.html` (écrit le HTML brut), puis appliquer le skill [`/parse-fixture`](https://github.com/ForumHFR/redface2/blob/main/.agents/skills/parse-fixture/SKILL.md) pour générer l'analyse structurée.
+Pour capturer une fixture : copier la réponse brute du serveur en suivant la procédure de [`contributing.md`]({{ site.baseurl }}/guides/contributing#fixtures-html-pour-le-parser) (`hfr_read output=…` de `hfr-mcp` écrit du texte mis en forme, pas le HTML), puis appliquer le skill [`/parse-fixture`](https://github.com/ForumHFR/redface2/blob/main/.agents/skills/parse-fixture/SKILL.md) pour générer l'analyse structurée.
 
 **Exception `cat=prive`** : `hfr_read` et `hfr_quote` exigent une catégorie **entière**, donc `hfr-mcp` ne peut pas capturer une page de MP. Le chemin HTTP authentifié, la sanitisation exigée et le sidecar de provenance sont décrits dans [`capture-fixture-citation-mp.md`]({{ site.baseurl }}/guides/capture-fixture-citation-mp).
 
