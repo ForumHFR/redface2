@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.feature.topic
 
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -12,6 +13,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import fr.forumhfr.redface2.core.model.Poll
 import fr.forumhfr.redface2.core.model.PollOption
 import fr.forumhfr.redface2.core.model.write.PollVoteChoice
@@ -19,6 +22,8 @@ import fr.forumhfr.redface2.core.model.write.PollVoteForm
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -111,6 +116,34 @@ class TopicPollVoteCardTest {
         compose.onNodeWithText("Vote blanc").assertIsDisplayed()
         compose.onNodeWithContentDescription("Kotlin, 6 votes, 75\u00A0%").assertIsDisplayed()
         compose.onNodeWithContentDescription("Vote blanc, 2 votes, 20\u00A0%").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a long option label is shown in full in the results`() {
+        compose.setContent {
+            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+                TopicPollCard(
+                    poll = Poll(
+                        question = "Quel langage préférez-vous ?",
+                        options = listOf(PollOption(LONG_LABEL, votes = 3, percentage = 100f)),
+                        multipleChoice = false,
+                        totalVotes = 3,
+                        hasVoted = true,
+                        resultsAvailable = true,
+                        maxSelections = 1,
+                    ),
+                    revealed = true,
+                    onExpansionChanged = {},
+                )
+            }
+        }
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(LONG_LABEL, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue("the label must need more than two lines here", layout.lineCount > 2)
+        assertFalse("the label must not be cut", layout.hasVisualOverflow)
     }
 
     @Test
@@ -335,6 +368,8 @@ class TopicPollVoteCardTest {
     )
 
     private companion object {
+        const val LONG_LABEL = "Une proposition longue comme on en trouve dans les vrais sondages du forum, " +
+            "qui ne tient pas sur deux lignes dans un téléphone tenu à la verticale et qu'il faut lire jusqu'au bout"
         val EXPIRATION: LocalDateTime = LocalDateTime.of(2026, 8, 30, 18, 45)
     }
 }

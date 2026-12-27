@@ -16,7 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.77.10` — `local` — 2026-12-27
+## `0.77.11` — `local` — 2026-12-27
+
+- Sondages : les barres de résultat se voient enfin, en thème clair comme en sombre, et les propositions longues s'affichent en entier.
+- Réglages : « Utilisateurs masqués » passe dans « Sujet et lecture ».
+- Réglages : dix options marquées « À venir » mais déjà couvertes par l'application sont retirées.
+- Drapeaux : la barre du haut et l'animation de tirage demandent moins de travail au téléphone.
+
+## `0.77.10` — `internal` (dev) — 2026-12-27
 
 - En thème clair, le pseudo doré est plus chaud et son reflet se voit.
 
