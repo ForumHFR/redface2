@@ -60,7 +60,7 @@ class FlagListAlignmentTest {
 
         assertStart(28.dp, title(MarkerStyle.STRIPE))
         assertStart(28.dp, EMPTY)
-        FLUSH_STYLES.forEach { assertStart(40.dp, it.name) }
+        FLUSH_STYLES.forEach { assertStart(42.dp, it.name) }
         assertStart(44.dp, CategoryBandStyle.BULLET.name)
     }
 

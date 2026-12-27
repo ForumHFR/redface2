@@ -21,6 +21,7 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 - Drapeaux : moins de vide à gauche. La barre du haut, les catégories et les sujets s'alignent, et les titres gagnent en largeur. Les DT suivent.
 - Drapeaux : la date reste au bord droit, même quand un sujet affiche ses pages à lire (« +N »).
 - Drapeaux : l'auteur et la date ne sont plus en graisse moyenne, le titre ressort mieux. Avec « Non-lus en gras », rien ne change.
+- Menu du compte : toutes les lignes partent de la même marge.
 
 ## `0.77.13` — `internal` (dev) — 2026-12-27
 

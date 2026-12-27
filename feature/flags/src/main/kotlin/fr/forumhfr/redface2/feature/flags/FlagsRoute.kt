@@ -1532,7 +1532,8 @@ private data class CategoryHeaderInsets(val iconStart: Dp, val nameStart: Dp) {
 
 /**
  * Follows the marker of the rows. The icon is centred over a pastille and starts on the edge of a slimmer
- * marker. The name starts level with the titles, except above a stripe: the icon needs that room.
+ * marker. The name starts level with the titles, except above a stripe: the icon needs that room, and
+ * gets as much of it on its right as on its left.
  */
 @Composable
 private fun categoryHeaderInsets(): CategoryHeaderInsets {
@@ -1543,7 +1544,7 @@ private fun categoryHeaderInsets(): CategoryHeaderInsets {
             nameStart = ForumListRowGeometry.titleStart(marker),
         )
         MarkerStyle.DOT -> CategoryHeaderInsets(gutter, ForumListRowGeometry.titleStart(marker))
-        MarkerStyle.STRIPE -> CategoryHeaderInsets(gutter, nameStart = gutter + CATEGORY_ICON_SIZE + 10.dp)
+        MarkerStyle.STRIPE -> CategoryHeaderInsets(gutter, nameStart = gutter + CATEGORY_ICON_SIZE + gutter)
     }
 }
 
