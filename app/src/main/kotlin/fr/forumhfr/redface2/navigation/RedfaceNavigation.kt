@@ -168,6 +168,7 @@ import fr.forumhfr.redface2.feature.topic.TopicScreen
 import fr.forumhfr.redface2.feature.topic.TopicScrollAnchor
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.feature.topic.R as TopicR
+import java.security.MessageDigest
 import java.time.Instant
 import kotlinx.serialization.Serializable
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -2373,6 +2374,13 @@ private fun ImageViewerSaveEffectHost(viewModel: PostImageActionsViewModel) {
 
 private const val ROUTE_METADATA = "redface.route"
 
+private fun NavKey.contentKeySuffix(): String {
+    if (this !is PrivateMessageEditRoute) return toString()
+    // The route redacts every edit identically, and NavEntry.toString() also prints contentKey.
+    val digest = MessageDigest.getInstance("SHA-256").digest("$threadId:$page:$numreponse".toByteArray())
+    return "PrivateMessageEditRoute:${digest.toHexString()}"
+}
+
 /** A deep link replaces one stack. Leaving an authenticated session invalidates all of them. */
 internal fun IntArray.afterReset(tab: TopLevelDestination? = null): IntArray =
     IntArray(size) { index -> if (tab == null || tab.ordinal == index) this[index] + 1 else this[index] }
@@ -2404,7 +2412,7 @@ internal fun TabNavDisplay(
                 stack.mapIndexed { index, route ->
                     NavEntry<NavKey>(
                         key = route,
-                        contentKey = "${tab.name}:$version:$index:$route",
+                        contentKey = "${tab.name}:$version:$index:${route.contentKeySuffix()}",
                         metadata = mapOf(ROUTE_METADATA to route),
                     ) {
                         // Resolve the provider at render time. An unchanged stack must still see
