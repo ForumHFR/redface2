@@ -3,9 +3,13 @@ pluginManagement {
 
     repositories {
         google()
-        // Le miroir évite les 429 en CI. Gradle consulte Central si les métadonnées manquent (404).
-        // Une panne du miroir (5xx, délai dépassé, hôte inconnu) bloque la résolution. Retirer les quatre déclarations.
-        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "GoogleMavenCentralMirror" }
+        // Google's mirror of Maven Central avoids the 429s that CI gets from Central (#1842). Central
+        // stays next in line: for what the mirror lacks, and for everything when the mirror is down
+        // (allowInsecureContinueWhenDisabled; without it, an outage would fail the build).
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+            name = "GoogleMavenCentralMirror"
+            allowInsecureContinueWhenDisabled = true
+        }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -16,7 +20,10 @@ dependencyResolutionManagement {
 
     repositories {
         google()
-        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "GoogleMavenCentralMirror" }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+            name = "GoogleMavenCentralMirror"
+            allowInsecureContinueWhenDisabled = true
+        }
         mavenCentral()
     }
 }
