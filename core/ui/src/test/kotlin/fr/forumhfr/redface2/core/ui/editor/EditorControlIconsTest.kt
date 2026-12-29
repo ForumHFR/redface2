@@ -161,16 +161,17 @@ class EditorControlIconsTest {
         compose.runOnIdle { visible.value = true }
         compose.assertLiveNode(id, "3 citations, ouvrir le panneau citations", LiveRegionMode.Polite, view)
         val button = compose.onNode(hasClickAction())
+        // Capture before any click: the ripple fades in real time, so it would leak into the image.
+        listOf(false, true).forEach { isDark ->
+            compose.runOnIdle { dark.value = isDark }
+            button.captureRoboImage("src/test/screenshots/editor_status_$isDark.png")
+        }
         button.assert(hasContentDescription("3 citations, ouvrir le panneau citations")).performClick()
         assertEquals(1, clicks)
         button.getUnclippedBoundsInRoot().run { assertTrue(toString(), width.value >= 48f && height.value >= 48f) }
         val glyph = compose.onNodeWithTag(EDITOR_STATUS_GLYPH_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val badge = compose.onNodeWithTag(EDITOR_STATUS_BADGE_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("Badge must not cover glyph", badge.top >= glyph.bottom)
-        listOf(false, true).forEach { isDark ->
-            compose.runOnIdle { dark.value = isDark }
-            button.captureRoboImage("src/test/screenshots/editor_status_$isDark.png")
-        }
         compose.runOnIdle { count.value = 4 }
         compose.assertLiveNode(id, "4 citations, ouvrir le panneau citations", LiveRegionMode.Polite, view)
         button.performTouchInput { longClick() }
