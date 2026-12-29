@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.core.data.editor
 
 import fr.forumhfr.redface2.core.domain.editor.EditorBodyProvenance
+import fr.forumhfr.redface2.core.domain.editor.InlineQuoteDelivery
 import fr.forumhfr.redface2.core.domain.editor.mergeEditorBody
 import fr.forumhfr.redface2.core.model.write.QuoteScope
 import org.junit.Assert.assertEquals
@@ -8,6 +9,21 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class EditorBodyProvenanceCodecTest {
+    @Test fun `frozen draft provenance restores boundaries and deliveries and re-encodes byte-identical`() {
+        val frozen = """{"version":1,"draftEnd":5,"quotesEnd":28,"deliveries":[""" +
+            """{"type":"private_message","cat":null,"post":42,"body":"[quote]\"été\"\n[/quote]"}]}"""
+        val restored = EditorBodyProvenanceCodec.decode(frozen)
+        assertEquals(
+            EditorBodyProvenance(
+                draftEnd = 5,
+                quotesEnd = 28,
+                deliveries = listOf(InlineQuoteDelivery(QuoteScope.PrivateMessage(42), "[quote]\"été\"\n[/quote]")),
+            ),
+            restored,
+        )
+        assertEquals(frozen, EditorBodyProvenanceCodec.encode(requireNotNull(restored)))
+    }
+
     @Test fun `invalid JSON boundaries version and scope decode to absent evidence`() {
         val invalid = listOf(
             "not JSON",

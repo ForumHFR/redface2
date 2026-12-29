@@ -22,9 +22,9 @@ import org.junit.Test
  * the verbatim `rawEnvelope`, never on the projected model — so the cross-userscript namespaces must
  * survive every round-trip. These are the highest-value tests of the write chantier (Codex : RMW > UI).
  *
- * The output is re-parsed (not string-compared) so the assertions are robust to key ordering /
- * whitespace : what matters is the semantic shape, not the exact bytes (NOT OBSERVED LIVE — no real
- * HFR round-trip to byte-match against). The clock is fixed so `lastUpdate` is deterministic.
+ * Most assertions compare the parsed structure so whitespace and key order are immaterial.
+ * The compact compatibility fixture also pins the writer's escaping and numeric representation.
+ * The clock is fixed so `lastUpdate` is deterministic.
  */
 class MpStorageEnvelopeWriterTest {
 
@@ -78,6 +78,22 @@ class MpStorageEnvelopeWriterTest {
         assertEquals(raw, noOp.body)
         assertTrue("no sourceName must be injected on a no-op", !noOp.body.contains("Redface2"))
         assertTrue("no lastUpdate must be injected on a no-op", !noOp.body.contains("lastUpdate"))
+    }
+
+    @Test
+    fun `a flag update preserves the entire compact third-party document outside position and stamps`() {
+        val stamp = """"sourceName":"Other","lastUpdate":1"""
+        val raw = """{$stamp,"opaque":[9007199254740993,null,[]],"data":[""" +
+            """{"version":"0.2","id":9223372036854775807},""" +
+            """{"version":"0.1",$stamp,"extra":null,"mpFlags":{$stamp,"empty":[],"list":[""" +
+            """{"post":42,"page":1,"href":"t7","uri":"/u","note":"\"été\"\nC:\\tmp"},""" +
+            """{"post":99,"page":3,"other":[null,[]]}]}}]}"""
+        val expected = raw.replace(stamp, """"sourceName":"Redface2","lastUpdate":$NOW_MILLIS""")
+            .replace(""""page":1,"href":"t7"""", """"page":2,"href":"t8"""")
+
+        val outcome = mutate(raw, MpStorageFlagEntry(threadId = 42, page = 2, numreponse = 8, uri = "/u"))
+
+        assertEquals(MpStorageEnvelopeWriter.Outcome.Mutated(expected), outcome)
     }
 
     @Test
