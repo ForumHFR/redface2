@@ -14,13 +14,32 @@ updates:
         update-types:
           - "version-update:semver-minor"
           - "version-update:semver-major"
-      # KSP 2.3.13 drops generated Hilt sources under concurrent in-process runs (google/ksp#3286):
-      # release app-v376 shipped without feature:topic's Hilt modules and crashed at launch.
-      # Remove once a release carrying google/ksp#3293 or #3294 is out.
-      - dependency-name: "com.google.devtools.ksp"
-        versions: ["2.3.13"]
-      - dependency-name: "com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin"
-        versions: ["2.3.13"]
+      # #1842 — Stay on 2.4.x until KSP generates Hilt and Room code correctly on Kotlin 2.5.0.
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions: ["[2.5.0,)"]
+      # #1842 — Keep kotlin-gradle-plugin aligned with the plugins until the 2.5.0 migration.
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions: ["[2.5.0,)"]
+      # #1842 — KSP 2.3.13 dropped Hilt modules during concurrent in-process runs
+      # (google/ksp#3286), crashing app-v376 at launch. Wait for Kotlin 2.5.0
+      # and verify Hilt and Room generation with a fixed KSP release.
+      - dependency-name: "com.google.devtools.ksp*"
+        versions: ["(2.3.12,)"]
+      # #1842 — Hilt and Dagger rely on KSP. Upgrade after verifying code generation.
+      - dependency-name: "com.google.dagger:*"
+        versions: ["(2.60.1,)"]
+      # #1842 — Keep the Hilt plugin aligned with Dagger until the KSP checks pass.
+      - dependency-name: "com.google.dagger.hilt.android"
+        versions: ["(2.60.1,)"]
+      # #1842 — Coil 3.7 pulls kotlin-stdlib 2.5.0 and needs compileSdk 37.1. Wait for both.
+      - dependency-name: "io.coil-kt.coil3:*"
+        versions: ["[3.7.0,)"]
+      # #1842 — Wait for Kotlin to support Gradle 9.8, outside the range announced for 2.4.21.
+      - dependency-name: "gradle-wrapper"
+        versions: ["[9.8,)"]
+      # #1842 — Roborazzi 1.78 rewrites every opaque PNG. Refresh the baselines in a dedicated PR.
+      - dependency-name: "io.github.takahirom.roborazzi:*"
+        versions: ["[1.78,)"]
     groups:
       build-toolchain:
         patterns:
@@ -30,13 +49,14 @@ updates:
           - "org.jetbrains.kotlin.*"
           - "org.jetbrains.kotlin:kotlin-gradle-plugin"
           - "org.jetbrains.kotlin.plugin.compose:*"
-          - "com.google.devtools.ksp"
+          - "com.google.devtools.ksp*"
           - "com.google.dagger.hilt.android"
       androidx-ui-navigation:
         patterns:
           - "androidx.activity:activity-compose"
           - "androidx.compose:*"
           - "androidx.compose.material3*"
+          - "androidx.lifecycle:*"
           - "androidx.navigation3:*"
       androidx-core-storage:
         patterns:
@@ -74,11 +94,12 @@ updates:
           - "org.jetbrains.kotlin.*"
           - "org.jetbrains.kotlin:kotlin-gradle-plugin"
           - "org.jetbrains.kotlin.plugin.compose:*"
-          - "com.google.devtools.ksp"
+          - "com.google.devtools.ksp*"
           - "com.google.dagger.hilt.android"
           - "androidx.activity:activity-compose"
           - "androidx.compose:*"
           - "androidx.compose.material3*"
+          - "androidx.lifecycle:*"
           - "androidx.navigation3:*"
           - "androidx.core:core-ktx"
           - "androidx.room:*"
