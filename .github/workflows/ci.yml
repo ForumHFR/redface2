@@ -76,6 +76,9 @@ jobs:
   # (flavour-less) core/feature/jvm modules, and the unqualified `test` runs `:app`'s unit tests
   # for the prod flavor only (beta/dev unit tests are disabled in app/build.gradle.kts), incl. the
   # Konsist architecture test.
+  #
+  # Catch silent Hilt module loss on PRs (KSP 2.3.13, #1581). The APK check only looks for
+  # generated class markers in the DEX files. It cannot validate the Hilt graph or Room.
   verify:
     name: ${{ matrix.task.name }}
     needs: [changes]
@@ -146,6 +149,21 @@ jobs:
 
       - name: ${{ matrix.task.name }}
         run: ./gradlew ${{ matrix.task.gradle }}
+
+      - name: Verify Hilt in the prodDebug APK
+        if: matrix.task.name == 'assemble'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/prod/debug/*.apk)
+          if (( ${#apks[@]} != 1 )); then
+            echo "::error::Expected exactly one prodDebug APK in app/build/outputs/apk/prod/debug, found ${#apks[@]}"
+            exit 1
+          fi
+          # The host may own the checkout, so trust this workspace for the guard's git ls-files.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \
+            bash scripts/release/verify-hilt-artifact.sh "${apks[@]}"
 
       - name: Upload Roborazzi comparisons and results
         if: ${{ always() && matrix.task.name == 'test' }}

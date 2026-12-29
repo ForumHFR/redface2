@@ -45,6 +45,11 @@ Workflow source : [`.github/workflows/release.yml`](https://github.com/ForumHFR/
 
 ### Garde Hilt des artefacts (#1581)
 
+Sur les PR qui déclenchent la matrice `verify`, l'entrée `assemble` de `ci.yml`
+contrôle l'unique APK `prodDebug` dès la fin de `:app:assembleProdDebug`.
+La garde de release reste nécessaire car `release.yml` construit d'autres
+variantes sans cache de build Gradle (`--no-build-cache`).
+
 Après le build signé et avant le staging ou toute publication (GitHub, Play, F-Droid),
 `release.yml` exécute `scripts/release/verify-hilt-artifact.sh` sur tous les APK F-Droid
 du canal et, si Play est activé, tous les APK et AAB prod. Un artefact manquant,
@@ -59,7 +64,8 @@ dossiers `src/<set>/` de chaque projet inclus :
   `@HiltViewModel`, `@AndroidEntryPoint`, `@HiltAndroidApp` ou `@Module` accompagné
   de `@InstallIn` sur la même déclaration, hors commentaires et littéraux.
 - `test`, `androidTest`, `testFixtures`, `debug` : ignorés pour l'analyse Hilt,
-  mais soumis au refus des liens symboliques ci-dessous.
+  mais soumis au refus des liens symboliques ci-dessous. Une contribution propre
+  à `src/debug` peut donc manquer dans `prodDebug` sans faire échouer la garde.
 - Tout autre dossier (`release`, `prod`, `prodDebug`, `internalDebug`,
   `screenshotTest`, `devRelease`, nom inconnu…) échoue, même vide ou sans Hilt :
   `::error::Hilt: source set <module>/src/<set> non supporté par la garde`.
@@ -180,7 +186,8 @@ blocs texte Java sont refusés. Un humain doit réécrire la déclaration dans u
 forme reconnue ou étendre le parseur et ses régressions avant publication.
 
 **Hypothèse : DEX non minifié et non obfusqué.** La convention
-`RedfaceConventionPlugins.kt` impose `isMinifyEnabled = false` ; les fixtures
+`RedfaceConventionPlugins.kt` impose `isMinifyEnabled = false` en release.
+Le projet n'active pas la minification en debug. Les fixtures
 release v371 à v377 ne sont pas minifiées. Si la minification est activée, cette
 garde devra être revue : revérifier la conservation des noms et des marqueurs dans
 les APK et AAB finaux, puis rejouer les cas sains et les pertes totales et partielles.
