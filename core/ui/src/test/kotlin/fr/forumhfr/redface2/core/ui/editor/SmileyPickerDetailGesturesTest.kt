@@ -251,7 +251,7 @@ class SmileyPickerDetailGesturesTest {
         assertTrue("M3 must scale the grid during predictive back", progressed.width < before.width)
         // Replays a cancellation by moving back to the edge, as observed on an Android 14
         // emulator: the platform returns progress to zero before dispatching cancellation.
-        // This does not prove that a raw cancellation restores the scale: M3 1.5.0-beta02 no
+        // This does not prove that a raw cancellation restores the scale: M3 1.5.0 no
         // longer does (#1509); a short release left 1-3 dp on that emulator.
         listOf(0.5f, 0.3f, 0.1f, 0f).forEach { progress ->
             compose.runOnIdle {

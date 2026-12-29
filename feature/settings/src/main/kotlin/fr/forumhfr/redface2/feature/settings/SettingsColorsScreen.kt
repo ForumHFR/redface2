@@ -451,7 +451,7 @@ private fun CustomAccentField(
         isError = state.error,
         singleLine = true,
         label = { Text(stringResource(R.string.settings_colors_custom_label)) },
-        // M3 1.5.0-beta02 remembers placeholder visibility from the initial slot. Keep it
+        // M3 1.5.0 remembers placeholder visibility from the initial slot. Keep it
         // non-null when starting with a custom accent, then supply the selected preset's seed.
         placeholder = { state.placeholder?.let { Text(it) } },
         supportingText = {
