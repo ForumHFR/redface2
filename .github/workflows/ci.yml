@@ -77,7 +77,7 @@ jobs:
   # for the prod flavor only (beta/dev unit tests are disabled in app/build.gradle.kts), incl. the
   # Konsist architecture test.
   #
-  # Catch silent Hilt module loss on PRs (KSP 2.3.13, #1581). The APK check only looks for
+  # Catch silent Hilt module loss before the release job does (KSP 2.3.13, #1581). The APK check only looks for
   # generated class markers in the DEX files. It cannot validate the Hilt graph or Room.
   verify:
     name: ${{ matrix.task.name }}

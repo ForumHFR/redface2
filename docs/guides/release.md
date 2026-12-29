@@ -45,10 +45,17 @@ Workflow source : [`.github/workflows/release.yml`](https://github.com/ForumHFR/
 
 ### Garde Hilt des artefacts (#1581)
 
-Sur les PR qui déclenchent la matrice `verify`, l'entrée `assemble` de `ci.yml`
-contrôle l'unique APK `prodDebug` dès la fin de `:app:assembleProdDebug`.
-La garde de release reste nécessaire car `release.yml` construit d'autres
-variantes sans cache de build Gradle (`--no-build-cache`).
+La garde tourne deux fois. Dans la CI d'abord : sur les PR qui déclenchent la
+matrice `verify` et à chaque push sur `dev` ou `main`, l'entrée `assemble` de
+`ci.yml` contrôle l'unique APK `prodDebug` dès la fin de `:app:assembleProdDebug`.
+Au release ensuite, où elle reste nécessaire : `release.yml` construit d'autres
+variantes, sans cache de build Gradle (`--no-build-cache`).
+
+En CI, les sorties KSP des modules inchangés viennent du cache, et la perte vue
+avec KSP 2.3.13 était intermittente. Un vert ne suffit donc pas à valider une
+montée de KSP. Un rouge « absent du DEX » ne se relance pas à l'aveugle ; s'il
+vient d'un push sur `dev` ou `main`, purger d'abord le cache Gradle d'Actions,
+qui a pu garder la sortie incomplète.
 
 Après le build signé et avant le staging ou toute publication (GitHub, Play, F-Droid),
 `release.yml` exécute `scripts/release/verify-hilt-artifact.sh` sur tous les APK F-Droid
@@ -75,7 +82,8 @@ dans son JAR par l'orchestrateur de cette garde, interdit qu'un flavor porte le
 nom d'un build type (« ProductFlavor names cannot collide with BuildType names »)
 et interdit les préfixes `test` et `androidTest` (« … names cannot start with '%2$s' »).
 `debug` exact désigne donc le build type debug, pas un flavor ; la release du
-projet compile des variantes `<flavor>Release`. Les trois noms de test retenus
+projet compile des variantes `<flavor>Release`. L'APK `prodDebug` de la CI, lui,
+compile `src/debug`, que la garde ne lit pas. Les trois noms de test retenus
 désignent des source sets de test. Ces garanties ne couvrent pas un suffixe
 `Debug` : un flavor `internalDebug` peut participer à `internalDebugRelease`.
 Aucun préfixe ni suffixe ne suffit à élargir la liste fermée.
@@ -183,7 +191,8 @@ avec `::error::`, le fichier, la ligne et « forme non supportée ». La garde n
 déduit aucun nom de marqueur pour les classes imbriquées. Les noms de cibles
 doivent être des identifiants ASCII simples ; les échappements Unicode et les
 blocs texte Java sont refusés. Un humain doit réécrire la déclaration dans une
-forme reconnue ou étendre le parseur et ses régressions avant publication.
+forme reconnue ou étendre le parseur et ses régressions ; la CI de la PR reste
+rouge d'ici là.
 
 **Hypothèse : DEX non minifié et non obfusqué.** La convention
 `RedfaceConventionPlugins.kt` impose `isMinifyEnabled = false` en release.
