@@ -3,9 +3,10 @@ package fr.forumhfr.redface2.core.parser.write
 import fr.forumhfr.redface2.core.model.write.PrivateMessageEditContext
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.model.write.ReplyFormOptions
+import fr.forumhfr.redface2.core.parser.common.parseTextareaPage
+import fr.forumhfr.redface2.core.parser.common.textareaValue
 import fr.forumhfr.redface2.core.parser.smiley.SmileySearchParser
 import fr.forumhfr.redface2.core.parser.smiley.SmileyUserIdExtractor
-import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
 /**
@@ -52,7 +53,7 @@ class ReplyFormParser {
 
     @Suppress("ReturnCount") // Fail-safe guards reject incomplete forms before the success return.
     private fun parseForm(html: String, editOnly: Boolean): Result<ReplyForm> {
-        val document = Jsoup.parse(html)
+        val document = parseTextareaPage(html)
         // HFR ships the reply / quote / create-topic forms with `action="…
         // bddpost.php"` and the edit-post form with `action="…bdd.php"`. The
         // shapes of the two forms (hidden fields, options, MsgIcon, textarea)
@@ -79,13 +80,8 @@ class ReplyFormParser {
         // some HFR renderings (it can be either visible or hidden depending on layout).
         val sujet = replyForm.selectFirst("input[name=sujet]")?.attr("value").orEmpty()
 
-        // Phase 2C (#146) — capture the textarea HFR uses to ship a quote prefill.
-        // For a simple reply the textarea is empty ; for a quote HFR wraps the cited
-        // post in a `[quotemsg=N,ref,userId]...[/quotemsg]` block which we forward
-        // verbatim. Jsoup's `.text()` would collapse whitespace and HTML-decode
-        // entities — we deliberately use `wholeText()` so the user sees the raw BBCode
-        // exactly as HFR composed it.
-        val initialContent = replyForm.selectFirst("textarea[name=content_form]")?.wholeText()
+        // HFR's [quotemsg] prefill and the original post body must both round-trip verbatim.
+        val initialContent = replyForm.selectFirst("textarea[name=content_form]")?.textareaValue(html)
         // An absent edit body is unknown; a present but empty textarea is a known empty body (#1512).
         if (replyForm.attr("action").contains("bdd.php") && initialContent == null) {
             return Result.failure(IllegalStateException("content_form textarea missing from edit form"))

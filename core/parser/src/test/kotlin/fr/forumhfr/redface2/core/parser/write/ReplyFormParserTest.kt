@@ -12,6 +12,19 @@ class ReplyFormParserTest {
     private val parser = ReplyFormParser()
 
     @Test
+    fun `edit preserves leading line breaks from the selected textarea`() {
+        val form = readFixture("write_edit_form_test_post.html")
+        val start = form.indexOf("Test technique", form.indexOf("<textarea"))
+        val body = start until form.indexOf("</textarea>")
+        for (prefix in listOf("\n", "\r\n", "\n\n", "\r\n\r\n")) {
+            val html = form.replaceRange(body, "${prefix}  &amp;lt;  ")
+                .replaceFirst("<textarea", "<textarea name=other>other</textarea><TEXTAREA title='a > b'")
+
+            assertEquals("${prefix}  &lt;  ", parser.parseEditPost(html).getOrThrow().initialContent)
+        }
+    }
+
+    @Test
     fun `edit requires a content textarea even if empty while reply still accepts its absence`() {
         for (fixture in listOf("write_edit_form_test_post.html", "write_edit_form_bbcode_rich.html")) {
             val document = Jsoup.parse(readFixture(fixture))

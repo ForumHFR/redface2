@@ -480,7 +480,7 @@ class DefaultMpStorageRepositoryTest {
         val stamp = """"sourceName":"DTCloud","lastUpdate":1"""
         val compact = """{$stamp,"other":{"note":"$note"},"data":[{"version":"0.1",$stamp,"mpFlags":{""" +
             """$stamp,"list":[{"post":42,"page":1,"href":"t5","uri":null,"extra":"$note"}]}}]}"""
-        val raw = "  " + compact.replace("\"data\":", "\n  \"data\":") + "\n  "
+        val raw = "\n  " + compact.replace("\"data\":", "\n  \"data\":") + "\n  "
         val expected = compact.replace("\"page\":1", "\"page\":2")
             .replace(stamp, """"sourceName":"Redface2","lastUpdate":${fixedClock.millis()}""")
         val truncated = expected.dropLast(1)

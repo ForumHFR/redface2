@@ -100,6 +100,18 @@ class TopicFormParserTest {
     }
 
     @Test
+    fun `edit first post preserves leading line breaks even in an otherwise empty body`() {
+        val form = readFixture("write_edit_first_post_form.html")
+        val start = form.indexOf("Test technique", form.indexOf("<textarea"))
+        val body = start until form.indexOf("</textarea>")
+        for (content in listOf("\ntext", "\r\ntext", "\n\ntext", "\r\n\r\ntext", "\n", "\r\n")) {
+            val html = form.replaceRange(body, content)
+
+            assertEquals(content, parser.parseEditFirstPost(html).getOrThrow().initialContent)
+        }
+    }
+
+    @Test
     fun `edit first post rejects a missing content textarea from the real fixture`() {
         val document = Jsoup.parse(readFixture("write_edit_first_post_form.html"))
         requireNotNull(document.selectFirst("form[action*=bdd.php] textarea[name=content_form]")).remove()
