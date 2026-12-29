@@ -222,21 +222,52 @@ class TabNavDisplayTest {
         compose.runOnIdle { assertTrue(second.model.cleared) }
     }
 
+    private fun StateRestorationTester.setMessagesContent(onStack: (NavBackStack<NavKey>) -> Unit) {
+        val messages = TopLevelDestination.Messages
+        selected = messages
+        setContent {
+            // Simulate process death even though the test activity itself survives.
+            val owner = remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
+            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+            val savedStacks = TopLevelDestination.entries.associateWith { rememberNavBackStack(it.rootRoute) }
+            SideEffect { onStack(savedStacks.getValue(messages)) }
+            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { Content(savedStacks) }
+        }
+    }
+
+    @Test
+    fun openPrivateMessageEditRecoversSavedStateAfterRestore() {
+        val messages = TopLevelDestination.Messages
+        val thread = PrivateMessageThreadRoute(threadId = 42, page = 3)
+        val edit = PrivateMessageEditRoute(thread.threadId, thread.page, numreponse = 101)
+        lateinit var stack: NavBackStack<NavKey>
+        val restoration = StateRestorationTester(compose)
+        restoration.setMessagesContent { stack = it }
+        compose.runOnIdle { stack.addAll(listOf(thread, edit)) }
+        val original = compose.runOnIdle {
+            visits.getValue(messages).also {
+                assertEquals(edit, it.route)
+                it.offset.value = 83
+            }
+        }
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle {
+            val restored = visits.getValue(messages)
+            assertEquals(edit, restored.route)
+            assertNotSame(original.route, restored.route)
+            assertNotSame(original.model, restored.model)
+            assertEquals(83, restored.offset.value)
+        }
+    }
+
     @Test
     fun hiddenConversationSurvivesSavedStateRestoreAndAnEmptyActiveStackCanBeReseeded() {
         val messages = TopLevelDestination.Messages
         val thread = PrivateMessageThreadRoute(threadId = 42)
         lateinit var stack: NavBackStack<NavKey>
-        selected = messages
         val restoration = StateRestorationTester(compose)
-        restoration.setContent {
-            // Simulate process death even though the test activity itself survives.
-            val owner = remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
-            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
-            val savedStacks = TopLevelDestination.entries.associateWith { rememberNavBackStack(it.rootRoute) }
-            SideEffect { stack = savedStacks.getValue(messages) }
-            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { Content(savedStacks) }
-        }
+        restoration.setMessagesContent { stack = it }
         val originalStack = compose.runOnIdle { stack.also { it.add(thread) } }
         val reader = compose.runOnIdle {
             visits.getValue(messages).also {

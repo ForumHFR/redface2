@@ -2374,7 +2374,7 @@ private fun ImageViewerSaveEffectHost(viewModel: PostImageActionsViewModel) {
 
 private const val ROUTE_METADATA = "redface.route"
 
-private fun NavKey.contentKeySuffix(): String {
+internal fun NavKey.contentKeySuffix(): String {
     if (this !is PrivateMessageEditRoute) return toString()
     // The route redacts every edit identically, and NavEntry.toString() also prints contentKey.
     val digest = MessageDigest.getInstance("SHA-256").digest("$threadId:$page:$numreponse".toByteArray())
