@@ -19,6 +19,7 @@ class RedfaceAndroidApplicationConventionPlugin : Plugin<Project> {
 
         extensions.configure<ApplicationExtension> {
             compileSdk = libs.versionInt("android-compileSdk")
+            compileSdkMinor = libs.versionInt("android-compileSdkMinor")
 
             defaultConfig {
                 minSdk = libs.versionInt("android-minSdk")
@@ -124,6 +125,7 @@ class RedfaceAndroidLibraryConventionPlugin : Plugin<Project> {
 
         extensions.configure<LibraryExtension> {
             compileSdk = libs.versionInt("android-compileSdk")
+            compileSdkMinor = libs.versionInt("android-compileSdkMinor")
 
             defaultConfig {
                 minSdk = libs.versionInt("android-minSdk")
