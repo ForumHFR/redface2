@@ -178,10 +178,12 @@ class DataStoreCookieStoreTest {
         runTest(UnconfinedTestDispatcher()) {
             val key = stringPreferencesKey("session_cookies")
             val frozen = """[{"name":"md_user","value":"TestUser","domain":"forum.hardware.fr","path":"/",""" +
-                """"expiresAt":4102444800000,"secure":true,"httpOnly":false,"hostOnly":true}]"""
+                """"expiresAt":4102444800000,"secure":true,"httpOnly":false,"hostOnly":true},""" +
+                """{"name":"md_pass","value":"deadbeef","domain":"forum.hardware.fr","path":"/",""" +
+                """"expiresAt":4102444800000,"secure":true,"httpOnly":true,"hostOnly":false}]"""
             dataStore.edit { it[key] = frozen }
 
-            val expected = Cookie.Builder()
+            val mdUser = Cookie.Builder()
                 .name("md_user")
                 .value("TestUser")
                 .hostOnlyDomain("forum.hardware.fr")
@@ -189,8 +191,17 @@ class DataStoreCookieStoreTest {
                 .expiresAt(4_102_444_800_000L)
                 .secure()
                 .build()
+            val mdPass = Cookie.Builder()
+                .name("md_pass")
+                .value("deadbeef")
+                .domain("forum.hardware.fr")
+                .path("/")
+                .expiresAt(4_102_444_800_000L)
+                .secure()
+                .httpOnly()
+                .build()
             val restored = store.observe().first()
-            assertEquals(listOf(expected), restored)
+            assertEquals(listOf(mdUser, mdPass), restored)
 
             store.clear()
             store.save(restored)

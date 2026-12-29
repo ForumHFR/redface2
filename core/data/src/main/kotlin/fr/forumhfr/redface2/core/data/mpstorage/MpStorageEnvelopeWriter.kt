@@ -22,10 +22,10 @@ import kotlinx.serialization.json.put
  * — it NEVER rebuilds the envelope from the projected `MpStorageDocument` model (the parser projects,
  * it does not reconstruct ; rebuilding from the model would silently drop every key Redface 2 does not
  * consume). Concretely : parse the verbatim text into a [JsonObject], walk to the v0.1 `data[]` entry's
- * `mpFlags.list[]`, upsert one entry, and re-serialise. Every key it does not touch — third-party
- * top-level keys (`sourceName`, `lastUpdate`, `hfr4k`, …), sibling `data[]` entries (a `version != 0.1`
- * entry written by another tool), and unknown keys WITHIN the v0.1 entry or within a list item — is
- * carried through untouched.
+ * `mpFlags.list[]`, upsert one entry, and re-serialise. This keeps third-party keys such as `hfr4k`,
+ * sibling `data[]` entries and unknown fields within list items. Re-encoding the whole tree can
+ * normalise numbers even in those fields (`1e3` → `1000.0`, `0.10` → `0.1`). Integers outside the
+ * range of both `Long` and `ULong` can lose precision when encoded as `Double`.
  *
  * TWO-PHASE write (verify-after-write contract) :
  *  - if the upsert does not actually change the target position ([Outcome.NoOp]), the writer returns

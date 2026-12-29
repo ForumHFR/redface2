@@ -24,6 +24,21 @@ class EditorBodyProvenanceCodecTest {
         assertEquals(frozen, EditorBodyProvenanceCodec.encode(requireNotNull(restored)))
     }
 
+    @Test fun `frozen topic delivery restores its category and topic id and re-encodes byte-identical`() {
+        val frozen = """{"version":1,"draftEnd":0,"quotesEnd":28,"deliveries":[""" +
+            """{"type":"topic","cat":23,"post":35421,"body":"[quotemsg=101]one[/quotemsg]"}]}"""
+        val restored = EditorBodyProvenanceCodec.decode(frozen)
+        assertEquals(
+            EditorBodyProvenance(
+                draftEnd = 0,
+                quotesEnd = 28,
+                deliveries = listOf(InlineQuoteDelivery(QuoteScope.Topic(23, 35421), "[quotemsg=101]one[/quotemsg]")),
+            ),
+            restored,
+        )
+        assertEquals(frozen, EditorBodyProvenanceCodec.encode(requireNotNull(restored)))
+    }
+
     @Test fun `invalid JSON boundaries version and scope decode to absent evidence`() {
         val invalid = listOf(
             "not JSON",

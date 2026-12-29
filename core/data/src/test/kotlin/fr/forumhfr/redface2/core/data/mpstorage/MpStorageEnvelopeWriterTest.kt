@@ -23,7 +23,8 @@ import org.junit.Test
  * survive every round-trip. These are the highest-value tests of the write chantier (Codex : RMW > UI).
  *
  * Most assertions compare the parsed structure so whitespace and key order are immaterial.
- * The compact compatibility fixture also pins the writer's escaping and numeric representation.
+ * The compact fixture pins escaping and two large `Long` values. Even in third-party fields, the
+ * encoder can normalise numeric notation and round integers beyond 64 bits.
  * The clock is fixed so `lastUpdate` is deterministic.
  */
 class MpStorageEnvelopeWriterTest {
