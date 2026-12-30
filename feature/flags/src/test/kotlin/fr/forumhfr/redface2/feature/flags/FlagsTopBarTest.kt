@@ -3,13 +3,20 @@ package fr.forumhfr.redface2.feature.flags
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.requestFocus
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
@@ -32,11 +39,17 @@ class FlagsTopBarTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private lateinit var inputMode: InputModeManager
+
     @Test
     fun `global-only coverage on an empty tab opens its limits and restores menu focus`() {
-        mount(mutableStateOf(snapshot(listOf(global), FlagRefreshStatus.PARTIAL)))
-        menu().performClick()
-        compose.onNodeWithText("Limites de la requête unique").performClick()
+        mount(mutableStateOf(snapshot(listOf(global), FlagRefreshStatus.PARTIAL)), searchEnabled = true)
+        // Switching to keyboard mode can focus the menu by itself. Start elsewhere and avoid touch injection.
+        compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
+        compose.onNodeWithContentDescription("Rechercher").requestFocus().assertIsFocused()
+        menu().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Limites de la requête unique").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         compose.onNodeWithText("Requête unique : ce qui n’est pas actualisé").assertIsDisplayed()
         compose.onNodeWithText(
@@ -45,7 +58,8 @@ class FlagsTopBarTest {
                 "ailleurs que dans l’app reste affiché. Pour tout actualiser : Réglages › Compte HFR › " +
                 "Diagnostic › Actualisation expérimentale des drapeaux, puis « Socle ».",
         ).assertIsDisplayed()
-        compose.onNodeWithText("Fermer").performClick()
+        menu().assertIsNotFocused()
+        compose.onNodeWithText("Fermer").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("Requête unique : ce qui n’est pas actualisé").assertDoesNotExist()
         menu().assertIsFocused()
     }
@@ -117,8 +131,10 @@ class FlagsTopBarTest {
         displayed: State<FlagsListUiState?>,
         automatic: State<Boolean> = mutableStateOf(true),
         currentTab: FlagTab = FlagTab.Cyan,
+        searchEnabled: Boolean = false,
     ) {
         compose.setContent {
+            inputMode = LocalInputModeManager.current
             RedfaceTheme {
                 val snapshot = displayed.value
                 FlagsTopBar(
@@ -128,7 +144,7 @@ class FlagsTopBarTest {
                             FlagTabEntry(FlagTab.Cyan, "Cyan", Color.Cyan),
                             FlagTabEntry(FlagTab.Dt, "DT", Color.Gray),
                         ),
-                        searchEnabled = false,
+                        searchEnabled = searchEnabled,
                         query = "",
                         searchActive = false,
                         currentTab = currentTab,
