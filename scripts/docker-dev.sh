@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${REDFACE_DOCKER_IMAGE:-ghcr.io/cirruslabs/android-sdk:36@sha256:f9b3ea9ed2b5fc9522adae82c7b4622ab7aa54207ef532c8e615a347dca08f31}"
-# Keep in sync with android-compileSdk in gradle/libs.versions.toml.
-REDFACE_SDK_PLATFORMS="android-36 android-37.0"
+# Keep in sync with android-compileSdk and android-compileSdkMinor in gradle/libs.versions.toml.
+REDFACE_SDK_PLATFORMS="android-36 android-37.2"
 CACHE_ROOT="${REDFACE_DOCKER_CACHE_DIR:-$ROOT_DIR/.gradle-user/docker-uid$(id -u)}"
 GRADLE_CACHE_DIR="$CACHE_ROOT/gradle"
 ANDROID_CACHE_DIR="$CACHE_ROOT/android"

@@ -27,7 +27,7 @@ Voir SKILLS.md à la racine pour l'index humain des skills.
 
 ```bash
 # Build applicatif local dans l'image Docker épinglée (cf. .devcontainer/devcontainer.json) —
-# scripts/docker-dev.sh monte le cache Gradle et seed les plateformes SDK (compileSdk 37).
+# scripts/docker-dev.sh monte le cache Gradle et seed les plateformes SDK (compileSdk 37.2).
 # Variantes dev/prod (#233) : le :app:assembleDebug non flavoré ne résout plus.
 ./scripts/docker-dev.sh ./gradlew :app:assembleProdDebug
 
