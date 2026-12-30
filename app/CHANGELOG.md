@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.1` — `internal` (dev) — 2026-12-30
+
+Mise à jour des bibliothèques de l'app, dont Compose 1.13, material3 1.5.0 et navigation3 1.2.2 ([#1842](https://github.com/ForumHFR/redface2/issues/1842)). L'affichage ne doit pas changer.
+- Menu du compte ou choix d'onglet des Drapeaux ouvert : le geste de retour ferme seulement le menu. Avant, il fermait souvent l'app aussi ([#1849](https://github.com/ForumHFR/redface2/issues/1849)).
+- Répondre, modifier, citer : si HFR envoie un formulaire coupé, l'éditeur le refuse. Avant, un bout de code de la page pouvait se retrouver dans le message ([#1848](https://github.com/ForumHFR/redface2/issues/1848)).
+- Navigation : des retours rapides à la suite glissent tous, au lieu de passer en fondu, et le geste de retour suit le doigt même pendant l'ouverture d'un écran.
+- Limite connue : sous Android 14 ou plus, annuler ce geste pendant l'ouverture d'un écran peut faire réapparaître l'écran précédent une fraction de seconde.
+
 ## `0.78.0` — `open` (bêta) — 2026-12-27
 
 Promotion bêta du lot développé en dev de `0.77.5` à `0.77.15`, depuis la précédente bêta `0.77.4`. Le détail par version dev figure dans les entrées ci-dessous ; en cas d'écart, cette entrée fait foi. Contenu :

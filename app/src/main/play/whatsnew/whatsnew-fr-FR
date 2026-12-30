@@ -1,7 +1,5 @@
-Redface 2 v0.78.0 — bêta.
-- Changer d'onglet garde la page et la position dans un sujet ou un MP, et rafraîchit les catégories et la boîte MP.
-- MP : un message reçu pendant une absence n'est plus marqué lu à tort.
-- Forum : la liste d'une catégorie affiche le dernier posteur, comme les drapeaux.
-- Sondages : barres de résultat lisibles et propositions longues en entier.
-- Drapeaux : sujets lus estompés, titres sans gras (réglable).
-- Réglages : recherche étendue aux sous-pages.
+Redface 2 v0.78.1 — bêta.
+- Mise à jour des bibliothèques de l'app : l'affichage ne doit pas changer.
+- Menu du compte ou des onglets ouvert : le geste de retour ferme seulement le menu, plus l'app.
+- Répondre et modifier : un formulaire reçu incomplet est refusé, au lieu d'abîmer le message.
+- Retour : l'écran suit le doigt même pendant son ouverture.
