@@ -29,14 +29,18 @@ class RedfaceAccountMenuBackTest {
     val compose = createComposeRule()
 
     @Test
+    fun `back can progress and be cancelled after the outside touch dismisses the menu`() =
+        checkBackAfterDismiss {
+            onBackProgressed(BackEvent(40f, 100f, 0.5f, BackEvent.EDGE_LEFT))
+            onBackCancelled()
+        }
+
+    // Android 13 only reports the end of the gesture.
+    @Test
     fun `back can complete after the outside touch dismisses the menu`() =
         checkBackAfterDismiss { onBackInvoked() }
 
-    @Test
-    fun `back can be cancelled after the outside touch dismisses the menu`() =
-        checkBackAfterDismiss { onBackCancelled() }
-
-    private fun checkBackAfterDismiss(finish: OnBackAnimationCallback.() -> Unit) {
+    private fun checkBackAfterDismiss(gestureTail: OnBackAnimationCallback.() -> Unit) {
         // The library test host does not inherit the app's enableOnBackInvokedCallback flag.
         ShadowApplication.setEnableOnBackInvokedCallback(true)
         compose.setContent {
@@ -70,8 +74,7 @@ class RedfaceAccountMenuBackTest {
         }
         compose.runOnIdle {
             assertFalse(popup.isAttachedToWindow)
-            callback.onBackProgressed(BackEvent(40f, 100f, 0.5f, BackEvent.EDGE_LEFT))
-            callback.finish()
+            callback.gestureTail()
         }
     }
 }
