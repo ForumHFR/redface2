@@ -82,6 +82,7 @@ class ReplyFormParser {
 
         // HFR's [quotemsg] prefill and the original post body must both round-trip verbatim.
         val initialContent = replyForm.selectFirst("textarea[name=content_form]")?.textareaValue(html)
+            ?.getOrElse { return Result.failure(it) }
         // An absent edit body is unknown; a present but empty textarea is a known empty body (#1512).
         if (replyForm.attr("action").contains("bdd.php") && initialContent == null) {
             return Result.failure(IllegalStateException("content_form textarea missing from edit form"))

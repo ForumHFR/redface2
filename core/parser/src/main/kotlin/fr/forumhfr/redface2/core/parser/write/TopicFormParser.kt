@@ -100,6 +100,7 @@ class TopicFormParser {
 
         val subject = form.selectFirst("input[name=sujet]")?.attr("value").orEmpty()
         val initialContent = form.selectFirst("textarea[name=content_form]")?.textareaValue(html)
+            ?.getOrElse { return Result.failure(it) }
         if (requireContent && initialContent == null) {
             return Result.failure(IllegalStateException("content_form textarea missing from first-post form"))
         }

@@ -17,6 +17,7 @@ import fr.forumhfr.redface2.core.model.mpstorage.MpStorageWriteResult
 import fr.forumhfr.redface2.core.model.write.ReplyForm
 import fr.forumhfr.redface2.core.network.HfrClient
 import fr.forumhfr.redface2.core.network.HfrConstants
+import fr.forumhfr.redface2.core.parser.common.UnclosedTextareaException
 import fr.forumhfr.redface2.core.parser.messages.PrivateMessageListParser
 import fr.forumhfr.redface2.core.parser.mpstorage.MpStorageParser
 import fr.forumhfr.redface2.core.parser.messages.PrivateMessageThreadParser
@@ -209,20 +210,18 @@ class DefaultMpStorageRepository @Inject constructor(
             val owner = active
                 ?: return@withContext MpStorageWriteResult.TargetNotFound
 
-            // 4. Locate + GET the edit form and parse the document.
+            // 4, 6. Locate the edit form and refuse an unreadable document before any mutation (ADR-014 §3).
             val location = locateForWrite(owner)
                 ?: return@withContext MpStorageWriteResult.TargetNotFound
             val read = readFormAndDocument(location)
+                ?.getOrElse { return@withContext MpStorageWriteResult.Unreadable }
                 ?: return@withContext MpStorageWriteResult.TargetNotFound
-            // 6. Refuse an unreadable document — never repaired (ADR-014 §3).
-            val document = read.document
-                ?: return@withContext MpStorageWriteResult.Unreadable
 
             // 5. Verbatim backup (the raw content_form BEFORE any mutation) for the restore path.
             val backup = read.form.initialContent
 
             // 7-9. Pure read-modify-write + skip / no-op short-circuit + cap.
-            when (val outcome = envelopeWriter.upsertFlag(document.rawEnvelope, entry, updateOnly = updateOnly)) {
+            when (val outcome = envelopeWriter.upsertFlag(read.document.rawEnvelope, entry, updateOnly = updateOnly)) {
                 MpStorageEnvelopeWriter.Outcome.NotJsonEnvelope ->
                     // Defensive : the parser already accepted it, so this should not happen — but if the
                     // raw text is somehow not a JSON object we surface it, never overwrite (ADR-014 §3).
@@ -278,12 +277,13 @@ class DefaultMpStorageRepository @Inject constructor(
         return withContext(ioDispatcher) {
             val owner = activePseudo() ?: return@withContext MpStorageWritePreview.TargetNotFound
             val location = locateForWrite(owner) ?: return@withContext MpStorageWritePreview.TargetNotFound
-            val read = readFormAndDocument(location) ?: return@withContext MpStorageWritePreview.TargetNotFound
-            val document = read.document ?: return@withContext MpStorageWritePreview.Unreadable
+            val read = readFormAndDocument(location)
+                ?.getOrElse { return@withContext MpStorageWritePreview.Unreadable }
+                ?: return@withContext MpStorageWritePreview.TargetNotFound
 
             // Preview is the MANUAL path : upsert add-or-update (updateOnly = false), so SkippedNotPresent
             // is never produced here — mapped to Prepared(verbatim) for an exhaustive `when` regardless.
-            when (val outcome = envelopeWriter.upsertFlag(document.rawEnvelope, entry)) {
+            when (val outcome = envelopeWriter.upsertFlag(read.document.rawEnvelope, entry)) {
                 MpStorageEnvelopeWriter.Outcome.NotJsonEnvelope -> MpStorageWritePreview.Unreadable
                 is MpStorageEnvelopeWriter.Outcome.SkippedNotPresent -> MpStorageWritePreview.Prepared(outcome.body)
                 is MpStorageEnvelopeWriter.Outcome.NoOp -> MpStorageWritePreview.Prepared(outcome.body)
@@ -498,17 +498,14 @@ class DefaultMpStorageRepository @Inject constructor(
         return builder.build()
     }
 
-    /** Reading the storage edit form for the write path : the form + the parsed document (null = unreadable). */
-    private data class WriteRead(val form: ReplyForm, val document: MpStorageDocument?)
+    private data class WriteRead(val form: ReplyForm, val document: MpStorageDocument)
 
     /**
-     * GETs and parses the storage first-post edit form at [location] for the WRITE path, returning the
-     * [ReplyForm] (for hash_check / sujet / hidden fields / the verbatim content_form) plus the parsed
-     * [MpStorageDocument] (null when the body is not a readable v0.1 envelope — surfaced as unreadable,
-     * never repaired). Returns `null` when the edit form itself cannot be obtained (stale location).
+     * Returns the form and document for writing, or `null` for a stale [location]. A truncated
+     * textarea or unreadable envelope yields a failed [Result] so neither can be overwritten.
      * Throws [SessionExpiredException] on an anonymous composer.
      */
-    private suspend fun readFormAndDocument(location: MpStorageLocation): WriteRead? {
+    private suspend fun readFormAndDocument(location: MpStorageLocation): Result<WriteRead>? {
         val form = replyFormParser
             .parse(hfrClient.getPrivateMessageEditForm(location.threadId, location.numreponse))
             .getOrElse { error ->
@@ -517,13 +514,12 @@ class DefaultMpStorageRepository @Inject constructor(
                     LOG_TAG,
                     "write edit form parse FAILED: ${error::class.simpleName}",
                 )
-                return null
+                return if (error is UnclosedTextareaException) Result.failure(error) else null
             }
         if (form.isAnonymous) {
             throw SessionExpiredException("MPStorage write edit form served anonymous composer")
         }
-        val document = storageParser.parse(form.initialContent).getOrNull()
-        return WriteRead(form = form, document = document)
+        return storageParser.parse(form.initialContent).map { WriteRead(form = form, document = it) }
     }
 
     /**
@@ -546,10 +542,9 @@ class DefaultMpStorageRepository @Inject constructor(
     }
 
     /**
-     * Reads the storage document at [location]. Returns the parsed outcome ([MpStorageResult.Found]
-     * / [MpStorageResult.Unreadable]), or `null` when the edit form itself could not be obtained —
-     * i.e. the location is STALE (the conversation moved or was removed). Throws
-     * [SessionExpiredException] when the session evaporated mid-pipeline.
+     * A truncated textarea or invalid document yields [MpStorageResult.Unreadable] because neither
+     * implies the post moved. Other form parse failures return `null` to trigger rediscovery.
+     * Throws [SessionExpiredException] on an anonymous composer.
      */
     private suspend fun readFromLocation(location: MpStorageLocation): MpStorageResult? {
         val form = replyFormParser
@@ -560,7 +555,7 @@ class DefaultMpStorageRepository @Inject constructor(
                     LOG_TAG,
                     "edit form parse FAILED: ${error::class.simpleName}",
                 )
-                return null
+                return if (error is UnclosedTextareaException) MpStorageResult.Unreadable else null
             }
         if (form.isAnonymous) {
             // The session evaporated between discovery and the edit form GET.

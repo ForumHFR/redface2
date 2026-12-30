@@ -30,7 +30,8 @@ class ViewBbcodeParser {
             document.title() != PAGE_TITLE -> Result.UnexpectedPage
             textareas.isEmpty() && body.isEmptySourcePage() -> Result.NotFound
             textarea != null && textarea.isSourceField() -> {
-                Result.Found(textarea.textareaValue(html).replace("\r\n", "\n"))
+                val source = textarea.textareaValue(html).getOrElse { return Result.UnexpectedPage }
+                Result.Found(source.replace("\r\n", "\n"))
             }
             else -> Result.UnexpectedPage
         }
@@ -43,10 +44,7 @@ class ViewBbcodeParser {
 
     private fun Element.isSourceField(): Boolean {
         val table = closest("#mesdiscussions > table.main") ?: return false
-        val endTag = endSourceRange()
-        val isClosed = endTag.isTracked && !endTag.isImplicit
-        return isClosed &&
-            table.selectFirst("tr.cBackHeader > th")?.text() == SOURCE_HEADER &&
+        return table.selectFirst("tr.cBackHeader > th")?.text() == SOURCE_HEADER &&
             table.selectFirst("tr.message > td.messCase2 > textarea") === this
     }
 

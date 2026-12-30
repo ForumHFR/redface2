@@ -5,6 +5,7 @@ import fr.forumhfr.redface2.core.domain.diagnostics.DiagnosticsLog
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageLocation
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageLocationStore
 import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageRepository
+import fr.forumhfr.redface2.core.domain.mpstorage.MpStorageWritePreview
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.model.AuthState
@@ -207,6 +208,19 @@ class DefaultMpStorageRepositoryTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test
+    fun `a truncated edit page is Unreadable and keeps the cached location without scanning the inbox`() = runTest {
+        locationStore.saved[OWNER] = STORAGE_LOCATION
+        server.enqueue(MockResponse().setBody(capturedStorageEditForm(STORAGE_RAW).substringBefore("</textarea>")))
+        // A regression should fail on NotFound instead of timing out on the unexpected scan.
+        server.enqueue(MockResponse().setBody(fixture("mp_storage_inbox_no_hit.html")))
+
+        assertEquals(MpStorageResult.Unreadable, repository.fetchStorage())
+        assertEquals(STORAGE_LOCATION, locationStore.saved[OWNER])
+        assertEquals(1, server.requestCount)
+        assertEquals("message.php", requireNotNull(server.takeRequest().requestUrl).pathSegments.first())
+    }
+
     // --- WRITE path (#6, ADR-014 §4) — opt-in, verify-after-write ---------------------------------
 
     @Test
@@ -251,6 +265,20 @@ class DefaultMpStorageRepositoryTest {
         // GET the form only — no POST: an unreadable target must never be written over.
         assertEquals(1, server.requestCount)
         assertEquals("GET", server.takeRequest().method)
+    }
+
+    @Test
+    fun `a truncated edit page is Unreadable for both preview and write without a POST`() = runTest {
+        preferences.enabled.value = true
+        locationStore.saved[OWNER] = STORAGE_LOCATION
+        val truncated = capturedStorageEditForm(STORAGE_RAW).substringBefore("</textarea>")
+        val entry = MpStorageFlagEntry(threadId = 42, page = 2, numreponse = 5, uri = null)
+        repeat(2) { server.enqueue(MockResponse().setBody(truncated)) }
+
+        assertEquals(MpStorageWritePreview.Unreadable, repository.previewWriteBackFlag(entry))
+        assertEquals(MpStorageWriteResult.Unreadable, repository.writeBackFlag(entry))
+        assertEquals(2, server.requestCount)
+        repeat(2) { assertEquals("GET", server.takeRequest().method) }
     }
 
     @Test
@@ -513,6 +541,32 @@ class DefaultMpStorageRepositoryTest {
         val restoreBody = formFields(restorePost.body.readUtf8())
         assertArrayEquals(raw.toByteArray(), restoreBody.getValue("content_form").toByteArray())
         assertEquals(HfrConstants.MP_STORAGE_SUBJECT_HASH, restoreBody["sujet"])
+    }
+
+    @Test
+    fun `writeBackFlag restores the backup when the verification page is cut before the closing tag`() = runTest {
+        preferences.enabled.value = true
+        locationStore.saved[OWNER] = STORAGE_LOCATION
+        val entry = MpStorageFlagEntry(threadId = 42, page = 2, numreponse = 5, uri = null)
+        val mutated = capturedMutatedBody(STORAGE_RAW, entry)
+        val backupForm = capturedStorageEditForm(STORAGE_RAW)
+        server.enqueue(MockResponse().setBody(backupForm))
+        server.enqueue(MockResponse())
+        server.enqueue(MockResponse().setBody(capturedStorageEditForm(mutated).substringBefore("</textarea>")))
+        server.enqueue(MockResponse())
+        server.enqueue(MockResponse().setBody(backupForm))
+
+        val result = repository.writeBackFlag(entry)
+
+        assertEquals(
+            MpStorageWriteResult.VerificationFailedRestored(mutated.toByteArray().size, actualBytes = 0),
+            result,
+        )
+        assertEquals(5, server.requestCount)
+        repeat(3) { server.takeRequest() }
+        val restore = server.takeRequest()
+        assertEquals("POST", restore.method)
+        assertEquals(STORAGE_RAW, formFields(restore.body.readUtf8()).getValue("content_form"))
     }
 
     @Test
