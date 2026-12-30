@@ -3,6 +3,8 @@ package fr.forumhfr.redface2.navigation
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -13,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -65,6 +68,7 @@ class TabNavDisplayTest {
     }
 
     private data class Visit(
+        val route: NavKey,
         val model: ReaderModel,
         val offset: MutableState<Int>,
         val captured: Int,
@@ -77,20 +81,82 @@ class TabNavDisplayTest {
         // Capture a value, not the state object, just like the host's tab arrival and submit signals.
         val captured = hostValue
         TabNavDisplay(backStacks, selected, versions, onRootBack = {}) { tab, stack, route, isCurrent ->
-            if (route is TopicRoute || route is PrivateMessageThreadRoute) {
+            if (route is TopicRoute || route is PrivateMessageThreadRoute || route is PrivateMessageEditRoute) {
+                // Give the exit slide a nonzero distance so it can outlast the fade.
+                Spacer(Modifier.fillMaxSize())
                 val factory = remember { viewModelFactory { initializer { ReaderModel() } } }
                 val model = viewModel<ReaderModel>(factory = factory)
                 ActivePageEffects(isCurrent(), model.prefetch::add)
                 val offset = rememberSaveable { mutableStateOf(0) }
                 SideEffect {
                     if (isCurrent()) {
-                        visits[tab] = Visit(model, offset, captured, isCurrent) { stack.removeAt(stack.lastIndex) }
+                        visits[tab] = Visit(route, model, offset, captured, isCurrent) {
+                            stack.removeAt(stack.lastIndex)
+                        }
                     }
                 }
                 DisposableEffect(model) {
                     onDispose { currentAtDisposal[tab] = isCurrent() }
                 }
             }
+        }
+    }
+
+    private enum class EditTiming { DuringExit, AfterExit, SameFrame }
+
+    @Test
+    fun editingAnotherMessageDuringExitStartsFresh() = checkFreshEdit(EditTiming.DuringExit)
+
+    @Test
+    fun editingAnotherMessageAfterExitStartsFresh() = checkFreshEdit(EditTiming.AfterExit)
+
+    @Test
+    fun editingAnotherMessageInTheSameFrameStartsFresh() = checkFreshEdit(EditTiming.SameFrame)
+
+    private fun checkFreshEdit(timing: EditTiming) {
+        val messages = TopLevelDestination.Messages
+        val stack = stacks.getValue(messages)
+        val thread = PrivateMessageThreadRoute(threadId = 42)
+        val edit = PrivateMessageEditRoute(thread.threadId, thread.page, numreponse = 101)
+        val next = edit.copy(numreponse = 102)
+        selected = messages
+        stack.addAll(listOf(thread, edit))
+        compose.setContent { Content() }
+        val first = compose.runOnIdle {
+            visits.getValue(messages).also {
+                assertEquals(edit, it.route)
+                it.offset.value = 83
+            }
+        }
+
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle {
+            first.pop()
+            if (timing == EditTiming.SameFrame) stack.add(next)
+        }
+        if (timing != EditTiming.SameFrame) {
+            if (timing == EditTiming.DuringExit) {
+                compose.waitForIdle() // The frozen clock does not deliver the pop by itself.
+                compose.mainClock.advanceTimeBy(160) // Halfway through the 320 ms back slide.
+            } else {
+                compose.mainClock.autoAdvance = true
+            }
+            compose.runOnIdle {
+                assertEquals(thread, visits.getValue(messages).route)
+                assertEquals(timing == EditTiming.AfterExit, first.model.cleared)
+                stack.add(next)
+            }
+        }
+
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            val second = visits.getValue(messages)
+            assertEquals(next, second.route)
+            assertNotSame(first.model, second.model)
+            assertNotSame(first.offset, second.offset)
+            assertEquals(0, second.offset.value)
+            assertTrue(first.model.cleared)
+            assertFalse(second.model.cleared)
         }
     }
 
@@ -156,21 +222,52 @@ class TabNavDisplayTest {
         compose.runOnIdle { assertTrue(second.model.cleared) }
     }
 
+    private fun StateRestorationTester.setMessagesContent(onStack: (NavBackStack<NavKey>) -> Unit) {
+        val messages = TopLevelDestination.Messages
+        selected = messages
+        setContent {
+            // Simulate process death even though the test activity itself survives.
+            val owner = remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
+            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+            val savedStacks = TopLevelDestination.entries.associateWith { rememberNavBackStack(it.rootRoute) }
+            SideEffect { onStack(savedStacks.getValue(messages)) }
+            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { Content(savedStacks) }
+        }
+    }
+
+    @Test
+    fun openPrivateMessageEditRecoversSavedStateAfterRestore() {
+        val messages = TopLevelDestination.Messages
+        val thread = PrivateMessageThreadRoute(threadId = 42, page = 3)
+        val edit = PrivateMessageEditRoute(thread.threadId, thread.page, numreponse = 101)
+        lateinit var stack: NavBackStack<NavKey>
+        val restoration = StateRestorationTester(compose)
+        restoration.setMessagesContent { stack = it }
+        compose.runOnIdle { stack.addAll(listOf(thread, edit)) }
+        val original = compose.runOnIdle {
+            visits.getValue(messages).also {
+                assertEquals(edit, it.route)
+                it.offset.value = 83
+            }
+        }
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle {
+            val restored = visits.getValue(messages)
+            assertEquals(edit, restored.route)
+            assertNotSame(original.route, restored.route)
+            assertNotSame(original.model, restored.model)
+            assertEquals(83, restored.offset.value)
+        }
+    }
+
     @Test
     fun hiddenConversationSurvivesSavedStateRestoreAndAnEmptyActiveStackCanBeReseeded() {
         val messages = TopLevelDestination.Messages
         val thread = PrivateMessageThreadRoute(threadId = 42)
         lateinit var stack: NavBackStack<NavKey>
-        selected = messages
         val restoration = StateRestorationTester(compose)
-        restoration.setContent {
-            // Simulate process death even though the test activity itself survives.
-            val owner = remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
-            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
-            val savedStacks = TopLevelDestination.entries.associateWith { rememberNavBackStack(it.rootRoute) }
-            SideEffect { stack = savedStacks.getValue(messages) }
-            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { Content(savedStacks) }
-        }
+        restoration.setMessagesContent { stack = it }
         val originalStack = compose.runOnIdle { stack.also { it.add(thread) } }
         val reader = compose.runOnIdle {
             visits.getValue(messages).also {
