@@ -35,8 +35,8 @@ class RedfaceAccountMenuDismissTest {
     fun `a system gesture cancelling an outside press keeps the menu open`() {
         val popup = openMenu()
         val down = SystemClock.uptimeMillis()
-        popup.outside(down, MotionEvent.ACTION_DOWN)
-        popup.outside(down, MotionEvent.ACTION_CANCEL)
+        popup.press(down, MotionEvent.ACTION_DOWN)
+        popup.press(down, MotionEvent.ACTION_CANCEL)
         compose.onNode(isPopup()).assertExists()
     }
 
@@ -55,9 +55,9 @@ class RedfaceAccountMenuDismissTest {
         val flags = (popup.layoutParams as LayoutParams).flags
         assertEquals(0, flags and (LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL))
         val down = SystemClock.uptimeMillis()
-        popup.outside(down, MotionEvent.ACTION_DOWN, source)
+        popup.press(down, MotionEvent.ACTION_DOWN, source)
         compose.onNode(isPopup()).assertExists()
-        popup.outside(down, MotionEvent.ACTION_UP, source)
+        popup.press(down, MotionEvent.ACTION_UP, source)
         compose.onNode(isPopup()).assertDoesNotExist()
     }
 
@@ -66,11 +66,20 @@ class RedfaceAccountMenuDismissTest {
         val popup = openMenu()
         val down = SystemClock.uptimeMillis()
         val endX = -popup.width.toFloat()
-        popup.outside(down, MotionEvent.ACTION_DOWN)
-        popup.outside(down, MotionEvent.ACTION_MOVE, x = endX)
+        popup.press(down, MotionEvent.ACTION_DOWN)
+        popup.press(down, MotionEvent.ACTION_MOVE, x = endX)
         compose.onNode(isPopup()).assertExists()
-        popup.outside(down, MotionEvent.ACTION_UP, x = endX)
+        popup.press(down, MotionEvent.ACTION_UP, x = endX)
         compose.onNode(isPopup()).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an outside press released inside keeps the menu open`() {
+        val popup = openMenu()
+        val down = SystemClock.uptimeMillis()
+        popup.press(down, MotionEvent.ACTION_DOWN)
+        popup.press(down, MotionEvent.ACTION_UP, x = 1f)
+        compose.onNode(isPopup()).assertExists()
     }
 
     @Test
@@ -114,7 +123,7 @@ class RedfaceAccountMenuDismissTest {
         return popup
     }
 
-    private fun View.outside(down: Long, action: Int, source: Int = InputDevice.SOURCE_TOUCHSCREEN, x: Float = -1f) {
+    private fun View.press(down: Long, action: Int, source: Int = InputDevice.SOURCE_TOUCHSCREEN, x: Float = -1f) {
         compose.runOnIdle {
             val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, 1f, 0)
             try {

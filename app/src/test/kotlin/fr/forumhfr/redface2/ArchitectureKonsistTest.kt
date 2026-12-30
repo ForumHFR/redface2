@@ -93,7 +93,10 @@ class ArchitectureKonsistTest {
         assertTrue("Konsist must scan files outside RedfaceDropdownMenu", otherFiles.isNotEmpty())
 
         otherFiles.assertFalse { file ->
-            file.imports.any { it.name == "androidx.compose.material3.DropdownMenu" }
+            file.imports.any {
+                it.name == "androidx.compose.material3.DropdownMenu" ||
+                    it.name == "androidx.compose.material3.DropdownMenuPopup"
+            }
         }
     }
 
