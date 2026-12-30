@@ -1,13 +1,15 @@
 package fr.forumhfr.redface2.core.ui.account
 
-import android.view.MotionEvent
 import android.view.inspector.WindowInspector
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.window.isPopupLayout
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
@@ -29,7 +31,7 @@ class RedfaceAccountMenuBackTest {
     val compose = createComposeRule()
 
     @Test
-    fun `back can progress and be cancelled after the outside touch dismisses the menu`() =
+    fun `back can progress and be cancelled after the menu closes`() =
         checkBackAfterDismiss {
             onBackProgressed(BackEvent(40f, 100f, 0.5f, BackEvent.EDGE_LEFT))
             onBackCancelled()
@@ -37,7 +39,7 @@ class RedfaceAccountMenuBackTest {
 
     // Android 13 only reports the end of the gesture.
     @Test
-    fun `back can complete after the outside touch dismisses the menu`() =
+    fun `back can complete after the menu closes`() =
         checkBackAfterDismiss { onBackInvoked() }
 
     private fun checkBackAfterDismiss(gestureTail: OnBackAnimationCallback.() -> Unit) {
@@ -63,15 +65,10 @@ class RedfaceAccountMenuBackTest {
             // Android's BackProgressAnimator can keep calling this receiver after unregistration.
             val dispatcher = checkNotNull(popup.findOnBackInvokedDispatcher())
             val back = callInstanceMethod<OnBackAnimationCallback>(dispatcher, "getTopCallback")
-            back.onBackStarted(BackEvent(0f, 100f, 0f, BackEvent.EDGE_LEFT))
-            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, -1f, 100f, 0)
-            try {
-                popup.dispatchTouchEvent(down)
-            } finally {
-                down.recycle()
-            }
-            back
+            back.apply { onBackStarted(BackEvent(0f, 100f, 0f, BackEvent.EDGE_LEFT)) }
         }
+        // Close from inside the menu: how an outside press dismisses it is another matter (#1849).
+        compose.onNodeWithText("Diagnostic").performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle {
             assertFalse(popup.isAttachedToWindow)
             callback.gestureTail()
