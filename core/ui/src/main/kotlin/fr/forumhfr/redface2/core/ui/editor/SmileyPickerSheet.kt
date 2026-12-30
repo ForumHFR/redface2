@@ -269,7 +269,7 @@ internal data class SmileyPickerUiState(
     val initialFocusHandled: MutableState<Boolean>,
 )
 
-/** Read the dialog's locals, which replace the host's keyboard controller and focus manager. */
+/** Focus belongs to the dialog even when the host supplies a keyboard controller. */
 @Composable
 internal fun SmileyDetailFocusEffect(detail: EditorSmiley?, wikiAutofocus: MutableState<Boolean>) {
     val focusManager = LocalFocusManager.current

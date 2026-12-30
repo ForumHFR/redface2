@@ -27,6 +27,10 @@ dependencies {
 
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.material3)
+    constraints {
+        // #1842 — Prevent a back gesture crash after popup dismissal (b/515890298). Drop once Compose UI pulls 1.2.0+.
+        api(libs.androidx.navigationevent)
+    }
     // #1128 — shared photo / document picker launchers for every editor surface.
     implementation(libs.androidx.activity.compose)
     // #1040 — androidx.core.net.toUri for the shared image-menu host label and browser Intent.
