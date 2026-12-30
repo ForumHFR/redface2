@@ -12,7 +12,7 @@ internal fun Element.textareaValue(html: String): Result<String> {
     // Without an explicit end tag, jsoup can include the rest of the page in the message.
     val endTag = endSourceRange()
     if (!endTag.isTracked || endTag.isImplicit) {
-        return Result.failure(IllegalStateException("Unclosed textarea"))
+        return Result.failure(UnclosedTextareaException())
     }
     return Result.success(textareaText(html))
 }

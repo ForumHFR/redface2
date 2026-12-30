@@ -1,5 +1,6 @@
 package fr.forumhfr.redface2.core.parser.write
 
+import fr.forumhfr.redface2.core.parser.common.UnclosedTextareaException
 import java.io.File
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
@@ -16,14 +17,14 @@ class ReplyFormParserTest {
     fun `rejects an edit page cut inside the message`() {
         val html = readFixture("write_edit_form_test_post.html").substringBefore("</textarea>")
 
-        assertTrue(parser.parseEditPost(html).exceptionOrNull() is IllegalStateException)
+        assertTrue(parser.parseEditPost(html).exceptionOrNull() is UnclosedTextareaException)
     }
 
     @Test
     fun `reply never takes the rest of the page as the message`() {
         val html = readFixture("write_reply_form_open_topic.html").replaceFirst("</textarea>", "")
 
-        assertTrue(parser.parse(html).exceptionOrNull() is IllegalStateException)
+        assertTrue(parser.parse(html).exceptionOrNull() is UnclosedTextareaException)
     }
 
     @Test
@@ -44,7 +45,7 @@ class ReplyFormParserTest {
             .filter { (_, html) -> Jsoup.parse(html).selectFirst("form textarea[name=content_form]") != null }
             .toList()
 
-        assertTrue(forms.isNotEmpty())
+        assertTrue("Expected at least 34 captured forms, found ${forms.size}", forms.size >= 34)
         for ((name, html) in forms) assertTrue(name, parser.parse(html).isSuccess)
     }
 
