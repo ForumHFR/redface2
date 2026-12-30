@@ -2,7 +2,6 @@ package fr.forumhfr.redface2.core.ui
 
 import android.annotation.SuppressLint
 import android.view.MotionEvent
-import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.Composable
@@ -10,7 +9,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
@@ -36,37 +34,32 @@ fun RedfaceDropdownMenu(
         properties = PopupProperties(
             focusable = true,
             dismissOnClickOutside = false,
-            excludeFromSystemGesture = false,
         ),
     ) {
-        DismissOnOutsideTap(onDismissRequest)
+        DismissOnOutsideRelease(onDismissRequest)
         content()
     }
 }
 
 // Only the modal popup root sees touches outside the Compose content. A non-modal window
 // would get a single ACTION_OUTSIDE and let the press through to the screen underneath.
+// In split screen, a press in another app (ACTION_OUTSIDE) has no release here, so the menu stays open.
 @SuppressLint("ClickableViewAccessibility") // The menu exposes the equivalent Dismiss action to TalkBack.
 @Composable
-private fun DismissOnOutsideTap(onDismissRequest: () -> Unit) {
+private fun DismissOnOutsideRelease(onDismissRequest: () -> Unit) {
     val popup = LocalView.current.rootView
     val dismiss by rememberUpdatedState(onDismissRequest)
     DisposableEffect(popup) {
-        val slop = ViewConfiguration.get(popup.context).scaledTouchSlop
-        var down: Offset? = null
+        var pressedOutside = false
         popup.setOnTouchListener { view, event ->
-            val point = Offset(event.x, event.y)
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                down = point.takeIf { it.x < 0 || it.x >= view.width || it.y < 0 || it.y >= view.height }
-            }
-            val start = down ?: return@setOnTouchListener false
-            val withinSlop = (point - start).getDistance() <= slop
+            val outside = event.x < 0 || event.x >= view.width || event.y < 0 || event.y >= view.height
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) pressedOutside = outside
+            if (!pressedOutside) return@setOnTouchListener false
             when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> if (!withinSlop) down = null
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> down = null
+                MotionEvent.ACTION_CANCEL -> pressedOutside = false
                 MotionEvent.ACTION_UP -> {
-                    down = null
-                    if (withinSlop) dismiss()
+                    pressedOutside = false
+                    if (outside) dismiss()
                 }
             }
             true
