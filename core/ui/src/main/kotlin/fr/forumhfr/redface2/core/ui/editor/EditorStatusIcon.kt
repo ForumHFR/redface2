@@ -74,7 +74,7 @@ fun EditorStatusIcon(
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(label) } }, state = tooltip,
-        // Clear M3's merging anchor so the masked liveRegion stays unfocusable by screen readers in UI 1.13.1.
+        // UI 1.13.1: a non-merging leaf with only liveRegion is silent; clear M3's merging anchor/children.
         modifier = modifier.clearAndSetSemantics {
             liveRegion = LiveRegionMode.Polite
             if (visible) {

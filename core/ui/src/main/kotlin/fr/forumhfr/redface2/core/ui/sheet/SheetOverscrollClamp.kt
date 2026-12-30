@@ -17,8 +17,8 @@ import androidx.compose.ui.unit.Velocity
  *
  * With `skipPartiallyExpanded = true` a tall, scrollable sheet anchors at [SheetValue.Expanded].
  * In M3 1.4.0, residual upward scroll and fling velocity from the inner list could make the sheet's
- * spring overshoot the Expanded anchor. M3 1.5.0 and Foundation 1.13.1 bound nested scroll and fling
- * offsets to the anchors, so this guard may now be redundant. It intercepts only the scroll or fling
+ * spring overshoot the Expanded anchor. M3 1.5.0 bounds fling offsets to the anchors, so this guard
+ * may now be redundant (not yet checked on a device). It intercepts only the scroll or fling
  * residual — the upward leftover (`available.y < 0`) once `currentValue` is Expanded — and lets
  * everything else through: the content still scrolls both directions, swipe-down-to-dismiss and the
  * drag handle are untouched (deliberately no `onPreScroll` / `onPreFling`).
