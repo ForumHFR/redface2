@@ -17,7 +17,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -37,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.ui.R
+import fr.forumhfr.redface2.core.ui.RedfaceDropdownMenu
 
 /**
  * Horizontal Material 3 toolbar exposing the Phase 2B BBCode actions plus the
@@ -44,7 +44,7 @@ import fr.forumhfr.redface2.core.ui.R
  * caller never deals with raw tag strings.
  *
  * Layout : a horizontally-scrollable [Row] of [AssistChip]s for the fixed-tag
- * actions, followed by a single colour chip that opens a [DropdownMenu] with
+ * actions, followed by a single colour chip that opens a [RedfaceDropdownMenu] with
  * the MVP palette (#FF0000 / #0000FF / #008000 / #FF6600 / #808080). The
  * palette is small on purpose — a free-text hex picker is deferred.
  */
@@ -168,7 +168,7 @@ private fun ColorChip(
             border = AssistChipDefaults.assistChipBorder(enabled = true),
             modifier = Modifier.semantics { contentDescription = triggerDescription },
         )
-        DropdownMenu(
+        RedfaceDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.ui.R
+import fr.forumhfr.redface2.core.ui.RedfaceDropdownMenu
 import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
 
 /**
@@ -78,7 +78,7 @@ fun RedfaceAccountMenu(
             appearance = avatarAppearance,
             onClick = { expanded = true },
         )
-        DropdownMenu(
+        RedfaceDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
