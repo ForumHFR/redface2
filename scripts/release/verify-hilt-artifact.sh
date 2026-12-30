@@ -4,7 +4,7 @@
 # Contributions : annotations Hilt simples sur des déclarations de premier niveau
 # dans src/main/**/*.kt et .java, hors commentaires et littéraux. Liste fermée :
 # main est analysé ; test, androidTest, testFixtures et debug exacts sont ignorés.
-# Tout autre dossier src/<set> est refusé, même vide. AGP 9.5.0 interdit les noms
+# Tout autre dossier src/<set> est refusé, même vide. AGP 9.5.3 interdit les noms
 # de flavors identiques aux build types, ainsi que les préfixes test/androidTest
 # (vérification de son JAR par l'orchestrateur). debug exact est donc le build type
 # debug ; les releases ne compilent que des variantes <flavor>Release.

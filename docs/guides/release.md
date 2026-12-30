@@ -77,7 +77,7 @@ dossiers `src/<set>/` de chaque projet inclus :
   `screenshotTest`, `devRelease`, nom inconnu…) échoue, même vide ou sans Hilt :
   `::error::Hilt: source set <module>/src/<set> non supporté par la garde`.
 
-**Justification des exclusions :** le contrôle des noms dans AGP **9.5.0**, vérifié
+**Justification des exclusions :** le contrôle des noms dans AGP **9.5.3**, vérifié
 dans son JAR par l'orchestrateur de cette garde, interdit qu'un flavor porte le
 nom d'un build type (« ProductFlavor names cannot collide with BuildType names »)
 et interdit les préfixes `test` et `androidTest` (« … names cannot start with '%2$s' »).
