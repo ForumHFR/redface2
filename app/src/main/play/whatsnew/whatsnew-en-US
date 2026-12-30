@@ -1,5 +1,3 @@
-Redface 2 v0.78.1 — beta.
-- Updated the app's libraries: nothing should look different.
-- With the account or tab menu open, the back gesture now closes the menu only, not the app.
-- Replying and editing: a form received incomplete is refused instead of damaging the message.
-- Back: the screen follows your finger even while it is still opening.
+Redface 2 v0.78.2 — beta.
+- A little surprise for the holidays.
+- Settings: “Ugly Christmas sweater” is now “Special occasion themes”.

@@ -1,5 +1,3 @@
-Redface 2 v0.78.1 — bêta.
-- Mise à jour des bibliothèques de l'app : l'affichage ne doit pas changer.
-- Menu du compte ou des onglets ouvert : le geste de retour ferme seulement le menu, plus l'app.
-- Répondre et modifier : un formulaire reçu incomplet est refusé, au lieu d'abîmer le message.
-- Retour : l'écran suit le doigt même pendant son ouverture.
+Redface 2 v0.78.2 — bêta.
+- Une petite surprise pour les fêtes.
+- Réglages : « Pull moche de Noël » devient « Thèmes des grandes occasions ».
