@@ -50,6 +50,7 @@ updates:
           - "androidx.compose.material3*"
           - "androidx.lifecycle:*"
           - "androidx.navigation3:*"
+          - "androidx.navigationevent:*"
       androidx-core-storage:
         patterns:
           - "androidx.core:core-ktx"
@@ -92,6 +93,7 @@ updates:
           - "androidx.compose.material3*"
           - "androidx.lifecycle:*"
           - "androidx.navigation3:*"
+          - "androidx.navigationevent:*"
           - "androidx.core:core-ktx"
           - "androidx.room:*"
           - "com.squareup.okhttp3:*"
