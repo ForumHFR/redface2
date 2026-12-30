@@ -8,8 +8,17 @@ import org.jsoup.parser.Parser
 internal fun parseTextareaPage(html: String): Document =
     Jsoup.parse(html, "", Parser.htmlParser().setTrackPosition(true))
 
+internal fun Element.textareaValue(html: String): Result<String> {
+    // Without an explicit end tag, jsoup can include the rest of the page in the message.
+    val endTag = endSourceRange()
+    if (!endTag.isTracked || endTag.isImplicit) {
+        return Result.failure(IllegalStateException("Unclosed textarea"))
+    }
+    return Result.success(textareaText(html))
+}
+
 /** A leading newline belongs to the HFR message even when the HTML parser skips it (jsoup#2616). */
-internal fun Element.textareaValue(html: String): String {
+private fun Element.textareaText(html: String): String {
     val contentStart = sourceRange().endPos()
     // A lone newline leaves no text node. The next '<' then marks the closing tag, whose
     // endSourceRange() can start at the opening tag.

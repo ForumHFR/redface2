@@ -21,6 +21,20 @@ class TopicFormParserTest {
     private val parser = TopicFormParser()
 
     @Test
+    fun `rejects a first-post page cut inside the message`() {
+        val html = readFixture("write_edit_first_post_form.html").substringBefore("</textarea>")
+
+        assertTrue(parser.parseEditFirstPost(html).exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test
+    fun `new topic never takes the rest of the page as the message`() {
+        val html = readFixture("write_create_topic_form_android_cat.html").replaceFirst("</textarea>", "")
+
+        assertTrue(parser.parseNewTopic(html).exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test
     fun `parses the edit-first-post fixture verbatim`() {
         val form = parser.parseEditFirstPost(readFixture("write_edit_first_post_form.html")).getOrThrow()
 
