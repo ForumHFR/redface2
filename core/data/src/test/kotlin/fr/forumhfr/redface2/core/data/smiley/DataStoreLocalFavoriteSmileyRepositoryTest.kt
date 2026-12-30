@@ -154,6 +154,16 @@ class DataStoreLocalFavoriteSmileyRepositoryTest {
 
     @Test
     fun `export is a faithful serializable versioned document without account identity`() = runTest {
+        val frozen = """{"version":1,"favorites":[{"token":"[:fictif_b]","imageUrl":null,"addedAt":2000}],""" +
+            """"tombstones":[{"token":"[:fictif_a]","removedAt":3000}],"orderUpdatedAt":3000}"""
+        dataStore.edit { it[ownerKey(OWNER)] = frozen }
+        val restored = snapshot()
+        assertEquals(LocalFavoriteSmileySnapshot.CURRENT_VERSION, restored.version)
+        assertEquals(listOf(LocalFavoriteSmiley(B, null, 2_000)), restored.favorites)
+        assertEquals(listOf(LocalFavoriteSmileySnapshot.Tombstone(A, 3_000)), restored.tombstones)
+        assertEquals(3_000L, restored.orderUpdatedAt)
+
+        repository.clear(OWNER)
         repository.add(OWNER, A, "https://example.invalid/a")
         clock.now = 2_000
         repository.add(OWNER, B)
@@ -161,17 +171,15 @@ class DataStoreLocalFavoriteSmileyRepositoryTest {
         repository.remove(OWNER, A)
         val exported = snapshot()
 
-        assertEquals(LocalFavoriteSmileySnapshot.CURRENT_VERSION, exported.version)
-        assertEquals(listOf(LocalFavoriteSmiley(B, null, 2_000)), exported.favorites)
-        assertEquals(listOf(LocalFavoriteSmileySnapshot.Tombstone(A, 3_000)), exported.tombstones)
+        assertEquals(restored, exported)
         val encoded = json.encodeToString(exported)
         assertEquals(
             setOf("version", "favorites", "tombstones", "orderUpdatedAt"),
             json.parseToJsonElement(encoded).jsonObject.keys,
         )
         assertFalse(encoded.contains(OWNER, ignoreCase = true))
-        assertEquals(exported, json.decodeFromString<LocalFavoriteSmileySnapshot>(encoded))
-        assertEquals(encoded, rawDocument())
+        assertEquals(frozen, encoded)
+        assertEquals(frozen, rawDocument())
     }
 
     @Test

@@ -16,7 +16,7 @@ class PendingInlineQuoteRequestCodecTest {
         """"quotes":[{"numreponse":101,"page":2,"ref":null,"truncate":false}]}"""
 
     @Test
-    fun `v1 full and beginning decode and v2 round trips mixed bodies for the same post`() {
+    fun `v1 full and beginning decode and frozen v2 preserves mixed bodies for the same post`() {
         val full = PendingInlineQuoteRequest.Quote(101, 2)
         val beginning = full.copy(body = QuoteBody.Beginning)
         val excerpt = full.copy(body = QuoteBody.Excerpt("[spoiler]é 🐈[/spoiler]"))
@@ -26,9 +26,15 @@ class PendingInlineQuoteRequestCodecTest {
             PendingInlineQuoteRequestCodec.decode(document.replace("false", "true"), key).quotes,
         )
         val mixed = PendingInlineQuoteRequest(23, 35421, listOf(full, beginning, excerpt))
-        val encoded = PendingInlineQuoteRequestCodec.encode(mixed, key)
+        val frozen = """{"version":2,"scope":{"type":"topic","cat":23,"post":35421},"quotes":[""" +
+            """{"numreponse":101,"page":2,"ref":null,"body":{"type":"full","bbcode":null}},""" +
+            """{"numreponse":101,"page":2,"ref":null,"body":{"type":"beginning","bbcode":null}},""" +
+            """{"numreponse":101,"page":2,"ref":null,"body":{"type":"excerpt","bbcode":"[spoiler]é 🐈[/spoiler]"}}]}"""
+        val restored = PendingInlineQuoteRequestCodec.decode(frozen, key)
+        assertEquals(mixed, restored)
+        val encoded = PendingInlineQuoteRequestCodec.encode(restored, key)
+        assertEquals(frozen, encoded)
         assertFalse(encoded.contains("truncate"))
-        assertEquals(mixed, PendingInlineQuoteRequestCodec.decode(encoded, key))
         for (forbidden in listOf("author", "hash_check")) assertFalse(encoded.contains(forbidden))
     }
 
@@ -76,8 +82,12 @@ class PendingInlineQuoteRequestCodecTest {
             PendingInlineQuoteRequest.Quote(101, 2, 0),
             PendingInlineQuoteRequest.Quote(202, 4, 7, QuoteBody.Excerpt("MP")),
         ))
-        val raw = PendingInlineQuoteRequestCodec.encode(request, request.key)
-        assertEquals(request, PendingInlineQuoteRequestCodec.decode(raw, request.key))
+        val raw = """{"version":2,"scope":{"type":"private_message","cat":null,"post":42},"quotes":[""" +
+            """{"numreponse":101,"page":2,"ref":0,"body":{"type":"full","bbcode":null}},""" +
+            """{"numreponse":202,"page":4,"ref":7,"body":{"type":"excerpt","bbcode":"MP"}}]}"""
+        val restored = PendingInlineQuoteRequestCodec.decode(raw, request.key)
+        assertEquals(request, restored)
+        assertEquals(raw, PendingInlineQuoteRequestCodec.encode(restored, request.key))
         assertEquals("mpreply:42", request.key)
         val legacyMp = document.replace("topic","private_message").replace(""""cat":23,""", "")
             .replace("35421", "42").replace(""""ref":null""", """"ref":7""").replace("false", "true")

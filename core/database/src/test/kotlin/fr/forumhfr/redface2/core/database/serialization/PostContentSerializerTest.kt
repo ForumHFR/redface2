@@ -4,7 +4,6 @@ import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
-import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -49,158 +48,42 @@ class PostContentSerializerTest {
      */
     @Test
     fun `frozen fixture decodes to the expected AST and re-encodes byte-identical`() {
-        val frozen = minifiedJson(
-            """
-            {
-              "blocks": [
-                {
-                  "type": "fr.forumhfr.redface2.core.model.PostBlock.Paragraph",
-                  "inlines": [
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                      "value": "hello"
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.LineBreak"
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Strong",
-                      "children": [
-                        {
-                          "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                          "value": "bold"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Emphasis",
-                      "children": [
-                        {
-                          "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                          "value": "em"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Underline",
-                      "children": [
-                        {
-                          "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                          "value": "under"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Strike",
-                      "children": [
-                        {
-                          "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                          "value": "strike"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Color",
-                      "colorHex": "#FF0000",
-                      "children": [
-                        {
-                          "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                          "value": "red"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Link",
-                      "url": "https://example.invalid",
-                      "children": [
-                        {
-                          "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                          "value": "link"
-                        }
-                      ]
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.InlineImage",
-                      "url": "https://example.invalid/i.png",
-                      "description": "alt"
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Smiley",
-                      "kind": {
-                        "type": "fr.forumhfr.redface2.core.model.SmileyKind.Builtin",
-                        "code": ":jap:"
-                      },
-                      "imageUrl": "https://forum-images.hardware.fr/icones/smilies/jap.gif"
-                    },
-                    {
-                      "type": "fr.forumhfr.redface2.core.model.PostInline.Smiley",
-                      "kind": {
-                        "type": "fr.forumhfr.redface2.core.model.SmileyKind.Perso",
-                        "name": "ouich"
-                      },
-                      "imageUrl": "https://forum-images.hardware.fr/images/perso/ouich.gif"
-                    }
-                  ]
-                },
-                {
-                  "type": "fr.forumhfr.redface2.core.model.PostBlock.Quote",
-                  "author": "alice",
-                  "numreponse": 100,
-                  "page": 2,
-                  "content": {
-                    "blocks": [
-                      {
-                        "type": "fr.forumhfr.redface2.core.model.PostBlock.Paragraph",
-                        "inlines": [
-                          {
-                            "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                            "value": "quoted"
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                },
-                {
-                  "type": "fr.forumhfr.redface2.core.model.PostBlock.Spoiler",
-                  "label": "secret",
-                  "content": {
-                    "blocks": [
-                      {
-                        "type": "fr.forumhfr.redface2.core.model.PostBlock.Paragraph",
-                        "inlines": [
-                          {
-                            "type": "fr.forumhfr.redface2.core.model.PostInline.Text",
-                            "value": "hidden"
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                },
-                {
-                  "type": "fr.forumhfr.redface2.core.model.PostBlock.Image",
-                  "url": "https://example.invalid/i.png",
-                  "description": "block alt"
-                },
-                {
-                  "type": "fr.forumhfr.redface2.core.model.PostBlock.Fixed",
-                  "text": "indented line\nsecond line"
-                },
-                {
-                  "type": "fr.forumhfr.redface2.core.model.PostBlock.CodeBlock",
-                  "text": "println(\"hi\")",
-                  "language": "kotlin"
-                },
-                {
-                  "type": "fr.forumhfr.redface2.core.model.PostBlock.CodeBlock",
-                  "text": "no lang here",
-                  "language": null
-                }
-              ]
-            }
-            """,
-        )
+        val frozen = """{"blocks":[{"type":"fr.forumhfr.redface2.core.model.PostBlock.Paragraph","inlines":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"hello"},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.LineBreak"},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Strong","children":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"bold"}]},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Emphasis","children":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"em"}]},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Underline","children":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"under"}]},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Strike","children":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"strike"}]},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Color","colorHex":"#FF0000","children":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"red"}]},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Link","url":"https://example.invalid",""" +
+            """"children":[{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"link"}]},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.InlineImage",""" +
+            """"url":"https://example.invalid/i.png","description":"alt"},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Smiley","kind":""" +
+            """{"type":"fr.forumhfr.redface2.core.model.SmileyKind.Builtin","code":":jap:"},""" +
+            """"imageUrl":"https://forum-images.hardware.fr/icones/smilies/jap.gif"},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Smiley","kind":""" +
+            """{"type":"fr.forumhfr.redface2.core.model.SmileyKind.Perso","name":"ouich"},""" +
+            """"imageUrl":"https://forum-images.hardware.fr/images/perso/ouich.gif"}]},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.Quote","author":"alice",""" +
+            """"numreponse":100,"page":2,"content":{"blocks":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.Paragraph","inlines":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"quoted"}]}]}},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.Spoiler","label":"secret","content":{"blocks":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.Paragraph","inlines":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"hidden"}]}]}},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.Image",""" +
+            """"url":"https://example.invalid/i.png","description":"block alt"},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.Fixed","text":"indented line\nsecond line"},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.CodeBlock","text":"println(\"hi\")",""" +
+            """"language":"kotlin"},""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostBlock.CodeBlock","text":"no lang here","language":null}]}"""
 
         val decoded = PostContentSerializer.decode(frozen)
 
@@ -300,6 +183,4 @@ class PostContentSerializerTest {
             PostBlock.CodeBlock(text = "no lang here", language = null),
         ),
     )
-
-    private fun minifiedJson(value: String): String = Json.parseToJsonElement(value.trimIndent()).toString()
 }

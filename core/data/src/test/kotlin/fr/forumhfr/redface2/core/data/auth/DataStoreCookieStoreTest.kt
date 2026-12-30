@@ -174,34 +174,38 @@ class DataStoreCookieStoreTest {
      * user manipulating the file) still decodes to a usable cookie.
      */
     @Test
-    fun `legacy persisted payload with the historical key set still decodes`() =
+    fun `frozen session cookies restore their scope and re-encode byte-identical`() =
         runTest(UnconfinedTestDispatcher()) {
-            val farFuture = System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000
-            val historicalJson = """
-                [
-                  {
-                    "name": "md_user",
-                    "value": "xaat",
-                    "domain": "forum.hardware.fr",
-                    "path": "/",
-                    "expiresAt": $farFuture,
-                    "secure": true,
-                    "httpOnly": true,
-                    "hostOnly": true
-                  }
-                ]
-            """.trimIndent()
-            dataStore.edit { prefs ->
-                prefs[stringPreferencesKey(DataStoreCookieStore.KEY_SESSION_COOKIES)] = historicalJson
-            }
+            val key = stringPreferencesKey("session_cookies")
+            val frozen = """[{"name":"md_user","value":"TestUser","domain":"forum.hardware.fr","path":"/",""" +
+                """"expiresAt":4102444800000,"secure":true,"httpOnly":false,"hostOnly":true},""" +
+                """{"name":"md_pass","value":"deadbeef","domain":"forum.hardware.fr","path":"/",""" +
+                """"expiresAt":4102444800000,"secure":true,"httpOnly":true,"hostOnly":false}]"""
+            dataStore.edit { it[key] = frozen }
 
-            store.observe().test {
-                val cookies = awaitItem()
-                assertEquals(1, cookies.size)
-                assertEquals("md_user", cookies.single().name)
-                assertEquals("xaat", cookies.single().value)
-                cancelAndIgnoreRemainingEvents()
-            }
+            val mdUser = Cookie.Builder()
+                .name("md_user")
+                .value("TestUser")
+                .hostOnlyDomain("forum.hardware.fr")
+                .path("/")
+                .expiresAt(4_102_444_800_000L)
+                .secure()
+                .build()
+            val mdPass = Cookie.Builder()
+                .name("md_pass")
+                .value("deadbeef")
+                .domain("forum.hardware.fr")
+                .path("/")
+                .expiresAt(4_102_444_800_000L)
+                .secure()
+                .httpOnly()
+                .build()
+            val restored = store.observe().first()
+            assertEquals(listOf(mdUser, mdPass), restored)
+
+            store.clear()
+            store.save(restored)
+            assertEquals(frozen, dataStore.data.first()[key])
         }
 
     @Test

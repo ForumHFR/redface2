@@ -160,7 +160,10 @@ class TopicMappersPollTest {
     }
 
     @Test
-    fun `server poll metadata survives the JSON cache round-trip (#1170)`() {
+    fun `frozen poll JSON restores server metadata and re-encodes byte-identical (#1170)`() {
+        val frozen = """{"question":"Harness?","options":[{"text":"Open source","votes":1,"percentage":100.0}],""" +
+            """"multipleChoice":false,"totalVotes":1,"hasVoted":false,"resultsAvailable":true,""" +
+            """"maxSelections":null,"closed":true,"canClose":false,"expiresAt":"2027-01-01T12:00","blankVotes":0}"""
         val poll = Poll(
             question = "Harness?",
             options = listOf(PollOption("Open source", votes = 1, percentage = 100f)),
@@ -172,14 +175,19 @@ class TopicMappersPollTest {
             blankVotes = 0,
         )
 
-        val (entity, posts) = TopicMappers.toEntities(
-            topicWith(poll),
-            Instant.EPOCH,
-            FetchMode.AUTHENTICATED,
-        )
-        val restored = TopicMappers.toDomain(entity, posts)
+        val (entity, posts) = TopicMappers.toEntities(topicWith(null), Instant.EPOCH, FetchMode.AUTHENTICATED)
+        val restored = TopicMappers.toDomain(entity.copy(pollJson = frozen), posts)
 
         assertEquals(poll, restored.poll)
+        assertEquals(frozen, TopicMappers.toEntities(restored, Instant.EPOCH, FetchMode.AUTHENTICATED).first.pollJson)
+    }
+
+    @Test
+    fun `a corrupt poll leaves the cached topic readable without a poll`() {
+        val topic = topicWith(null)
+        val (entity, posts) = TopicMappers.toEntities(topic, Instant.EPOCH, FetchMode.AUTHENTICATED)
+
+        assertEquals(topic, TopicMappers.toDomain(entity.copy(pollJson = """{"options":["""), posts))
     }
 
     @Test
