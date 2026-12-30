@@ -1,7 +1,5 @@
-Redface 2 v0.78.0 — beta.
-- Switching tabs now keeps your page and reading position in a topic or private conversation, and refreshes categories and the inbox.
-- Private messages received while away are no longer marked read by mistake.
-- Forum: category lists now show the last poster, like the flags list.
-- Polls: readable result bars, and long options are shown in full.
-- Flags: read topics are faded and titles are no longer bold (optional).
-- Settings: search now covers sub-pages.
+Redface 2 v0.78.1 — beta.
+- Updated the app's libraries: nothing should look different.
+- With the account or tab menu open, the back gesture now closes the menu only, not the app.
+- Replying and editing: a form received incomplete is refused instead of damaging the message.
+- Back: the screen follows your finger even while it is still opening.
