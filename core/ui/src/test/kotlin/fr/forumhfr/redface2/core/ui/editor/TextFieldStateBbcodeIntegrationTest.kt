@@ -114,7 +114,7 @@ class TextFieldStateBbcodeIntegrationTest {
         field().performTextInput("un nom")
         listOf(TextRange(3), TextRange(6, 3)).forEach { selection ->
             // performTextInputSelection sends (min, max), so it cannot pose a reversed range.
-            // Foundation 1.12.1 records both endpoints and undo restores them unchanged.
+            // Foundation 1.13.1 records both endpoints and undo restores them unchanged.
             change { state.edit { this.selection = selection } }
             assertValue("un nom", selection)
             change { state.editBbcode { text, start, end ->

@@ -16,9 +16,9 @@ import androidx.compose.ui.unit.Velocity
  * #1193 — directional clamp for a `ModalBottomSheet`'s residual top overscroll.
  *
  * With `skipPartiallyExpanded = true` a tall, scrollable sheet anchors at [SheetValue.Expanded].
- * Once its inner Lazy list is already at its top butée, any remaining UPWARD scroll delta / fling
- * velocity bubbles out to the sheet's own nested-scroll connection, whose M3 1.4.0 spring settle
- * overshoots ABOVE the Expanded anchor and oscillates. This connection swallows exactly that
+ * In M3 1.4.0, residual upward scroll and fling velocity from the inner list could make the sheet's
+ * spring overshoot the Expanded anchor. M3 1.5.0 and Foundation 1.13.1 bound nested scroll and fling
+ * offsets to the anchors, so this guard may now be redundant. It intercepts only the scroll or fling
  * residual — the upward leftover (`available.y < 0`) once `currentValue` is Expanded — and lets
  * everything else through: the content still scrolls both directions, swipe-down-to-dismiss and the
  * drag handle are untouched (deliberately no `onPreScroll` / `onPreFling`).

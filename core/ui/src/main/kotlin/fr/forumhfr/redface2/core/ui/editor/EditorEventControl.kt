@@ -128,7 +128,7 @@ private fun EditorEvent?.controlTint(): Color = when {
 
 @Composable
 private fun rememberEventAnnouncement(event: EditorEvent?, name: String): Boolean {
-    // Track operations across masking/absence; UI 1.12.1 still sends non-live description changes.
+    // Track operations across masking/absence. UI 1.13.1 still sends non-live description changes.
     val announced = remember { mutableSetOf<Pair<EditorSession, OperationRef>>() }
     val operation = event?.key?.let { it.session to it.operation }
     val inProgress = event?.content is EditorEventContent.InProgress
