@@ -3,6 +3,9 @@ package fr.forumhfr.redface2.navigation
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -16,9 +19,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -29,6 +35,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
 import fr.forumhfr.redface2.feature.flags.FlagTopicReturn
 import org.junit.Assert.assertEquals
@@ -59,6 +68,8 @@ class TabNavDisplayTest {
     private var hostValue by mutableStateOf(1)
     private val visits = mutableMapOf<TopLevelDestination, Visit>()
     private val currentAtDisposal = mutableMapOf<TopLevelDestination, Boolean>()
+    private lateinit var back: OnBackPressedDispatcher
+    private lateinit var events: NavigationEventDispatcher
 
     private class ReaderModel : ViewModel() {
         var page = 1
@@ -83,7 +94,7 @@ class TabNavDisplayTest {
         TabNavDisplay(backStacks, selected, versions, onRootBack = {}) { tab, stack, route, isCurrent ->
             if (route is TopicRoute || route is PrivateMessageThreadRoute || route is PrivateMessageEditRoute) {
                 // Give the exit slide a nonzero distance so it can outlast the fade.
-                Spacer(Modifier.fillMaxSize())
+                Spacer(Modifier.fillMaxSize().testTag("$tab:$route"))
                 val factory = remember { viewModelFactory { initializer { ReaderModel() } } }
                 val model = viewModel<ReaderModel>(factory = factory)
                 ActivePageEffects(isCurrent(), model.prefetch::add)
@@ -99,6 +110,170 @@ class TabNavDisplayTest {
                     onDispose { currentAtDisposal[tab] = isCurrent() }
                 }
             }
+        }
+    }
+
+    @Test
+    fun twoRapidBackPressesRestoreTheReader() = checkRapidBack(2)
+
+    @Test
+    fun threeRapidBackPressesRestoreTheReader() = checkRapidBack(3)
+
+    private fun checkRapidBack(count: Int) {
+        val reader = openReader()
+        val leaving = List(count) { index -> pushTopic(topic.post + index + 1) }
+
+        compose.mainClock.autoAdvance = false
+        leaving.asReversed().forEach { startPop(it) }
+        compose.mainClock.autoAdvance = true
+
+        assertReaderRestored(reader)
+        leaving.forEach { assertPopped(it) }
+    }
+
+    @Test
+    fun cancellingPredictiveBackDuringEntryKeepsTheEnteringReader() {
+        val reader = openReader()
+        val entering = startPredictiveBackDuringEntry()
+
+        compose.runOnIdle { back.dispatchOnBackCancelled() }
+        compose.mainClock.autoAdvance = true
+
+        assertCurrent(entering)
+        compose.runOnIdle {
+            assertEquals(listOf(FlagsListRoute, topic, entering.route), stacks.getValue(flags).toList())
+            assertFalse(reader.model.cleared)
+            assertFalse(reader.isCurrent())
+        }
+    }
+
+    @Test
+    fun completingPredictiveBackDuringEntryPopsOnlyTheEnteringReader() {
+        val reader = openReader()
+        val entering = startPredictiveBackDuringEntry()
+
+        compose.runOnIdle { back.onBackPressed() }
+        compose.mainClock.autoAdvance = true
+
+        assertReaderRestored(reader)
+        assertPopped(entering)
+    }
+
+    @Test
+    fun switchingTabsDuringBackKeepsThePoppedStackAndReadingPosition() {
+        stacks.getValue(forum).add(topic)
+        val reader = openReader()
+        val leaving = pushTopic(topic.post + 1)
+
+        compose.mainClock.autoAdvance = false
+        startPop(leaving)
+        compose.runOnIdle { selected = forum }
+        compose.mainClock.autoAdvance = true
+
+        compose.onNodeWithTag("$forum:$topic").assertIsDisplayed()
+        assertPopped(leaving)
+        compose.runOnIdle {
+            assertEquals(listOf(FlagsListRoute, topic), stacks.getValue(flags).toList())
+            assertFalse(reader.isCurrent())
+            assertFalse(reader.model.cleared)
+            val other = visits.getValue(forum)
+            assertTrue(other.isCurrent())
+            assertNotSame(reader.model, other.model)
+            selected = flags
+        }
+        assertReaderRestored(reader)
+    }
+
+    private fun openReader(): Visit {
+        stacks.getValue(flags).add(topic)
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            events = checkNotNull(LocalNavigationEventDispatcherOwner.current).navigationEventDispatcher
+            Content()
+        }
+        return compose.runOnIdle {
+            visits.getValue(flags).also {
+                it.model.page = 4
+                it.offset.value = 127
+            }
+        }
+    }
+
+    private fun pushTopic(post: Int): Visit {
+        val route = topic.copy(post = post)
+        compose.runOnIdle { stacks.getValue(flags).add(route) }
+        if (!compose.mainClock.autoAdvance) advanceIntoTransition()
+        return compose.runOnIdle { visits.getValue(flags).also { assertEquals(route, it.route) } }
+    }
+
+    private fun advanceIntoTransition() {
+        compose.waitForIdle() // Deliver the state change before advancing the frozen clock.
+        compose.mainClock.advanceTimeBy(64)
+    }
+
+    private fun startPop(leaving: Visit) {
+        compose.runOnIdle {
+            assertSame(leaving.model, visits.getValue(flags).model)
+            back.onBackPressed()
+        }
+        advanceIntoTransition()
+        // The next action must reach the new reader while the old one is still exiting.
+        compose.onNodeWithTag("$flags:${leaving.route}").assertExists()
+        compose.runOnIdle {
+            assertFalse(leaving.isCurrent())
+            assertTrue(visits.getValue(flags).isCurrent())
+        }
+    }
+
+    private fun startPredictiveBackDuringEntry(): Visit {
+        compose.mainClock.autoAdvance = false
+        val entering = pushTopic(topic.post + 1)
+        compose.runOnIdle {
+            // ActivePageEffects only enables prefetch once the reader has resumed.
+            assertFalse(entering.model.prefetch.contains(true))
+            back.dispatchOnBackStarted(BackEventCompat(0f, 100f, 0f, BackEventCompat.EDGE_LEFT))
+        }
+        advanceIntoTransition()
+        compose.runOnIdle {
+            back.dispatchOnBackProgressed(BackEventCompat(0f, 100f, 0.6f, BackEventCompat.EDGE_LEFT))
+        }
+        advanceIntoTransition()
+        compose.runOnIdle {
+            // A missed gesture would make cancellation indistinguishable from an ordinary push.
+            val state = events.transitionState.value
+            assertTrue(state is NavigationEventTransitionState.InProgress && state.latestEvent.progress > 0f)
+            assertEquals(listOf(FlagsListRoute, topic, entering.route), stacks.getValue(flags).toList())
+        }
+        return entering
+    }
+
+    private fun assertCurrent(original: Visit) {
+        compose.onNodeWithTag("$flags:${original.route}").assertIsDisplayed()
+        compose.runOnIdle {
+            val current = visits.getValue(flags)
+            assertSame(NavigationEventTransitionState.Idle, events.transitionState.value)
+            assertEquals(original.route, current.route)
+            assertTrue(current.isCurrent())
+            assertSame(original.model, current.model)
+            assertFalse(current.model.cleared)
+            assertEquals(true, current.model.prefetch.lastOrNull())
+        }
+    }
+
+    private fun assertReaderRestored(reader: Visit) {
+        compose.runOnIdle {
+            assertEquals(listOf(FlagsListRoute, topic), stacks.getValue(flags).toList())
+            assertEquals(4, reader.model.page)
+            assertEquals(127, visits.getValue(flags).offset.value)
+        }
+        assertCurrent(reader)
+    }
+
+    private fun assertPopped(leaving: Visit) {
+        compose.onNodeWithTag("$flags:${leaving.route}").assertDoesNotExist()
+        compose.runOnIdle {
+            assertFalse(leaving.isCurrent())
+            assertTrue(leaving.model.cleared)
         }
     }
 
