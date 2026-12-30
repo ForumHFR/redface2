@@ -1,8 +1,8 @@
 package fr.forumhfr.redface2.core.parser.topic
 
-import org.jsoup.Jsoup
+import fr.forumhfr.redface2.core.parser.common.parseTextareaPage
+import fr.forumhfr.redface2.core.parser.common.textareaValue
 import org.jsoup.nodes.Element
-import org.jsoup.parser.Parser
 
 /** Parses the anonymous HTML response from `viewbbcode.php`. */
 class ViewBbcodeParser {
@@ -15,7 +15,7 @@ class ViewBbcodeParser {
     }
 
     fun parse(html: String): Result {
-        val document = Jsoup.parse(html, "", Parser.htmlParser().setTrackPosition(true))
+        val document = parseTextareaPage(html)
         val body = document.body()
         val textareas = document.select("textarea")
         val error = body.selectFirst(".mesdiscussions > .hop")
@@ -30,8 +30,7 @@ class ViewBbcodeParser {
             document.title() != PAGE_TITLE -> Result.UnexpectedPage
             textareas.isEmpty() && body.isEmptySourcePage() -> Result.NotFound
             textarea != null && textarea.isSourceField() -> {
-                // Jsoup has already decoded HTML entities. Preserve the original spacing.
-                Result.Found(textarea.wholeText().replace("\r\n", "\n"))
+                Result.Found(textarea.textareaValue(html).replace("\r\n", "\n"))
             }
             else -> Result.UnexpectedPage
         }

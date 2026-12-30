@@ -22,6 +22,7 @@ import fr.forumhfr.redface2.core.parser.mpstorage.MpStorageParser
 import fr.forumhfr.redface2.core.parser.write.ReplyFormParser
 import io.mockk.every
 import io.mockk.mockk
+import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -39,6 +40,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,9 +49,9 @@ import org.junit.Test
 
 /**
  * MPStorage read pipeline + the opt-in verify-after-write WRITE path (#6, ADR-014 §4) over a
- * [MockWebServer]. The READ tests use real parsers + fixtures; the WRITE tests script the edit-form
- * parse (mockk over [ReplyFormParser]) so the GET / RE-GET round-trip is controllable without a real
- * HFR document — the write contract is NOT OBSERVED LIVE.
+ * [MockWebServer]. Most WRITE tests script the edit-form parse (mockk over [ReplyFormParser]).
+ * The restore test uses a captured form so a lossy parse cannot silently corrupt the backup.
+ * The write contract is NOT OBSERVED LIVE.
  *
  * The opt-in preference defaults OFF : the very first thing the write path checks. A real POST never
  * fires unless the test flips it on AND the mutation actually changes the document.
@@ -473,40 +475,43 @@ class DefaultMpStorageRepositoryTest {
 
     @Test
     fun `writeBackFlag restores the backup when the re-read is CORRUPTED (truncated, not valid JSON)`() = runTest {
-        val raw = """{ "data": [ { "version": "0.1", "mpFlags": { "list": [] } } ] }"""
-        // GET = backup ; RE-GET after POST = a TRUNCATED/non-JSON body (real corruption, the HFR
-        // non-UTF-8 truncation) ; RE-GET after restore = the backup. Only corruption restores — a valid
-        // but different envelope is kept (see the concurrent-write test below).
-        repository = buildRepository(
-            replyFormParser = mockk {
-                every { parse(any()) } returnsMany listOf(
-                    Result.success(storageForm(initialContent = raw)), // GET (backup)
-                    Result.success(storageForm(initialContent = "{ \"data\": [ { \"versi")), // truncated → corrupt
-                    Result.success(storageForm(initialContent = raw)), // verify after restore (OK)
-                )
-            },
-        )
+        // A literal &lt; catches double decoding. Only the mutation may compact structural whitespace.
+        val note = "été  & <tag>  \\\"l'été\\\"\u00a0+ &lt;\\nfin  "
+        val stamp = """"sourceName":"DTCloud","lastUpdate":1"""
+        val compact = """{$stamp,"other":{"note":"$note"},"data":[{"version":"0.1",$stamp,"mpFlags":{""" +
+            """$stamp,"list":[{"post":42,"page":1,"href":"t5","uri":null,"extra":"$note"}]}}]}"""
+        val raw = "\n  " + compact.replace("\"data\":", "\n  \"data\":") + "\n  "
+        val expected = compact.replace("\"page\":1", "\"page\":2")
+            .replace(stamp, """"sourceName":"Redface2","lastUpdate":${fixedClock.millis()}""")
+        val truncated = expected.dropLast(1)
+        val backupForm = capturedStorageEditForm(raw)
         preferences.enabled.value = true
-        locationStore.saved[OWNER] = STORAGE_LOCATION
-        server.enqueue(MockResponse().setBody(storageEditFormHtml(raw))) // GET edit form
+        locationStore.saved[OWNER] = MpStorageLocation(threadId = 3000003, numreponse = 1980000301)
+        server.enqueue(MockResponse().setBody(backupForm))
         server.enqueue(MockResponse().setBody("<html><body>ok</body></html>")) // POST mutation
-        server.enqueue(MockResponse().setBody(storageEditFormHtml("{}"))) // RE-GET (mismatch)
+        server.enqueue(MockResponse().setBody(capturedStorageEditForm(truncated)))
         server.enqueue(MockResponse().setBody("<html><body>ok</body></html>")) // POST restore
-        server.enqueue(MockResponse().setBody(storageEditFormHtml(raw))) // RE-GET (restored)
+        server.enqueue(MockResponse().setBody(backupForm))
 
-        val result = repository.writeBackFlag(MpStorageFlagEntry(threadId = 99, page = 1, numreponse = 1, uri = null))
+        val result = repository.writeBackFlag(MpStorageFlagEntry(threadId = 42, page = 2, numreponse = 5, uri = null))
 
-        assertTrue(result is MpStorageWriteResult.VerificationFailedRestored)
+        assertEquals(
+            MpStorageWriteResult.VerificationFailedRestored(expected.toByteArray().size, truncated.toByteArray().size),
+            result,
+        )
         // GET + POST + RE-GET + restore POST + RE-GET = 5 requests.
         assertEquals(5, server.requestCount)
         server.takeRequest() // GET
-        assertEquals("POST", server.takeRequest().method) // mutation POST
+        val mutationPost = server.takeRequest()
+        assertEquals("POST", mutationPost.method)
+        val mutationBody = formFields(mutationPost.body.readUtf8())
+        assertArrayEquals(expected.toByteArray(), mutationBody.getValue("content_form").toByteArray())
         server.takeRequest() // verify RE-GET
         val restorePost = server.takeRequest()
         assertEquals("POST", restorePost.method)
         // The restore re-POSTs the verbatim backup through the same guarded builder.
         val restoreBody = formFields(restorePost.body.readUtf8())
-        assertEquals(raw, restoreBody["content_form"])
+        assertArrayEquals(raw.toByteArray(), restoreBody.getValue("content_form").toByteArray())
         assertEquals(HfrConstants.MP_STORAGE_SUBJECT_HASH, restoreBody["sujet"])
     }
 
@@ -612,6 +617,20 @@ class DefaultMpStorageRepositoryTest {
             isAnonymous = false,
             initialContent = initialContent,
         )
+
+    private fun capturedStorageEditForm(content: String): String {
+        val name = "private_message_edit_first_post_form.html"
+        val form = listOf(
+            File("../parser/src/test/resources/fixtures", name),
+            File("core/parser/src/test/resources/fixtures", name),
+        ).first { it.isFile }.readText().replace("Sujet prive de test", HfrConstants.MP_STORAGE_SUBJECT_HASH)
+        // Keep jsoup out of the input preparation so it cannot hide a change in entity handling.
+        val textarea = Regex("""<textarea[^>]*name="content_form"[^>]*>(.*?)</textarea>""", RegexOption.DOT_MATCHES_ALL)
+        val range = requireNotNull(textarea.find(form)?.groups?.get(1)).range
+        val escaped = content.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
+            .replace("'", "&#039;").replace("\u00a0", "&nbsp;")
+        return form.replaceRange(range, escaped)
+    }
 
     /** Minimal edit-form HTML carrying [content] in the `content_form` textarea (only used by the real parser). */
     private fun storageEditFormHtml(content: String): String =
