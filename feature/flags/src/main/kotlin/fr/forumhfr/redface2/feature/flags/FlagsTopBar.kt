@@ -22,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
+import fr.forumhfr.redface2.core.ui.RedfaceDropdownMenu
 import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import java.time.Instant
 import java.time.LocalDate
@@ -267,7 +267,7 @@ private fun LeftContainer(
                 )
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        RedfaceDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             TabPickerMenuItems(
                 state = state,
                 onSelectTab = {
