@@ -1,7 +1,7 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.4.21"
-ksp = "2.3.12"
+ksp = "2.3.16"
 hilt = "2.60.1"
 hilt-navigation-compose = "1.4.0"
 android-minSdk = "29"
@@ -39,7 +39,7 @@ androidx-tracing = "2.0.5"
 # redface.android.roborazzi forwards record/verify system properties to unit tests.
 # -Proborazzi.mode=verify (default) compares versioned src/test/screenshots references;
 # -Proborazzi.mode=record explicitly updates them. @GraphicsMode(NATIVE) is required.
-roborazzi = "1.77.0"
+roborazzi = "1.84.0"
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
