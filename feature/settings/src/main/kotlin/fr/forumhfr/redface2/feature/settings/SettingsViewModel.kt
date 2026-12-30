@@ -413,7 +413,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.LightSurfaceToneChanged -> updateLightSurfaceTone(intent.tone)
             is SettingsIntent.DarkSurfaceToneChanged -> updateDarkSurfaceTone(intent.tone)
             is SettingsIntent.DynamicColorEnabledChanged -> updateDynamicColor(intent.enabled)
-            is SettingsIntent.ChristmasSweaterChanged ->
+            is SettingsIntent.SeasonalLooksChanged ->
                 updateThemeColorPreferences { it.copy(christmasSweater = intent.enabled) }
             is SettingsIntent.AlwaysAskLinkAppChanged -> updateAlwaysAskLinkApp(intent.enabled)
             is SettingsIntent.TopicTopBarAutoHideChanged -> updateTopicTopBarAutoHide(intent.enabled)

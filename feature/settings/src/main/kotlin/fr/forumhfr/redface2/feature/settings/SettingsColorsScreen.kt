@@ -49,8 +49,8 @@ import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
-import fr.forumhfr.redface2.core.domain.preferences.christmasSweaterActive
 import fr.forumhfr.redface2.core.domain.preferences.isChristmasSeason
+import fr.forumhfr.redface2.core.domain.preferences.seasonalLook
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
@@ -149,11 +149,11 @@ internal fun SettingsColorsContent(
             )
             environment.today?.takeIf(::isChristmasSeason)?.let { today ->
                 ColorsToggleRow(
-                    title = stringResource(R.string.settings_colors_christmas_title),
-                    description = stringResource(R.string.settings_colors_christmas_description),
-                    checked = state.themeColorPreferences.christmasSweaterActive(today),
+                    title = stringResource(R.string.settings_colors_seasonal_title),
+                    description = stringResource(R.string.settings_colors_seasonal_description),
+                    checked = state.themeColorPreferences.seasonalLook(today) != null,
                     enabled = state.canChangeThemeColors,
-                    onCheckedChange = { callbacks.onIntent(SettingsIntent.ChristmasSweaterChanged(it)) },
+                    onCheckedChange = { callbacks.onIntent(SettingsIntent.SeasonalLooksChanged(it)) },
                 )
             }
             SettingsSectionTitle(

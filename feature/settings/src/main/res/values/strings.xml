@@ -310,8 +310,8 @@
     <string name="settings_colors_preview_spoiler">Spoiler fermé</string>
     <string name="settings_colors_preview_flag">Drapeau</string>
     <string name="settings_colors_preview_button">Répondre</string>
-    <string name="settings_colors_christmas_title">Pull moche de Noël</string>
-    <string name="settings_colors_christmas_description">Barres rouges tricotées, accent rouge, en-têtes vert sapin, bonnet pour la Redface et quelques flocons. Proposé du 21 décembre au 6 janvier ; sans choix de votre part, actif du 24 au 26 décembre. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
+    <string name="settings_colors_seasonal_title">Thèmes des grandes occasions</string>
+    <string name="settings_colors_seasonal_description">Le pull moche de Noël, proposé du 21 décembre au 6 janvier, et le Nouvel An, les 31 décembre et 1er janvier. Sans choix de votre part, le pull est actif du 24 au 26 décembre, et le Nouvel An ces deux jours-là. Désactivé, aucun ne s\'affiche. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
     <string name="settings_colors_system_title">Couleurs du système</string>
     <string name="settings_colors_system_description">Utilise les couleurs Android 12+ issues du fond d\'écran. L\'accent Redface est désactivé, les tons de fond restent appliqués.</string>
     <string name="settings_colors_accent_title">Accent</string>

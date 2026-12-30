@@ -48,7 +48,8 @@ import fr.forumhfr.redface2.core.domain.upload.UploadedImageRecord
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
+import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
+import fr.forumhfr.redface2.core.ui.theme.seasonalTopAppBarColors
 
 /**
  * « Mes images uploadées » screen (#459 PR3). Lists the images previously uploaded by the active
@@ -91,8 +92,9 @@ internal fun MyImagesContent(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            ChristmasTopBar {
+            SeasonalTopBar {
                 TopAppBar(
+                    colors = seasonalTopAppBarColors(),
                     title = { Text(stringResource(R.string.my_images_title)) },
                     actions = { topBarActions?.invoke() },
                     navigationIcon = {

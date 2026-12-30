@@ -10,6 +10,7 @@ import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
+import fr.forumhfr.redface2.core.domain.preferences.SeasonalLook
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.seedArgb
 import fr.forumhfr.redface2.core.model.FlagType
@@ -157,19 +158,22 @@ class RedfaceColorSchemeTest {
     }
 
     @Test
-    fun `sweater post headers stay readable`() {
-        SweaterYarn.entries.forEach { yarn ->
-            val dark = yarn == SweaterYarn.DARK
-            val scheme = buildScheme(AccentPreset.ROUGE_REDFACE1, darkTheme = dark).dyed(yarn)
+    fun `seasonal post headers stay readable`() {
+        SeasonalDye.entries.forEach { dye ->
+            val accent = if (dye.look == SeasonalLook.CHRISTMAS) AccentPreset.ROUGE_REDFACE1 else AccentPreset.BLUE
+            val scheme = buildScheme(accent, darkTheme = dye.dark).dyed(dye)
             PostHeaderEmphasis.entries.forEach { emphasis ->
-                val header = yarn.postHeaderColors(emphasis)
-                assertContrast("$yarn $emphasis", header.contentColor, header.containerColor, MIN_TEXT_CONTRAST)
+                val header = dye.postHeaderColors(emphasis)
+                assertContrast("$dye $emphasis", header.contentColor, header.containerColor, MIN_TEXT_CONTRAST)
             }
             // The date and the buttons of a subtle header keep the theme's own roles.
-            val fir = yarn.postHeaderColors(PostHeaderEmphasis.SUBTLE).containerColor
-            assertContrast("$yarn date", scheme.onSurfaceVariant, fir, MIN_TEXT_CONTRAST)
-            assertContrast("$yarn buttons", scheme.primary, fir, MIN_ACCENT_CONTRAST)
-            assertContrast("$yarn band icons", yarn.firAccent, scheme.surface, MIN_ACCENT_CONTRAST)
+            val band = dye.postHeaderColors(PostHeaderEmphasis.SUBTLE).containerColor
+            assertContrast("$dye date", scheme.onSurfaceVariant, band, MIN_TEXT_CONTRAST)
+            assertContrast("$dye buttons", scheme.primary, band, MIN_ACCENT_CONTRAST)
+            assertContrast("$dye band icons", dye.bandAccent, scheme.surface, MIN_ACCENT_CONTRAST)
+            assertContrast("$dye accent pair", scheme.onPrimary, scheme.primary, MIN_TEXT_CONTRAST)
+            assertContrast("$dye pale pair", scheme.onSecondaryContainer, scheme.secondaryContainer, MIN_TEXT_CONTRAST)
+            assertContrast("$dye links", scheme.primary, scheme.surfaceContainer, MIN_LINK_CONTRAST)
         }
     }
 
@@ -260,8 +264,10 @@ class RedfaceColorSchemeTest {
     @Test
     fun `both metals read as text on every post header, seasonal ones included`() {
         allSchemes().forEach { (name, scheme) ->
-            val yarn = if (scheme.surface.luminance() < HALF) SweaterYarn.DARK else SweaterYarn.LIGHT
-            val seasonal = PostHeaderEmphasis.entries.map { yarn.postHeaderColors(it).containerColor } + yarn.moss
+            val dyes = SeasonalDye.entries.filter { it.dark == scheme.surface.luminance() < HALF }
+            val seasonal = dyes.flatMap { dye ->
+                PostHeaderEmphasis.entries.map { dye.postHeaderColors(it).containerColor } + dye.landed
+            }
             val headers = PostHeaderEmphasis.entries.map { postHeaderColors(it, scheme).containerColor } +
                 scheme.tertiaryContainer + seasonal
             for (header in headers) for (sheen in PseudoSheen.entries) {
@@ -272,8 +278,10 @@ class RedfaceColorSchemeTest {
                 assertContrast("$name moving $sheen base", moving.base, header, MIN_TEXT_CONTRAST)
                 assertContrast("$name moving $sheen glint", moving.highlight, header, MIN_GLINT_CONTRAST)
             }
-            assertContrast("$name moss pseudo", yarn.onMoss, yarn.moss, MIN_TEXT_CONTRAST)
-            assertContrast("$name moss date", scheme.onSurfaceVariant, yarn.moss, MIN_TEXT_CONTRAST)
+            for (dye in dyes) {
+                assertContrast("$name $dye landed pseudo", dye.onLanded, dye.landed, MIN_TEXT_CONTRAST)
+                assertContrast("$name $dye landed date", scheme.onSurfaceVariant, dye.landed, MIN_TEXT_CONTRAST)
+            }
         }
     }
 

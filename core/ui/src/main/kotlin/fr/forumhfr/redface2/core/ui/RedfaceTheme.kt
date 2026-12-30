@@ -18,15 +18,16 @@ import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
-import fr.forumhfr.redface2.core.domain.preferences.christmasSweaterActive
 import fr.forumhfr.redface2.core.domain.preferences.forSeason
 import fr.forumhfr.redface2.core.domain.preferences.forumToday
+import fr.forumhfr.redface2.core.domain.preferences.seasonalLook
 import fr.forumhfr.redface2.core.domain.preferences.toAccentPreset
 import fr.forumhfr.redface2.core.ui.browser.LocalAlwaysAskLinkApp
 import fr.forumhfr.redface2.core.ui.theme.DisplayMetrics
-import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
+import fr.forumhfr.redface2.core.ui.theme.LocalSeasonalDye
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
+import fr.forumhfr.redface2.core.ui.theme.LocalMidnightStage
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageCorners
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageMaxWidth
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
@@ -34,11 +35,12 @@ import fr.forumhfr.redface2.core.ui.theme.LocalReadingTileOutline
 import fr.forumhfr.redface2.core.ui.theme.LocalSmileyPickerDecoration
 import fr.forumhfr.redface2.core.ui.theme.LocalShowScrollbar
 import fr.forumhfr.redface2.core.ui.theme.LocalSilverPseudos
+import fr.forumhfr.redface2.core.ui.theme.MidnightStage
 import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import fr.forumhfr.redface2.core.ui.theme.RedfaceColorSchemeOptions
 import fr.forumhfr.redface2.core.ui.theme.RedfaceShapes
 import fr.forumhfr.redface2.core.ui.theme.RedfaceTypography
-import fr.forumhfr.redface2.core.ui.theme.SweaterYarn
+import fr.forumhfr.redface2.core.ui.theme.SeasonalDye
 import fr.forumhfr.redface2.core.ui.theme.buildRedfaceColorScheme
 import fr.forumhfr.redface2.core.ui.theme.dyed
 import fr.forumhfr.redface2.core.ui.theme.scaledForReading
@@ -79,11 +81,10 @@ fun RedfaceTheme(
     )
     val resolvedColorPreferences = today?.let(storedColorPreferences::forSeason) ?: storedColorPreferences
     val viewerBarsIntent = remember { ViewerBarsIntent() }
-    val sweater = (if (darkTheme) SweaterYarn.DARK else SweaterYarn.LIGHT)
-        .takeIf { today != null && storedColorPreferences.christmasSweaterActive(today) }
-    val colorScheme = remember(context, darkTheme, resolvedColorPreferences, sweater) {
+    val dye = today?.let(storedColorPreferences::seasonalLook)?.let { SeasonalDye.of(it, darkTheme) }
+    val colorScheme = remember(context, darkTheme, resolvedColorPreferences, dye) {
         redfaceColorScheme(context, darkTheme, resolvedColorPreferences)
-            .let { scheme -> if (sweater != null) scheme.dyed(sweater) else scheme }
+            .let { scheme -> if (dye != null) scheme.dyed(dye) else scheme }
     }
     val tileOutline = remember(darkTheme, resolvedColorPreferences.lightSurfaceTone, colorScheme.outlineVariant) {
         tileOutlineFor(resolvedColorPreferences.lightSurfaceTone, darkTheme, colorScheme.outlineVariant)
@@ -112,7 +113,8 @@ fun RedfaceTheme(
         // `remember`: an activity re-creation rebuilds it empty on purpose, because the viewer's own
         // chrome state is not saved either — the shell seeds the first frame from its active route.
         LocalViewerBarsIntent provides viewerBarsIntent,
-        LocalChristmasSweater provides sweater,
+        LocalSeasonalDye provides dye,
+        LocalMidnightStage provides remember { MidnightStage() },
         LocalSilverPseudos provides (today != null && areSilverPseudosOn(today)),
     ) {
         MaterialTheme(
