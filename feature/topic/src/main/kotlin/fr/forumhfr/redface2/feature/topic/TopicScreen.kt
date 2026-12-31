@@ -672,86 +672,90 @@ fun TopicScreen(
         }
     }
 
-    TopicContent(
-        state = state,
-        alignment = alignment,
-        peekPage = viewModel::previewForPage,
-        listState = lazyListState,
-        snackbarHostState = snackbarHostState,
-        // #1137 — the marker's measured height feeds the flag landing's alignment (cf. above).
-        onLastReadMarkerMeasured = { lastReadMarkerHeightPx.intValue = it },
-        onIntent = viewModel::send,
-        onBack = onBack,
-        onReply = { subcat, page, quotes ->
-            viewModel.prepareEditorQuotes(quotes) { cards ->
-                if (currentRouteCheck.value()) onReply(subcat, page, cards)
-            }
-        },
-        onEscalateToFullEditor = { subcat, page, quotes, consumesBasket, consumesInlineBasket ->
-            openTopicEditor { onEscalateToFullEditor(subcat, page, quotes, consumesBasket, consumesInlineBasket) }
-        },
-        prepareSheetQuotes = { quotes, onPrepared ->
-            viewModel.prepareEditorQuotes(quotes) { cards ->
-                if (currentRouteCheck.value()) onPrepared(cards)
-            }
-        },
-        prepareSelectionQuote = { target, capture, openSheet ->
-            viewModel.prepareSelectionQuote(
-                target,
-                isVisible = { currentRouteCheck.value() },
-                prepare = {
-                    val selected = capture.prepare()
-                    TopicExcerptRequest(
-                        selected.selection, selected.fallback, selected.isStillVisible, selected.showRefusal,
-                    )
-                },
-            ) { subcat, page ->
-                if (openSheet == null) onReply(subcat, page, emptyList()) else openSheet(subcat, page)
-            }
-        },
-        // Vague 4 (#604) lot 1 / #895 étape 4 — a reply POSTed from the quick-reply sheet goes
-        // straight to the retained ViewModel (in-place force refresh, #200/#226/#1243) : the sheet
-        // never entered the back stack and the topic entry no longer gets replaced.
-        onQuickReplySubmitted = { page, post, quotes ->
-            viewModel.applySubmitResult(page, post, quotes)
-        },
-        onEdit = { subcat, page, numreponse -> openTopicEditor { onEdit(subcat, page, numreponse) } },
-        onEditFirstPost = { subcat, page, numreponse -> openTopicEditor { onEditFirstPost(subcat, page, numreponse) } },
-        // #895 étape 4 — MANUAL page change (swipe, header pager, ‹/› FABs, boundary cards) :
-        // the in-VM engine switches in place (LRU snapshot, armed landing) — no navigation.
-        // The departure anchor is captured tap-time so revisiting this page restores it.
-        onOpenPage = { targetPage -> alignment.selectPage(viewModel, lazyListState, targetPage) },
-        // #699/#782 — jump to a cited post : the engine pushes the departure {page, tap-time
-        // anchor} on its jump chain and lands on the target (highlight via ScrollToPost).
-        onGoToPost = { page, numreponse ->
-            viewModel.goToPost(page, numreponse, alignedDepartureAnchor())
-        },
-        onCitingPostClick = { post ->
-            viewModel.send(TopicIntent.OnCitingPostClick(post, alignedDepartureAnchor()))
-        },
-        onOpenProfile = onOpenProfile,
-        onOpenImageViewer = onOpenImageViewer,
-        onSendPrivateMessage = onSendPrivateMessage,
-        onDeleteRequest = { numreponse -> deleteCandidate = numreponse },
-        favoriteAtPostState = favoriteAtPostState,
-        onFavoriteMenuOpened = viewModel::resolveFavoriteAtPostState,
-        // #986 — le ViewModel construit le FlagAddContext depuis la page courante et le `ref`
-        // que HFR a émis pour ce post ; l'écran ne calcule aucune position.
-        onFavoriteAction = viewModel::requestAddFavoriteAtPost,
-        multiQuoteSelections = multiQuoteSelections,
-        onToggleMultiQuote = onToggleMultiQuote,
-        onMultiQuote = { subcat, page, quotes ->
-            viewModel.prepareEditorQuotes(quotes) { cards ->
-                if (currentRouteCheck.value()) onMultiQuote(subcat, page, cards)
-            }
-        },
-        onClearMultiQuote = onClearMultiQuote,
-        onQuickReplyBasketConsumed = onQuickReplyBasketConsumed,
-        pollManualExpanded = pollManualExpanded,
-        onPollExpansionChanged = onPollExpansionChanged,
-        // #1201 — the owner « Clore ce sondage » tap raises the confirmation dialog above.
-        onClosePoll = { viewModel.send(TopicIntent.CloseTopicPoll) },
-    )
+    CompositionLocalProvider(LocalNavBarRevealActive provides immersiveNavBarRevealActive) {
+        TopicContent(
+            state = state,
+            alignment = alignment,
+            peekPage = viewModel::previewForPage,
+            listState = lazyListState,
+            snackbarHostState = snackbarHostState,
+            // #1137 — the marker's measured height feeds the flag landing's alignment (cf. above).
+            onLastReadMarkerMeasured = { lastReadMarkerHeightPx.intValue = it },
+            onIntent = viewModel::send,
+            onBack = onBack,
+            onReply = { subcat, page, quotes ->
+                viewModel.prepareEditorQuotes(quotes) { cards ->
+                    if (currentRouteCheck.value()) onReply(subcat, page, cards)
+                }
+            },
+            onEscalateToFullEditor = { subcat, page, quotes, consumesBasket, consumesInlineBasket ->
+                openTopicEditor { onEscalateToFullEditor(subcat, page, quotes, consumesBasket, consumesInlineBasket) }
+            },
+            prepareSheetQuotes = { quotes, onPrepared ->
+                viewModel.prepareEditorQuotes(quotes) { cards ->
+                    if (currentRouteCheck.value()) onPrepared(cards)
+                }
+            },
+            prepareSelectionQuote = { target, capture, openSheet ->
+                viewModel.prepareSelectionQuote(
+                    target,
+                    isVisible = { currentRouteCheck.value() },
+                    prepare = {
+                        val selected = capture.prepare()
+                        TopicExcerptRequest(
+                            selected.selection, selected.fallback, selected.isStillVisible, selected.showRefusal,
+                        )
+                    },
+                ) { subcat, page ->
+                    if (openSheet == null) onReply(subcat, page, emptyList()) else openSheet(subcat, page)
+                }
+            },
+            // Vague 4 (#604) lot 1 / #895 étape 4 — a reply POSTed from the quick-reply sheet goes
+            // straight to the retained ViewModel (in-place force refresh, #200/#226/#1243) : the sheet
+            // never entered the back stack and the topic entry no longer gets replaced.
+            onQuickReplySubmitted = { page, post, quotes ->
+                viewModel.applySubmitResult(page, post, quotes)
+            },
+            onEdit = { subcat, page, numreponse -> openTopicEditor { onEdit(subcat, page, numreponse) } },
+            onEditFirstPost = { subcat, page, numreponse ->
+                openTopicEditor { onEditFirstPost(subcat, page, numreponse) }
+            },
+            // #895 étape 4 — MANUAL page change (swipe, header pager, ‹/› FABs, boundary cards) :
+            // the in-VM engine switches in place (LRU snapshot, armed landing) — no navigation.
+            // The departure anchor is captured tap-time so revisiting this page restores it.
+            onOpenPage = { targetPage -> alignment.selectPage(viewModel, lazyListState, targetPage) },
+            // #699/#782 — jump to a cited post : the engine pushes the departure {page, tap-time
+            // anchor} on its jump chain and lands on the target (highlight via ScrollToPost).
+            onGoToPost = { page, numreponse ->
+                viewModel.goToPost(page, numreponse, alignedDepartureAnchor())
+            },
+            onCitingPostClick = { post ->
+                viewModel.send(TopicIntent.OnCitingPostClick(post, alignedDepartureAnchor()))
+            },
+            onOpenProfile = onOpenProfile,
+            onOpenImageViewer = onOpenImageViewer,
+            onSendPrivateMessage = onSendPrivateMessage,
+            onDeleteRequest = { numreponse -> deleteCandidate = numreponse },
+            favoriteAtPostState = favoriteAtPostState,
+            onFavoriteMenuOpened = viewModel::resolveFavoriteAtPostState,
+            // #986 — le ViewModel construit le FlagAddContext depuis la page courante et le `ref`
+            // que HFR a émis pour ce post ; l'écran ne calcule aucune position.
+            onFavoriteAction = viewModel::requestAddFavoriteAtPost,
+            multiQuoteSelections = multiQuoteSelections,
+            onToggleMultiQuote = onToggleMultiQuote,
+            onMultiQuote = { subcat, page, quotes ->
+                viewModel.prepareEditorQuotes(quotes) { cards ->
+                    if (currentRouteCheck.value()) onMultiQuote(subcat, page, cards)
+                }
+            },
+            onClearMultiQuote = onClearMultiQuote,
+            onQuickReplyBasketConsumed = onQuickReplyBasketConsumed,
+            pollManualExpanded = pollManualExpanded,
+            onPollExpansionChanged = onPollExpansionChanged,
+            // #1201 — the owner « Clore ce sondage » tap raises the confirmation dialog above.
+            onClosePoll = { viewModel.send(TopicIntent.CloseTopicPoll) },
+        )
+    }
 
     // #292 — confirmation before the (irreversible, no-undo) deletion. Only « Supprimer » sends the
     // intent; dismissing leaves the post untouched. Mirrors the « Vider le cache » confirm pattern.
@@ -2682,12 +2686,14 @@ internal fun TopicPostList(
     // and the inter-item gap (posts touch, the shell hairline separates them) while every NON-post
     // island below re-inserts its own 8/4 dp inset via this shared modifier.
     val islandModifier = Modifier.islandPadding(state.fullWidthPosts)
+    val geometry = rememberTopicListGeometry(state.fullWidthPosts)
     PostListScaffold(
         listState = listState,
+        modifier = geometry.modifier,
         page = topic.page,
         showScrollbar = false, // The stationary host owns the only scrollbar.
         userScrollEnabled = userScrollEnabled,
-        contentPadding = topicListContentPadding(state.fullWidthPosts),
+        contentPadding = geometry.contentPadding,
         verticalArrangement = topicListArrangement(state.fullWidthPosts),
         listModifier = listModifier,
     ) {
@@ -3973,100 +3979,6 @@ internal fun rememberBottomActionsVisible(listState: LazyListState, motion: Topi
             }
     }
     return visible
-}
-
-/** #518 follow-up — one snapshot the reveal reporter reacts to (see [ImmersiveNavBarScrollReporter]). */
-private data class NavBarScrollSample(
-    val index: Int,
-    val offset: Int,
-    val canScrollForward: Boolean,
-    val itemCount: Int,
-)
-
-/**
- * #518 follow-up — reports the topic's raw scroll facts (at-bottom + scrolling-up) UP to `:app` so it
- * can reveal the hidden system navigation bar per the user's chosen mode. READ-ONLY on [listState]
- * (never drives scrolling, like [rememberBottomActionsVisible]). When [active] is false (immersive off /
- * MANUAL mode) it only clears any stale facts once. `:feature:topic` stays free of the reveal-mode enum
- * — it ships facts, `:app` decides.
- *
- * CRITICAL anti-feedback-loop. Revealing the bar consumes the bottom system-bar inset, which SHRINKS the
- * list viewport and so flips `canScrollForward` (and `layoutInfo`) ON ITS OWN — no user gesture. Naively
- * deriving `atBottom = !canScrollForward` would then loop: reach bottom → reveal → inset grows →
- * canScrollForward true → un-reveal → inset shrinks → canScrollForward false → … (the « sursaut » at the
- * bottom, including mid-fling since `isScrollInProgress` stays true while a fling settles).
- *
- * The fix exploits that a viewport-height change leaves `firstVisibleItemIndex` / `firstVisibleItemScroll-
- * Offset` UNTOUCHED (LazyColumn is top-anchored): only a genuine user scroll moves them. So we LATCH
- * `atBottom`: it is SET when the content end is reached while not moving up AND the list actually has
- * content (`itemCount > 0 && !canScrollForward && !scrollingUp` — the itemCount guard avoids latching on
- * an empty/loading list, which would otherwise wrongly reveal the bar at the TOP of a long topic once it
- * loads; it still covers a loaded short topic). It is only CLEARED by a real upward index/offset
- * decrease. The inset-induced `canScrollForward = true` after a reveal therefore cannot clear it (no
- * upward move), and the inset-induced `canScrollForward = false` after a hide cannot re-set it (it lands
- * while `scrollingUp` is true / held).
- *
- * `scrollingUp` is derived only from index/offset deltas, which an inset resize never produces — a pure
- * layout shift is never misread as a scroll direction. (A PROGRAMMATIC scroll — #307 restore — does move
- * index/offset, so it can momentarily seed the direction; a one-shot at landing that self-corrects on the
- * first real user scroll, accepted.)
- */
-@Composable
-private fun ImmersiveNavBarScrollReporter(
-    listState: LazyListState,
-    active: Boolean,
-    onScrollFacts: (atBottom: Boolean, scrollingUp: Boolean) -> Unit,
-) {
-    val report by rememberUpdatedState(onScrollFacts)
-    if (!active) {
-        LaunchedEffect(Unit) { report(false, false) }
-        return
-    }
-    LaunchedEffect(listState) {
-        var prevIndex = listState.firstVisibleItemIndex
-        var prevOffset = listState.firstVisibleItemScrollOffset
-        var scrollingUp = false
-        var atBottomLatched = false
-        var emitted = false
-        var lastAtBottom: Boolean? = null
-        var lastScrollingUp: Boolean? = null
-        snapshotFlow {
-            NavBarScrollSample(
-                index = listState.firstVisibleItemIndex,
-                offset = listState.firstVisibleItemScrollOffset,
-                canScrollForward = listState.canScrollForward,
-                itemCount = listState.layoutInfo.totalItemsCount,
-            )
-        }
-            .collect { sample ->
-                val movedUp = sample.index < prevIndex ||
-                    (sample.index == prevIndex && sample.offset < prevOffset)
-                val positionChanged = sample.index != prevIndex || sample.offset != prevOffset
-                if (positionChanged) {
-                    // Genuine scroll direction — index/offset only move on a real user (or programmatic)
-                    // scroll, never on an inset-driven viewport resize.
-                    scrollingUp = movedUp
-                    // A real upward move is the ONLY thing that clears « at bottom ».
-                    if (movedUp) atBottomLatched = false
-                }
-                prevIndex = sample.index
-                prevOffset = sample.offset
-                // Reaching the content end of a NON-EMPTY list while not moving up latches « at bottom ».
-                // The itemCount guard avoids latching on an empty/loading list (which would wrongly reveal
-                // the bar at the top of a long topic). Once latched, the bar's own inset flipping
-                // canScrollForward back to true cannot clear it (no upward move).
-                if (sample.itemCount > 0 && !sample.canScrollForward && !scrollingUp) {
-                    atBottomLatched = true
-                }
-                val factsChanged = atBottomLatched != lastAtBottom || scrollingUp != lastScrollingUp
-                if (!emitted || factsChanged) {
-                    lastAtBottom = atBottomLatched
-                    lastScrollingUp = scrollingUp
-                    emitted = true
-                    report(atBottomLatched, scrollingUp)
-                }
-            }
-    }
 }
 
 /**
