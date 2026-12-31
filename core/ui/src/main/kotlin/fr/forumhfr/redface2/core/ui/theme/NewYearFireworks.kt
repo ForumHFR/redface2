@@ -26,6 +26,7 @@ import fr.forumhfr.redface2.core.domain.preferences.isNewYearDay
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
 import fr.forumhfr.redface2.core.ui.viewer.LocalViewerBarsIntent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -45,20 +46,19 @@ const val NEW_YEAR_FIREWORKS_TAG = "new_year_fireworks"
 /** What was already shown. Survives a rotation; a new launch of the app starts afresh. */
 internal class NewYearMemory : ViewModel() {
     val seen = mutableSetOf<String>()
-    var cityLit = false
+    private var litOn: LocalDate? = null
 
-    fun forget() {
-        seen.clear()
-        cityLit = false
-    }
+    /** `true` the first time it is asked on [day]: the city lights up once a day. */
+    fun lightsUpOn(day: LocalDate): Boolean = (litOn != day).also { litOn = day }
 }
 
 /**
- * New Year on the move, never before the last second of December 31st. With the app on screen, that second
- * puts the city out and midnight strikes twelve. Otherwise the first launch or return of January 1st lights
- * the city up under five seconds of fireworks, which then greet each new view once, tracked by [viewKey]. A
- * `null` key (editors, image viewer) starts nothing and stops everything. Drawn only: it takes no touch and
- * no semantics, and nothing runs when the system removes animations.
+ * New Year on the move. On both days the city of the top bar lights up at launch, then lives. The rest of the
+ * screen waits for the last second of December 31st: with the app on screen, that second puts the city out and
+ * midnight strikes twelve. Otherwise the first launch or return of January 1st lights the city up under five
+ * seconds of fireworks, which then greet each new view once, tracked by [viewKey]. A `null` key (editors,
+ * image viewer) starts nothing and stops everything. Drawn only: it takes no touch and no semantics, and
+ * nothing runs when the system removes animations.
  */
 @Composable
 fun NewYearFireworks(viewKey: String?, today: LocalDate, clock: Clock = Clock.system(ZoneId.of("Europe/Paris"))) {
@@ -83,8 +83,7 @@ private fun NewYearShow(viewKey: String?, today: LocalDate, clock: Clock, dark: 
             playing = false
         } else if (stage.scene == CityScene.MIDNIGHT) {
             // The twelve strokes stand for the fireworks of the view midnight was seen from.
-            if (!memory.cityLit) memory.seen.add(viewKey)
-            memory.cityLit = true
+            if (memory.lightsUpOn(today)) memory.seen.add(viewKey)
         } else if (!playing && memory.seen.add(viewKey)) {
             // A view opened during a show keeps its own for the next time.
             playing = true
@@ -94,7 +93,7 @@ private fun NewYearShow(viewKey: String?, today: LocalDate, clock: Clock, dark: 
     if (playing || stage.scene == CityScene.MIDNIGHT) FireworksCanvas(stage, dark)
 }
 
-/** Lights the city up once, at midnight or on the first launch or return that follows, then keeps it alive. */
+/** Lights the city up at launch, at midnight or at the first return that follows, then keeps it alive. */
 @Composable
 private fun CityEffect(onStage: Boolean, today: LocalDate, clock: Clock, memory: NewYearMemory) {
     val stage = LocalMidnightStage.current
@@ -102,19 +101,24 @@ private fun CityEffect(onStage: Boolean, today: LocalDate, clock: Clock, memory:
     val day by rememberUpdatedState(today)
     LaunchedEffect(onStage) {
         if (!onStage) return@LaunchedEffect
+        launch { stage.paintLayers() }
         try {
-            // The phone's date can be set back: everything stops and waits for midnight again.
             while (true) {
                 while (!isNewYearDay(day)) {
-                    memory.forget()
-                    val midnight = day.plusDays(1).atStartOfDay(clock.zone).toInstant()
-                    stage.strikeMidnight(midnight, clock, lifecycle)
+                    memory.seen.clear()
+                    val eve = day
+                    val midnight = eve.plusDays(1).atStartOfDay(clock.zone).toInstant()
+                    val city = launch {
+                        // Too late to light up: midnight is about to put everything out.
+                        val late = midnight.minusSeconds(LAST_LIGHTING_SECONDS)
+                        stage.wakeUp(lifecycle) { clock.instant() < late && memory.lightsUpOn(eve) }
+                    }
+                    stage.strikeMidnight(midnight, clock, lifecycle, city)
                     if (clock.instant() >= midnight) snapshotFlow { isNewYearDay(day) }.first { it }
+                    city.cancelAndJoin()
                 }
-                val city = launch {
-                    if (!memory.cityLit) stage.lightUp(lifecycle) { memory.cityLit = true }
-                    stage.live()
-                }
+                val city = launch { stage.wakeUp(lifecycle) { memory.lightsUpOn(day) } }
+                // The phone's date can be set back: everything stops and waits for midnight again.
                 snapshotFlow { isNewYearDay(day) }.first { !it }
                 city.cancelAndJoin()
                 stage.rest()
@@ -126,19 +130,19 @@ private fun CityEffect(onStage: Boolean, today: LocalDate, clock: Clock, memory:
 }
 
 /**
- * Waits for the last second before [midnight], then plays the twelve strokes, unless the app came back too
- * late. Leaving the app ends them: they are not to be found again hours later.
+ * Waits for the last second before [midnight], then ends the life of the [city] and plays the twelve strokes,
+ * unless the app came back too late. Leaving the app ends them: they are not to be found again hours later.
  */
 private suspend fun MidnightStage.strikeMidnight(
     midnight: Instant,
     clock: Clock,
     lifecycle: Lifecycle,
+    city: Job,
 ) = coroutineScope {
     val lastSecond = midnight.minusMillis((MIDNIGHT_LEAD_SECONDS * MidnightStage.SECOND_MS).toLong())
-    lifecycle.awaitOnScreen(lastSecond.minusSeconds(PAINT_AHEAD_SECONDS), clock)
-    paintAhead(this)
     lifecycle.awaitOnScreen(lastSecond, clock)
     if (clock.instant() >= midnight) return@coroutineScope
+    city.cancelAndJoin()
     val strokes = launch {
         play(CityScene.MIDNIGHT, MIDNIGHT_SECONDS) {
             Duration.between(lastSecond, clock.instant()).toMillis() / MidnightStage.SECOND_MS
@@ -153,18 +157,18 @@ private suspend fun MidnightStage.strikeMidnight(
     if (!strokes.isCancelled) departure.cancel()
 }
 
-private suspend fun MidnightStage.lightUp(lifecycle: Lifecycle, onStart: () -> Unit) = coroutineScope {
+/** The city starts living, after lighting up if [lightsUp] says so once everything is ready. */
+private suspend fun MidnightStage.wakeUp(lifecycle: Lifecycle, lightsUp: () -> Boolean) {
     lifecycle.withResumed {}
     // A bar asks for its city when it is first drawn.
     repeat(2) { withFrameMillis {} }
-    paintAhead(this)
-    delay(PAINT_MS)
-    onStart()
-    play(CityScene.LIGHTING, LIGHTING_SECONDS)
+    awaitLayers()
+    if (lightsUp()) play(CityScene.LIGHTING, LIGHTING_SECONDS)
+    live()
 }
 
-private const val PAINT_AHEAD_SECONDS = 10L
-private const val PAINT_MS = 300L
+/** The lighting, rounded up, and the last second of the year. */
+private const val LAST_LIGHTING_SECONDS = 12L
 
 /**
  * Waits until [instant] is reached or past with the app on screen, starting over at each return since a

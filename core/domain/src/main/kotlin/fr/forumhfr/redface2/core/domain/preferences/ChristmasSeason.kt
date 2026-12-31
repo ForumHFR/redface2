@@ -49,7 +49,7 @@ enum class SeasonalLook { CHRISTMAS, NEW_YEAR }
 fun isNewYear(date: LocalDate): Boolean =
     (date.month == Month.DECEMBER && date.dayOfMonth == NEW_YEAR_EVE) || isNewYearDay(date)
 
-/** The day of the fireworks. On December 31st nothing moves before the very last second. */
+/** The day of the fireworks. On December 31st only the top bar moves before the very last second. */
 fun isNewYearDay(date: LocalDate): Boolean = date.month == Month.JANUARY && date.dayOfMonth == 1
 
 /**

@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -94,6 +96,10 @@ class NewYearRoborazziTest {
     @Test
     fun cityLightingUp() = capture("new_year_lighting", scene = CityScene.LIGHTING, seconds = 3.4f)
 
+    /** A new firework opens in the sky, up to the status bar, among other windows than at rest. */
+    @Test
+    fun cityLiving() = capture("new_year_living", scene = CityScene.LIVING, seconds = 21.9f)
+
     /** Five strokes in, the waves are still made of pixels on the left. */
     @Test
     fun strokesOfMidnight() = capture("new_year_strokes", scene = CityScene.MIDNIGHT, seconds = 2.8f)
@@ -117,7 +123,12 @@ class NewYearRoborazziTest {
                 today = LocalDate.of(2026, 12, 31),
             ) {
                 val stage = LocalMidnightStage.current
+                val dye = LocalSeasonalDye.current!!
+                val density = LocalDensity.current
+                val width = LocalWindowInfo.current.containerSize.width
                 SideEffect {
+                    // Nobody paints the layers here, and without them the bar stays still.
+                    if (scene != CityScene.STILL) stage.city(width, statusBar = 0, density, dye).paintLayers()
                     stage.scene = scene
                     if (scene == CityScene.STILL) stage.seconds = seconds else stage.sceneSeconds = seconds
                 }

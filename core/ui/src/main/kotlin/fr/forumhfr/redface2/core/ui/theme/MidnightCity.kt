@@ -1,5 +1,8 @@
 package fr.forumhfr.redface2.core.ui.theme
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -125,8 +128,13 @@ internal class MidnightCity(val width: Int, val height: Int, density: Density, v
     val darkFront by lazy { paintStanding(density) { drawFront(gold = false) } }
     val goldFront by lazy { paintStanding(density) { drawFront(gold = true) } }
 
+    /** Until then the city can only be drawn still: the layers would be painted by the main thread. */
+    var layered by mutableStateOf(false)
+        private set
+
     fun paintLayers() {
         listOf(sky, rays, roofs, walls, darkFront, goldFront)
+        layered = true
     }
 
     private fun paintHung(density: Density, content: DrawScope.() -> Unit) = paint(width, height, density, content)
