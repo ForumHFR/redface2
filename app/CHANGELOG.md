@@ -16,6 +16,12 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.3` — `internal` (dev) — 2026-12-31
+
+Thème du Nouvel An, suite ([#1810](https://github.com/ForumHFR/redface2/issues/1810)) :
+- La ville de la barre du haut s'anime dès le 31 décembre. Elle s'allume à chaque lancement, puis vit : des fenêtres s'éteignent, d'autres s'allument, et un feu d'artifice s'ouvre de temps en temps dans son ciel.
+- Le reste de l'écran attend toujours minuit : douze coups si l'app est à l'écran, feu d'artifice le 1er janvier.
+
 ## `0.78.2` — `internal` (dev) — 2026-12-31
 
 Thème du Nouvel An, les 31 décembre et 1er janvier ([#1810](https://github.com/ForumHFR/redface2/issues/1810)), choisi sur maquettes par XaTriX :
