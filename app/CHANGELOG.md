@@ -16,7 +16,11 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
-## `0.78.3` — `internal` (dev) — 2026-12-31
+## `0.78.3` — `internal` (dev), puis `open` (bêta) — 2026-12-31
+
+Promue en bêta sans changement, après la bêta `0.78.0` : elle apporte aussi le contenu de `0.78.1` et `0.78.2`.
+
+Limite connue : si HFR renvoie une page coupée juste après une synchronisation MPStorage (désactivée par défaut), la position d'une conversation peut revenir en arrière ([#1874](https://github.com/ForumHFR/redface2/issues/1874)).
 
 Thème du Nouvel An, suite ([#1810](https://github.com/ForumHFR/redface2/issues/1810)) :
 - La ville de la barre du haut s'anime dès le 31 décembre. Elle s'allume à chaque lancement, puis vit : des fenêtres s'éteignent, d'autres s'allument, et un feu d'artifice s'ouvre de temps en temps dans son ciel.
