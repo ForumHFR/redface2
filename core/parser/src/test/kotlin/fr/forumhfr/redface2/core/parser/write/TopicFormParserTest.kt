@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.core.parser.write
 
 import fr.forumhfr.redface2.core.model.write.MissingFirstPostSubcategoryException
+import fr.forumhfr.redface2.core.parser.common.UnclosedTextareaException
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,20 @@ import org.junit.Test
 class TopicFormParserTest {
 
     private val parser = TopicFormParser()
+
+    @Test
+    fun `rejects a first-post page cut inside the message`() {
+        val html = readFixture("write_edit_first_post_form.html").substringBefore("</textarea>")
+
+        assertTrue(parser.parseEditFirstPost(html).exceptionOrNull() is UnclosedTextareaException)
+    }
+
+    @Test
+    fun `new topic never takes the rest of the page as the message`() {
+        val html = readFixture("write_create_topic_form_android_cat.html").replaceFirst("</textarea>", "")
+
+        assertTrue(parser.parseNewTopic(html).exceptionOrNull() is UnclosedTextareaException)
+    }
 
     @Test
     fun `parses the edit-first-post fixture verbatim`() {
@@ -97,6 +112,18 @@ class TopicFormParserTest {
         // hash_check must be present, never empty (the repository submit
         // refuses an empty hash via guardAgainstInvalidSubmission).
         assertNotNull(form.hashCheck)
+    }
+
+    @Test
+    fun `edit first post preserves leading line breaks even in an otherwise empty body`() {
+        val form = readFixture("write_edit_first_post_form.html")
+        val start = form.indexOf("Test technique", form.indexOf("<textarea"))
+        val body = start until form.indexOf("</textarea>")
+        for (content in listOf("\ntext", "\r\ntext", "\n\ntext", "\r\n\r\ntext", "\n", "\r\n")) {
+            val html = form.replaceRange(body, content)
+
+            assertEquals(content, parser.parseEditFirstPost(html).getOrThrow().initialContent)
+        }
     }
 
     @Test

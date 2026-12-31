@@ -16,6 +16,28 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.3` — `internal` (dev) — 2026-12-31
+
+Thème du Nouvel An, suite ([#1810](https://github.com/ForumHFR/redface2/issues/1810)) :
+- La ville de la barre du haut s'anime dès le 31 décembre. Elle s'allume à chaque lancement, puis vit : des fenêtres s'éteignent, d'autres s'allument, et un feu d'artifice s'ouvre de temps en temps dans son ciel.
+- Le reste de l'écran attend toujours minuit : douze coups si l'app est à l'écran, feu d'artifice le 1er janvier.
+
+## `0.78.2` — `internal` (dev) — 2026-12-31
+
+Thème du Nouvel An, les 31 décembre et 1er janvier ([#1810](https://github.com/ForumHFR/redface2/issues/1810)), choisi sur maquettes par XaTriX :
+- La barre du haut montre une ville à minuit, en gros pixels d'un côté de l'horloge, en traits fins de l'autre. La Redface sort le chapeau et la langue de belle-mère.
+- Le 31 décembre, rien ne bouge. À minuit, si l'app est à l'écran, l'horloge sonne douze coups et la ville s'allume quartier par quartier. Ensuite, tout le 1er janvier : la ville s'allume au premier lancement et un feu d'artifice accueille une fois chaque type de vue.
+- Ni dans un éditeur, ni dans la visionneuse, ni quand Android coupe les animations.
+- Réglages › Affichage › Couleurs : « Pull moche de Noël » devient « Thèmes des grandes occasions ». Un pull refusé le reste, Nouvel An compris.
+
+## `0.78.1` — `internal` (dev) — 2026-12-30
+
+Mise à jour des bibliothèques de l'app, dont Compose 1.13, material3 1.5.0 et navigation3 1.2.2 ([#1842](https://github.com/ForumHFR/redface2/issues/1842)). L'affichage ne doit pas changer.
+- Menu du compte ou choix d'onglet des Drapeaux ouvert : le geste de retour ferme seulement le menu. Avant, il fermait souvent l'app aussi ([#1849](https://github.com/ForumHFR/redface2/issues/1849)).
+- Répondre, modifier, citer : si HFR envoie un formulaire coupé, l'éditeur le refuse. Avant, un bout de code de la page pouvait se retrouver dans le message ([#1848](https://github.com/ForumHFR/redface2/issues/1848)).
+- Navigation : des retours rapides à la suite glissent tous, au lieu de passer en fondu, et le geste de retour suit le doigt même pendant l'ouverture d'un écran.
+- Limite connue : sous Android 14 ou plus, annuler ce geste pendant l'ouverture d'un écran peut faire réapparaître l'écran précédent une fraction de seconde.
+
 ## `0.78.0` — `open` (bêta) — 2026-12-27
 
 Promotion bêta du lot développé en dev de `0.77.5` à `0.77.15`, depuis la précédente bêta `0.77.4`. Le détail par version dev figure dans les entrées ci-dessous ; en cas d'écart, cette entrée fait foi. Contenu :

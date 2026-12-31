@@ -33,7 +33,7 @@ data class EditorWindowMetrics(val windowHeight: Dp, val stableTop: Dp, val stab
 
 /**
  * No content/decor height, screenHeightDp, maximum display metrics or IME inset enters this read.
- * [windowHeightPx] comes from LocalWindowInfo.containerSize: Compose 1.12.1 uses current WindowMetrics
+ * [windowHeightPx] comes from LocalWindowInfo.containerSize: Compose 1.13.1 uses current WindowMetrics
  * for an Activity, including API 29. WindowManager remains Compose's runtime dependency, not ours.
  * Null until window size and root insets exist: the host waits instead of classifying from configuration.
  * Device proof (API 29 adjustResize, 34/35, real multi-window) remains part of R1a-1's P20 gate.

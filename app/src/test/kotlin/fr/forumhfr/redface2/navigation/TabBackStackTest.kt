@@ -1,6 +1,9 @@
 package fr.forumhfr.redface2.navigation
 
+import fr.forumhfr.redface2.feature.editor.PostEditorMode
+import fr.forumhfr.redface2.feature.editor.TopicFormMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 /**
@@ -14,6 +17,40 @@ class TabBackStackTest {
     private val flags = TopLevelDestination.Flags
     private val forum = TopLevelDestination.Forum
     private val settings = TopLevelDestination.Settings
+
+    @Test
+    fun `every parameterized route distinguishes entries at the same stack position`() {
+        val image = ImageViewerRoute("https://example.org/a", "https://example.org/preview", "https://example.org")
+        val edit = PrivateMessageEditRoute(threadId = 42, page = 3, numreponse = 101)
+        val reply = PostEditorRoute(PostEditorMode.Reply, 23, 42, page = 1, subcat = 0)
+        val cases = listOf(
+            SearchUserPostsRoute("alice") to SearchUserPostsRoute("bob"),
+            image to image.copy(sourceUrl = "https://example.org/b"),
+            PrivateMessageThreadRoute(42) to PrivateMessageThreadRoute(43),
+            edit to edit.copy(threadId = 43),
+            edit to edit.copy(page = 4),
+            edit to edit.copy(numreponse = 102),
+            PrivateMessageReplyRoute(42) to PrivateMessageReplyRoute(43),
+            PrivateMessageComposeRoute("alice") to PrivateMessageComposeRoute("bob"),
+            CategoryRoute(23) to CategoryRoute(24),
+            TopicRoute(23, 42) to TopicRoute(23, 43),
+            reply to reply.copy(topicId = 43),
+            TopicFormRoute(TopicFormMode.New, 23) to TopicFormRoute(TopicFormMode.New, 24),
+            SettingsCategoryRoute("editing") to SettingsCategoryRoute("appearance"),
+            ProfileFullRoute(42, "alice") to ProfileFullRoute(43, "alice"),
+        )
+
+        // The compiler lists every route here, so a new one without an example fails the test.
+        val routes = RedfaceNavKey::class.java.permittedSubclasses.orEmpty()
+        assertEquals(
+            routes.filter { route -> route.declaredFields.none { it.name == "INSTANCE" } }.toSet(),
+            cases.map { it.first.javaClass }.toSet(),
+        )
+        cases.forEach { (first, second) ->
+            assertEquals(first.javaClass, second.javaClass)
+            assertNotEquals(first.javaClass.simpleName, first.contentKeySuffix(), second.contentKeySuffix())
+        }
+    }
 
     @Test
     fun `switching pushes the left tab as the most-recent previous`() {

@@ -1,7 +1,3 @@
-Redface 2 v0.78.0 — beta.
-- Switching tabs now keeps your page and reading position in a topic or private conversation, and refreshes categories and the inbox.
-- Private messages received while away are no longer marked read by mistake.
-- Forum: category lists now show the last poster, like the flags list.
-- Polls: readable result bars, and long options are shown in full.
-- Flags: read topics are faded and titles are no longer bold (optional).
-- Settings: search now covers sub-pages.
+Redface 2 v0.78.3 — beta.
+- A little surprise for the holidays.
+- Settings: “Ugly Christmas sweater” is now “Special occasion themes”.

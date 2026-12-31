@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.luminance
 import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.SeasonalLook
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import kotlin.math.max
 import kotlin.math.min
@@ -83,12 +84,13 @@ class PollResultColorsTest {
                     RedfaceColorSchemeOptions(accent = accent, darkTheme = true, darkSurfaceTone = tone),
                 )
             }
-        } + SweaterYarn.entries.map { yarn ->
-            val base = RedfaceColorSchemeOptions(
-                accent = ThemeAccent.Preset(AccentPreset.ROUGE_REDFACE1),
-                darkTheme = yarn == SweaterYarn.DARK,
-            )
-            "christmas $yarn" to buildRedfaceColorScheme(base).dyed(yarn)
+        } + SeasonalDye.entries.map { dye ->
+            val accent = when (dye.look) {
+                SeasonalLook.CHRISTMAS -> AccentPreset.ROUGE_REDFACE1
+                SeasonalLook.NEW_YEAR -> AccentPreset.BLUE
+            }
+            val base = RedfaceColorSchemeOptions(accent = ThemeAccent.Preset(accent), darkTheme = dye.dark)
+            "seasonal $dye" to buildRedfaceColorScheme(base).dyed(dye)
         }
     }
 }

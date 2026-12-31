@@ -52,6 +52,16 @@ class ViewBbcodeParserTest {
     }
 
     @Test
+    fun `preserves leading blank lines while normalizing CRLF and decoding entities`() {
+        val rich = fixture("rich")
+        for ((prefix, expected) in listOf("\r\n" to "\n", "\r\n\r\n" to "\n\n", "&#10;" to "\n")) {
+            val html = rich.replaceFirst(RICH_INTRO, prefix + RICH_INTRO)
+
+            assertEquals(Result.Found(expected + RICH_SOURCE), parser.parse(html))
+        }
+    }
+
+    @Test
     fun `recognizes the empty HFR source page as missing`() {
         assertEquals(Result.NotFound, parser.parse(fixture("not_found")))
     }

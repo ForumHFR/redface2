@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import app.cash.turbine.test
+import fr.forumhfr.redface2.core.model.blacklist.BlacklistEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -115,6 +116,22 @@ class DefaultBlacklistRepositoryTest {
 
         val reopened = DefaultBlacklistRepository(dataStore, externalScope)
         assertTrue(reopened.isBlocked("foo"))
+    }
+
+    @Test
+    fun `frozen blacklist survives a rewrite with the original spelling and timestamp`() = runTest(dispatcher) {
+        val key = stringPreferencesKey("blacklist_v1")
+        val frozen = """{"version":1,"entries":[{"canonical":"test","display":"Test","addedAt":1700000000123}]}"""
+        dataStore.edit { it[key] = frozen }
+
+        val expected = listOf(BlacklistEntry("test", "Test", 1_700_000_000_123L))
+        assertEquals(expected, repository.observeEntries().first())
+
+        // A duplicate block skips the writer. A temporary second entry forces a real rewrite.
+        repository.block("Temporary")
+        assertTrue(repository.isBlocked("Temporary"))
+        repository.unblock("Temporary")
+        assertEquals(frozen, dataStore.data.first()[key])
     }
 
     @Test

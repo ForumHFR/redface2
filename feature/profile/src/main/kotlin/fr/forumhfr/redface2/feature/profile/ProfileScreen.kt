@@ -37,7 +37,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.model.UserProfile
 import fr.forumhfr.redface2.core.ui.avatar.RedfaceUserAvatar
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
-import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
+import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
+import fr.forumhfr.redface2.core.ui.theme.seasonalTopAppBarColors
 
 /**
  * Phase 2 finish (#208) — full profile screen.
@@ -110,8 +111,9 @@ internal fun ProfileScreen(
 ) {
     Scaffold(
         topBar = {
-            ChristmasTopBar {
+            SeasonalTopBar {
                 TopAppBar(
+                    colors = seasonalTopAppBarColors(),
                     title = {
                         Text(
                             text = when (val mode = state.mode) {

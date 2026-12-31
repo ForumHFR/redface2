@@ -15,7 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
-import fr.forumhfr.redface2.core.ui.theme.isChristmasSweaterOn
+import fr.forumhfr.redface2.core.ui.theme.isSeasonalLookOn
 
 /**
  * The pull puck lives in the list body, BEHIND the top bar, and normally shows through the bar's
@@ -32,7 +32,7 @@ private val LocalPullPuckLayer = staticCompositionLocalOf<PullPuckLayer?> { null
 @Composable
 internal fun PullPuckHost(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val raised = remember { PullPuckLayer() }
-    val layer = raised.takeIf { isChristmasSweaterOn() }
+    val layer = raised.takeIf { isSeasonalLookOn() }
     Box(modifier) {
         CompositionLocalProvider(LocalPullPuckLayer provides layer) { content() }
         if (layer != null) {

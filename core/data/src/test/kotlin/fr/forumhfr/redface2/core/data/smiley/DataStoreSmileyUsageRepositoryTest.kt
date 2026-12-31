@@ -166,9 +166,16 @@ class DataStoreSmileyUsageRepositoryTest {
 
     @Test
     fun `persisted versioned document contains only tokens counts and dates without owner`() = runTest {
+        val frozen = """{"version":1,"entries":[{"token":"[:fictif_a]","count":2,"lastUsedAt":1000},""" +
+            """{"token":"[:fictif b:3]","count":1,"lastUsedAt":1000}]}"""
+        dataStore.edit { it[ownerKey(OWNER)] = frozen }
+        val expected = listOf(SmileyUsageEntry(A, 2, 1_000), SmileyUsageEntry("[:fictif b:3]", 1, 1_000))
+        assertEquals(expected, top())
+
+        repository.clear(OWNER)
         repository.record(OWNER, mapOf(A to 2, "[:fictif b:3]" to 1))
-        val expected = top()
         val raw = requireNotNull(rawDocument())
+        assertEquals(frozen, raw)
         val document = Json.parseToJsonElement(raw).jsonObject
         assertEquals(setOf("version", "entries"), document.keys)
         document.getValue("entries").jsonArray.forEach { entry ->

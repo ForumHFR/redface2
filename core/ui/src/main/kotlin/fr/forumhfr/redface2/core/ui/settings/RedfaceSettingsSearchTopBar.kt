@@ -26,7 +26,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import fr.forumhfr.redface2.core.ui.R
-import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
+import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
+import fr.forumhfr.redface2.core.ui.theme.seasonalTopAppBarColors
 
 /**
  * #494 — the settings shell top bar with an activable search field, built on the Material 3 stable
@@ -63,11 +64,11 @@ fun RedfaceSettingsSearchTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
-    ChristmasTopBar {
+    SeasonalTopBar {
         TopAppBar(
             modifier = modifier,
             scrollBehavior = scrollBehavior,
-            colors = TopAppBarDefaults.topAppBarColors(
+            colors = seasonalTopAppBarColors(
                 scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
             ),
             navigationIcon = {

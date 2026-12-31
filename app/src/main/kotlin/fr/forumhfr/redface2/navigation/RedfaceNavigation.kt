@@ -115,7 +115,8 @@ import fr.forumhfr.redface2.core.ui.debug.DebugBoundsOverlay
 import fr.forumhfr.redface2.core.ui.post.LocalNeighbourImagePolicy
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.theme.ChristmasSnowfall
-import fr.forumhfr.redface2.core.ui.theme.ChristmasStatusBar
+import fr.forumhfr.redface2.core.ui.theme.NewYearFireworks
+import fr.forumhfr.redface2.core.ui.theme.SeasonalStatusBar
 import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
@@ -168,6 +169,7 @@ import fr.forumhfr.redface2.feature.topic.TopicScreen
 import fr.forumhfr.redface2.feature.topic.TopicScrollAnchor
 import fr.forumhfr.redface2.core.model.write.PostSubmitOperation
 import fr.forumhfr.redface2.feature.topic.R as TopicR
+import java.security.MessageDigest
 import java.time.Instant
 import kotlinx.serialization.Serializable
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -294,8 +296,8 @@ private fun NavKey?.isEditorRoute(): Boolean = when (this) {
     else -> false
 }
 
-/** One seasonal snowfall per kind of view; none over a full-screen editor or the image viewer. */
-private fun NavKey?.snowfallKey(): String? = takeUnless { it.hidesNavigationSuite() }?.javaClass?.name
+/** One seasonal animation per kind of view; none over a full-screen editor or the image viewer. */
+private fun NavKey?.seasonalViewKey(): String? = takeUnless { it.hidesNavigationSuite() }?.javaClass?.name
 
 /** Settings above a live editor keep tab switching unavailable even when another route covers them. */
 internal fun List<NavKey>.hidesNavigationSuite(): Boolean {
@@ -1078,10 +1080,11 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
     // viewer needs light icons over its black backdrop whatever the theme — and because two writers
     // of the same window is exactly the bug class this lot removed. `darkTheme` is now an INPUT of
     // [SystemBarsOwnerEffect] below, the single writer.
+    val today = rememberForumToday()
     RedfaceTheme(
         darkTheme = darkTheme,
         themeColorPreferences = themeColorPreferences,
-        today = rememberForumToday(),
+        today = today,
         alwaysAskLinkApp = alwaysAskLinkApp,
         reading = ReadingDisplaySettings(
             density = displayDensity,
@@ -1764,9 +1767,10 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
 
         ModerationAlertLinkHost(moderationAlertLinkViewModel, topicTitleCache, openInAppRoute)
 
-        // Seasonal look: one red status bar over every screen, matching the single icon contrast.
-        ChristmasStatusBar(viewerRouteActive = topRoute is ImageViewerRoute)
-        ChristmasSnowfall(viewKey = topRoute.snowfallKey())
+        // Seasonal look: one dark status bar over every screen, matching the single icon contrast.
+        SeasonalStatusBar(viewerRouteActive = topRoute is ImageViewerRoute)
+        ChristmasSnowfall(viewKey = topRoute.seasonalViewKey())
+        NewYearFireworks(viewKey = topRoute.seasonalViewKey(), today = today)
         // #445 — debug bounds overlay, emitted LAST so it paints on top of every sibling (the nav
         // scaffold + the profile sheet). The root content is Box-stacked by z-order = emission order,
         // so no explicit wrapper is needed.
@@ -2373,6 +2377,13 @@ private fun ImageViewerSaveEffectHost(viewModel: PostImageActionsViewModel) {
 
 private const val ROUTE_METADATA = "redface.route"
 
+internal fun NavKey.contentKeySuffix(): String {
+    if (this !is PrivateMessageEditRoute) return toString()
+    // The route redacts every edit identically, and NavEntry.toString() also prints contentKey.
+    val digest = MessageDigest.getInstance("SHA-256").digest("$threadId:$page:$numreponse".toByteArray())
+    return "PrivateMessageEditRoute:${digest.toHexString()}"
+}
+
 /** A deep link replaces one stack. Leaving an authenticated session invalidates all of them. */
 internal fun IntArray.afterReset(tab: TopLevelDestination? = null): IntArray =
     IntArray(size) { index -> if (tab == null || tab.ordinal == index) this[index] + 1 else this[index] }
@@ -2404,7 +2415,7 @@ internal fun TabNavDisplay(
                 stack.mapIndexed { index, route ->
                     NavEntry<NavKey>(
                         key = route,
-                        contentKey = "${tab.name}:$version:$index:$route",
+                        contentKey = "${tab.name}:$version:$index:${route.contentKeySuffix()}",
                         metadata = mapOf(ROUTE_METADATA to route),
                     ) {
                         // Resolve the provider at render time. An unchanged stack must still see

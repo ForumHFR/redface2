@@ -112,30 +112,38 @@ class SettingsColorsScreenTest {
     }
 
     @Test
-    fun `the Christmas sweater is offered in season and emits its opt-in`() {
+    fun `the seasonal looks are offered in season and emit their opt-in`() {
         val intents = mutableListOf<SettingsIntent>()
         mountForSeason(today = LocalDate.of(2026, 12, 22), intents = intents)
 
-        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").performScrollTo().performClick()
+        composeTestRule.onNodeWithContentDescription(SEASONAL_TITLE).performScrollTo().performClick()
 
-        assertEquals(listOf(SettingsIntent.ChristmasSweaterChanged(true)), intents)
+        assertEquals(listOf(SettingsIntent.SeasonalLooksChanged(true)), intents)
     }
 
     @Test
-    fun `on December 24th the untouched sweater shows as on and can be switched off`() {
+    fun `on December 24th the untouched looks show as on and can be switched off`() =
+        assertUntouchedShowsAsOn(LocalDate.of(2026, 12, 24))
+
+    @Test
+    fun `at New Year the untouched looks show as on and can be switched off`() {
+        assertUntouchedShowsAsOn(LocalDate.of(2026, 12, 31))
+    }
+
+    private fun assertUntouchedShowsAsOn(today: LocalDate) {
         val intents = mutableListOf<SettingsIntent>()
-        mountForSeason(today = LocalDate.of(2026, 12, 24), intents = intents)
+        mountForSeason(today = today, intents = intents)
 
-        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").performScrollTo().performClick()
+        composeTestRule.onNodeWithContentDescription(SEASONAL_TITLE).performScrollTo().performClick()
 
-        assertEquals(listOf(SettingsIntent.ChristmasSweaterChanged(false)), intents)
+        assertEquals(listOf(SettingsIntent.SeasonalLooksChanged(false)), intents)
     }
 
     @Test
-    fun `the Christmas sweater is not offered out of season`() {
+    fun `the seasonal looks are not offered out of season`() {
         mountForSeason(today = LocalDate.of(2026, 12, 20), intents = mutableListOf())
 
-        composeTestRule.onNodeWithContentDescription("Pull moche de Noël").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription(SEASONAL_TITLE).assertDoesNotExist()
     }
 
     private fun mountForSeason(today: LocalDate, intents: MutableList<SettingsIntent>) {
@@ -575,5 +583,9 @@ class SettingsColorsScreenTest {
             },
             surfaceBright = scheme.surfaceBright,
         )
+    }
+
+    private companion object {
+        const val SEASONAL_TITLE = "Thèmes des grandes occasions"
     }
 }

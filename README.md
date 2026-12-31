@@ -46,7 +46,7 @@ Site : **[forumhfr.github.io/redface2](https://forumhfr.github.io/redface2)** (p
 - 18 modules Gradle : `:app`, huit `:core:*` (model, domain, data, network, parser, database, ui, extension), neuf `:feature:*` (auth, flags, forum, topic, editor, messages, search, settings, profile). Structure détaillée dans le [guide de contribution](https://forumhfr.github.io/redface2/guides/contributing).
 - Branches : `dev` intègre, `main` publie. Toute modification passe par une pull request avec CI verte ; les branches partent d'`origin/dev`.
 - Gardes machine : Konsist (frontières d'architecture), detekt, lint Android, tests JVM (JUnit 4, MockK, Robolectric, Turbine, Roborazzi en mode record), garde de parité de lecture sur les PR touchant le rendu partagé.
-- Versions et outillage : voir [`gradle/libs.versions.toml`](gradle/libs.versions.toml) (source de vérité), `minSdk 29`, `targetSdk 36`, `compileSdk 37`.
+- Versions et outillage : voir [`gradle/libs.versions.toml`](gradle/libs.versions.toml) (source de vérité), `minSdk 29`, `targetSdk 36`, `compileSdk 37.2`.
 - Agents LLM : les règles opérationnelles sont dans [`AGENTS.md`](AGENTS.md) (source de vérité multi-outils, `CLAUDE.md` et `GEMINI.md` sont des liens), les skills dans [`.agents/skills/`](.agents/skills) ([index](SKILLS.md)).
 
 ## Méthode

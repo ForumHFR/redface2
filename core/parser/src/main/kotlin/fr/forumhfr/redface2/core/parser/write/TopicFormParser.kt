@@ -5,9 +5,10 @@ import fr.forumhfr.redface2.core.model.write.ReplyFormOptions
 import fr.forumhfr.redface2.core.model.write.TopicForm
 import fr.forumhfr.redface2.core.model.write.TopicFormSubcategoryChoice
 import fr.forumhfr.redface2.core.model.write.TopicPollForm
+import fr.forumhfr.redface2.core.parser.common.parseTextareaPage
+import fr.forumhfr.redface2.core.parser.common.textareaValue
 import fr.forumhfr.redface2.core.parser.smiley.SmileySearchParser
 import fr.forumhfr.redface2.core.parser.smiley.SmileyUserIdExtractor
-import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
 /**
@@ -83,7 +84,7 @@ class TopicFormParser {
         requireSelectedSubcat: Boolean,
         requireContent: Boolean,
     ): Result<TopicForm> {
-        val document = Jsoup.parse(html)
+        val document = parseTextareaPage(html)
         val form = document.selectFirst(actionSelector)
             ?: return Result.failure(IllegalStateException("Topic form not found at '$actionSelector'"))
 
@@ -98,9 +99,8 @@ class TopicFormParser {
         }
 
         val subject = form.selectFirst("input[name=sujet]")?.attr("value").orEmpty()
-        // `wholeText()` preserves the BBCode and line breaks HFR rendered ; `text()`
-        // would collapse whitespace and HTML-decode entities, breaking the round-trip.
-        val initialContent = form.selectFirst("textarea[name=content_form]")?.wholeText()
+        val initialContent = form.selectFirst("textarea[name=content_form]")?.textareaValue(html)
+            ?.getOrElse { return Result.failure(it) }
         if (requireContent && initialContent == null) {
             return Result.failure(IllegalStateException("content_form textarea missing from first-post form"))
         }

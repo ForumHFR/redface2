@@ -60,8 +60,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -251,7 +249,7 @@ class SmileyPickerDetailGesturesTest {
         assertTrue("M3 must scale the grid during predictive back", progressed.width < before.width)
         // Replays a cancellation by moving back to the edge, as observed on an Android 14
         // emulator: the platform returns progress to zero before dispatching cancellation.
-        // This does not prove that a raw cancellation restores the scale: M3 1.5.0-beta02 no
+        // This does not prove that a raw cancellation restores the scale: M3 1.5.0 no
         // longer does (#1509); a short release left 1-3 dp on that emulator.
         listOf(0.5f, 0.3f, 0.1f, 0f).forEach { progress ->
             compose.runOnIdle {
@@ -307,7 +305,6 @@ class SmileyPickerDetailGesturesTest {
         compose.onNode(hasSetTextAction()).assertIsFocused()
         cell.performTouchInput { longClick() }
         text(R.string.editor_smiley_tab_wiki).assertDoesNotExist()
-        // Keyboard hiding is checked below with a provider inside the dialog's own Compose owner.
         back()
         text(R.string.editor_smiley_tab_wiki).assertIsSelected()
         val search = compose.onNode(hasSetTextAction()).assertIsNotFocused()
@@ -330,27 +327,23 @@ class SmileyPickerDetailGesturesTest {
             override fun show() { keyboardShows++ }
             override fun hide() { keyboardHides++ }
         }
-        var dialogKeyboard: SoftwareKeyboardController? = null
         compose.setContent {
+            // Compose UI 1.13 preserves an explicit host controller across the dialog boundary.
             CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
                 ModalBottomSheet(onDismissRequest = {}) {
-                    dialogKeyboard = LocalSoftwareKeyboardController.current
-                    // The dialog's Compose owner replaces the host provider. Inject INSIDE it
-                    // to test the same focus effect that the real sheet runs in this scope.
-                    CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
-                        SmileyDetailFocusEffect(detail, autofocus)
-                    }
+                    SmileyDetailFocusEffect(detail, autofocus)
                 }
             }
         }
         compose.runOnIdle {
-            assertNotNull(dialogKeyboard)
-            assertNotSame(keyboard, dialogKeyboard)
             assertEquals(0, keyboardHides)
+            assertEquals(0, keyboardShows)
+            assertTrue(autofocus.value)
             detail = builtin
         }
         compose.runOnIdle {
-            assertTrue(keyboardHides > 0)
+            assertEquals(1, keyboardHides)
+            assertEquals(0, keyboardShows)
             assertFalse(autofocus.value)
             detail = null
         }

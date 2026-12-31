@@ -11,10 +11,10 @@
 # d'abord du miroir Google de Maven Central, Central en repli. Reprises bornées, gérées ici : curl ne
 # suit pas le Retry-After (il bloquerait le job jusqu'à son délai maximal).
 #
-# Robolectric 4.17 (`MavenArtifactFetcher.fetchArtifact`) ne télécharge rien si le jar existe déjà
+# Robolectric 4.18.1 (`MavenArtifactFetcher.fetchArtifact`) ne télécharge rien si le jar existe déjà
 # dans le dépôt local. Le jar est donc déposé en dernier, par `mv`, après contrôle de son empreinte.
 # Un niveau d'API absent de la liste ci-dessous serait téléchargé par Robolectric lui-même, depuis
-# Maven Central, sans ces protections.
+# Maven Central puis le miroir Google en repli, sans les reprises bornées de ce script.
 #
 # Usage :
 #   robolectric-jars.sh dir       affiche le dossier `android-all-instrumented` du dépôt local
@@ -23,9 +23,9 @@
 # l'ordre d'essai), JAVA (défaut `java` du PATH, sinon $JAVA_HOME/bin/java).
 set -euo pipefail
 
-# Versions `android-all-instrumented` des tests (Robolectric 4.17, préinstrumentation i7,
-# `DefaultSdkProvider`) : SDK 29, 30, 32, 33, 34 (@Config et robolectric.properties), 36 (classes de
-# `:app` sans @Config, plafond de Robolectric). À revoir à chaque montée de Robolectric : la clé du
+# Versions `android-all-instrumented` des tests (Robolectric 4.18.1, préinstrumentation i7,
+# `DefaultSdkProvider`) : SDK 29, 30, 32, 33, 34 (@Config et robolectric.properties), 36 (targetSdk
+# de `:app` pour les classes sans @Config). À revoir à chaque montée de Robolectric : la clé du
 # cache suit le contenu de ce script.
 VERSIONS=(
   10-robolectric-5803371-i7
@@ -33,7 +33,7 @@ VERSIONS=(
   12.1-robolectric-8229987-i7
   13-robolectric-9030017-i7
   14-robolectric-10818077-i7
-  16-robolectric-13921718-i7
+  16-robolectric-13921718-2-i7
 )
 CENTRAL=https://repo1.maven.org/maven2
 GOOGLE_MIRROR=https://maven-central.storage-download.googleapis.com/maven2

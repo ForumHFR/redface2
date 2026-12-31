@@ -5,8 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import fr.forumhfr.redface2.core.domain.preferences.SeasonalLook
 import fr.forumhfr.redface2.core.ui.R
-import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
+import fr.forumhfr.redface2.core.ui.theme.LocalSeasonalDye
 
 /**
  * #728 — the « redface » loader face: the **real HFR redface** rendered from a licence-clean vector
@@ -27,7 +28,11 @@ fun RedfaceFace(
 ) {
     Image(
         painter = painterResource(
-            if (LocalChristmasSweater.current != null) R.drawable.ic_redface_christmas else R.drawable.ic_redface,
+            when (LocalSeasonalDye.current?.look) {
+                SeasonalLook.CHRISTMAS -> R.drawable.ic_redface_christmas
+                SeasonalLook.NEW_YEAR -> R.drawable.ic_redface_new_year
+                null -> R.drawable.ic_redface
+            },
         ),
         contentDescription = null,
         modifier = modifier.graphicsLayer { rotationZ = rotationDegrees() },

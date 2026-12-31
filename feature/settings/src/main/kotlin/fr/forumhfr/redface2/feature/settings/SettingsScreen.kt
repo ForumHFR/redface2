@@ -1179,14 +1179,14 @@ private fun privateMessageContentCacheRow(
 @Composable
 private fun colorsSearchTerms(today: LocalDate): List<String> {
     val hasSystemColors = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val isChristmas = isChristmasSeason(today)
+    val inSeason = isChristmasSeason(today)
     return searchTerms(
         labels = COLORS_LABELS +
             listOf(R.string.settings_colors_system_title).filter { hasSystemColors } +
-            listOf(R.string.settings_colors_christmas_title).filter { isChristmas },
+            listOf(R.string.settings_colors_seasonal_title).filter { inSeason },
         synonyms = COLORS_SYNONYMS +
             listOf("Material You").filter { hasSystemColors } +
-            listOf("vert sapin").filter { isChristmas },
+            listOf("pull moche de Noël", "vert sapin", "Nouvel An").filter { inSeason },
     )
 }
 

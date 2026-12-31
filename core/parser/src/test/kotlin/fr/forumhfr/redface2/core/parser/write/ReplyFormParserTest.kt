@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.core.parser.write
 
+import fr.forumhfr.redface2.core.parser.common.UnclosedTextareaException
+import java.io.File
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +12,55 @@ import org.junit.Test
 class ReplyFormParserTest {
 
     private val parser = ReplyFormParser()
+
+    @Test
+    fun `rejects an edit page cut inside the message`() {
+        val html = readFixture("write_edit_form_test_post.html").substringBefore("</textarea>")
+
+        assertTrue(parser.parseEditPost(html).exceptionOrNull() is UnclosedTextareaException)
+    }
+
+    @Test
+    fun `reply never takes the rest of the page as the message`() {
+        val html = readFixture("write_reply_form_open_topic.html").replaceFirst("</textarea>", "")
+
+        assertTrue(parser.parse(html).exceptionOrNull() is UnclosedTextareaException)
+    }
+
+    @Test
+    fun `an escaped closing tag stays in the message despite misnested surrounding markup`() {
+        val html = readFixture("write_reply_form_open_topic.html")
+            .replaceFirst("<textarea", "<b><i><textarea")
+            .replaceFirst("</textarea>", "&lt;/textarea&gt;</TeXtArEa  ></b></i>")
+
+        assertEquals("</textarea>", parser.parse(html).getOrThrow().initialContent)
+    }
+
+    @Test
+    fun `accepts every captured write form including embedded replies and private messages`() {
+        val fixtures = File(requireNotNull(javaClass.getResource("/fixtures")).toURI())
+        val forms = fixtures.walkTopDown()
+            .filter { it.extension == "html" }
+            .map { it.name to it.readText() }
+            .filter { (_, html) -> Jsoup.parse(html).selectFirst("form textarea[name=content_form]") != null }
+            .toList()
+
+        assertTrue("Expected at least 34 captured forms, found ${forms.size}", forms.size >= 34)
+        for ((name, html) in forms) assertTrue(name, parser.parse(html).isSuccess)
+    }
+
+    @Test
+    fun `edit preserves leading line breaks from the selected textarea`() {
+        val form = readFixture("write_edit_form_test_post.html")
+        val start = form.indexOf("Test technique", form.indexOf("<textarea"))
+        val body = start until form.indexOf("</textarea>")
+        for (prefix in listOf("\n", "\r\n", "\n\n", "\r\n\r\n")) {
+            val html = form.replaceRange(body, "${prefix}  &amp;lt;  ")
+                .replaceFirst("<textarea", "<textarea name=other>other</textarea><TEXTAREA title='a > b'")
+
+            assertEquals("${prefix}  &lt;  ", parser.parseEditPost(html).getOrThrow().initialContent)
+        }
+    }
 
     @Test
     fun `edit requires a content textarea even if empty while reply still accepts its absence`() {

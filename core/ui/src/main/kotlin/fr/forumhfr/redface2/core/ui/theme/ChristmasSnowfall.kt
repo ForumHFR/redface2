@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.preferences.SeasonalLook
 import fr.forumhfr.redface2.core.ui.motion.rememberScreenAnimationsEnabled
 import kotlin.math.PI
 import kotlin.math.sin
@@ -54,9 +55,9 @@ private class Flake(random: Random) {
  */
 @Composable
 fun ChristmasSnowfall(viewKey: String?) {
-    val yarn = LocalChristmasSweater.current ?: return
+    val dye = LocalSeasonalDye.current?.takeIf { it.look == SeasonalLook.CHRISTMAS } ?: return
     if (rememberScreenAnimationsEnabled()) {
-        Snowfall(viewKey, color = if (yarn == SweaterYarn.DARK) FlakeOnDark else FlakeOnLight)
+        Snowfall(viewKey, color = if (dye.dark) FlakeOnDark else FlakeOnLight)
     }
 }
 

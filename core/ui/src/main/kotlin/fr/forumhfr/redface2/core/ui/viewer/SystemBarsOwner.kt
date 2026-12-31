@@ -19,7 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import fr.forumhfr.redface2.core.domain.preferences.SystemBarsState
 import fr.forumhfr.redface2.core.domain.preferences.appSystemBars
-import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
+import fr.forumhfr.redface2.core.ui.theme.LocalSeasonalDye
 
 /**
  * #1388 — the fullscreen image viewer's INTENT about the window system bars. The viewer never writes
@@ -168,8 +168,8 @@ fun SystemBarsOwnerEffect(
         chromeVisible = intent.chromeVisible,
         darkTheme = darkTheme,
     ).let { state ->
-        // The seasonal bar is red whatever the theme: only the status bar changes contrast.
-        if (LocalChristmasSweater.current != null) state.copy(lightStatusBarIcons = true) else state
+        // The seasonal bar is dark whatever the theme: only the status bar changes contrast.
+        if (LocalSeasonalDye.current != null) state.copy(lightStatusBarIcons = true) else state
     }
     val behavior = if (bars.anyHidden) {
         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

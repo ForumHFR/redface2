@@ -92,15 +92,15 @@ class SettingsSearchCoverageTest {
     }
 
     @Test
-    fun `the Christmas look is only found in season`() {
+    fun `the seasonal looks are only found in season`() {
         val sections = catalogue(IN_SEASON)
-        CHRISTMAS_WORDS.forEach { assertTrue("query=$it", "colors_nav" in idsFor(sections, it)) }
+        SEASONAL_WORDS.forEach { assertTrue("query=$it", "colors_nav" in idsFor(sections, it)) }
     }
 
     @Test
-    fun `the Christmas look is not offered out of season`() {
+    fun `the seasonal looks are not offered out of season`() {
         val sections = catalogue(OUT_OF_SEASON)
-        CHRISTMAS_WORDS.forEach { assertEquals("query=$it", emptySet<String>(), idsFor(sections, it)) }
+        SEASONAL_WORDS.forEach { assertEquals("query=$it", emptySet<String>(), idsFor(sections, it)) }
     }
 
     @Test
@@ -179,7 +179,7 @@ class SettingsSearchCoverageTest {
         const val SOURCES = "src/main/kotlin/fr/forumhfr/redface2/feature/settings"
         val STRING_REFERENCE = Regex("""R\.string\.(\w+)""")
 
-        val CHRISTMAS_WORDS = listOf("pull moche", "vert sapin")
+        val SEASONAL_WORDS = listOf("pull moche", "vert sapin", "nouvel an", "grandes occasions")
 
         /** Help texts, statuses, confirmations and demo contents: not the name of a control. */
         val NOT_A_LABEL = Regex(

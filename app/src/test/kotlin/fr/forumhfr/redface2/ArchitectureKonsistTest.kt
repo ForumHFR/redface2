@@ -82,6 +82,25 @@ class ArchitectureKonsistTest {
     }
 
     @Test
+    fun `only RedfaceDropdownMenu may import the Material 3 DropdownMenu`() {
+        val otherFiles = Konsist
+            .scopeFromProject()
+            .slice {
+                !it.path.endsWith("/core/ui/src/main/kotlin/fr/forumhfr/redface2/core/ui/RedfaceDropdownMenu.kt")
+            }
+            .files
+
+        assertTrue("Konsist must scan files outside RedfaceDropdownMenu", otherFiles.isNotEmpty())
+
+        otherFiles.assertFalse { file ->
+            file.imports.any {
+                it.name == "androidx.compose.material3.DropdownMenu" ||
+                    it.name == "androidx.compose.material3.DropdownMenuPopup"
+            }
+        }
+    }
+
+    @Test
     fun `authenticated-only code does not depend on AnonymousClient`() {
         // Any code under /auth/ or /messages/ speaks to HFR with cookies attached. Wiring
         // @AnonymousClient (CookieJar.NO_COOKIES) here would silently break the session

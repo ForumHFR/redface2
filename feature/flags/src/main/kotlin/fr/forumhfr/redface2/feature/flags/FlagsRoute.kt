@@ -125,9 +125,9 @@ import fr.forumhfr.redface2.core.ui.icon.RedfaceVectorIcon
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import java.util.Locale
-import fr.forumhfr.redface2.core.ui.theme.ChristmasFirBand
-import fr.forumhfr.redface2.core.ui.theme.ChristmasSweaterBand
-import fr.forumhfr.redface2.core.ui.theme.isChristmasSweaterOn
+import fr.forumhfr.redface2.core.ui.theme.SeasonalCategoryBand
+import fr.forumhfr.redface2.core.ui.theme.SeasonalBand
+import fr.forumhfr.redface2.core.ui.theme.isSeasonalLookOn
 import fr.forumhfr.redface2.core.ui.theme.topBarBackground
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -519,7 +519,7 @@ fun FlagsRoute(
                         )
                     },
                 )
-                ChristmasSweaterBand()
+                SeasonalBand()
                 } // end overlaid top-bar Column
 
                 // BODY — fills the Box and scrolls UNDER the bar; the padding local reserves the bar
@@ -903,7 +903,7 @@ private fun Modifier.flagsBarScrim(elevated: Boolean): Modifier {
     val scrim = remember(scrimColor) {
         Brush.verticalGradient(0.0f to scrimColor, 0.5f to scrimColor, 1.0f to scrimColor.copy(alpha = 0f))
     }
-    if (isChristmasSweaterOn()) return topBarBackground(scrim)
+    if (isSeasonalLookOn()) return topBarBackground(scrim)
     val alpha = animateFloatAsState(targetValue = if (elevated) 1f else 0f, label = "flagsBarScrim")
     return topBarBackground(scrim) { alpha.value }
 }
@@ -1564,7 +1564,7 @@ private fun categoryHeaderInsets(): CategoryHeaderInsets {
  */
 @Composable
 internal fun CategoryHeaderBand(catId: Int, label: String, style: CategoryBandStyle, onClick: (() -> Unit)?) {
-    ChristmasFirBand {
+    SeasonalCategoryBand {
         when (style) {
             CategoryBandStyle.MINIMAL -> CategoryBandMinimal(catId, label, onClick)
             CategoryBandStyle.SOFT -> CategoryBandSoft(catId, label, onClick)
