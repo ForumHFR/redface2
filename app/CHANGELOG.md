@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.4` — `internal` (dev) — 2026-12-31
+
+Lecture en plein écran ([#1412](https://github.com/ForumHFR/redface2/issues/1412), retour de Colonel MythO) :
+- La fin d'une page ne saute plus quand la barre Android se cache ou revient (réapparition « En remontant » ou « En bas du sujet »).
+- Un petit mouvement en fin de page ne fait plus disparaître la barre : il faut remonter de plus que sa hauteur.
+
+Limite connue : une grande image change encore un peu de taille quand la barre va et vient.
+
 ## `0.78.3` — `internal` (dev), puis `open` (bêta) — 2026-12-31
 
 Promue en bêta sans changement, après la bêta `0.78.0` : elle apporte aussi le contenu de `0.78.1` et `0.78.2`.
