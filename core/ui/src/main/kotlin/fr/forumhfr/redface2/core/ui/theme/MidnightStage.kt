@@ -7,8 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
@@ -23,10 +26,10 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -43,7 +46,13 @@ internal class MidnightStage {
     var scene by mutableStateOf(CityScene.STILL)
     var sceneSeconds by mutableFloatStateOf(0f)
 
+    /** What the scene took over from. It changes with the scene only. */
+    private var before: CityLife? = null
+
     private val cities = ArrayDeque<MidnightCity>()
+
+    /** How many cities were ever painted: a new width or a new theme asks for another one. */
+    private var paintedCities by mutableIntStateOf(0)
 
     /** The city of a window [width] pixels wide under a status bar of [statusBar] pixels. */
     fun city(width: Int, statusBar: Int, density: Density, dye: SeasonalDye): MidnightCity {
@@ -53,23 +62,44 @@ internal class MidnightStage {
             ?: MidnightCity(width, height, Density(density.density, density.fontScale), dye).also {
                 if (cities.size == KEPT_CITIES) cities.removeFirst()
                 cities.addLast(it)
+                // Called while drawing: the picture must not depend on this count.
+                Snapshot.withoutReadObservation { paintedCities++ }
             }
     }
 
     /** The pictures weigh several megabytes: none is kept once the look is gone. */
     fun forgetCities() = cities.clear()
 
-    /** Paints the layers away from the main thread, so the first frames of a scene do not wait for them. */
-    fun paintAhead(scope: CoroutineScope) {
-        val known = cities.toList()
-        scope.launch(Dispatchers.Default) { known.forEach(MidnightCity::paintLayers) }
+    /** What [city] shows now, `null` for the still picture. */
+    fun lightsOf(city: MidnightCity): CityLights? =
+        if (scene != CityScene.STILL && city.layered) city.lightsAt(scene, sceneSeconds, before) else null
+
+    /** Paints the layers of every city that shows up, away from the main thread: it would freeze. */
+    suspend fun paintLayers() = snapshotFlow { paintedCities }.collect {
+        val bare = cities.filterNot { it.layered }
+        if (bare.isNotEmpty()) withContext(Dispatchers.Default) { bare.forEach(MidnightCity::paintLayers) }
+    }
+
+    /** Waits until the cities drawn so far can move. One that is waited for may be replaced meanwhile. */
+    suspend fun awaitLayers() {
+        snapshotFlow { paintedCities to cities.all { it.layered } }.first { (_, ready) -> ready }
+    }
+
+    private fun enter(next: CityScene, seconds: Float) {
+        before = when (scene) {
+            CityScene.STILL -> null
+            CityScene.LIVING -> CityLife(sceneSeconds, awake = before != null)
+            // Both end on the city as it is when it starts living.
+            CityScene.LIGHTING, CityScene.MIDNIGHT -> CityLife(0f, awake = true)
+        }
+        sceneSeconds = seconds
+        scene = next
     }
 
     /** Plays [next] for [duration] seconds, starting [from] seconds into it. */
     suspend fun play(next: CityScene, duration: Float, from: () -> Float = { 0f }) {
         val start = withFrameMillis { frame ->
-            sceneSeconds = from()
-            scene = next
+            enter(next, from())
             frame - (sceneSeconds * SECOND_MS).toLong()
         }
         while (sceneSeconds < duration) withFrameMillis { sceneSeconds = (it - start) / SECOND_MS }
@@ -77,17 +107,17 @@ internal class MidnightStage {
 
     /** The lit city, for as long as it is on screen: nothing is drawn between two turns. */
     suspend fun live() {
-        sceneSeconds = 0f
-        scene = CityScene.LIVING
+        enter(CityScene.LIVING, seconds = 0f)
         for (turn in generateSequence(0) { it + 1 }) {
             val start = withFrameMillis { it }
+            val move = livingMove(turn)
             var moved = 0f
-            while (moved < LIVING_MOVE_SECONDS) {
-                delay(LIVING_STEP_MS)
+            while (moved < move) {
+                delay(if (skyMoves(turn)) SKY_STEP_MS else WINDOWS_STEP_MS)
                 moved = withFrameMillis { (it - start) / SECOND_MS }
-                sceneSeconds = turn * LIVING_TURN_SECONDS + moved.coerceAtMost(LIVING_MOVE_SECONDS)
+                sceneSeconds = turn * LIVING_TURN_SECONDS + moved.coerceAtMost(move)
             }
-            delay(((LIVING_TURN_SECONDS - LIVING_MOVE_SECONDS) * SECOND_MS).toLong())
+            delay(((LIVING_TURN_SECONDS - move) * SECOND_MS).toLong())
         }
     }
 
@@ -98,8 +128,9 @@ internal class MidnightStage {
     companion object {
         const val SECOND_MS = 1_000f
 
-        /** A window fades by eighths of a second: no need for every frame. */
-        private const val LIVING_STEP_MS = 80L
+        /** A window fades by eighths of a second: no need for every frame. A firework takes one in two. */
+        private const val WINDOWS_STEP_MS = 80L
+        private const val SKY_STEP_MS = 20L
         const val NO_SHOW = -1f
 
         /** Portrait and landscape. */
@@ -126,7 +157,7 @@ internal fun Modifier.midnightCity(dye: SeasonalDye): Modifier {
         val city = stage.city(width, statusBar.getTop(this), this, dye)
         val missing = width - size.width
         val left = min(missing, buttons.getRight(this, layoutDirection).toFloat()) - missing
-        val lights = city.lightsAt(stage.scene, stage.sceneSeconds)
+        val lights = stage.lightsOf(city)
         drawHung(city, left, lights)
         drawFootings(city, left)
         drawStanding(city, left, lights)
@@ -141,9 +172,7 @@ internal fun Modifier.midnightSky(dye: SeasonalDye): Modifier {
     val statusBar = WindowInsets.statusBars
     return clipToBounds().drawBehind {
         val city = stage.city(size.width.toInt(), statusBar.getTop(this), this, dye)
-        // The windows of the living city are all lower than this strip: it has no reason to be drawn again.
-        val still = stage.scene == CityScene.LIVING
-        drawHung(city, left = 0f, if (still) null else city.lightsAt(stage.scene, stage.sceneSeconds))
+        drawHung(city, left = 0f, stage.lightsOf(city))
     }
 }
 

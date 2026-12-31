@@ -28,6 +28,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,17 +61,75 @@ class NewYearFireworksTest {
     private var origin = 0L
 
     @Test
-    fun `nothing moves before the last second of December 31st`() {
-        openOnNewYearEve(secondsToMidnight = 5)
+    fun `on December 31st the city lights up at launch, then lives until its last second`() {
+        openOnNewYearEve(secondsToMidnight = 40)
+        assertEquals(CityScene.LIGHTING, stage.scene)
+
+        advance(AFTER_THE_LIGHTING_MS)
+        assertEquals(CityScene.LIVING, stage.scene)
+        val before = stage.sceneSeconds
+        advance(A_TURN_MS)
+        assertTrue(stage.sceneSeconds > before)
+
+        assertNoShowUntilTheLastSecond()
+    }
+
+    @Test
+    fun `the screen below the bar waits for the last second of December 31st`() {
+        openOnNewYearEve(secondsToMidnight = 15)
         show("topic")
 
-        while (clock.instant() < LastSecond) {
-            assertStill()
-            composeTestRule.mainClock.advanceTimeByFrame()
-        }
-        advance(A_FEW_FRAMES_MS)
+        assertNoShowUntilTheLastSecond()
+        assertPlaying(true)
+    }
 
-        assertEquals(CityScene.MIDNIGHT, stage.scene)
+    @Test
+    fun `opened just before midnight, the city does not start a lighting it cannot finish`() {
+        openOnNewYearEve(secondsToMidnight = 5)
+        assertEquals(CityScene.LIVING, stage.scene)
+
+        assertNoShowUntilTheLastSecond()
+    }
+
+    @Test
+    fun `on December 31st the city lights up once per launch, whatever is opened`() {
+        openOnNewYearEve(secondsToMidnight = 3_600)
+        advance(AFTER_THE_LIGHTING_MS)
+
+        show("topic")
+        assertEquals(CityScene.LIVING, stage.scene)
+
+        show(null)
+        assertStill()
+        show("topic")
+        assertEquals(CityScene.LIVING, stage.scene)
+
+        change { recreations++ }
+        assertEquals(CityScene.LIVING, stage.scene)
+
+        change { activity.moveTo(Lifecycle.State.CREATED) }
+        change { activity.moveTo(Lifecycle.State.RESUMED) }
+        assertEquals(CityScene.LIVING, stage.scene)
+
+        change { activity = NewActivity() }
+        assertEquals(CityScene.LIGHTING, stage.scene)
+        assertNoShow()
+    }
+
+    @Test
+    fun `the app left open on December 31st lights up again at the first return of the year`() {
+        openOnNewYearEve(secondsToMidnight = 60)
+        advance(AFTER_THE_LIGHTING_MS)
+        change { activity.moveTo(Lifecycle.State.CREATED) }
+
+        advance(60_000)
+        assertNoShow()
+
+        change {
+            today = NewYearDay
+            activity.moveTo(Lifecycle.State.RESUMED)
+        }
+        assertEquals(CityScene.LIGHTING, stage.scene)
         assertPlaying(true)
     }
 
@@ -108,7 +167,7 @@ class NewYearFireworksTest {
         change { activity.moveTo(Lifecycle.State.CREATED) }
 
         advance(60_000)
-        assertStill()
+        assertNoShow()
 
         change {
             today = NewYearDay
@@ -206,11 +265,11 @@ class NewYearFireworksTest {
     }
 
     @Test
-    fun `a date set back to December 31st stops everything until midnight`() {
+    fun `a date set back to December 31st stops the fireworks until midnight`() {
         mount()
         assertPlaying(true)
 
-        assertStillUntilTheNewMidnight()
+        assertNoShowUntilTheNewMidnight()
     }
 
     @Test
@@ -222,18 +281,22 @@ class NewYearFireworksTest {
 
         change { activity.moveTo(Lifecycle.State.CREATED) }
 
-        assertStillUntilTheNewMidnight()
+        assertNoShowUntilTheNewMidnight()
     }
 
-    private fun assertStillUntilTheNewMidnight() {
+    private fun assertNoShowUntilTheNewMidnight() {
         change {
             opened = Midnight.minusSeconds(10)
             origin = composeTestRule.mainClock.currentTime
             today = NewYearDay.minusDays(1)
             activity.moveTo(Lifecycle.State.RESUMED)
         }
+        assertNoShowUntilTheLastSecond()
+    }
+
+    private fun assertNoShowUntilTheLastSecond() {
         while (clock.instant() < LastSecond) {
-            assertStill()
+            assertNoShow()
             composeTestRule.mainClock.advanceTimeByFrame()
         }
         advance(A_FEW_FRAMES_MS)
@@ -277,7 +340,7 @@ class NewYearFireworksTest {
         }
 
         // Every frame would make as many instants as frames.
-        assertTrue("${drawn.size}", drawn.size in 10..LIVING_FRAMES / 10)
+        assertTrue("${drawn.size}", drawn.size in 10..LIVING_FRAMES / 4)
     }
 
     @Test
@@ -391,8 +454,14 @@ class NewYearFireworksTest {
     }
 
     private fun assertStill() {
-        assertPlaying(false)
+        assertNoShow()
         assertEquals(CityScene.STILL, stage.scene)
+    }
+
+    /** The city may live in the bar, nothing is drawn over the screen. */
+    private fun assertNoShow() {
+        assertPlaying(false)
+        assertNotEquals(CityScene.MIDNIGHT, stage.scene)
         assertEquals(MidnightStage.NO_SHOW, stage.seconds)
     }
 
@@ -415,6 +484,7 @@ class NewYearFireworksTest {
         const val AFTER_THE_SHOW_MS = 5_500L
         const val AFTER_THE_LIGHTING_MS = 10_000L
         const val AFTER_THE_STROKES_MS = 12_000L
+        const val A_TURN_MS = 4_000L
 
         /** Two turns. */
         const val LIVING_FRAMES = 500

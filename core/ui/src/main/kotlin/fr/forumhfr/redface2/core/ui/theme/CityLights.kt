@@ -16,22 +16,22 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Seconds the city takes to light up when the app is opened on January 1st. */
+/** Seconds the city takes to light up when the app is opened. */
 internal const val LIGHTING_SECONDS = 9.4f
 
 /** Seconds of the twelve strokes, counted from [MIDNIGHT_LEAD_SECONDS] before midnight. */
 internal const val MIDNIGHT_SECONDS = 11.4f
 internal const val MIDNIGHT_LEAD_SECONDS = 1f
 
-/** What the city is doing. It is [STILL] until the very last second of December 31st. */
+/** What the city is doing. */
 internal enum class CityScene {
-    /** Lit and motionless. */
+    /** Lit and motionless: in an editor, or when the system removes animations. */
     STILL,
 
     /** Goes out, then lights up from the clock to the edges. */
     LIGHTING,
 
-    /** Lit; now and then a window goes out and another comes on. */
+    /** Lit; windows go out, others come on, and now and then a new firework opens in the sky. */
     LIVING,
 
     /** Goes out, then one twelfth lights up at each stroke of midnight. */
@@ -55,40 +55,57 @@ internal class CityLights(
     val window: (CityWindow) -> Float,
 )
 
-/** The lights of [scene] after [seconds], or `null` when the still picture says it all. */
-internal fun MidnightCity.lightsAt(scene: CityScene, seconds: Float): CityLights? = when (scene) {
-    CityScene.STILL -> null
-    CityScene.LIGHTING -> lighting(seconds)
-    CityScene.LIVING -> CityLights(1f, bursts = bursts.map { it to OPEN_BURST }) { living(it, seconds) }
-    CityScene.MIDNIGHT -> midnight(seconds)
-}
+/** A city living for [seconds]. It was [awake] at once after a show, and wakes up from the still picture. */
+internal data class CityLife(val seconds: Float, val awake: Boolean)
+
+/**
+ * The lights of [scene] after [seconds], or `null` when the still picture says it all. [before] is the life
+ * the scene took over from, `null` for the still picture: no light may jump at that instant.
+ */
+internal fun MidnightCity.lightsAt(scene: CityScene, seconds: Float, before: CityLife? = null): CityLights? =
+    when (scene) {
+        CityScene.STILL -> null
+        CityScene.LIGHTING -> lighting(seconds, lightsBefore(before))
+        CityScene.LIVING -> living(CityLife(seconds, awake = before != null))
+        CityScene.MIDNIGHT -> midnight(seconds, lightsBefore(before))
+    }
+
+private fun MidnightCity.lightsBefore(life: CityLife?): CityLights =
+    if (life != null) {
+        living(life)
+    } else {
+        // Far away, the still picture has lit façades instead of windows.
+        CityLights(1f, walls = 1f, bursts = bursts.map { it to OPEN_BURST }) { if (it.front && it.lit) 1f else 0f }
+    }
 
 /** The lit picture is already on screen when this starts: it goes out first, instead of vanishing. */
 private const val DIM_SECONDS = 0.4f
 
-private fun MidnightCity.lighting(seconds: Float): CityLights {
+private fun MidnightCity.lighting(seconds: Float, before: CityLights): CityLights {
     val t = seconds - DIM_SECONDS
     val old = 1 - smooth(seconds / DIM_SECONDS)
     return CityLights(
         gold = smooth(t / 6) * FULL_WIDTH,
         oldGold = old,
         rays = max(old, smooth((t - 1) / 4)),
-        walls = old,
-        bursts = bursts.mapIndexed { i, burst ->
-            burst to if (t < 0) dyingBurst(1 - old) else OPEN_BURST * smooth((t - 5.6f - burstDelay(i)) / 2.2f)
+        walls = old * before.walls,
+        bursts = if (t < 0) {
+            before.dyingBursts(1 - old)
+        } else {
+            bursts.mapIndexed { i, burst -> burst to OPEN_BURST * smooth((t - 5.6f - burstDelay(i)) / 2.2f) }
         },
     ) { window ->
         val start = 0.6f + window.distance / half * 4.6f + scatter(window.index * 9.1) * 1.8f
         when {
+            t < 0 -> old * before.window(window)
             !window.lit -> 0f
-            window.front && t < 0 -> old
             else -> smooth((t - start) / 0.7f)
         }
     }
 }
 
-/** The end of a firework of the still picture, [progress] going from 0 to 1. */
-private fun dyingBurst(progress: Float) = OPEN_BURST + (1 - OPEN_BURST) * progress
+/** The end of the fireworks in the sky, whatever their age, [progress] going from 0 to 1. */
+private fun CityLights.dyingBursts(progress: Float) = bursts.map { (burst, age) -> burst to age + (1 - age) * progress }
 
 /** The second firework opens less than a second after the first, however many there are. */
 private fun MidnightCity.burstDelay(index: Int) = 0.9f * index / max(1, bursts.size - 1)
@@ -114,7 +131,7 @@ internal fun scoreTime(seconds: Float): Float =
         seconds - MIDNIGHT_LEAD_SECONDS + FIRST_STROKE
     }
 
-private fun MidnightCity.midnight(seconds: Float): CityLights {
+private fun MidnightCity.midnight(seconds: Float, before: CityLights): CityLights {
     val t = scoreTime(seconds)
     val stroke = floor((t - FIRST_STROKE) / STROKE_GAP).toInt()
     val struck = (0 until STROKES).map { smooth((t - strokeAt(it)) / 0.3f) }
@@ -122,15 +139,19 @@ private fun MidnightCity.midnight(seconds: Float): CityLights {
         gold = struck.sum() / STROKES * FULL_WIDTH,
         oldGold = 1 - smooth((t - 0.3f) / 0.9f),
         rays = 1 - smooth((t - 0.2f) / 0.9f) + smooth((t - LAST_ECHO) / 1.2f),
-        walls = 1 - smooth((t - 0.2f) / 0.9f),
+        walls = before.walls * (1 - smooth((t - 0.2f) / 0.9f)),
         ring = ((t - strokeAt(stroke)) / STROKE_GAP).takeIf { stroke in 0 until STROKES },
-        bursts = midnightBursts(t),
-    ) { window -> midnightWindow(window, t, struck) }
+        bursts = if (t < FIRST_STROKE) before.dyingBursts(smooth((t - 0.1f) / 1.2f)) else midnightBursts(t),
+    ) { window ->
+        if (t < FIRST_STROKE) {
+            before.window(window) * (1 - smooth((t - 0.15f - scatter(window.index * 9.1) * 0.7f) / 0.4f))
+        } else {
+            struckWindow(window, t, struck)
+        }
+    }
 }
 
-private fun MidnightCity.midnightWindow(window: CityWindow, t: Float, struck: List<Float>): Float {
-    val before = if (window.front && window.lit) 1f else 0f
-    if (t < FIRST_STROKE) return before * (1 - smooth((t - 0.15f - scatter(window.index * 9.1) * 0.7f) / 0.4f))
+private fun MidnightCity.struckWindow(window: CityWindow, t: Float, struck: List<Float>): Float {
     val district = min(STROKES - 1, floor(window.distance / half * STROKES).toInt())
     val late = if (scatter(window.index * 1.7) > 0.35) smooth((t - LAST_ECHO) / 0.6f) else 0f
     val festive = struck[district] * if (window.front || window.lit) 1f else late
@@ -139,13 +160,64 @@ private fun MidnightCity.midnightWindow(window: CityWindow, t: Float, struck: Li
     return festive + ((if (window.lit) 1f else 0f) - festive) * settled
 }
 
-/** The still fireworks die with the old year; they come back after the last stroke with two more. */
+/** The fireworks of the sky died with the old year; they come back after the last stroke with two more. */
 private fun MidnightCity.midnightBursts(t: Float): List<Pair<SkyBurst, Float>> {
-    if (t < FIRST_STROKE) return bursts.map { it to dyingBurst(smooth((t - 0.1f) / 1.2f)) }
     val guests = listOf(SkyBurst(0.9f * half, 97f, 16f, 12), SkyBurst(0.45f * half, 91f, 18f, 14))
     return bursts.mapIndexed { i, burst ->
         burst to min(OPEN_BURST, (t - LAST_ECHO - i * 0.16f) / 4)
     } + guests.mapIndexed { i, burst -> burst to (t - LAST_ECHO - (i + 2) * 0.16f) / 4 }
+}
+
+// endregion
+
+// region The living city.
+
+/** The lit city moves by short turns, [LIVING_TURN_SECONDS] apart, and rests in between. */
+internal const val LIVING_TURN_SECONDS = 4f
+private const val WINDOWS_MOVE_SECONDS = 1.5f
+private const val SKY_MOVE_SECONDS = 3f
+
+/** The windows move at each turn, the sky every other one. */
+internal fun skyMoves(turn: Int) = turn % 2 == 1
+
+internal fun livingMove(turn: Int) = if (skyMoves(turn)) SKY_MOVE_SECONDS else WINDOWS_MOVE_SECONDS
+
+/** Seconds the lit façades of the still picture take to become windows. */
+private const val WAKING_SECONDS = 0.6f
+
+private fun MidnightCity.living(life: CityLife): CityLights {
+    val seconds = life.seconds
+    val woken = if (life.awake) 1f else smooth(seconds / WAKING_SECONDS)
+    return CityLights(1f, walls = 1 - woken, bursts = livingBursts(seconds)) { window ->
+        livingWindow(window, seconds) * if (window.front) 1f else woken
+    }
+}
+
+/** Seconds a firework takes to fall, before the next one opens for the rest of the move. */
+private const val FALL_SECONDS = 0.9f
+
+/** One after the other, the fireworks of the sky fall and open again a little further. */
+private fun MidnightCity.livingBursts(seconds: Float): List<Pair<SkyBurst, Float>> {
+    val turn = floor(seconds / LIVING_TURN_SECONDS).toInt()
+    val t = seconds - turn * LIVING_TURN_SECONDS
+    val skyTurns = (turn + 1) / 2
+    return bursts.mapIndexed { i, burst ->
+        val opened = (skyTurns - 1 - i + bursts.size) / bursts.size
+        when {
+            !skyMoves(turn) || (skyTurns - 1) % bursts.size != i -> moved(burst, opened) to OPEN_BURST
+            t < FALL_SECONDS -> moved(burst, opened - 1) to OPEN_BURST + (1 - OPEN_BURST) * t / FALL_SECONDS
+            else -> moved(burst, opened) to
+                OPEN_BURST * unit((t - FALL_SECONDS) / (SKY_MOVE_SECONDS - FALL_SECONDS))
+        }
+    }
+}
+
+/** Where [burst] stands the [time]th time it opens: at first, where the still picture has it. */
+private fun MidnightCity.moved(burst: SkyBurst, time: Int): SkyBurst {
+    val shift = if (time == 0) 0f else (scatter(time * 3.7 + burst.x) - 0.5f) * 0.2f * half
+    // Never further out of the picture than it was.
+    val x = burst.x + if (shift > 0 && burst.x + shift + burst.radius > half) -shift else shift
+    return SkyBurst(x, burst.y, burst.radius, burst.branches)
 }
 
 // endregion
@@ -205,12 +277,8 @@ internal fun scatter(n: Double): Float {
     return (v - floor(v)).toFloat()
 }
 
-/** The lit city moves by short turns, [LIVING_TURN_SECONDS] apart, and rests in between. */
-internal const val LIVING_TURN_SECONDS = 4f
-internal const val LIVING_MOVE_SECONDS = 1.5f
-
-/** Each window changes its mind every 12 to 26 seconds. */
-private fun living(window: CityWindow, seconds: Float): Float {
+/** Each window changes its mind every 5 to 12 seconds. */
+private fun livingWindow(window: CityWindow, seconds: Float): Float {
     val turn = floor(seconds / LIVING_TURN_SECONDS)
     val before = window.stateAt((turn - 1) * LIVING_TURN_SECONDS)
     val after = window.stateAt(turn * LIVING_TURN_SECONDS)
@@ -220,7 +288,7 @@ private fun living(window: CityWindow, seconds: Float): Float {
 }
 
 private fun CityWindow.stateAt(seconds: Float): Float {
-    val period = 12 + 14 * scatter(index * 2.3)
+    val period = 5 + 7 * scatter(index * 2.3)
     val changes = floor(seconds / period + scatter(index * 4.1)).toInt()
     val on = if (changes < 1) lit else scatter(index * 1.3 + changes * 7.7) > if (front) 0.3 else 0.52
     return if (on) 1f else 0f

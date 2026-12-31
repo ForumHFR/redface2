@@ -37,7 +37,7 @@ class MidnightCityContrastTest {
 
     @Test
     fun `it stays readable while the city lives`() =
-        assertReadable(CityScene.LIVING, instants(40f, step = 5.1f))
+        assertReadable(CityScene.LIVING, instants(28f, step = 0.7f), statusBars = listOf(24, 31, 50))
 
     @Test
     fun `it stays readable through the twelve strokes`() =
