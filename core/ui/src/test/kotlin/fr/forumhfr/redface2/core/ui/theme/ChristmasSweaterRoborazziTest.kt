@@ -49,7 +49,7 @@ class ChristmasSweaterRoborazziTest {
     fun sweaterOnALightTheme() {
         mount(sweater, darkTheme = false, today = InSeason)
 
-        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_BAND_TAG).assertExists()
+        composeTestRule.onNodeWithTag(SEASONAL_BAND_TAG).assertExists()
         composeTestRule.onNodeWithTag(SAMPLE_TAG).captureRoboImage("src/test/screenshots/christmas_sweater_light.png")
     }
 
@@ -64,14 +64,14 @@ class ChristmasSweaterRoborazziTest {
     fun nothingIsDecoratedOnceTheSeasonIsOver() {
         mount(sweater, darkTheme = false, today = LocalDate.of(2027, 1, 7))
 
-        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_BAND_TAG).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(SEASONAL_BAND_TAG).assertDoesNotExist()
     }
 
     @Test
     fun nothingIsDecoratedOnceSwitchedOff() {
         mount(ThemeColorPreferences(christmasSweater = false), darkTheme = false, today = InSeason)
 
-        composeTestRule.onNodeWithTag(CHRISTMAS_SWEATER_BAND_TAG).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(SEASONAL_BAND_TAG).assertDoesNotExist()
     }
 
     private fun mount(preferences: ThemeColorPreferences, darkTheme: Boolean, today: LocalDate) {
@@ -88,7 +88,7 @@ class ChristmasSweaterRoborazziTest {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ChristmasTopBar {
+                SeasonalTopBar {
                     TopAppBar(
                         title = {
                             Column {

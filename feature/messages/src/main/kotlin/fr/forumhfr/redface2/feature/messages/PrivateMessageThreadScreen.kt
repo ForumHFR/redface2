@@ -118,9 +118,10 @@ import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.rememberPostHeaderDate
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
-import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
+import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.seasonalTopAppBarColors
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import fr.forumhfr.redface2.core.ui.zoom.PinchZoomState
 import fr.forumhfr.redface2.core.ui.zoom.pinchZoomTransform
@@ -631,8 +632,9 @@ internal fun PrivateMessageThreadContent(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHost) },
         topBar = {
-            ChristmasTopBar {
+            SeasonalTopBar {
                 TopAppBar(
+                    colors = seasonalTopAppBarColors(),
                     title = {
                         ThreadTopBarTitle(
                             content = content,

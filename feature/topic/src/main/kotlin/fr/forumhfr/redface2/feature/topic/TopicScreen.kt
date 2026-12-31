@@ -155,9 +155,10 @@ import fr.forumhfr.redface2.core.ui.post.releasePostSelectionOnTap
 import fr.forumhfr.redface2.core.ui.post.retryFailedPostMedia
 import fr.forumhfr.redface2.core.ui.post.sharePostImageUrl
 import fr.forumhfr.redface2.core.ui.post.viewerRequestFor
-import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
+import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.seasonalTopAppBarColors
 import fr.forumhfr.redface2.core.ui.viewer.ImageViewerRequest
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -1973,8 +1974,9 @@ internal fun TopicTopBar(
     val titleLongPressLabel = stringResource(R.string.topic_remove_flag_long_press)
     val showRefreshHairline = loaded?.provisional == true || state.refreshKind.isPostSubmitRefresh()
     Column {
-        ChristmasTopBar {
+        SeasonalTopBar {
             TopAppBar(
+                colors = seasonalTopAppBarColors(),
                 title = {
                     Column {
                         Text(

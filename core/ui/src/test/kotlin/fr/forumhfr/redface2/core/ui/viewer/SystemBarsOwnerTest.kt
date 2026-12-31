@@ -19,8 +19,8 @@ import androidx.test.core.app.ApplicationProvider
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
-import fr.forumhfr.redface2.core.ui.theme.LocalChristmasSweater
-import fr.forumhfr.redface2.core.ui.theme.SweaterYarn
+import fr.forumhfr.redface2.core.ui.theme.LocalSeasonalDye
+import fr.forumhfr.redface2.core.ui.theme.SeasonalDye
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -58,7 +58,7 @@ class SystemBarsOwnerTest {
     private var immersive by mutableStateOf(false)
     private var navBarRevealed by mutableStateOf(false)
     private var darkTheme by mutableStateOf(false)
-    private var sweater by mutableStateOf<SweaterYarn?>(null)
+    private var sweater by mutableStateOf<SeasonalDye?>(null)
     private var viewerRouteActive by mutableStateOf(false)
     private var viewerAMounted by mutableStateOf(false)
     private var viewerBMounted by mutableStateOf(false)
@@ -113,7 +113,7 @@ class SystemBarsOwnerTest {
 
     @Test
     fun `the red seasonal status bar gets light icons while the navigation bar follows the light theme`() {
-        sweater = SweaterYarn.LIGHT
+        sweater = SeasonalDye.SWEATER_LIGHT
         mountShell()
 
         assertEquals(
@@ -327,7 +327,7 @@ class SystemBarsOwnerTest {
                 // The whole themed subtree — holder included — is rebuilt when the key changes.
                 key(recreationKey) {
                     RedfaceTheme(darkTheme = darkTheme, amoledTheme = false, dynamicColor = false) {
-                        CompositionLocalProvider(LocalChristmasSweater provides sweater) {
+                        CompositionLocalProvider(LocalSeasonalDye provides sweater) {
                             SystemBarsOwnerEffect(
                                 immersive = immersive,
                                 navBarRevealed = navBarRevealed,

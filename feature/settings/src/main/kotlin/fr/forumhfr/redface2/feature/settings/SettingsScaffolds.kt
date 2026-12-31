@@ -17,7 +17,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsSearchTopBarLabels
-import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
+import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
+import fr.forumhfr.redface2.core.ui.theme.seasonalTopAppBarColors
 
 /**
  * #494 — resolves the localized labels for the settings shell search top bar from feature strings,
@@ -48,8 +49,9 @@ internal fun SettingsSubPageTopBar(
     subtitle: String? = null,
 ) {
     val backLabel = stringResource(R.string.settings_back)
-    ChristmasTopBar {
+    SeasonalTopBar {
         TopAppBar(
+            colors = seasonalTopAppBarColors(),
             title = {
                 Column {
                     Text(title)

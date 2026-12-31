@@ -24,7 +24,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fr.forumhfr.redface2.core.ui.theme.ChristmasTopBar
+import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
+import fr.forumhfr.redface2.core.ui.theme.seasonalTopAppBarColors
 
 /**
  * Réglages › Drapeaux › Affichage des drapeaux: the controls of the quick sheet, reachable without
@@ -63,8 +64,9 @@ internal fun FlagsViewSettingsPage(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            ChristmasTopBar {
+            SeasonalTopBar {
                 TopAppBar(
+                    colors = seasonalTopAppBarColors(),
                     title = { Text(stringResource(R.string.flags_view_settings_title)) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
