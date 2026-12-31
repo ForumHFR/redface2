@@ -10,7 +10,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
 
 ### Changed
 
-- Pages d'entrée (`README.md`, `AGENTS.md`, `docs/index.md`, `docs/guides/contributing.md`) : état du projet = bêta publique **0.78.0**.
+- Pages d'entrée (`README.md`, `AGENTS.md`, `docs/index.md`, `docs/guides/contributing.md`) : état du projet = bêta publique **0.78.3**.
 - Capture des fixtures HTML (`AGENTS.md`, `docs/guides/contributing.md`, `docs/guides/references.md`, `docs/specs/protocol-hfr.md`) : la source est la réponse brute du serveur, copiée depuis l'onglet Réseau du navigateur. `hfr_read output=` de `hfr-mcp` écrit du texte mis en forme, pas du HTML ([#963](https://github.com/ForumHFR/redface2/issues/963)).
 
 ---
