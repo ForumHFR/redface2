@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.2` — `internal` (dev) — 2026-12-31
+
+Thème du Nouvel An, les 31 décembre et 1er janvier ([#1810](https://github.com/ForumHFR/redface2/issues/1810)), choisi sur maquettes par XaTriX :
+- La barre du haut montre une ville à minuit, en gros pixels d'un côté de l'horloge, en traits fins de l'autre. La Redface sort le chapeau et la langue de belle-mère.
+- Le 31 décembre, rien ne bouge. À minuit, si l'app est à l'écran, l'horloge sonne douze coups et la ville s'allume quartier par quartier. Ensuite, tout le 1er janvier : la ville s'allume au premier lancement et un feu d'artifice accueille une fois chaque type de vue.
+- Ni dans un éditeur, ni dans la visionneuse, ni quand Android coupe les animations.
+- Réglages › Affichage › Couleurs : « Pull moche de Noël » devient « Thèmes des grandes occasions ». Un pull refusé le reste, Nouvel An compris.
+
 ## `0.78.1` — `internal` (dev) — 2026-12-30
 
 Mise à jour des bibliothèques de l'app, dont Compose 1.13, material3 1.5.0 et navigation3 1.2.2 ([#1842](https://github.com/ForumHFR/redface2/issues/1842)). L'affichage ne doit pas changer.
