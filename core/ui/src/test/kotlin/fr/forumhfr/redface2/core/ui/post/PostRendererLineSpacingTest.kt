@@ -155,7 +155,7 @@ class PostRendererLineSpacingTest {
     }
 
     @Test
-    fun `overlapping windows cover each word once and stop before a newline`() {
+    fun `overlapping windows cover each word once and stop after a newline`() {
         val source = buildAnnotatedString {
             appendPostSmiley("first", ":)")
             append("one two ")
@@ -163,7 +163,7 @@ class PostRendererLineSpacingTest {
             append("three four\nfive six")
         }
         val runs = source.withLineMetricRuns(0.25.sp, Locale.FRANCE).spanStyles
-        assertEquals(listOf("one ", "two ", "three ", "four"), runs.map { source.text.substring(it.start, it.end) })
+        assertEquals(listOf("one ", "two ", "three ", "four\n"), runs.map { source.text.substring(it.start, it.end) })
     }
 
     @Test

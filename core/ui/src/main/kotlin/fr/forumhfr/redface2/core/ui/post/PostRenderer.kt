@@ -624,10 +624,10 @@ internal fun AnnotatedString.withLineMetricRuns(letterSpacing: TextUnit, locale:
             while (start < limit && source[start] != '\n') {
                 val end = minOf(breaks.following(start), until)
                 if (end == BreakIterator.DONE || end > limit) break
-                // The line iterator includes the terminating newline in its preceding range.
-                val wordEnd = if (source[end - 1] == '\n') end - 1 else end
-                addStyle(style, start, wordEnd)
-                start = wordEnd
+                // A newline left out of the run would be measured alone, with a fallback font's metrics.
+                addStyle(style, start, end)
+                if (source[end - 1] == '\n') break
+                start = end
             }
         }
 
