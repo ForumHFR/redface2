@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -29,6 +30,7 @@ import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.LocalForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.RowReadState
+import fr.forumhfr.redface2.testing.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -36,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "fr-rFR-w360dp-h900dp-xxhdpi")
@@ -111,6 +114,14 @@ class ForumCategoryTextStyleTest {
         assertEquals(look(neverOpened).withColors(ink, ink.copy(alpha = 0.74f)), look(unreadTopic))
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `default rows in the dark theme`() {
+        mount(darkTheme = true)
+        compose.onNodeWithTag(FORUM_CATEGORY_CONTENT_TAG)
+            .captureRoboImage("src/test/screenshots/forum_category_text_style_default_dark.png")
+    }
+
     private fun announcement(topic: TopicSummary) = compose.onNodeWithText(topic.title)
         .fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
 
@@ -144,9 +155,9 @@ class ForumCategoryTextStyleTest {
             RowLook(title.copy(color = titleColor), metadata.copy(color = metadataColor))
     }
 
-    private fun mount() {
+    private fun mount(darkTheme: Boolean = false) {
         compose.setContent {
-            RedfaceTheme(darkTheme = false) {
+            RedfaceTheme(darkTheme = darkTheme) {
                 Column {
                     ReferenceRows()
                     ForumCategoryContent(

@@ -27,9 +27,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
@@ -66,7 +69,8 @@ class ForumCategoryCollapseTest {
     fun `the category screen forwards tab arrivals only while current`() {
         val model = mockk<CategoryViewModel>(relaxUnitFun = true) {
             every { uiState } returns MutableStateFlow(contentState())
-            every { rowTextSettings } returns MutableStateFlow(ForumRowTextSettings())
+            // #1877 — newer than the paused uiState: the screen must read this flow, not the stale copy.
+            every { rowTextSettings } returns MutableStateFlow(ForumRowTextSettings(ForumRowTextStyle.REDFACE1))
             every { favoriteAction } returns MutableStateFlow(CategoryFavoriteAction.Idle)
             every { favoriteFeedback } returns emptyFlow()
         }
@@ -84,6 +88,10 @@ class ForumCategoryCollapseTest {
             coVerify(exactly = 0) { model.onCategoryOpened(any()) }
             current = true
         }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Ordinaire 3", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(15.sp, layouts.single().layoutInput.style.fontSize)
         compose.runOnIdle { arrival = 9L }
         compose.runOnIdle { current = false }
         compose.waitForIdle()
@@ -235,6 +243,7 @@ class ForumCategoryCollapseTest {
         compose.onNodeWithTag(FORUM_CATEGORY_LIST_TAG).assertDoesNotExist()
         update { it.copy(headerPreferencesReady = true, menusCollapsed = true, stickyTopicsCollapsed = true) }
         compose.onNodeWithContentDescription("Développer les menus").assertIsEnabled()
+        compose.onNodeWithContentDescription("Ouvrir la recherche").assertIsEnabled()
         compose.onNodeWithTag(FORUM_CATEGORY_LIST_TAG).assertDoesNotExist()
         update { it.copy(layoutPreferencesReady = true) }
         compose.onNodeWithText("2 épinglés masqués").assertIsDisplayed()

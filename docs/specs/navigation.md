@@ -261,7 +261,8 @@ Les préférences globales `forum_category_menus_collapsed` et
 `forum_category_sticky_topics_collapsed` s'appliquent à toutes les catégories de cette
 installation, connecté comme anonyme ; leur défaut est `false` (déplié). Avant leur première
 lecture, seuls le titre et le chargement s'affichent, commandes désactivées, pour éviter un
-flash déplié. Replier ne recharge pas les sujets et ne change ni page, ni sous-catégorie, ni
+flash déplié. La liste attend aussi les deux réglages de texte des Drapeaux (#1877) ; les
+commandes n'en dépendent pas. Replier ne recharge pas les sujets et ne change ni page, ni sous-catégorie, ni
 recherche. La liste conserve son ancre par clé ; si l'ancre était un épinglé retiré, elle revient
 à l'en-tête. Le FAB reste développé seulement à l'index zéro **et** à l'offset zéro, avec sa
 réserve basse de 88 dp ; les insets système restent appliqués une seule fois.
