@@ -139,8 +139,13 @@ class CategoryViewModel @AssistedInject constructor(
     // Null until each shared repository cache is hydrated; observed for anonymous sessions too.
     private val menusCollapsed = MutableStateFlow<Boolean?>(null)
     private val stickyTopicsCollapsed = MutableStateFlow<Boolean?>(null)
-    // Both text settings are global even with per-tab overrides, so any flag type gives the same pair.
-    private val rowTextSettings = userPreferencesRepository.observeFlagsViewSettings(FlagType.CYAN)
+    /**
+     * #1877 — stays active, unlike [uiState] which keeps its last value once the tab is left: a style changed
+     * in Drapeaux must be there from the first frame back. Both settings are global even with per-tab
+     * overrides, so any flag type gives the same pair. Null until the first stored value.
+     */
+    val rowTextSettings: StateFlow<ForumRowTextSettings?> = userPreferencesRepository
+        .observeFlagsViewSettings(FlagType.CYAN)
         .map { ForumRowTextSettings(it.textStyle, it.unreadTitles) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -859,20 +864,6 @@ class CategoryViewModel @AssistedInject constructor(
         }
     }
 
-    private fun ForumResult<List<SubCategory>>.toSubcategoriesUiState(): SubcategoriesUiState = when (this) {
-        ForumResult.Loading -> SubcategoriesUiState.Loading
-        is ForumResult.Success -> SubcategoriesUiState.Content(value)
-        // #324 — kind derives from the exception TYPE (5xx outage vs network cut vs other).
-        is ForumResult.Failure -> SubcategoriesUiState.Error(cause.message, classifyHfrError(cause))
-    }
-
-    private fun ForumResult<TopicListPage>.toTopicsUiState(): TopicsUiState = when (this) {
-        ForumResult.Loading -> TopicsUiState.Loading
-        is ForumResult.Success -> TopicsUiState.Content(value)
-        // #324 — kind derives from the exception TYPE (5xx outage vs network cut vs other).
-        is ForumResult.Failure -> TopicsUiState.Error(cause.message, classifyHfrError(cause))
-    }
-
     private fun ForumResult<List<Category>>.toCategoryName(cat: Int): String? = when (this) {
         is ForumResult.Success -> value.firstOrNull { it.id == cat }?.name
         // Loading / Failure → keep the previous name (null on first emission). The
@@ -955,6 +946,20 @@ private data class SearchSlice(
     val query: String,
     val active: Boolean,
 )
+
+private fun ForumResult<List<SubCategory>>.toSubcategoriesUiState(): SubcategoriesUiState = when (this) {
+    ForumResult.Loading -> SubcategoriesUiState.Loading
+    is ForumResult.Success -> SubcategoriesUiState.Content(value)
+    // #324 — kind derives from the exception TYPE (5xx outage vs network cut vs other).
+    is ForumResult.Failure -> SubcategoriesUiState.Error(cause.message, classifyHfrError(cause))
+}
+
+private fun ForumResult<TopicListPage>.toTopicsUiState(): TopicsUiState = when (this) {
+    ForumResult.Loading -> TopicsUiState.Loading
+    is ForumResult.Success -> TopicsUiState.Content(value)
+    // #324 — kind derives from the exception TYPE (5xx outage vs network cut vs other).
+    is ForumResult.Failure -> TopicsUiState.Error(cause.message, classifyHfrError(cause))
+}
 
 private fun List<TopicSummary>.findTopic(topic: TopicSummary): TopicSummary? =
     firstOrNull { it.cat == topic.cat && it.topicId == topic.topicId }

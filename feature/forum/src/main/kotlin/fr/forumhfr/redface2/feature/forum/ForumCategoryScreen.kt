@@ -103,6 +103,7 @@ fun ForumCategoryScreen(
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val rowText by viewModel.rowTextSettings.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.recordFirstArrival(tabArrival) }
     ActivePageEffects(isCurrentRoute(), viewModel::setPrefetchActive) {
         LaunchedEffect(viewModel, tabArrival) { viewModel.onCategoryOpened(tabArrival) }
@@ -129,7 +130,7 @@ fun ForumCategoryScreen(
     BackHandler(enabled = state.searchActive) { viewModel.closeSearch() }
 
     ForumCategoryContent(
-        state = state,
+        state = state.copy(rowTextSettings = rowText ?: state.rowTextSettings),
         // #206 workaround — highlight only on the listing page/subcat reached immediately after
         // create. If the user changes page or subcat, the route hint is ignored so an unrelated
         // same-title topic is not highlighted there.
@@ -580,9 +581,8 @@ private fun TopicRow(
     } else {
         spoken
     }
-    // #206 — same role as the topic reader's target post. Fading is calibrated for `surface`, so the highlight
-    // keeps its own pair. It stays while the landing page is shown. HFR returns no id on creation: two topics
-    // with the same title are both highlighted.
+    // #206 — fading is calibrated for `surface`, so the creation highlight keeps its own pair. It stays while the
+    // landing page is shown. HFR returns no id on creation: two topics with the same title are both highlighted.
     val scheme = MaterialTheme.colorScheme
     val titleColor = if (highlighted) scheme.onSecondaryContainer else text.titleColor
     val metadataColor = if (highlighted) scheme.onSecondaryContainer.copy(alpha = 0.74f) else text.metadataColor

@@ -2378,6 +2378,24 @@ class CategoryViewModelTest {
     }
 
     @Test
+    fun `a style changed away from the tab is known before the category state resumes`() = runTest {
+        val repo = FakeForumRepository()
+        val prefs = FakePreferences()
+        val vm = categoryVm(repo, prefs = prefs)
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topicSummary(42, "Topic"))))
+            awaitContent { it.layoutPreferencesReady && it.topics is TopicsUiState.Content }
+            cancelAndIgnoreRemainingEvents()
+        }
+        testScheduler.advanceTimeBy(6_000)
+        prefs.flags.value = prefs.flags.value.copy(textStyle = ForumRowTextStyle.REDFACE1)
+        testScheduler.runCurrent()
+        assertEquals(ForumRowTextStyle.STANDARD, vm.uiState.value.rowTextSettings.textStyle)
+        assertEquals(ForumRowTextStyle.REDFACE1, vm.rowTextSettings.value?.textStyle)
+        clearVm(vm)
+    }
+
+    @Test
     fun `rapid layout taps skip unchanged values and search never writes preferences`() = runTest {
         val prefs = FakePreferences()
         val vm = categoryVm(FakeForumRepository(), prefs = prefs)
