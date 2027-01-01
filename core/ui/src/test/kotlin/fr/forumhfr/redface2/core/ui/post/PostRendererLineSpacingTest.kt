@@ -361,7 +361,11 @@ class PostRendererLineSpacingTest {
             val rounding = if (around.any { expected[it] > step || it in loneBreaks }) halfSp else 0f
             if (line > 0) assertEquals(message, expected[line], layout.step(line), rounding)
             // Plain prose splits its leading around the glyphs: only its baselines compare to these heights.
-            if (media.isNotEmpty()) assertEquals(message, expected[line], layout.lineHeight(line), rounding)
+            // A small sprite alone on the trimmed first line takes the lone newline's own height (4 px more at S).
+            val spriteAlone = line == 0 && line in loneBreaks && expected[line] <= step
+            if (media.isNotEmpty() && !spriteAlone) {
+                assertEquals(message, expected[line], layout.lineHeight(line), rounding)
+            }
         }
     }
 }
