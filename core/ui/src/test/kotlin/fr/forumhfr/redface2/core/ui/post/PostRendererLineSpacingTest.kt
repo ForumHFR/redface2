@@ -350,11 +350,15 @@ class PostRendererLineSpacingTest {
         media.forEachIndexed { index, (line, _) ->
             expected[line] = maxOf(expected[line], requireNotNull(layout.placeholderRects[index]).height)
         }
+        // A newline right after a sprite is measured alone: its descent can differ by a fraction of an sp
+        // (at S, 1 px at 1x and 2 px at 2x). Stretched lines show the same rounding.
+        val loneBreaks = layout.layoutInput.placeholders
+            .filter { layout.layoutInput.text.text.getOrNull(it.end) == '\n' }
+            .map { layout.getLineForOffset(it.start) }
         for (line in 0 until layout.lineCount) {
             val message = "$label line $line"
-            // Next to a stretched line, the descent can grow by a fraction of an sp: at S, 1 px at 1x, 2 px at 2x.
-            val stretched = (line - 1).coerceAtLeast(0)..line
-            val rounding = if (stretched.any { expected[it] > step }) halfSp else 0f
+            val around = (line - 1).coerceAtLeast(0)..line
+            val rounding = if (around.any { expected[it] > step || it in loneBreaks }) halfSp else 0f
             if (line > 0) assertEquals(message, expected[line], layout.step(line), rounding)
             // Plain prose splits its leading around the glyphs: only its baselines compare to these heights.
             if (media.isNotEmpty()) assertEquals(message, expected[line], layout.lineHeight(line), rounding)
