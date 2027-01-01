@@ -8,15 +8,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
@@ -41,10 +48,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.Locale
+import kotlin.math.ceil
 
-/** #1830 — compare actual baseline distances to plain prose under the same two font settings. */
+/** #1830 — StaticLayout's reuse of line metrics is platform-dependent. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+@Config(sdk = [29, 34], qualifiers = "w360dp-h780dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @OptIn(ExperimentalTestApi::class, DelicateCoilApi::class)
 class PostRendererLineSpacingTest {
@@ -105,36 +114,132 @@ class PostRendererLineSpacingTest {
     }
 
     @Test
+    fun `metric runs preserve text selection links inline content and nested style precedence`() {
+        val inlines = listOf(
+            PostInline.Strong(listOf(PostInline.Text("some words "), tall)),
+            PostInline.Link("https://example.org", listOf(PostInline.Text(" a link "))),
+            image.copy(description = "two words"),
+        )
+        val nested = SpanStyle(color = Color.Blue, letterSpacing = 2.sp, fontSize = 23.sp)
+        val source = buildAnnotatedString {
+            withStyle(nested) { append(buildInlineText(inlines, TextLinkStyles(), imageAlt = "image")) }
+        }.withPostSelectionBlock(PostSelectionBlock("body"))
+        val result = source.withLineMetricRuns(0.25.sp, Locale.FRANCE)
+
+        assertEquals(source.text, result.text)
+        assertEquals(source.getStringAnnotations(0, source.length), result.getStringAnnotations(0, result.length))
+        assertEquals(source.getLinkAnnotations(0, source.length), result.getLinkAnnotations(0, result.length))
+        assertEquals(selectedPostPlainText(listOf(source)), selectedPostPlainText(listOf(result)))
+        val media = result.getStringAnnotations("androidx.compose.foundation.text.inlineContent", 0, result.length)
+        assertEquals(collectInlineMedia(inlines).keys, media.map { it.item }.toSet())
+        val runs = result.spanStyles.dropLast(source.spanStyles.size)
+        assertTrue(runs.any { it.start == 0 })
+        assertTrue(runs.all { it.item == SpanStyle(letterSpacing = 0.25.sp) })
+        assertTrue(runs.none { run -> media.any { run.start < it.end && run.end > it.start } })
+        assertEquals(source.spanStyles, result.spanStyles.takeLast(source.spanStyles.size))
+    }
+
+    @Test
+    fun `a long paragraph limits metric runs to the first 400 characters and 400 after the smiley`() {
+        val source = buildAnnotatedString {
+            append("word ".repeat(500))
+            appendPostSmiley("smile", ":)")
+            append("word ".repeat(499) + "end")
+        }
+        assertEquals(5_000, source.length)
+        val runs = source.withLineMetricRuns(0.25.sp, Locale.FRANCE).spanStyles
+        assertEquals(80, runs.count { it.end <= 400 })
+        assertEquals(80, runs.count { it.start >= 2_502 && it.end <= 2_902 })
+        assertEquals(160, runs.size)
+    }
+
+    @Test
+    fun `overlapping windows cover each word once and stop before a newline`() {
+        val source = buildAnnotatedString {
+            appendPostSmiley("first", ":)")
+            append("one two ")
+            appendPostSmiley("second", ":)")
+            append("three four\nfive six")
+        }
+        val runs = source.withLineMetricRuns(0.25.sp, Locale.FRANCE).spanStyles
+        assertEquals(listOf("one ", "two ", "three ", "four"), runs.map { source.text.substring(it.start, it.end) })
+    }
+
+    @Test
+    fun `empty text and media at the end need no trailing run`() {
+        val empty = AnnotatedString("")
+        val only = buildAnnotatedString { appendPostSmiley("only", ":)") }
+        assertEquals(empty, empty.withLineMetricRuns(0.25.sp, Locale.FRANCE))
+        assertEquals(only, only.withLineMetricRuns(0.25.sp, Locale.FRANCE))
+        val last = buildAnnotatedString {
+            append("end ")
+            append(only)
+        }
+        assertEquals(4, last.withLineMetricRuns(0.25.sp, Locale.FRANCE).spanStyles.single().end)
+    }
+
+    @Test
     fun `small inline media keep the plain baseline step and smile keeps the outer trim`() = forEachSize { plain ->
         for (media in listOf(smile, jap, micro, image)) {
             val layout = middle(media)
             assertEquals("$settings $media", plain.lineCount, layout.lineCount)
-            assertSpacing(plain, layout, 2)
-            if (media == smile) {
-                val tolerance = with(plain.layoutInput.density) { 1.sp.toPx() }
-                assertEquals(settings, plain.size.height.toFloat(), layout.size.height.toFloat(), tolerance)
-            }
+            assertSpacing(plain, layout, 2 to media)
+            if (media == smile) assertEquals(settings, plain.size.height, layout.size.height)
         }
     }
 
     @Test
     fun `tall smileys only expand their own lines across explicit breaks`() = forEachSize { plain ->
         val lines = PostInline.Text("one\ntwo\nthree\nfour")
-        assertSpacing(plain, render(tall, PostInline.LineBreak, lines), 0)
-        assertSpacing(plain, middle(tall), 2)
-        assertSpacing(plain, render(lines, PostInline.LineBreak, tall), 4)
+        assertSpacing(plain, render(tall, PostInline.LineBreak, lines), 0 to tall)
+        assertSpacing(plain, middle(tall), 2 to tall)
+        assertSpacing(plain, render(lines, PostInline.LineBreak, tall), 4 to tall)
         val pair = render(lines, PostInline.LineBreak, tall, PostInline.LineBreak, tall, PostInline.LineBreak, lines)
-        assertSpacing(plain, pair, 4, 5)
+        assertSpacing(plain, pair, 4 to tall, 5 to tall)
     }
 
     @Test
-    fun `soft wraps reset line metrics immediately after a tall smiley`() = forEachSize { plain ->
-        // A hard break could hide StaticLayout reusing the preceding line's metrics within a style run.
-        val words = "some words ".repeat(18)
-        val layout = render(PostInline.Text(words), tall, PostInline.Text(" $words"))
-        val line = layout.getLineForOffset(layout.layoutInput.placeholders.single().start)
-        assertTrue("$settings needs text on both sides", line >= 2 && line + 2 < layout.lineCount)
-        assertSpacing(plain, layout, line)
+    fun `soft wraps reset line metrics immediately after inline media`() = forEachSize { plain ->
+        // Keep the media beyond the initial window so only a new window can repair the next line.
+        val before = PostInline.Text("some words ".repeat(40))
+        val after = PostInline.Text(" some words".repeat(18))
+        val text = render(before, PostInline.Text(":)"), after)
+        assertTrue(settings, text.lineCount > 5)
+        assertTrue(settings, text.layoutInput.text.spanStyles.isEmpty())
+        assertSpacing(plain, text)
+        for (media in listOf(smile, jap, tall, image)) {
+            val layout = render(before, media, after)
+            val line = layout.mediaLines().single()
+            assertTrue("$settings needs text on both sides", line >= 2 && line + 2 < layout.lineCount)
+            assertSpacing(plain, layout, line to media)
+        }
+
+        val bold = render(PostInline.Strong(listOf(before, tall, after)))
+        assertSpacing(plain, bold, bold.mediaLines().single() to tall)
+        assertSpacing(plain, render(tall, after), 0 to tall)
+        val url = "https://www.hardware.fr/articles/" + "abcdef".repeat(30)
+        val address = render(PostInline.Text("some words "), tall, PostInline.Text(" $url"), after)
+        assertSpacing(plain, address, 0 to tall)
+        val pair = render(before, tall, after, tall, after)
+        val (first, second) = pair.mediaLines()
+        assertTrue(settings, second >= first + 3 && second + 2 < pair.lineCount)
+        assertSpacing(plain, pair, first to tall, second to tall)
+    }
+
+    @Test
+    @Config(sdk = [29, 34], qualifiers = "w1280dp-h800dp-land-xxhdpi")
+    fun `the window spans a landscape tablet line even with narrow letters at preset S`() {
+        preset = FontScalePreference.S
+        val plain = middle(PostInline.Text(":)"))
+        val narrow = PostInline.Text("i ".repeat(650))
+        val layout = render(narrow, tall, narrow)
+        // Full-width compact cards still inset their body by 10 dp on each side.
+        val column = with(layout.layoutInput.density) { 1_260.dp.roundToPx() }
+        assertTrue(settings, layout.layoutInput.constraints.maxWidth >= column)
+        for (line in 0 until layout.lineCount) {
+            assertTrue("$settings line $line", layout.getLineEnd(line) - layout.getLineStart(line) < 400)
+        }
+        assertSpacing(plain, layout, layout.mediaLines().single() to tall)
     }
 
     private fun forEachSize(check: (TextLayoutResult) -> Unit) {
@@ -164,45 +269,66 @@ class PostRendererLineSpacingTest {
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNode(SemanticsMatcher.keyIsDefined(PostRendererBodyColorKey), useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
-        val layout = layouts.single()
-        // A failed sprite can silently turn into a body-sized token and mask the tall-line regression.
-        inlines.filterIsInstance<PostInline.Smiley>().forEachIndexed { index, smiley ->
-            val size = sizes.getValue(requireNotNull(smiley.imageUrl))
-            assertEquals("$settings $smiley", size.height.sp, layout.layoutInput.placeholders[index].item.height)
-        }
-        return layout
+        return layouts.single()
     }
+
+    private fun TextLayoutResult.mediaLines() = layoutInput.placeholders.map { getLineForOffset(it.start) }
 
     private fun TextLayoutResult.step(line: Int) = getLineBaseline(line) - getLineBaseline(line - 1)
 
-    private fun assertSpacing(plain: TextLayoutResult, layout: TextLayoutResult, vararg mediaLines: Int) {
-        val label = "$settings ${layout.layoutInput.text.text}"
-        val step = plain.step(1)
-        val placeholders = layout.layoutInput.placeholders
-        assertEquals(label, mediaLines.toList(), placeholders.map { layout.getLineForOffset(it.start) })
-        val tallLines = mutableSetOf<Int>()
-        mediaLines.forEachIndexed { index, line ->
-            val rect = requireNotNull(layout.placeholderRects[index]) { label }
-            val height = layout.getLineBottom(line) - layout.getLineTop(line)
-            assertTrue("$label line $line too short", height >= rect.height)
-            val previousBottom = if (line == 0) 0f else layout.getLineBottom(line - 1)
-            assertTrue("$label line $line overlaps", rect.top >= previousBottom)
-            // Even :jap: (20 sp) exceeds the 18 sp body line at preset S.
-            if (rect.height > step) tallLines += line
+    private fun TextLayoutResult.lineHeight(line: Int) = getLineBottom(line) - getLineTop(line)
+
+    private fun TextLayoutResult.assertMediaBounds(index: Int, line: Int, inline: PostInline) {
+        val label = "$settings $inline line $line"
+        // A wrong placeholder must fail here, never grant itself permission to grow the line.
+        val expected = with(layoutInput.density) {
+            when (inline) {
+                is PostInline.Smiley -> sizes.getValue(requireNotNull(inline.imageUrl)).height.sp
+                image -> 12.dp.toSp() // At xxhdpi the 12 px bitmap scales to 36 px regardless of font scale.
+                else -> error("Unexpected inline $inline")
+            }
         }
-        with(layout.layoutInput.density) {
-            for (line in 1 until layout.lineCount) {
-                val message = "$label line $line"
-                when {
-                    line in tallLines -> assertTrue(message, layout.step(line) >= step)
-                    // The preceding descent affects this step. Check the first full line after the sprite.
-                    line - 1 in tallLines && line < layout.lineCount - 1 -> {
-                        val height = layout.getLineBottom(line) - layout.getLineTop(line)
-                        assertEquals(message, step, height, 0.1.sp.toPx())
-                    }
-                    line in mediaLines || line - 1 in mediaLines ->
-                        assertEquals(message, step, layout.step(line), 1.sp.toPx())
-                    else -> assertEquals(message, step, layout.step(line), 0.1.sp.toPx())
+        assertEquals(label, expected, layoutInput.placeholders[index].item.height)
+        val rect = requireNotNull(placeholderRects[index]) { label }
+        assertEquals(label, with(layoutInput.density) { ceil(expected.toPx()) }, rect.height, 0f)
+        assertTrue("$label too short", lineHeight(line) >= rect.height)
+        val previousBottom = if (line == 0) 0f else getLineBottom(line - 1)
+        assertTrue("$label overlaps", rect.top >= previousBottom)
+        assertTrue("$label overflows", rect.bottom <= getLineBottom(line))
+    }
+
+    private fun assertSpacing(
+        plain: TextLayoutResult,
+        layout: TextLayoutResult,
+        vararg media: Pair<Int, PostInline>,
+    ) {
+        val label = "$settings ${media.toList()}"
+        val step = plain.step(1)
+        assertEquals(label, media.map { it.first }, layout.mediaLines())
+        media.forEachIndexed { index, (line, inline) -> layout.assertMediaBounds(index, line, inline) }
+        val byLine = media.toMap()
+        val tolerance = with(layout.layoutInput.density) { 0.1.sp.toPx() }
+        // The 20 sp builtin can exceed preset S's 18 sp line, depending on platform font scaling.
+        val japIsTall = with(plain.layoutInput.density) { ceil(20.sp.toPx()) > step }
+        // TextBottom can consume the extra descent that plain prose trims off its final line
+        // (3 px at M, 1x). Only the two baseline intervals touching the placeholder can shift.
+        val descentTrim = step - plain.lineHeight(plain.lineCount - 1)
+        for (line in 1 until layout.lineCount) {
+            val message = "$label line $line"
+            val current = byLine[line]
+            if (current == tall || (current == jap && japIsTall)) {
+                assertTrue(message, layout.step(line) >= step)
+            } else {
+                val delta = when (current ?: byLine[line - 1]) {
+                    tall -> descentTrim
+                    jap -> if (preset == FontScalePreference.L) 1f else descentTrim
+                    smile, micro, image -> 1f
+                    else -> tolerance
+                }
+                assertEquals(message, step, layout.step(line), delta)
+                // A correct baseline alone can hide a second expanded line after a tall placeholder.
+                if (current == null && line < layout.lineCount - 1) {
+                    assertEquals(message, step, layout.lineHeight(line), tolerance)
                 }
             }
         }

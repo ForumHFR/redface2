@@ -930,16 +930,22 @@ Deux sources distinctes :
   puis **relatif `0,9 × largeur du conteneur`** (`SMILEY_RELATIVE_MAX_WIDTH_FRACTION` via
   `BoxWithConstraints`, réplique le `max-width:90%` de RF1). Les smileys et les images dans le
   texte s’alignent sur le bas du texte (`TextBottom`). L’interligne reste celui de `bodyMedium`
-  (20 sp par défaut). Avec `LineHeightStyle.Mode.PerLine`, seule la ligne qui contient un média
-  trop haut grandit pour éviter le chevauchement (#129, #1830). L’alignement `Proportional` et
-  le rognage `Trim.Both` restent ceux du texte seul. Les smileys intégrés ont une taille connue
+  (20 sp par défaut). `LineHeightStyle.Mode.PerLine` permet à la ligne qui contient un média
+  trop haut de grandir sans chevauchement (#129, #1830). Lors d’une coupure automatique,
+  `StaticLayout` peut reporter cette hauteur ou le rognage de la première ligne sur les suivantes.
+  Dans les paragraphes à médias, `ParagraphProse` réapplique donc l’espacement des lettres de
+  `bodyMedium` entre les coupures possibles, avant les styles de l’auteur. Pour limiter le coût,
+  ces plages couvrent au plus 400 caractères en début de paragraphe et après chaque média.
+  Elles s’arrêtent au premier saut de ligne explicite, qui réinitialise déjà les métriques.
+  L’alignement `Proportional` et le rognage `Trim.Both` restent ceux du texte seul.
+  Les smileys intégrés ont une taille connue
   (`builtinSmileySize`), `16×16` par défaut et `20×20` pour `:jap:`. Avant mesure, un smiley perso
   réserve `70×50` (`persoColdFallbackSize`). L'enfant `AsyncImage` suit le
   placeholder `sp` via `Modifier.fillMaxSize()` (accessibilité `fontScale`), `ContentScale.Fit`.
   *Avant #175 (Phase 1) : bucket fixe (builtin 18×18, perso 70×50, `Fit`, upscale des
-  micro-smileys) — remplacé car peu fidèle au web.* Les images inline `[img]` ont ensuite migré
-  vers le même principe de mesure native : elles utilisent `imageDisplayBox` avec no-upscale et caps
-  dédiés, tandis que le bucket `240×180` ne sert plus qu'aux tests du résolveur historique.
+  micro-smileys) — remplacé car peu fidèle au web.* Pour les images `[img]` dans le texte,
+  `imageDisplayBox` part des dimensions natives et limite l’agrandissement selon la densité
+  de l’écran. Le format fixe `240×180` ne sert plus qu’aux tests du résolveur historique.
   Validation visuelle app↔web : **#131**.
 - **Largeur maximale des images de contenu (#991, 2026-09-02)** : les images `[img]` / `fImage`
   gardent le cap historique par défaut `0,95 × largeur du conteneur`, exposé par le réglage

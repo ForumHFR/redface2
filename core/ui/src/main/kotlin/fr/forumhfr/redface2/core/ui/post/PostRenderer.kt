@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -97,6 +98,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.SingletonImageLoader
@@ -121,6 +123,8 @@ import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.model.isCcImageUrl
+import java.text.BreakIterator
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -586,9 +590,57 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
     }
 }
 
-// #1830 — keep the same outer trim and baseline spacing as plain prose. PerLine lets tall
-// placeholders expand their own line without overlapping the preceding one (#175, #224).
+/** PerLine gives tall placeholders room to grow. [withLineMetricRuns] confines that growth to their line. */
 internal val InlineMediaLineHeightStyle = LineHeightStyle.Default.copy(mode = LineHeightStyle.Mode.PerLine)
+
+// A 1280 dp landscape tablet leaves 1260 dp in compact full-width cards. At S (12.6 sp, 1x),
+// even repeated "i " fits about 380 characters per line in Roboto. This is a prose budget:
+// wider windows and strings of narrow punctuation can exceed it.
+private const val LINE_METRIC_WINDOW = 400
+
+// Only appendInlineContent marks actual placeholders. Post selection also tags text-only smileys.
+private const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineContent"
+
+/**
+ * #1830 — StaticLayout reuses the FontMetricsInt mutated by PerLine across soft wraps in one
+ * style run. A second line can inherit the first line's trim or a previous placeholder's height.
+ * Body letter spacing creates a MetricAffectingSpan without changing the text or its appearance.
+ * Only the first wrap after either change needs a fresh run. Hard breaks already reset the metrics.
+ *
+ * Use the text layout's [locale] for break opportunities. Keep each placeholder atomic even when
+ * its alternative text contains spaces, and restart the window at its end to avoid duplicate spans.
+ */
+internal fun AnnotatedString.withLineMetricRuns(letterSpacing: TextUnit, locale: Locale): AnnotatedString {
+    val media = getStringAnnotations(INLINE_CONTENT_TAG, 0, length)
+    if (media.isEmpty()) return this
+
+    val source = this
+    val style = SpanStyle(letterSpacing = letterSpacing)
+    val breaks = BreakIterator.getLineInstance(locale).apply { setText(source.text) }
+    return buildAnnotatedString {
+        fun addWindow(from: Int, until: Int) {
+            val limit = minOf(from + LINE_METRIC_WINDOW, until)
+            var start = from
+            while (start < limit && source[start] != '\n') {
+                val end = minOf(breaks.following(start), until)
+                if (end == BreakIterator.DONE || end > limit) break
+                // The line iterator includes the terminating newline in its preceding range.
+                val wordEnd = if (source[end - 1] == '\n') end - 1 else end
+                addStyle(style, start, wordEnd)
+                start = wordEnd
+            }
+        }
+
+        var from = 0
+        for (placeholder in media.sortedBy { it.start }) {
+            addWindow(from, placeholder.start)
+            from = placeholder.end
+        }
+        addWindow(from, source.length)
+        // Compose applies letter spacing in annotation order after font sizes. Author styles must win.
+        append(source)
+    }
+}
 
 /** #957 — keep selection in [PostRenderer] so prose segments separated by media share one selection. */
 @Composable
@@ -643,10 +695,19 @@ private fun ParagraphProse(
                 deadSmileyUrls = deadSmileyUrls,
             )
         }
+        val body = MaterialTheme.typography.bodyMedium
+        val text = if (inlineContent.isEmpty()) {
+            annotated
+        } else {
+            val locale = LocalLocale.current.platformLocale
+            remember(annotated, body.letterSpacing, locale) {
+                annotated.withLineMetricRuns(body.letterSpacing, locale)
+            }
+        }
         Text(
-            text = annotated,
+            text = text,
             inlineContent = inlineContent,
-            style = MaterialTheme.typography.bodyMedium.copy(lineHeightStyle = InlineMediaLineHeightStyle),
+            style = body.copy(lineHeightStyle = InlineMediaLineHeightStyle),
             color = readingColors.onBody,
             modifier = Modifier.semantics {
                 this[PostRendererBodyColorKey] = readingColors.onBody
@@ -1995,9 +2056,8 @@ private fun walkInlinesForMedia(
 /**
  * Collects distinct perso smiley image URLs of [inlines], for #175 intrinsic measurement.
  *
- * Builtin HFR smileys are intentionally skipped: their historical 16×16-ish size is known and stable,
- * so measuring/fetching every `:jap:`/`:o` on a cold topic would contradict the pre-seed contract and
- * add avoidable work to the common path.
+ * [builtinSmileySize] already knows each builtin's dimensions, so probing every `:jap:` or `:o`
+ * would add avoidable work on a cold topic.
  */
 internal fun collectMeasurableSmileyUrls(inlines: List<PostInline>): Set<String> {
     val urls = LinkedHashSet<String>()
@@ -2053,8 +2113,8 @@ private fun collectMeasurableSmileyUrl(inline: PostInline, urls: MutableSet<Stri
 }
 
 /**
- * #224 (option A) — collects distinct inline `[img]` URLs of [inlines], for intrinsic measurement
- * (no-upscale native sizing, like #175 smileys). The `:core:ui` parser has already stripped
+ * #224 (option A) — collects distinct inline `[img]` URLs of [inlines] for intrinsic measurement
+ * and density-bounded sizing in [imageDisplayBox]. The parser has already stripped
  * non-http(s) schemes, so every collected URL is safe to hand to Coil. Recurses into inline
  * containers (e.g. an `[img]` wrapped in a `[url=…]` link), mirroring [walkInlinesForMedia].
  *

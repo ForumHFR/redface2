@@ -36,14 +36,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * #175 — diagnostic-only Roborazzi captures of the **adaptive inline-smiley rendering**.
+ * #175 — Roborazzi regression tests for adaptive inline smileys.
  *
  * Visual proof of the two properties dogfood kept hammering on:
  *  - **adaptive sizing**: each smiley renders at its measured native size (no-upscale + cap), so a
  *    16×16 builtin stays tiny next to a 70×50 perso, a 15×15 micro-perso is NOT blown up to the old
  *    50×50 bucket, and a 200×140 giant is capped down to 70sp-high preserving ratio ;
- *  - **zero overlap**: PerLine lets a tall TextBottom smiley expand its own line while keeping
- *    the bodyMedium spacing on surrounding text lines (#1830).
+ *  - **zero overlap**: PerLine and [withLineMetricRuns] let a tall TextBottom smiley expand
+ *    its own line while keeping the bodyMedium spacing on surrounding text lines (#1830).
  *
  * Smileys are fed by a [FakeImageLoaderEngine] returning a distinct-coloured [ColorImage] at each
  * URL's native px, so the rendered box IS the intrinsic size — and the cache is pre-seeded so the

@@ -370,8 +370,7 @@ internal const val INLINE_IMAGE_PLACEHOLDER_MIN_HEIGHT_SP = 16
  * Given a smiley's intrinsic native size [nativePx] (raw bitmap px from Coil, treated as logical/CSS
  * px), returns the display size to feed the placeholder (as `.sp`):
  *  - **no upscale**: never larger than native — a 15×15 stays 15×15 (the old `Fit` bucket blew it up
- *    to 50×50), a 70×50 stays 70×50, a `:jap:` ~16×16 stays small. The builtin↔perso size difference
- *    emerges from the source, matching RF1/web ;
+ *    to 50×50), a 70×50 stays 70×50. Builtins such as `:jap:` (20×20) use [builtinSmileySize].
  *  - **cap down** to [maxWidthSp]×[maxHeightSp] preserving aspect ratio (a huge sprite shrinks) ;
  *  - clamped ≥ 1 per axis (same anti-collapse guard as [fitScaledMediaSize]).
  *
