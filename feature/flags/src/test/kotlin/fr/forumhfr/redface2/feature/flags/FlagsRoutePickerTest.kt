@@ -19,17 +19,25 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.AuthState
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -49,6 +57,7 @@ class FlagsRoutePickerTest {
 
     private val selected = MutableStateFlow<FlagTab>(FlagTab.Cyan)
     private val payload = MutableStateFlow(FlagsTabListUiState(FlagTab.Cyan, FlagsListUiState.Loading, "alice"))
+    private val settings = MutableStateFlow(FlagsViewSettings())
     private val conversations = MutableStateFlow(snapshot(2))
     private val topicReturn = MutableStateFlow<FlagTopicReturn.Origin?>(null)
 
@@ -73,6 +82,44 @@ class FlagsRoutePickerTest {
         val top = conversation(2).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
         compose.runOnIdle { conversations.value = snapshot(1) }
         assertEquals(top, conversation(1).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 0f)
+    }
+
+    @Test
+    fun `the route applies the selected text style and unread weight to flags and DT conversations`() {
+        settings.value = FlagsViewSettings(
+            textStyle = ForumRowTextStyle.PROMINENT_TITLES,
+            unreadTitles = UnreadTitleWeight.MEDIUM,
+        )
+        payload.value = flagSnapshot(1)
+        val message = PrivateMessageSummary(
+            threadId = 2,
+            correspondent = "",
+            subject = "Conversation 2",
+            date = Instant.EPOCH,
+            hasUnread = true,
+            isMultiRecipient = true,
+        )
+        val item = DtListItem.InboxBacked(message, resumePage = null)
+        conversations.value = DtSnapshot("alice", DtListUiState.Content(listOf(item)))
+        val vm = routeViewModel()
+        compose.setContent {
+            RedfaceTheme { FlagsRoute(onOpenFlag = { _, _, _ -> }, onLoginRequested = {}, viewModel = vm) }
+        }
+
+        assertUnreadTitle("Topic 1")
+        compose.onNode(hasContentDescription("Onglet : Mes sujets") and !hasText("Cyan")).performClick()
+        compose.onNodeWithText("DT").performClick()
+        assertUnreadTitle(message.subject)
+    }
+
+    private fun assertUnreadTitle(title: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        // DT replaces the visible texts with a single description in the merged tree.
+        compose.onNodeWithText(title, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val style = layouts.single().layoutInput.style
+        assertEquals(title, 15.sp, style.fontSize)
+        assertEquals(title, FontWeight.Medium, style.fontWeight)
     }
 
     @Test
@@ -265,7 +312,7 @@ class FlagsRoutePickerTest {
         every { isRefreshing } returns MutableStateFlow(false)
         every { removeFlagState } returns MutableStateFlow(RemoveFlagState.Idle)
         every { removeFlagEvent } returns MutableStateFlow(null)
-        every { flagsViewSettings } returns MutableStateFlow(FlagsViewSettings())
+        every { flagsViewSettings } returns settings
         every { avatarAppearance } returns MutableStateFlow(AvatarAppearance())
         every { flagsPerTabOverride } returns MutableStateFlow(false)
         every { superFavorites } returns MutableStateFlow(null)

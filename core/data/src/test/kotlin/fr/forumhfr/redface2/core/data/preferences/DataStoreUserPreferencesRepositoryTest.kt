@@ -706,6 +706,7 @@ class DataStoreUserPreferencesRepositoryTest {
 
         repository.setFlagsUnreadTitles(UnreadTitleWeight.BOLD)
         repository.setFlagsTextStyle(ForumRowTextStyle.REDFACE1)
+        assertEquals("REDFACE1", dataStore.data.first()[stringPreferencesKey("flags_text_style")])
         assertRowTextOnEveryTab(ForumRowTextStyle.REDFACE1, UnreadTitleWeight.BOLD)
     }
 

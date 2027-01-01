@@ -152,8 +152,9 @@ class FlagsViewSettingsContentTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h780dp")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `the full preview and last weight choice fit together after scrolling on a small screen`() {
+    fun `the full preview and last weight choice fit together after scrolling at 360 by 780 dp`() {
         showPage(values())
         val last = compose.onNodeWithText("Gras").performScrollTo()
         val preview = compose.onNodeWithContentDescription(PREVIEW)

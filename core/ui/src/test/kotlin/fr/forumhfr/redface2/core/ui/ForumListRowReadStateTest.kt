@@ -105,11 +105,18 @@ class ForumListRowReadStateTest {
     fun `large reading size scales both lines but keeps letter spacing`() = assertScale(FontScalePreference.L)
 
     private fun assertScale(scale: FontScalePreference) {
-        settings = ForumRowTextSettings(textStyle = ForumRowTextStyle.PROMINENT_TITLES)
         mount(scale = scale)
-        val row = look()
-        assertEquals(Metrics((15 * scale.factor).sp, (20 * scale.factor).sp, 0.sp), row.title)
-        assertEquals(Metrics((12 * scale.factor).sp, (16 * scale.factor).sp, 0.25.sp), row.metadata)
+        val title = Metrics((15 * scale.factor).sp, (20 * scale.factor).sp, 0.sp)
+        val metadata = listOf(
+            ForumRowTextStyle.PROMINENT_TITLES to Metrics((12 * scale.factor).sp, (16 * scale.factor).sp, 0.25.sp),
+            ForumRowTextStyle.REDFACE1 to Metrics((13 * scale.factor).sp, (18 * scale.factor).sp, 0.sp),
+        )
+        for ((style, expected) in metadata) {
+            compose.runOnIdle { settings = ForumRowTextSettings(textStyle = style) }
+            val row = look()
+            assertEquals("$style $scale title", title, row.title)
+            assertEquals("$style $scale metadata", expected, row.metadata)
+        }
     }
 
     @Test

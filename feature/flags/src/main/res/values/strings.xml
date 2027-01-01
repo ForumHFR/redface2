@@ -235,11 +235,11 @@
     <string name="flags_view_settings_unread_only_unavailable">Sans effet dans « %1$s ».</string>
     <string name="flags_view_settings_preview">Aperçu de la liste, un sujet non lu puis un sujet lu.</string>
     <string name="flags_view_settings_preview_unread_title">Choisir un clavier silencieux pour le télétravail</string>
-    <string name="flags_view_settings_preview_unread_author">Membre 1</string>
-    <string name="flags_view_settings_preview_unread_date">Il y a 5 min</string>
+    <string name="flags_view_settings_preview_unread_author">Membre 1 · Clavier / Souris</string>
+    <string name="flags_view_settings_preview_unread_date">01-05-2026 à 17:07</string>
     <string name="flags_view_settings_preview_read_title">La photo du jour</string>
-    <string name="flags_view_settings_preview_read_author">Membre 2</string>
-    <string name="flags_view_settings_preview_read_date">Hier à 18 h 30</string>
+    <string name="flags_view_settings_preview_read_author">Membre 2 · Photos</string>
+    <string name="flags_view_settings_preview_read_date">30-04-2026 à 18:30</string>
     <string name="flags_view_settings_text_style_title">Style du texte</string>
     <string name="flags_view_settings_text_style_description">
         Taille, espacement et couleur des titres et de la ligne du dessous.

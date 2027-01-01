@@ -38,10 +38,9 @@ import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
 import fr.forumhfr.redface2.core.ui.theme.forumRowTextColors
 
 /**
- * #603 — GLOBAL « single-line topic titles » preference, surfaced as a CompositionLocal so the leaf
- * [ForumListRow] reads it WITHOUT threading the flag through every list composable. Default 2 (the
- * historical 2-line wrap); FlagsRoute provides 1 when the user enables single-line titles. Other
- * [ForumListRow] consumers (forum / search) keep the default unless they provide their own.
+ * #603 — Drapeaux rows and previews, including DT, allow two title lines by default or one
+ * when single-line titles are enabled. Forum and Search share only [TopicMetadataLine]
+ * and set their own title layout.
  */
 val LocalForumRowTitleMaxLines = compositionLocalOf { 2 }
 
@@ -60,7 +59,7 @@ data class ForumRowTextSettings(
     val unreadTitles: UnreadTitleWeight = UnreadTitleWeight.NORMAL,
 )
 
-/** Other lists keep their original typography and fade read rows. */
+/** [ForumListRowContent] uses standard typography and fades read rows by default. */
 val LocalForumRowTextSettings = compositionLocalOf { ForumRowTextSettings() }
 
 /**

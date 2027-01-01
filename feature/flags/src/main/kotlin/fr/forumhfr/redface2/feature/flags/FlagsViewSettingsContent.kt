@@ -229,50 +229,47 @@ private fun ListAppearanceSettings(settings: FlagsViewSettings, actions: FlagsVi
         stringResource(R.string.flags_view_settings_list_section),
         stringResource(R.string.flags_view_settings_list_section_description),
     )
-    // Keep the sample in view while choosing either setting on a short screen.
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ListAppearancePreview(settings)
-        RadioSetting(
-            title = stringResource(R.string.flags_view_settings_text_style_title),
-            description = stringResource(R.string.flags_view_settings_text_style_description),
-            options = listOf(
-                RedfaceSettingsChoice(
-                    ForumRowTextStyle.STANDARD,
-                    stringResource(R.string.flags_view_settings_text_style_standard),
-                ),
-                RedfaceSettingsChoice(
-                    ForumRowTextStyle.PROMINENT_TITLES,
-                    stringResource(R.string.flags_view_settings_text_style_prominent),
-                ),
-                RedfaceSettingsChoice(
-                    ForumRowTextStyle.REDFACE1,
-                    stringResource(R.string.flags_view_settings_text_style_redface1),
-                ),
+    ListAppearancePreview(settings)
+    RadioSetting(
+        title = stringResource(R.string.flags_view_settings_text_style_title),
+        description = stringResource(R.string.flags_view_settings_text_style_description),
+        options = listOf(
+            RedfaceSettingsChoice(
+                ForumRowTextStyle.STANDARD,
+                stringResource(R.string.flags_view_settings_text_style_standard),
             ),
-            selected = settings.textStyle,
-            onSelected = actions.onTextStyleChange,
-        )
-        RadioSetting(
-            title = stringResource(R.string.flags_view_settings_unread_titles_title),
-            description = stringResource(R.string.flags_view_settings_unread_titles_description),
-            options = listOf(
-                RedfaceSettingsChoice(
-                    UnreadTitleWeight.NORMAL,
-                    stringResource(R.string.flags_view_settings_unread_titles_normal),
-                ),
-                RedfaceSettingsChoice(
-                    UnreadTitleWeight.MEDIUM,
-                    stringResource(R.string.flags_view_settings_unread_titles_medium),
-                ),
-                RedfaceSettingsChoice(
-                    UnreadTitleWeight.BOLD,
-                    stringResource(R.string.flags_view_settings_unread_titles_bold),
-                ),
+            RedfaceSettingsChoice(
+                ForumRowTextStyle.PROMINENT_TITLES,
+                stringResource(R.string.flags_view_settings_text_style_prominent),
             ),
-            selected = settings.unreadTitles,
-            onSelected = actions.onUnreadTitlesChange,
-        )
-    }
+            RedfaceSettingsChoice(
+                ForumRowTextStyle.REDFACE1,
+                stringResource(R.string.flags_view_settings_text_style_redface1),
+            ),
+        ),
+        selected = settings.textStyle,
+        onSelected = actions.onTextStyleChange,
+    )
+    RadioSetting(
+        title = stringResource(R.string.flags_view_settings_unread_titles_title),
+        description = stringResource(R.string.flags_view_settings_unread_titles_description),
+        options = listOf(
+            RedfaceSettingsChoice(
+                UnreadTitleWeight.NORMAL,
+                stringResource(R.string.flags_view_settings_unread_titles_normal),
+            ),
+            RedfaceSettingsChoice(
+                UnreadTitleWeight.MEDIUM,
+                stringResource(R.string.flags_view_settings_unread_titles_medium),
+            ),
+            RedfaceSettingsChoice(
+                UnreadTitleWeight.BOLD,
+                stringResource(R.string.flags_view_settings_unread_titles_bold),
+            ),
+        ),
+        selected = settings.unreadTitles,
+        onSelected = actions.onUnreadTitlesChange,
+    )
     ChoiceSetting(
         title = stringResource(R.string.flags_view_settings_marker_title),
         description = stringResource(R.string.flags_view_settings_marker_description),
@@ -385,19 +382,8 @@ private fun <T> RadioSetting(
     selected: T,
     onSelected: (T) -> Unit,
 ) {
-    Column {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            SettingDescription(description, Modifier.weight(2f))
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingLabel(title, description)
         Column(Modifier.selectableGroup()) {
             options.forEach { option ->
                 val checked = option.value == selected
@@ -486,10 +472,9 @@ private fun SettingLabel(title: String, description: String?, modifier: Modifier
 }
 
 @Composable
-private fun SettingDescription(text: String, modifier: Modifier = Modifier) {
+private fun SettingDescription(text: String) {
     Text(
         text = text,
-        modifier = modifier,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
