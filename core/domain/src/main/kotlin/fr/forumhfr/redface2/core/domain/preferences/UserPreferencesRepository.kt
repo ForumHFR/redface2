@@ -92,6 +92,8 @@ interface UserPreferencesRepository {
      *   [type]'s stored values, each falling back to the matching global value when unset.
      * - [FlagsViewSettings.unreadOnly] (#317): ALWAYS per-type, with a type-aware default
      *   (CYAN → true, RED/FAVORITE → false) until [setFlagsUnreadOnlyForType] is called.
+     * - [FlagsViewSettings.textStyle] and [FlagsViewSettings.unreadTitles] are global. Forum categories
+     *   read these two values from the same flow as Drapeaux.
      *
      * This is the single source the Flags screen list rendering reads; the global layout observers
      * stay the editable defaults (and the per-tab fallback) the Settings mirror writes.
@@ -152,10 +154,10 @@ interface UserPreferencesRepository {
      */
     suspend fun setFlagsMarkerBorder(enabled: Boolean)
 
-    /** Sets [FlagsViewSettings.textStyle] for every tab, independently of [observeFlagsPerTabOverride]. */
+    /** Sets [FlagsViewSettings.textStyle] for Forum categories and all Drapeaux tabs, regardless of tab overrides. */
     suspend fun setFlagsTextStyle(style: ForumRowTextStyle)
 
-    /** Sets [FlagsViewSettings.unreadTitles] for every tab, replacing the former bold toggle. */
+    /** Sets [FlagsViewSettings.unreadTitles] for Forum categories and all Drapeaux tabs, replacing the bold toggle. */
     suspend fun setFlagsUnreadTitles(weight: UnreadTitleWeight)
 
     /**

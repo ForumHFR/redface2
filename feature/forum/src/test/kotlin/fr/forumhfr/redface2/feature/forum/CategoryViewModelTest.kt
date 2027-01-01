@@ -10,7 +10,10 @@ import fr.forumhfr.redface2.core.domain.forum.FlagFilterBucket
 import fr.forumhfr.redface2.core.domain.forum.ForumRepository
 import fr.forumhfr.redface2.core.domain.forum.ForumResult
 import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
+import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.stats.NetworkAction
 import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
@@ -22,6 +25,7 @@ import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -2318,6 +2322,62 @@ class CategoryViewModelTest {
     }
 
     @Test
+    fun `topics wait for the stored text settings while the category commands are ready`() = runTest {
+        val repo = FakeForumRepository()
+        val gate = CompletableDeferred<Unit>()
+        val prefs = FakePreferences(textGate = gate)
+        prefs.flags.value = FlagsViewSettings(
+            textStyle = ForumRowTextStyle.REDFACE1,
+            unreadTitles = UnreadTitleWeight.MEDIUM,
+        )
+        val vm = categoryVm(repo, prefs = prefs)
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topicSummary(42, "Topic"))))
+            val waiting = awaitContent { it.headerPreferencesReady && it.topics is TopicsUiState.Content }
+            assertFalse(waiting.layoutPreferencesReady)
+            gate.complete(Unit)
+            val ready = awaitContent { it.layoutPreferencesReady }
+            assertEquals(
+                ForumRowTextSettings(ForumRowTextStyle.REDFACE1, UnreadTitleWeight.MEDIUM),
+                ready.rowTextSettings,
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+        clearVm(vm)
+    }
+
+    @Test
+    fun `changing either text setting updates the open category without fetching again`() = runTest {
+        val repo = FakeForumRepository()
+        val prefs = FakePreferences()
+        val vm = categoryVm(repo, prefs = prefs)
+        vm.uiState.test {
+            repo.emitTopicList(23, null, 1, ForumResult.Success(pageOf(topicSummary(42, "Topic"))))
+            val initial = awaitContent { it.layoutPreferencesReady && it.topics is TopicsUiState.Content }
+            assertEquals(ForumRowTextSettings(), initial.rowTextSettings)
+            val observed = repo.observeTopicListCalls.toList()
+            val prefetched = repo.prefetchTopicListCalls.toList()
+
+            prefs.flags.value = prefs.flags.value.copy(textStyle = ForumRowTextStyle.PROMINENT_TITLES)
+            val prominent = ForumRowTextSettings(textStyle = ForumRowTextStyle.PROMINENT_TITLES)
+            assertEquals(initial.copy(rowTextSettings = prominent), awaitItem())
+            prefs.flags.value = prefs.flags.value.copy(unreadTitles = UnreadTitleWeight.BOLD)
+            val bold = prominent.copy(unreadTitles = UnreadTitleWeight.BOLD)
+            assertEquals(initial.copy(rowTextSettings = bold), awaitItem())
+            prefs.flags.value = prefs.flags.value.copy(singleLineTitle = true)
+            expectNoEvents()
+
+            assertEquals(observed, repo.observeTopicListCalls)
+            assertEquals(prefetched, repo.prefetchTopicListCalls)
+            assertTrue(repo.refreshTopicListCalls.isEmpty())
+            assertTrue(repo.refreshSubcategoriesCalls.isEmpty())
+            assertTrue(repo.getFlagFilteredTopicsCalls.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+        clearVm(vm)
+    }
+
+    @Test
     fun `rapid layout taps skip unchanged values and search never writes preferences`() = runTest {
         val prefs = FakePreferences()
         val vm = categoryVm(FakeForumRepository(), prefs = prefs)
@@ -2684,9 +2744,7 @@ class CategoryViewModelTest {
 
     /**
      * #1132 — records / stores the persisted Forum flag-filter so a test can assert the write AND a
-     * SECOND ViewModel can restore it. Everything else on [UserPreferencesRepository] is delegated to
-     * a relaxed mock: the ViewModel only touches the Forum preferences, so this avoids a
-     * hand-written stub of the ~85 other preference accessors.
+     * SECOND ViewModel can restore it. A relaxed mock covers preferences the category never reads.
      */
     private class FakePreferences(
         initial: CategoryFlagFilter = CategoryFlagFilter.ALL,
@@ -2694,7 +2752,15 @@ class CategoryViewModelTest {
         initialSticky: Boolean = false,
         val menusGate: CompletableDeferred<Unit>? = null,
         val stickyGate: CompletableDeferred<Unit>? = null,
+        val textGate: CompletableDeferred<Unit>? = null,
     ) : UserPreferencesRepository by mockk(relaxed = true) {
+        val flags = MutableStateFlow(FlagsViewSettings())
+
+        override fun observeFlagsViewSettings(type: FlagType): Flow<FlagsViewSettings> = flow {
+            textGate?.await()
+            emitAll(flags)
+        }
+
         private val neighbourImagePreload = MutableStateFlow(NeighbourImagePreload.DEFAULT)
 
         override fun observeNeighbourImagePreload() = neighbourImagePreload

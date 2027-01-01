@@ -31,9 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.testing.captureRoboImage
 import org.junit.Rule
@@ -222,6 +224,8 @@ class ForumCategoryContentInsetsTest {
             // Authenticated shape: FAB rendered (Scaffold slot) and #1131 clearance reserved.
             canCreateTopic = true,
             layoutPreferencesReady = true,
+            // These inset references predate #1877 and use the original medium-weight metadata.
+            rowTextSettings = ForumRowTextSettings(unreadTitles = UnreadTitleWeight.BOLD),
         )
     }
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -29,9 +30,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.testing.captureRoboImage
 import io.mockk.coVerify
@@ -222,14 +225,17 @@ class ForumCategoryCollapseTest {
     }
 
     @Test
-    fun `hydration only shows title and loading with disabled menu command`() {
-        state = state.copy(layoutPreferencesReady = false)
+    fun `commands can appear while the list still waits for the text settings`() {
+        state = state.copy(headerPreferencesReady = false, layoutPreferencesReady = false)
         mount()
         compose.onNodeWithText(CATEGORY_NAME).assertIsDisplayed()
         compose.onNodeWithContentDescription("Réduire les menus").assertIsNotEnabled()
         compose.onNodeWithText("Android").assertDoesNotExist()
         compose.onNodeWithTag(FORUM_CATEGORY_LIST_TAG).assertDoesNotExist()
-        update { it.copy(layoutPreferencesReady = true, menusCollapsed = true, stickyTopicsCollapsed = true) }
+        update { it.copy(headerPreferencesReady = true, menusCollapsed = true, stickyTopicsCollapsed = true) }
+        compose.onNodeWithContentDescription("Développer les menus").assertIsEnabled()
+        compose.onNodeWithTag(FORUM_CATEGORY_LIST_TAG).assertDoesNotExist()
+        update { it.copy(layoutPreferencesReady = true) }
         compose.onNodeWithText("2 épinglés masqués").assertIsDisplayed()
         compose.onNodeWithText("Android").assertDoesNotExist()
     }
@@ -354,6 +360,8 @@ class ForumCategoryCollapseTest {
             isRefreshing = false,
             canCreateTopic = true,
             layoutPreferencesReady = true,
+            // These geometry references predate #1877 and use the original medium-weight metadata.
+            rowTextSettings = ForumRowTextSettings(unreadTitles = UnreadTitleWeight.BOLD),
         )
 
         fun page(topics: List<TopicSummary>) = TopicListPage(

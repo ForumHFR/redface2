@@ -109,8 +109,13 @@ stable par catégorie** (clé = identité catégorie, pas un index fragile).
   `showLoadingBar` (défaut **on**, cf. #728), `textStyle` (défaut **STANDARD**) et `unreadTitles`
   (défaut **NORMAL**). Les champs existants (`groupByCategory`, `hideReadCategories`, `unreadOnly`) sont conservés.
 - Le **style du texte** (#1885) et la graisse des titres non lus se combinent sur tous les onglets,
-  DT et Super compris. Chaque style (**STANDARD**, **PROMINENT_TITLES** ou **REDFACE1**) estompe les
-  sujets lus avec **NORMAL** ou **MEDIUM** et garde leur contraste avec **BOLD**.
+  DT et Super compris, ainsi que dans les listes de sujets des catégories du Forum (#1877).
+  **STANDARD** conserve la typographie du titre de chaque liste (`bodyMedium` dans les Drapeaux,
+  `titleSmall` dans le Forum). **PROMINENT_TITLES** et **REDFACE1** ont le même rendu dans les deux listes.
+  Chaque style estompe les sujets lus avec **NORMAL** ou **MEDIUM** et garde leur contraste avec **BOLD**.
+  Un état de lecture inconnu garde un titre de graisse normale et une ligne sans estompage.
+  Le sujet que l’on vient de créer conserve ses couleurs de surbrillance. La Recherche et la liste des MP
+  gardent leur présentation.
   Si `flags_unread_titles` manque ou est illisible, l’ancien réglage « Non-lus en gras » activé
   (`flags_unread_bold`, #1824) donne **BOLD**, sinon **NORMAL**. Le premier choix de graisse supprime
   l’ancienne clé dans la même écriture.

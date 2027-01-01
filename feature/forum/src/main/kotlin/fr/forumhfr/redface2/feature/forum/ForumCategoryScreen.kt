@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -59,7 +60,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,10 +67,14 @@ import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.TopicSummary
 import fr.forumhfr.redface2.core.ui.FlagMetadata
+import fr.forumhfr.redface2.core.ui.LocalForumRowTextSettings
+import fr.forumhfr.redface2.core.ui.RowReadState
 import fr.forumhfr.redface2.core.ui.TopicMetadataLine
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.formatLastReplyTimestamp
+import fr.forumhfr.redface2.core.ui.forumRowTextStyles
 import fr.forumhfr.redface2.core.ui.pager.ActivePageEffects
+import fr.forumhfr.redface2.core.ui.spokenState
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 
@@ -315,7 +319,7 @@ internal fun ForumCategoryContent(
     callbacks: ForumCategoryCallbacks,
     favorite: CategoryFavoriteControls = CategoryFavoriteControls(),
     snackbarHostState: SnackbarHostState? = null,
-) {
+) = CompositionLocalProvider(LocalForumRowTextSettings provides state.rowTextSettings) {
     val onTopicActions = categoryTopicActions(state, favorite)
     // #482 — hoisted so the FAB can collapse to icon-only once the listing is scrolled
     // (Azgor: the extended FAB is "presque envahissant"). Shared with the LazyColumn below.
@@ -563,42 +567,31 @@ private fun TopicRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
 ) {
-    // #206 workaround — tint the freshly-created topic's row with the same M3 role the
-    // topic reader uses to highlight a target post (`secondaryContainer`, cf.
-    // `TopicScreen.TopicPostCard`), so the surbrillance is sober and consistent across
-    // the app. No hard-coded colour. `highlighted` is false on every normal nav path and
-    // after page/subcat changes, so the row keeps the default transparent background then.
-    // NB : this is NOT a transient flash — it stays while the landing page/subcat is shown.
-    // Exact duplicate titles remain the unavoidable ambiguity because HFR exposes no id on
-    // create.
-    val newTopicHighlightDescription = stringResource(R.string.category_topic_new_highlight)
-    // When highlighted, pair the text with `onSecondaryContainer` so the contrast is the
-    // one M3 guarantees against `secondaryContainer` (plain `onSurface` is not a guaranteed
-    // pairing, notably in dark theme). Also expose a `stateDescription` so the highlight is
-    // not a colour-only signal (TalkBack / colour-blind), mirroring `FlagIndicator` below.
-    val titleColor = if (highlighted) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    val readState = when (topic.hasUnread) {
+        true -> RowReadState.UNREAD
+        false -> RowReadState.READ
+        null -> RowReadState.UNKNOWN
     }
-    val metadataColor = if (highlighted) {
-        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.74f)
+    val text = forumRowTextStyles(readState, standardTitle = MaterialTheme.typography.titleSmall)
+    val spoken = readState.spokenState()
+    // TalkBack gets one state description per row, so the creation hint must keep the read state too.
+    val announcement = if (highlighted) {
+        listOfNotNull(stringResource(R.string.category_topic_new_highlight), spoken).joinToString(". ")
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        spoken
     }
+    // #206 — same role as the topic reader's target post. Fading is calibrated for `surface`, so the highlight
+    // keeps its own pair. It stays while the landing page is shown. HFR returns no id on creation: two topics
+    // with the same title are both highlighted.
+    val scheme = MaterialTheme.colorScheme
+    val titleColor = if (highlighted) scheme.onSecondaryContainer else text.titleColor
+    val metadataColor = if (highlighted) scheme.onSecondaryContainer.copy(alpha = 0.74f) else text.metadataColor
     // #287 — listing-row vertical rhythm from the density preset (Comfort = 10 dp, the lot A value).
     val m = LocalDisplayMetrics.current
     val rowModifier = Modifier
         .fillMaxWidth()
-        .then(
-            if (highlighted) {
-                Modifier
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .semantics { stateDescription = newTopicHighlightDescription }
-            } else {
-                Modifier
-            },
-        )
+        .then(if (highlighted) Modifier.background(scheme.secondaryContainer) else Modifier)
+        .then(if (announcement != null) Modifier.semantics { stateDescription = announcement } else Modifier)
         .combinedClickable(
             onClick = onClick,
             onLongClick = onLongClick,
@@ -617,9 +610,8 @@ private fun TopicRow(
             }
             Text(
                 text = topic.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = text.titleStyle,
                 color = titleColor,
-                fontWeight = if (topic.hasUnread == true) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 2,
             )
             // #376/#1811 — common two-segment metadata line: `<dernier posteur> · N rép. · N p.` (left,
@@ -635,7 +627,7 @@ private fun TopicRow(
                     ),
                     end = formatLastReplyTimestamp(topic.lastReplyAt),
                 ),
-                style = MaterialTheme.typography.labelSmall,
+                style = text.metadataStyle,
                 color = metadataColor,
             )
         }

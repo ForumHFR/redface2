@@ -18,6 +18,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,8 +40,8 @@ import fr.forumhfr.redface2.core.ui.theme.forumRowTextColors
 
 /**
  * #603 — Drapeaux rows and previews, including DT, allow two title lines by default or one
- * when single-line titles are enabled. Forum and Search share only [TopicMetadataLine]
- * and set their own title layout.
+ * when single-line titles are enabled. Forum shares [forumRowTextStyles] but keeps two lines.
+ * Search shares only [TopicMetadataLine].
  */
 val LocalForumRowTitleMaxLines = compositionLocalOf { 2 }
 
@@ -52,14 +53,14 @@ val LocalForumRowTitleMaxLines = compositionLocalOf { 2 }
  */
 val LocalFlagMarkerBorder = compositionLocalOf { false }
 
-/** Global Drapeaux preferences shared by live rows and passive previews, including DT. */
+/** Global preferences shared by Forum categories, Drapeaux rows and their previews, including DT. */
 @Immutable
 data class ForumRowTextSettings(
     val textStyle: ForumRowTextStyle = ForumRowTextStyle.STANDARD,
     val unreadTitles: UnreadTitleWeight = UnreadTitleWeight.NORMAL,
 )
 
-/** [ForumListRowContent] uses standard typography and fades read rows by default. */
+/** Forum and Drapeaux use standard typography and fade read rows by default. */
 val LocalForumRowTextSettings = compositionLocalOf { ForumRowTextSettings() }
 
 /**
@@ -213,19 +214,7 @@ fun ForumListRowContent(
 ) {
     // #287 — listing-row vertical rhythm from the density preset (Comfort = 10 dp, the lot A value).
     val m = LocalDisplayMetrics.current
-    val settings = LocalForumRowTextSettings.current
-    val faded = readState == RowReadState.READ && settings.unreadTitles != UnreadTitleWeight.BOLD
-    val scheme = MaterialTheme.colorScheme
-    val textColors = remember(scheme, settings.textStyle, faded) {
-        forumRowTextColors(faded, scheme, settings.textStyle)
-    }
-    val scale = LocalReadingFontScale.current
-    val body = MaterialTheme.typography.bodyMedium
-    val titleStyle = if (settings.textStyle == ForumRowTextStyle.STANDARD) {
-        body
-    } else {
-        body.copy(fontSize = (15 * scale).sp, lineHeight = (20 * scale).sp, letterSpacing = 0.sp)
-    }
+    val text = forumRowTextStyles(readState, standardTitle = MaterialTheme.typography.bodyMedium)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -258,9 +247,8 @@ fun ForumListRowContent(
             ) {
                 Text(
                     text = title,
-                    style = titleStyle,
-                    color = textColors.title,
-                    fontWeight = settings.titleWeight(readState),
+                    style = text.titleStyle,
+                    color = text.titleColor,
                     // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
                     maxLines = LocalForumRowTitleMaxLines.current,
                     overflow = TextOverflow.Ellipsis,
@@ -272,11 +260,48 @@ fun ForumListRowContent(
             // common to the drapeaux / catégorie / recherche / DT lists.
             TopicMetadataLine(
                 metadata = metadata,
-                style = settings.metadataStyle(MaterialTheme.typography.labelSmall, scale),
-                color = textColors.metadata,
+                style = text.metadataStyle,
+                color = text.metadataColor,
             )
         }
     }
+}
+
+@Immutable
+data class ForumRowTextStyles(
+    val titleStyle: TextStyle,
+    val titleColor: Color,
+    val metadataStyle: TextStyle,
+    val metadataColor: Color,
+)
+
+/** [standardTitle] preserves each list's original typography. Both other presets share the same base. */
+@Composable
+fun forumRowTextStyles(readState: RowReadState, standardTitle: TextStyle): ForumRowTextStyles {
+    val settings = LocalForumRowTextSettings.current
+    val faded = readState == RowReadState.READ && settings.unreadTitles != UnreadTitleWeight.BOLD
+    val scheme = MaterialTheme.colorScheme
+    val colors = remember(scheme, settings.textStyle, faded) {
+        forumRowTextColors(faded, scheme, settings.textStyle)
+    }
+    val scale = LocalReadingFontScale.current
+    val weight = settings.titleWeight(readState)
+    val title = if (settings.textStyle == ForumRowTextStyle.STANDARD) {
+        standardTitle.copy(fontWeight = weight)
+    } else {
+        MaterialTheme.typography.bodyMedium.copy(
+            fontSize = (15 * scale).sp,
+            lineHeight = (20 * scale).sp,
+            letterSpacing = 0.sp,
+            fontWeight = weight,
+        )
+    }
+    return ForumRowTextStyles(
+        titleStyle = title,
+        titleColor = colors.title,
+        metadataStyle = settings.metadataStyle(MaterialTheme.typography.labelSmall, scale),
+        metadataColor = colors.metadata,
+    )
 }
 
 private fun ForumRowTextSettings.titleWeight(state: RowReadState): FontWeight {

@@ -34,9 +34,8 @@ data class FlagMetadata(val start: String = "", val end: String = "")
  *    first (dogfooding feedback on v102, where the date was last in a single string and was
  *    the part being cut off).
  *
- * Renders nothing when both segments are blank. [style] / [color] are passed in so each list
- * keeps its own typography role (drapeaux/catégorie use `labelSmall`, recherche uses
- * `bodySmall`) and its own highlight tint — only the LAYOUT is harmonised, not the chrome.
+ * Renders nothing when both segments are blank. Drapeaux and Forum share [forumRowTextStyles].
+ * Explicit [style] and [color] let Search keep its typography and Forum tint a newly created topic.
  */
 @Composable
 fun TopicMetadataLine(

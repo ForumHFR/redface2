@@ -264,7 +264,7 @@ class FlagsViewSettingsContentTest {
         }
         assertEquals(emptyList<String>(), missing)
         assertTrue(terms.containsAll(listOf("Mes sujets", "Lu", "Favoris")))
-        assertTrue(terms.containsAll(listOf("Non-lus en gras", "police", "taille", "aperçu")))
+        assertTrue(terms.containsAll(listOf("Non-lus en gras", "police", "taille", "forum", "aperçu")))
         assertTrue(
             terms.containsAll(listOf("masquer les catégories sans non-lu", "réglages différents par onglet")),
         )

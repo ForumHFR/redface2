@@ -29,6 +29,7 @@ import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
 import fr.forumhfr.redface2.core.model.write.FlagAddContext
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -138,8 +139,15 @@ class CategoryViewModel @AssistedInject constructor(
     // Null until each shared repository cache is hydrated; observed for anonymous sessions too.
     private val menusCollapsed = MutableStateFlow<Boolean?>(null)
     private val stickyTopicsCollapsed = MutableStateFlow<Boolean?>(null)
-    private val layoutSearchSlice = combine(search, menusCollapsed, stickyTopicsCollapsed) { search, menus, sticky ->
-        LayoutSearchSlice(search, menus, sticky)
+    // Both text settings are global even with per-tab overrides, so any flag type gives the same pair.
+    private val rowTextSettings = userPreferencesRepository.observeFlagsViewSettings(FlagType.CYAN)
+        .map { ForumRowTextSettings(it.textStyle, it.unreadTitles) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val layoutSearchSlice = combine(
+        search, menusCollapsed, stickyTopicsCollapsed, rowTextSettings,
+    ) { search, menus, sticky, text ->
+        LayoutSearchSlice(search, menus, sticky, text)
     }
 
     // #455 — « Mes drapeaux » filter. Pushed state (not flatMapLatest) so refresh() can
@@ -255,6 +263,7 @@ class CategoryViewModel @AssistedInject constructor(
     ) { core, filter, layoutSearch, refreshing, authenticated ->
         val searchState = layoutSearch.search
         val filterActive = filter.flagFilter != CategoryFlagFilter.ALL
+        val headerReady = layoutSearch.menusCollapsed != null && layoutSearch.stickyTopicsCollapsed != null
         CategoryUiState(
             cat = request.cat,
             categoryName = core.categoryName,
@@ -269,7 +278,9 @@ class CategoryViewModel @AssistedInject constructor(
             searchActive = searchState.active,
             menusCollapsed = layoutSearch.menusCollapsed ?: false,
             stickyTopicsCollapsed = layoutSearch.stickyTopicsCollapsed ?: false,
-            layoutPreferencesReady = layoutSearch.menusCollapsed != null && layoutSearch.stickyTopicsCollapsed != null,
+            headerPreferencesReady = headerReady,
+            layoutPreferencesReady = headerReady && layoutSearch.rowTextSettings != null,
+            rowTextSettings = layoutSearch.rowTextSettings ?: ForumRowTextSettings(),
             // The text search applies to whichever listing is active (bucket or normal).
             filteredTopics = if (filterActive) {
                 filter.flagFilterTopics.filterTopics(searchState.query)
@@ -931,6 +942,7 @@ class CategoryViewModel @AssistedInject constructor(
         val search: SearchSlice,
         val menusCollapsed: Boolean?,
         val stickyTopicsCollapsed: Boolean?,
+        val rowTextSettings: ForumRowTextSettings?,
     )
 
     private data class SearchSlice(
