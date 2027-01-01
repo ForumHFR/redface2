@@ -16,6 +16,14 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.5` — `internal` (dev) — 2027-01-01
+
+Taille des grandes images ([#1412](https://github.com/ForumHFR/redface2/issues/1412)) :
+- En plein écran, une grande image garde sa taille quand la barre Android se cache ou revient.
+- Au retour de la visionneuse, elle ne rétrécit plus, plein écran ou non.
+
+Limite connue : en plein écran, une image très haute peut passer sous la barre Android pendant que celle-ci est affichée, surtout en paysage ou en écran partagé.
+
 ## `0.78.4` — `internal` (dev) — 2026-12-31
 
 Lecture en plein écran ([#1412](https://github.com/ForumHFR/redface2/issues/1412), retour de Colonel MythO) :
