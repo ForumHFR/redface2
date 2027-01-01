@@ -696,18 +696,16 @@ private fun ParagraphProse(
             )
         }
         val body = MaterialTheme.typography.bodyMedium
-        val text = if (inlineContent.isEmpty()) {
-            annotated
-        } else {
-            val locale = LocalLocale.current.platformLocale
-            remember(annotated, body.letterSpacing, locale) {
-                annotated.withLineMetricRuns(body.letterSpacing, locale)
-            }
+        // The prose around a promoted image can hold no inline media: it then renders like any plain paragraph.
+        val hasInlineContent = inlineContent.isNotEmpty()
+        val locale = LocalLocale.current.platformLocale
+        val text = remember(annotated, hasInlineContent, body.letterSpacing, locale) {
+            if (hasInlineContent) annotated.withLineMetricRuns(body.letterSpacing, locale) else annotated
         }
         Text(
             text = text,
             inlineContent = inlineContent,
-            style = body.copy(lineHeightStyle = InlineMediaLineHeightStyle),
+            style = if (hasInlineContent) body.copy(lineHeightStyle = InlineMediaLineHeightStyle) else body,
             color = readingColors.onBody,
             modifier = Modifier.semantics {
                 this[PostRendererBodyColorKey] = readingColors.onBody

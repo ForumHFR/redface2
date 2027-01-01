@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
@@ -240,6 +241,26 @@ class PostRendererLineSpacingTest {
             assertTrue("$settings line $line", layout.getLineEnd(line) - layout.getLineStart(line) < 400)
         }
         assertSpacing(plain, layout, layout.mediaLines().single() to tall)
+    }
+
+    @Test
+    fun `wrapped text on both sides of block images keeps the plain layout`() {
+        val words = PostInline.Text("some words ".repeat(18).trim())
+        val plain = render(words)
+        assertTrue(plain.lineCount > 3)
+        content = PostContent(
+            listOf(PostBlock.Paragraph(listOf(words, PostInline.LineBreak, image, image, PostInline.LineBreak, words))),
+        )
+        val around = mutableListOf<TextLayoutResult>()
+        val prose = compose.onAllNodes(
+            SemanticsMatcher.keyIsDefined(PostRendererBodyColorKey), useUnmergedTree = true,
+        )
+        prose.assertCountEquals(2)
+        for (index in 0..1) prose[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(around) }
+        for (layout in around) {
+            assertEquals(plain.size.height, layout.size.height)
+            for (line in 1 until plain.lineCount) assertEquals(plain.step(line), layout.step(line), 0f)
+        }
     }
 
     private fun forEachSize(check: (TextLayoutResult) -> Unit) {
