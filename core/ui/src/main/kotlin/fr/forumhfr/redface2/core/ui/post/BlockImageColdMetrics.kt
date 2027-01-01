@@ -1,6 +1,5 @@
 package fr.forumhfr.redface2.core.ui.post
 
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
@@ -64,7 +63,6 @@ internal const val COLD_BLOCK_MIN_HEIGHT_DP = 160f
 internal const val COLD_BLOCK_RATIO = 0.75f
 
 /** Shared cap in dp for cold and measured block images, independent of system bar visibility. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun rememberBlockImageColdCapDp(): Float {
     val density = LocalDensity.current

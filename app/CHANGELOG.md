@@ -19,10 +19,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 ## `0.78.5` — `internal` (dev) — 2027-01-01
 
 Taille des grandes images ([#1412](https://github.com/ForumHFR/redface2/issues/1412)) :
-- En plein écran, une grande image garde sa taille quand la barre Android se cache ou revient.
+- En plein écran, une image très haute (capture de téléphone, par exemple) garde sa taille quand la barre Android se cache ou revient.
 - Au retour de la visionneuse, elle ne rétrécit plus, plein écran ou non.
 
-Limite connue : en plein écran, une image très haute peut passer sous la barre Android pendant que celle-ci est affichée, surtout en paysage ou en écran partagé.
+Limites connues :
+- En plein écran, une telle image peut passer sous la barre Android pendant que celle-ci est affichée, surtout en paysage ou en écran partagé.
+- En paysage avec trois boutons, la barre est sur le côté : une image large change encore de taille avec elle.
+- Sous Android 10, l'image peut encore bouger un instant au retour de la visionneuse.
 
 ## `0.78.4` — `internal` (dev) — 2026-12-31
 
