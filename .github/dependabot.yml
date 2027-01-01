@@ -9,18 +9,28 @@ updates:
       interval: "monthly"
     open-pull-requests-limit: 5
     ignore:
-      # #1842 — Kotlin, KSP and Hilt move together, in the project's own Kotlin 2.5.0 PR. Remove
-      # these four entries there, once the Hilt modules and Room `_Impl` classes are checked.
-      # KSP 2.3.13 dropped Hilt modules (google/ksp#3286, app-v376 crashed at launch). 2.3.14 fixes
-      # that, but 2.3.12 never had the bug, so nothing is worth a KSP bump on its own.
-      - dependency-name: "org.jetbrains.kotlin.*"
-        versions: ["[2.5.0,)"]
-      - dependency-name: "org.jetbrains.kotlin:*"
-        versions: ["[2.5.0,)"]
+      # #1842 — Upgrade KSP, then Hilt, then Kotlin 2.5.0 in separate PRs. Each PR removes its
+      # own entries after checking the generated Hilt modules and Room `_Impl` classes.
+      # Wait for the first stable KSP release whose notes list google/ksp#3391, which disables the
+      # processor classloader cache by default again. Enabled by default in 2.3.16, the cache can
+      # silently produce incorrect code (google/ksp#3389). Dagger recommends disabling it
+      # (google/dagger#5467).
+      # KSP 2.3.13 dropped Hilt modules (google/ksp#3286, app-v376 crashed at launch).
       - dependency-name: "com.google.devtools.ksp*"
         versions: ["(2.3.12,)"]
       - dependency-name: "com.google.dagger*"
         versions: ["(2.60.1,)"]
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions: ["[2.5.0,)"]
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions: ["[2.5.0,)"]
+      # #1842 — AGP 9.5.x already exceeds Kotlin's compatibility table (9.3.1 for Kotlin 2.4.21,
+      # 9.4.1 for 2.5.0): stay there, go no further. AGP 9.6 also requires Gradle 9.9.3, beyond
+      # Kotlin 2.5.0's maximum of 9.8.1. Once the table covers AGP 9.6 for the project's Kotlin
+      # version and the wrapper runs Gradle 9.9.3 or later, raise this bound to [9.7,); do not just
+      # remove it.
+      - dependency-name: "com.android.*"
+        versions: ["[9.6,)"]
       # #1842 — Coil 3.7 pulls kotlin-stdlib 2.5.0 and needs compileSdk 37.1. Remove once the project
       # has both.
       - dependency-name: "io.coil-kt.coil3*"
@@ -34,15 +44,19 @@ updates:
       - dependency-name: "io.github.takahirom.roborazzi*"
         versions: ["[1.78,)"]
     groups:
-      build-toolchain:
+      agp:
         patterns:
           - "com.android.*"
-          - "com.android.tools.build:gradle"
-          - "com.google.dagger*"
+      kotlin:
+        patterns:
           - "org.jetbrains.kotlin.*"
-          - "org.jetbrains.kotlin:kotlin-gradle-plugin"
-          - "org.jetbrains.kotlin.plugin.compose:*"
+          - "org.jetbrains.kotlin:*"
+      ksp:
+        patterns:
           - "com.google.devtools.ksp*"
+      hilt:
+        patterns:
+          - "com.google.dagger*"
       androidx-ui-navigation:
         patterns:
           - "androidx.activity:activity-compose"
@@ -82,12 +96,10 @@ updates:
           - "gradle"
           - "gradle-wrapper"
           - "com.android.*"
-          - "com.android.tools.build:gradle"
-          - "com.google.dagger*"
           - "org.jetbrains.kotlin.*"
-          - "org.jetbrains.kotlin:kotlin-gradle-plugin"
-          - "org.jetbrains.kotlin.plugin.compose:*"
+          - "org.jetbrains.kotlin:*"
           - "com.google.devtools.ksp*"
+          - "com.google.dagger*"
           - "androidx.activity:activity-compose"
           - "androidx.compose:*"
           - "androidx.compose.material3*"
