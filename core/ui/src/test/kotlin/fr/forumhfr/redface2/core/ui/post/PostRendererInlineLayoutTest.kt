@@ -29,11 +29,9 @@ import kotlin.math.abs
  *
  * What we pin :
  *  - at `density = 1f, fontScale = 1f`, the placeholder rect is **exactly** the bucket size
- *    declared in [PostMediaDisplayPolicy] for the three kinds we render inline (`18 × 18` for
- *    builtin smileys, `70 × 50` for perso smileys, `240 × 180` for inline images). Since #224
- *    option A, `240 × 180` is only the **cold-cache fallback** for an `[img]` (production size is
- *    the measured intrinsic size, cf. `imageDisplayBox`) — Coil can't resolve a real bitmap under
- *    Robolectric, so the no-measurement fallback is exactly what this test pins ;
+ *    used by the default [collectInlineMedia] resolvers (`18 × 18` for builtin smileys, `70 × 50`
+ *    for perso smileys, `240 × 180` for inline images). These legacy sizes isolate placeholder
+ *    layout from the adaptive sizing exercised by [PostRendererLineSpacingTest].
  *  - the bucket **ratio** is preserved at the baseline so a future refactor that swapped a
  *    rectangular bucket to a square would surface here (the regression #109 was specifically a
  *    ratio drift) — only checked for the non-square buckets, the builtin 18×18 is tautological ;
@@ -124,10 +122,7 @@ class PostRendererInlineLayoutTest {
 
     @Test
     fun `perso smiley stays contained within its grown line (no overflow)`() {
-        // #175 — the line grows (unspecified lineHeight on media paragraphs) to contain the
-        // baseline-aligned (AboveBaseline) placeholder, so a perso never overflows onto adjacent
-        // lines. Mount a perso between text and assert it stays inside line 0's bounds — the
-        // zero-overlap contract (cf. smileyInlineContent + ParagraphBlock).
+        // #175 — a tall TextBottom placeholder must fit even when both outer edges are trimmed.
         val capture = LayoutCapture()
         mountInlineContent(
             capture,
@@ -175,9 +170,7 @@ class PostRendererInlineLayoutTest {
                     Text(
                         text = annotated,
                         inlineContent = media,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
-                        ),
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeightStyle = InlineMediaLineHeightStyle),
                         onTextLayout = { result -> capture.layout.value = result },
                     )
                 }
@@ -375,9 +368,8 @@ class PostRendererInlineLayoutTest {
      * fontScale change. Density stays fixed at `1f` so the assertions at fontScale=1 reduce to
      * `sp == px`.
      *
-     * The [Text] is mounted under [MaterialTheme] with `style = bodyMedium` to mirror the production
-     * `ParagraphBlock` (which renders posts in `MaterialTheme.typography.bodyMedium`): the baseline
-     * assertions then pin the same font metrics the app actually uses, not the bare `Text` default.
+     * Sharing the line height style with `ParagraphProse` keeps the placeholder checks sensitive
+     * to the same trimming and line growth as the renderer.
      */
     private fun mountInlineContent(capture: LayoutCapture, inlines: List<PostInline>) {
         val annotated = buildInlineText(inlines, emptyLinkStyles, imageAlt = "img")
@@ -391,9 +383,7 @@ class PostRendererInlineLayoutTest {
                     Text(
                         text = annotated,
                         inlineContent = media,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
-                        ),
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeightStyle = InlineMediaLineHeightStyle),
                         onTextLayout = { result -> capture.layout.value = result },
                     )
                 }
@@ -424,9 +414,7 @@ class PostRendererInlineLayoutTest {
     }
 
     /**
-     * #175 — asserts the single placeholder is fully contained within its own (first) line: no
-     * overflow above or below. The line grows (unspecified lineHeight on media paragraphs) to fit the
-     * baseline-aligned placeholder — the zero-overlap contract #175 requires.
+     * #175 — the TextBottom placeholder must stay inside its line to avoid overlapping adjacent text.
      */
     private fun assertContainedInLine(capture: LayoutCapture, label: String) {
         val rect = requireSingleRect(capture, label)
@@ -467,12 +455,7 @@ class PostRendererInlineLayoutTest {
          */
         const val SIZE_TOLERANCE_PX: Float = 0.5f
 
-        /**
-         * Baseline alignment (#203) tolerates a touch more than raw size: the placeholder bottom is
-         * compared against `firstBaseline`, which the layout pass derives from the font's descent
-         * rounding on top of the placeholder height. 2 px stays well under one body-line of slack
-         * while absorbing that sub-pixel quantisation.
-         */
+        /** TextBottom placement also depends on font descent, so allow for rounding at both line edges. */
         const val BASELINE_TOLERANCE_PX: Float = 2f
 
         /** Ratio comparisons need a smaller relative tolerance. 0.01 covers float rounding. */

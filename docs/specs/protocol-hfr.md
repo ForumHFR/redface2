@@ -923,20 +923,33 @@ Deux sources distinctes :
   `67×50` (1142), puis beaucoup de variantes `W×50`; les micro-smileys existent aussi (`15×15`
   701, `19×19` 399, `16×16` 206). **Depuis #175 (Phase 2F, PR #222), RF2 fait du rendu
   INTRINSÈQUE** (`:core:ui` `PostMediaDisplayPolicy`), plus de bucket fixe : la taille native du
-  smiley est **mesurée** via Coil (`ImageLoader.execute()` + `IntrinsicMediaSizeCache`) et
+  smiley perso est **mesurée** via Coil (`ImageLoader.execute()` + `IntrinsicMediaSizeCache`) et
   appliquée **sans upscale** — un sprite `15×15` reste `15×15` (comme le rendu web HFR, qui montre
   l'`<img>` à sa taille native sous `img { max-width: 90% }`). Caps : **absolu `70 sp` hauteur /
   `240 sp` largeur** (`SMILEY_MAX_HEIGHT_SP` / `SMILEY_MAX_WIDTH_SP`, `intrinsicSmileyDisplaySize`)
   puis **relatif `0,9 × largeur du conteneur`** (`SMILEY_RELATIVE_MAX_WIDTH_FRACTION` via
-  `BoxWithConstraints`, réplique le `max-width:90%` de RF1). Alignement **`AboveBaseline`** +
-  `lineHeight` libérée (`TextUnit.Unspecified`) pour laisser la ligne **croître** au lieu de
-  chevaucher (corrige le bug #129). Cold-fallback avant mesure : builtin `16×16`
-  (`builtinPreseedSize`), perso `70×50` (`persoColdFallbackSize`). L'enfant `AsyncImage` suit le
+  `BoxWithConstraints`, réplique le `max-width:90%` de RF1). Les smileys et les images dans le
+  texte s’alignent sur le bas du texte (`TextBottom`). L’interligne reste celui de `bodyMedium`
+  (20 sp par défaut). `LineHeightStyle.Mode.PerLine` permet à la ligne qui contient un média
+  trop haut de grandir sans chevauchement (#129, #1830). Lors d’une coupure automatique,
+  `StaticLayout` peut reporter cette hauteur ou le rognage de la première ligne sur les suivantes.
+  Dans les paragraphes à médias, `ParagraphProse` réapplique donc l’espacement des lettres de
+  `bodyMedium` entre les coupures possibles, avant les styles de l’auteur. Pour limiter le coût,
+  ces plages couvrent au plus 400 caractères en début de paragraphe et après chaque média.
+  Elles s’arrêtent au premier saut de ligne explicite, qui réinitialise déjà les métriques.
+  Deux cas rares restent : une ligne de plus de 400 caractères, et un mot plus long que la ligne,
+  collé à un grand smiley. La ligne suivante garde alors la hauteur du smiley.
+  Dans ces paragraphes, l’espace en plus se place au-dessus du texte (`Alignment.Bottom`) : un smiley
+  de 20 sp tient ainsi dans une ligne de 20 sp. Le rognage `Trim.Both` reste celui du texte seul.
+  Les smileys intégrés ont une taille connue
+  (`builtinSmileySize`), `16×16` par défaut et plus grande pour sept d'entre eux, comme `:jap:`
+  (`20×20`) ou `:bounce:` (`31×31`). Avant mesure, un smiley perso
+  réserve `70×50` (`persoColdFallbackSize`). L'enfant `AsyncImage` suit le
   placeholder `sp` via `Modifier.fillMaxSize()` (accessibilité `fontScale`), `ContentScale.Fit`.
   *Avant #175 (Phase 1) : bucket fixe (builtin 18×18, perso 70×50, `Fit`, upscale des
-  micro-smileys) — remplacé car peu fidèle au web.* Les images inline `[img]` ont ensuite migré
-  vers le même principe de mesure native : elles utilisent `imageDisplayBox` avec no-upscale et caps
-  dédiés, tandis que le bucket `240×180` ne sert plus qu'aux tests du résolveur historique.
+  micro-smileys) — remplacé car peu fidèle au web.* Pour les images `[img]` dans le texte,
+  `imageDisplayBox` part des dimensions natives et limite l’agrandissement selon la densité
+  de l’écran. Le format fixe `240×180` ne sert plus qu’aux tests du résolveur historique.
   Validation visuelle app↔web : **#131**.
 - **Largeur maximale des images de contenu (#991, 2026-09-02)** : les images `[img]` / `fImage`
   gardent le cap historique par défaut `0,95 × largeur du conteneur`, exposé par le réglage

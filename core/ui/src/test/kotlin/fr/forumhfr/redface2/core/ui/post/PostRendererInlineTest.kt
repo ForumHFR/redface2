@@ -265,7 +265,7 @@ class PostRendererInlineTest {
     }
 
     @Test
-    fun `builtin smiley with imageUrl uses the small bucket placeholder baseline-aligned`() {
+    fun `builtin smiley with imageUrl uses the small bucket and TextBottom alignment`() {
         // Builtin smileys are typically 16x16 to 18x18 in HFR's icon set. The small bucket fits
         // them inline with body-medium text without a noticeable height bump on the line.
         val inlines = listOf(
@@ -291,9 +291,8 @@ class PostRendererInlineTest {
         )
         assertEquals(
             // TextBottom (dogfood choice): the sprite bottom sits at the bottom of the surrounding
-            // text so the smiley rides the line with the words, consistent with inline [img]. Zero
-            // overlap for a tall smiley comes from the unspecified lineHeight on media paragraphs
-            // (the line grows to contain it), NOT from the alignment — see smileyInlineContent.
+            // text so the smiley rides the line with the words, consistent with inline [img].
+            // PerLine in ParagraphProse gives taller sprites room to grow (#1830).
             "smileys must be TextBottom-aligned, consistent with inline images",
             PlaceholderVerticalAlign.TextBottom,
             placeholder.placeholderVerticalAlign,

@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -121,6 +123,8 @@ import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.model.isCcImageUrl
+import java.text.BreakIterator
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -535,8 +539,8 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
 
     // #876/#957 (Lot 1B) — STRUCTURAL topology (frozen contract v1.4 §2) : the paragraph is
     // partitioned by the pure Lot-1A policy ; measured sizes never decide inline/bloc anymore
-    // (`shouldPromoteImagesToBlocks` and its threshold are gone, §9). No MediaRun → fast-path :
-    // the ORIGINAL inlines render through the historical prose path, byte-for-byte unchanged.
+    // (`shouldPromoteImagesToBlocks` and its threshold are gone, §9). Without a MediaRun the
+    // original inlines can share a single text layout.
     val segments = remember(inlines) { partitionParagraph(inlines) }
     if (segments.none { it is ParagraphSegment.MediaRun }) {
         ParagraphProse(inlines, annotated, smileySizes, imageSizes, deadSmileyUrls)
@@ -587,10 +591,78 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
 }
 
 /**
- * #957 — the historical prose path of [ParagraphBlock], extracted VERBATIM (no nested
- * SelectionContainer : selection wrapping stays at the PostRenderer level). Renders one
- * [ParagraphSegment.InlineSegment] (or the whole paragraph on the no-run fast-path).
+ * PerLine gives tall placeholders room to grow. [withLineMetricRuns] confines that growth to their line.
+ *
+ * Bottom keeps all the extra leading above the glyphs, where a TextBottom placeholder can use it: a 20 sp
+ * sprite then fits a 20 sp line. The default Proportional would leave a share of it below the placeholder,
+ * shifting the lines around it. Trim.Both makes both alignments identical for the text itself.
  */
+internal val InlineMediaLineHeightStyle = LineHeightStyle.Default.copy(
+    alignment = LineHeightStyle.Alignment.Bottom,
+    mode = LineHeightStyle.Mode.PerLine,
+)
+
+// A 1280 dp landscape tablet leaves 1260 dp in compact full-width cards. At S (12.6 sp, 1x),
+// even repeated "i " fits about 380 characters per line in Roboto. This is a prose budget:
+// wider windows and strings of narrow punctuation can exceed it.
+private const val LINE_METRIC_WINDOW = 400
+
+// Only appendInlineContent marks actual placeholders. Post selection also tags text-only smileys.
+private const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineContent"
+
+/**
+ * #1830 — StaticLayout reuses the FontMetricsInt mutated by PerLine across soft wraps in one
+ * style run. A second line can inherit the first line's trim or a previous placeholder's height.
+ * Body letter spacing creates a MetricAffectingSpan without changing the text or its appearance.
+ * Only the first wrap after either change needs a fresh run. Hard breaks already reset the metrics.
+ *
+ * Use the text layout's [locale] for break opportunities. Keep each placeholder atomic even when
+ * its alternative text contains spaces, and restart the window at its end to avoid duplicate spans.
+ *
+ * Known gap: a word wider than the line, glued to a tall placeholder, offers no break to split its run.
+ * Its second line then inherits the placeholder's height. Fixing it would need a second text layout.
+ */
+internal fun AnnotatedString.withLineMetricRuns(letterSpacing: TextUnit, locale: Locale): AnnotatedString {
+    val media = getStringAnnotations(INLINE_CONTENT_TAG, 0, length)
+    if (media.isEmpty()) return this
+
+    val source = this
+    val style = SpanStyle(letterSpacing = letterSpacing)
+    val breaks = BreakIterator.getLineInstance(locale).apply { setText(source.text) }
+    return buildAnnotatedString {
+        fun addWindow(from: Int, until: Int) {
+            val limit = minOf(from + LINE_METRIC_WINDOW, until)
+            // Bounded: every media opens a window, and a post can hold dozens of them.
+            val newline = (from until limit).firstOrNull { source[it] == '\n' }
+            val stop = when (newline) {
+                null -> limit
+                from -> from
+                // Left out of its word's run, a newline is measured alone, with a fallback font's metrics.
+                else -> newline + 1
+            }
+            fun nextEnd(start: Int) = if (start < stop) minOf(breaks.following(start), until) else BreakIterator.DONE
+
+            var start = from
+            var end = nextEnd(start)
+            while (end in start + 1..stop) {
+                addStyle(style, start, end)
+                start = end
+                end = nextEnd(start)
+            }
+        }
+
+        var from = 0
+        for (placeholder in media.sortedBy { it.start }) {
+            addWindow(from, placeholder.start)
+            from = placeholder.end
+        }
+        addWindow(from, source.length)
+        // Compose applies letter spacing in annotation order after font sizes. Author styles must win.
+        append(source)
+    }
+}
+
+/** #957 — keep selection in [PostRenderer] so prose segments separated by media share one selection. */
 @Composable
 private fun ParagraphProse(
     inlines: List<PostInline>,
@@ -600,12 +672,6 @@ private fun ParagraphProse(
     deadSmileyUrls: Set<String>,
 ) {
     val readingColors = readingContentColors()
-    // Two guards against a tall/large inline smiley overlapping the text:
-    //  - width: cap each smiley to RF1's `img { max-width: 90% }` of the content width (read from
-    //    BoxWithConstraints, which shrinks with quote depth) so it never overflows a narrow quote;
-    //  - height: drop bodyMedium's fixed `lineHeight` so the LINE GROWS to contain the placeholder
-    //    (now TextBottom-aligned, #224). With the fixed lineHeight a tall sprite overflowed off its line
-    //    onto the line above; unspecified lineHeight lets the line expand to the placeholder → zero overlap.
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         // #175 (smileys) + #224 (inline images) — RF1's `img { max-width: 90% }` relative cap, read
         // from the container width here (the only place it's known; it shrinks with quote depth).
@@ -649,10 +715,17 @@ private fun ParagraphProse(
                 deadSmileyUrls = deadSmileyUrls,
             )
         }
+        val body = MaterialTheme.typography.bodyMedium
+        // The prose around a promoted image can hold no inline media: it then renders like any plain paragraph.
+        val hasInlineContent = inlineContent.isNotEmpty()
+        val locale = LocalLocale.current.platformLocale
+        val text = remember(annotated, hasInlineContent, body.letterSpacing, locale) {
+            if (hasInlineContent) annotated.withLineMetricRuns(body.letterSpacing, locale) else annotated
+        }
         Text(
-            text = annotated,
+            text = text,
             inlineContent = inlineContent,
-            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = TextUnit.Unspecified),
+            style = if (hasInlineContent) body.copy(lineHeightStyle = InlineMediaLineHeightStyle) else body,
             color = readingColors.onBody,
             modifier = Modifier.semantics {
                 this[PostRendererBodyColorKey] = readingColors.onBody
@@ -2001,9 +2074,8 @@ private fun walkInlinesForMedia(
 /**
  * Collects distinct perso smiley image URLs of [inlines], for #175 intrinsic measurement.
  *
- * Builtin HFR smileys are intentionally skipped: their historical 16×16-ish size is known and stable,
- * so measuring/fetching every `:jap:`/`:o` on a cold topic would contradict the pre-seed contract and
- * add avoidable work to the common path.
+ * [builtinSmileySize] already knows each builtin's dimensions, so probing every `:jap:` or `:o`
+ * would add avoidable work on a cold topic.
  */
 internal fun collectMeasurableSmileyUrls(inlines: List<PostInline>): Set<String> {
     val urls = LinkedHashSet<String>()
@@ -2059,8 +2131,8 @@ private fun collectMeasurableSmileyUrl(inline: PostInline, urls: MutableSet<Stri
 }
 
 /**
- * #224 (option A) — collects distinct inline `[img]` URLs of [inlines], for intrinsic measurement
- * (no-upscale native sizing, like #175 smileys). The `:core:ui` parser has already stripped
+ * #224 (option A) — collects distinct inline `[img]` URLs of [inlines] for intrinsic measurement
+ * and density-bounded sizing in [imageDisplayBox]. The parser has already stripped
  * non-http(s) schemes, so every collected URL is safe to hand to Coil. Recurses into inline
  * containers (e.g. an `[img]` wrapped in a `[url=…]` link), mirroring [walkInlinesForMedia].
  *
@@ -2241,7 +2313,6 @@ internal fun imageInlineContent(
             // TextBottom (dogfood choice): the image bottom sits at the bottom of the surrounding
             // text, so a small inline emoji (cc-image) rides the line with the words rather than
             // floating in the middle (Center) — consistent with smileys, which use the same alignment.
-            // A taller inline image grows the line (lineHeight Unspecified on media paragraphs).
             placeholderVerticalAlign = PlaceholderVerticalAlign.TextBottom,
         ),
     ) {
@@ -2494,10 +2565,7 @@ internal fun smileyInlineContent(
             width = box.placeholderWidth,
             height = box.placeholderHeight,
             // TextBottom (dogfood choice, same alignment as inline [img]): the sprite bottom sits at
-            // the bottom of the surrounding text so the smiley rides the line with the words. Media
-            // paragraphs drop bodyMedium's fixed lineHeight (see ParagraphBlock) so a tall smiley grows
-            // the line instead of overlapping the line above. (AboveBaseline / Center were trialled
-            // earlier; TextBottom chosen in dogfood for consistency with [img].)
+            // the bottom of the surrounding text so the smiley rides the line with the words.
             placeholderVerticalAlign = PlaceholderVerticalAlign.TextBottom,
         ),
     ) {
