@@ -331,27 +331,32 @@ class PostRendererLineSpacingTest {
         val tolerance = with(layout.layoutInput.density) { 0.1.sp.toPx() }
         // The 20 sp builtin can exceed preset S's 18 sp line, depending on platform font scaling.
         val japIsTall = with(plain.layoutInput.density) { ceil(20.sp.toPx()) > step }
-        // TextBottom can consume the extra descent that plain prose trims off its final line
-        // (3 px at M, 1x). Only the two baseline intervals touching the placeholder can shift.
-        val descentTrim = step - plain.lineHeight(plain.lineCount - 1)
         for (line in 1 until layout.lineCount) {
             val message = "$label line $line"
             val current = byLine[line]
             if (current == tall || (current == jap && japIsTall)) {
                 assertTrue(message, layout.step(line) >= step)
-            } else {
-                val delta = when (current ?: byLine[line - 1]) {
-                    tall -> descentTrim
-                    jap -> if (preset == FontScalePreference.L) 1f else descentTrim
-                    smile, micro, image -> 1f
-                    else -> tolerance
-                }
-                assertEquals(message, step, layout.step(line), delta)
-                // A correct baseline alone can hide a second expanded line after a tall placeholder.
-                if (current == null && line < layout.lineCount - 1) {
-                    assertEquals(message, step, layout.lineHeight(line), tolerance)
-                }
+                continue
             }
+            assertEquals(message, step, layout.step(line), plain.allowedShift(current ?: byLine[line - 1], tolerance))
+            // A correct baseline alone can hide a second expanded line after a tall placeholder.
+            if (current == null && line < layout.lineCount - 1) {
+                assertEquals(message, step, layout.lineHeight(line), tolerance)
+            }
+        }
+    }
+
+    /**
+     * TextBottom can consume the extra descent that plain prose trims off its final line (3 px at M, 1x).
+     * Only the two baseline intervals touching a placeholder can shift by that much.
+     */
+    private fun TextLayoutResult.allowedShift(media: PostInline?, tolerance: Float): Float {
+        val descentTrim = step(1) - lineHeight(lineCount - 1)
+        return when (media) {
+            tall -> descentTrim
+            jap -> if (preset == FontScalePreference.L) 1f else descentTrim
+            smile, micro, image -> 1f
+            else -> tolerance
         }
     }
 }
