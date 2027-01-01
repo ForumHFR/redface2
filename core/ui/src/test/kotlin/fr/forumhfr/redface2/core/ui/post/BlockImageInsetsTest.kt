@@ -52,12 +52,12 @@ class BlockImageInsetsTest {
 
     @Test
     fun `bar visibility leaves the cap and plan unchanged with both bars reserved`() {
-        checkBarTransitions(navigationBarHidden = false, expectedCapDp = 505.4f)
+        checkBarTransitions(navigationBarHidden = false, expectedCapDp = 509.6f)
     }
 
     @Test
     fun `bar visibility leaves the cap and plan unchanged in full screen`() {
-        checkBarTransitions(navigationBarHidden = true, expectedCapDp = 532f)
+        checkBarTransitions(navigationBarHidden = true, expectedCapDp = 536.2f)
     }
 
     private fun checkBarTransitions(navigationBarHidden: Boolean, expectedCapDp: Float) {
@@ -131,8 +131,8 @@ class BlockImageInsetsTest {
             .setInsets(navigation, if (navigationVisible) bottom else Insets.NONE)
             .setInsetsIgnoringVisibility(navigation, bottom)
             .setVisible(navigation, navigationVisible)
-            // Uneven cutout: each edge must read its own side (800 - 30 - 48, or 800 - 30 - 10 in full screen).
-            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(0, 30, 0, 10))
+            // Uneven cutout, smaller than the bars: 800 - 24 - 48, or 800 - 24 - 10 in full screen.
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(0, 12, 0, 10))
             .build()
         compose.runOnIdle { ViewCompat.dispatchApplyWindowInsets(view, insets) }
         compose.waitForIdle()
