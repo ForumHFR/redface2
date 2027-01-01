@@ -16,6 +16,16 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.6` — `internal` (dev) — 2027-01-01
+
+Drapeaux, deux réglages à essayer ([#1885](https://github.com/ForumHFR/redface2/issues/1885)) :
+- « Style du texte » : « Actuel », « Titres en avant » (titres plus grands, auteur et date atténués) ou « Comme Redface 1 » (titres plus grands, auteur et date plus grands et très fins).
+- « Titres non lus » : « Normal », « Un peu plus gras » ou « Gras ». Il remplace « Non-lus en gras » ; si vous l'aviez activé, il reste sur « Gras ».
+- Un aperçu montre le résultat dans les réglages. Sans rien changer, la liste reste la même.
+
+Limite connue :
+- Sous Android 10 et 11, « Gras » peut avoir la même épaisseur que « Un peu plus gras ».
+
 ## `0.78.5` — `internal` (dev) — 2027-01-01
 
 Taille des grandes images ([#1412](https://github.com/ForumHFR/redface2/issues/1412)) :
