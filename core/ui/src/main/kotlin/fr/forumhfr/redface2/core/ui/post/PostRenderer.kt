@@ -1231,8 +1231,8 @@ private fun BlockImage(
     // #842 — the block height cap is recalibrated for mobile (relative to the viewport), read here
     // where the screen height is known; #610's flat 200 dp squeezed square/portrait photos to ~48 %
     // width on phones (the width cap ≈ 90 % never got a chance to bind).
-    // §3 [Lot0-3, v1.5-5] — measured and cold paths share
-    // min(usefulHeight, max(400 dp, 0.70 × usefulHeight)), from containerSize minus occupied insets.
+    // §3 [v1.5-5, v1.6-15] — measured and cold paths share
+    // min(usefulHeight, max(400 dp, 0.70 × usefulHeight)); bars coming and going do not move it (#1412).
     // Keep the cap fractional until the final layout sizing (E9).
     val capBlocDp = rememberBlockImageColdCapDp()
     val blockDensity = LocalDensity.current

@@ -1094,6 +1094,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
             postImageMaxWidth = postImageMaxWidth,
             postImageCorners = postImageCorners,
             smileyPickerDecoration = smileyPickerDecoration,
+            navigationBarHidden = hideSystemNavBar,
         ),
     ) {
         // #458 — cold-start screen, read synchronously from the bootstrap mirror and frozen for

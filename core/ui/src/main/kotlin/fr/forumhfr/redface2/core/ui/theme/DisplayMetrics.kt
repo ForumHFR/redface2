@@ -97,6 +97,13 @@ val LocalShowScrollbar = staticCompositionLocalOf { true }
 val LocalPostImageMaxWidth = staticCompositionLocalOf { PostImageMaxWidth.DEFAULT }
 
 /**
+ * #1412 — `RedfaceTheme` provides [ReadingDisplaySettings.navigationBarHidden] so block images
+ * follow the full-screen preference across bar visibility changes. Previews and tests count the
+ * navigation bar by default.
+ */
+val LocalNavigationBarHidden = staticCompositionLocalOf { false }
+
+/**
  * #985 — content-image corner preset, seeded from [ReadingDisplaySettings.postImageCorners] by
  * `RedfaceTheme`. Defaults to the historical 8 dp rounded shape for previews / unprovided hosts.
  */
