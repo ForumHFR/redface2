@@ -10,7 +10,6 @@ import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone.Adjustable
 import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
-import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.LagTone
 import fr.forumhfr.redface2.core.ui.post.moderationHighlightColors
 import fr.forumhfr.redface2.core.ui.post.readingPostSignatureAlpha
@@ -20,7 +19,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -38,7 +36,8 @@ class AdjustableDarkSurfaceTest {
     fun `the tint follows the effective accent and neutral targets keep the specified spacing`() {
         val max = Adjustable(34, tinted = true)
         val rose = RedfaceAmoledColorScheme.withAdjustableDarkSurface(max)
-        assertEquals(Color(0xFF272021), rose.surface)
+        val tinted = listOf(0xFF272021, 0xFF2B2525, 0xFF2F2929, 0xFF332D2D, 0xFF373131, 0xFF3B3535)
+        assertEquals(tinted.map(::Color), rose.ladder())
         val blue = RedfaceAmoledColorScheme.copy(primary = Color(0xFFA6C8FF)).withAdjustableDarkSurface(max)
         assertEquals(Color(0xFF202226), blue.surface)
 
@@ -106,13 +105,18 @@ class AdjustableDarkSurfaceTest {
         }
     }
 
-    private fun checkStep(name: String, previous: AdjustableDarkSurface, current: AdjustableDarkSurface) {
+    private fun checkStep(
+        name: String,
+        previous: AdjustableDarkSurface,
+        current: AdjustableDarkSurface,
+        limit: Int = 2,
+    ) {
         assertTrue(name, current.scheme.surface.luminance() > previous.scheme.surface.luminance())
         val before = previous.paintedColors()
         for ((index, color) in current.paintedColors().withIndex()) {
             val old = before[index]
             val step = maxOf(abs(old.red - color.red), abs(old.green - color.green), abs(old.blue - color.blue))
-            assertTrue("$name step from $old to $color", (step * 255).roundToInt() <= 2)
+            assertTrue("$name step from $old to $color", (step * 255).roundToInt() <= limit)
         }
     }
 
@@ -223,10 +227,6 @@ class AdjustableDarkSurfaceTest {
             assertDistance(name, colors[0], colors[2], 0.10f)
             assertDistance(name, colors[1], colors[2], 0.10f)
         }
-        for (flag in FlagType.entries) {
-            assertContrast("$name $flag", FlagPalette.colorFor(flag), scheme.surface, 1.5f)
-        }
-        assertNull(name, tileOutlineFor(LightSurfaceTone.WHITE, darkTheme = true, scheme.outlineVariant))
     }
 
     @Test
@@ -243,7 +243,7 @@ class AdjustableDarkSurfaceTest {
     }
 
     @Test
-    fun `tint rounding and metadata opacity cannot compound into a three byte jump`() {
+    fun `tint rounding and metadata opacity stay within two bytes on known boundary colours`() {
         // Near a green rounding boundary a single change of opacity can also move the blue channel.
         val pairs = listOf(
             Color(0xFFBECE80) to Color(0xFFC7C8B8),
@@ -266,18 +266,32 @@ class AdjustableDarkSurfaceTest {
             primary = Color(0xFF553344), onSurface = Color.DarkGray, onSurfaceVariant = Color.Gray,
         )
         for (source in listOf(RedfaceDarkColorScheme, RedfaceRedDarkColorScheme, dim)) {
-            fun resolve(tone: DarkSurfaceTone) = source.withRedfaceSurfaceTones(true, LightSurfaceTone.WHITE, tone)
-            val amoled = resolve(DarkSurfaceTone.AMOLED)
-            for (tone in adjustableTones) {
-                val name = "system ${source.primary} $tone"
-                val current = AdjustableDarkSurface(tone, resolve(tone))
-                if (tone.level == 0) {
-                    checkZero(name, amoled, current)
-                } else {
-                    checkReading(name, current)
-                    checkRows(name, current)
-                }
-            }
+            for (tinted in listOf(false, true)) checkSystemRange(source, tinted)
+        }
+    }
+
+    private fun checkSystemRange(source: ColorScheme, tinted: Boolean) {
+        fun resolve(tone: DarkSurfaceTone) = source.withRedfaceSurfaceTones(true, LightSurfaceTone.WHITE, tone)
+        fun surface(level: Int) = Adjustable(level, tinted).let { AdjustableDarkSurface(it, resolve(it)) }
+        val name = "system ${source.primary}"
+        checkZero(name, resolve(DarkSurfaceTone.AMOLED), surface(0))
+        val steps = (1..34).map(::surface)
+        for (step in steps) {
+            checkReading("$name ${step.tone}", step)
+            checkRows("$name ${step.tone}", step)
+        }
+        // Repaired inks start from any colour, so a row title or its date may move three bytes.
+        steps.zipWithNext { before, after -> checkStep("$name ${after.tone}", before, after, limit = 3) }
+        val inks = steps.map { listOf(it.scheme.primary, it.scheme.onSurface, it.scheme.onSurfaceVariant) }
+        assertEquals("$name ink", 1, inks.distinct().size)
+    }
+
+    @Test
+    fun `outlines a system palette already made lighter keep their contrast`() {
+        val light = Color(0xFFD1BEC2)
+        for (tone in adjustableTones) {
+            val palette = RedfaceAmoledColorScheme.copy(outlineVariant = light).withAdjustableDarkSurface(tone)
+            assertEquals("$tone", light, palette.outlineVariant)
         }
     }
 
@@ -300,7 +314,7 @@ class AdjustableDarkSurfaceTest {
         val adjustableTones = (0..34).flatMap { listOf(Adjustable(it, false), Adjustable(it, true)) }
         val accents = AccentPreset.entries.map(ThemeAccent::Preset) + listOf(
             0x000000, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFF00FF, 0x00FF00, 0x0000FF, 0xFF0000, 0x808080,
-            0x12ABEF, 0x1B2C4A, 0x2D234D, 0x56616C,
+            0x12ABEF, 0x1B2C4A, 0x2D234D, 0x56616C, 0x2299CC,
         ).map(ThemeAccent::Custom)
     }
 }

@@ -20,17 +20,15 @@ internal class AdjustableDarkSurface(val tone: Adjustable, palette: ColorScheme)
     val ego = egoHighlightColors(palette.surface, tone.level)
     val moderation = moderationHighlightColors(palette.surface, tone.level)
     val spoiler = spoilerContainerColor(palette, tone.level)
-    val signatureAlpha = READING_POST_SIGNATURE_ALPHA + SIGNATURE_LIFT * tone.level / Adjustable.MAX_LEVEL
+    val signatureAlpha = signatureAlphaAt(tone.level)
 
-    // A wallpaper can supply much darker inks than our seeds. The subdued signature on an EgoPost
-    // is the tightest reading pair. Zero must preserve the system's original AMOLED roles too.
+    // A wallpaper can supply much darker inks than our seeds. Zero must preserve the system's
+    // original AMOLED roles too.
     val scheme = if (tone.level == 0) palette else palette.copy(
         onSurface = readingInk(palette.onSurface),
         onSurfaceVariant = readingInk(palette.onSurfaceVariant),
         primary = readingInk(palette.primary),
     )
-
-    private fun readingInk(ink: Color) = ink.lightenedForContrast(ego.postContainer, TEXT_CONTRAST, signatureAlpha)
 
     private val standard = standardDarkRows(scheme, tone.level)
     // The two larger presets differ in typography alone.
@@ -45,12 +43,27 @@ internal class AdjustableDarkSurface(val tone: Adjustable, palette: ColorScheme)
     }
 }
 
+private fun signatureAlphaAt(level: Int): Float =
+    READING_POST_SIGNATURE_ALPHA + SIGNATURE_LIFT * level / Adjustable.MAX_LEVEL
+
+/**
+ * The subdued signature on an EgoPost is the tightest reading pair. One ink serves every step:
+ * a repair that followed the background would make the text jump under the slider.
+ */
+private fun readingInk(ink: Color): Color = (1..Adjustable.MAX_LEVEL)
+    .map { level ->
+        val post = egoHighlightColors(Color.Black, level).postContainer
+        ink.lightenedForContrast(post, TEXT_CONTRAST, signatureAlphaAt(level))
+    }
+    .maxBy { it.luminance() }
+
 /** The receiver is the actual AMOLED scheme, including any hand-authored surfaces and surface tint. */
 internal fun ColorScheme.withAdjustableDarkSurface(tone: Adjustable): ColorScheme {
     if (tone.level == 0) return this
     val tint = resolveTint(primary, tone)
     val base = tint.background(tone.level)
     fun raised(start: Color, target: Int) = tint.interpolate(start, Color(target, target, target), tone.level)
+    val outlineTarget = Color(OUTLINE_VARIANT, OUTLINE_VARIANT, OUTLINE_VARIANT)
     return copy(
         background = base,
         surface = base,
@@ -62,7 +75,12 @@ internal fun ColorScheme.withAdjustableDarkSurface(tone: Adjustable): ColorSchem
         surfaceContainerHighest = raised(surfaceContainerHighest, QUOTE),
         surfaceBright = raised(surfaceBright, SPOILER),
         surfaceVariant = raised(surfaceVariant, VARIANT),
-        outlineVariant = raised(outlineVariant, OUTLINE_VARIANT),
+        // The system's high-contrast mode already asks for lighter outlines than ours.
+        outlineVariant = if (outlineVariant.luminance() > outlineTarget.luminance()) {
+            outlineVariant
+        } else {
+            raised(outlineVariant, OUTLINE_VARIANT)
+        },
     )
 }
 
@@ -81,10 +99,10 @@ private fun resolveTint(primary: Color, tone: Adjustable): Tint {
     val red = (r - mean) * scale
     val green = (g - mean) * scale
     val blue = (b - mean) * scale
-    // Centring cancels the linear term. Above the sRGB knee, subtract the second-order
-    // luminance lift (variance times f'' / 2f') before rounding, without iterating over colours.
+    // Centring cancels the linear term. Subtract the second-order luminance lift
+    // (variance times f'' / 2f') before rounding, without iterating over colours.
     val variance = RED_WEIGHT * red * red + GREEN_WEIGHT * green * green + BLUE_WEIGHT * blue * blue
-    val lift = if (tone.level <= LINEAR_LIMIT) 0.0 else HALF_EXPONENT_DELTA * variance / (tone.level + SRGB_OFFSET)
+    val lift = HALF_EXPONENT_DELTA * variance / (tone.level + SRGB_OFFSET)
     return Tint(red - lift, green - lift, blue - lift)
 }
 
@@ -149,8 +167,7 @@ private const val RED_WEIGHT = 0.2126
 private const val GREEN_WEIGHT = 0.7152
 private const val BLUE_WEIGHT = 0.0722
 
-// sRGB is linear through byte 10. Its power branch is proportional to (byte + 255 × 0.055)^2.4.
-private const val LINEAR_LIMIT = 10
+// The sRGB power branch is proportional to (byte + 255 × 0.055)^2.4.
 private const val SRGB_OFFSET = 255 * 0.055
 private const val HALF_EXPONENT_DELTA = (2.4 - 1) / 2
 // A little under half a step keeps the rounded background within 0.24 L* across the slider.

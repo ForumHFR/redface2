@@ -142,7 +142,8 @@ fun RedfaceTheme(
  * Resolves the effective [ColorScheme] from the theme inputs. Extracted from [RedfaceTheme] to keep
  * the composable simple (detekt complexity) and the precedence explicit:
  * dynamic colour (Android 12+) wins, then static legacy/manual or seeded colour generation, then
- * the requested Redface surface tone.
+ * the requested Redface surface tone. [RedfaceTheme] then applies the seasonal dye and, on an
+ * adjustable dark background, lightens the reading ink a system palette may supply too dark.
  */
 private fun redfaceColorScheme(
     context: Context,

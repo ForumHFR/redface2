@@ -37,7 +37,7 @@ internal fun standardDarkRows(scheme: ColorScheme, level: Int): ForumRowColors {
     val surface = scheme.surface
     val original = standardRowTextColors(faded = true, scheme)
     if (level == 0) return ForumRowColors(standardRowTextColors(faded = false, scheme), original)
-    // Leave room for alpha quantisation while keeping the historical opacity as a floor.
+    // Aim a little above 4.5:1 for the real rendering and keep the historical opacity as a floor.
     fun readable(ink: Color, minimum: Float) = ink.copy(
         alpha = maxOf(minimum, opacityForContrast(ink, surface, 4.6f)),
     )

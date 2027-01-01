@@ -232,7 +232,7 @@ internal const val READING_POST_SIGNATURE_ALPHA = 0.7f
 /** RF1 moderation needs its opaque light ink even when ordinary signatures are subdued. */
 internal fun readingPostSignatureAlpha(
     isModeration: Boolean,
-    adjustable: AdjustableDarkSurface? = null,
+    adjustable: AdjustableDarkSurface?,
 ): Float = if (isModeration) 1f else adjustable?.signatureAlpha ?: READING_POST_SIGNATURE_ALPHA
 
 /**

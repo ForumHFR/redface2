@@ -171,7 +171,7 @@ En AMOLED et sur toute la plage du [fond sombre réglable](stack.md), `spoilerCo
 Les fonds Ego et les trois rouges de modération suivent le cran. EgoPost reste prioritaire sur la modération,
 qui impose son rouge aux citations, au code et aux spoilers. La signature ordinaire passe de 70 à 90 %
 d’opacité en fonction du cran. Celle de modération reste opaque. HFR ne fournit de signatures qu’en Topic.
-Le mode réglable reste interne au lot 1.
+Le mode réglable n’a pas encore de réglage à l’écran.
 
 **Note #991 — largeur maximale des images** : `LocalPostImageMaxWidth` est fourni par
 `RedfaceTheme` et lu par `PostRenderer` pour les trois chemins d'image de contenu : inline

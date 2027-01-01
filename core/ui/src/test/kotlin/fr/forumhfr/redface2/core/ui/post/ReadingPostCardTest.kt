@@ -377,8 +377,8 @@ class ReadingPostCardTest {
 
     @Test
     fun `moderation signature is opaque while a normal signature stays subdued`() {
-        assertEquals(1f, readingPostSignatureAlpha(isModeration = true), 0f)
-        assertEquals(0.7f, readingPostSignatureAlpha(isModeration = false), 0f)
+        assertEquals(1f, readingPostSignatureAlpha(isModeration = true, adjustable = null), 0f)
+        assertEquals(0.7f, readingPostSignatureAlpha(isModeration = false, adjustable = null), 0f)
     }
 
     @Test
