@@ -391,7 +391,9 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             .distinctUntilChanged()
             .catch { emit(ThemeColorPreferences()) }
 
+    /** Rejects adjustable tones before publishing to the optimistic cache or scheduling a write. */
     override suspend fun setThemeColorPreferences(preferences: ThemeColorPreferences) {
+        preferences.darkSurfaceTone.legacyAmoledEnabled()
         val stale = themeColorPreferencesCache.value
         themeColorPreferencesCache.value = preferences
         try {
@@ -401,7 +403,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                     dataStore.edit { prefs ->
                         writeThemeAccent(prefs, latest.accent)
                         prefs[KEY_LIGHT_SURFACE_TONE] = latest.lightSurfaceTone.name
-                        prefs[KEY_AMOLED_ENABLED] = latest.darkSurfaceTone == DarkSurfaceTone.AMOLED
+                        prefs[KEY_AMOLED_ENABLED] = latest.darkSurfaceTone.legacyAmoledEnabled()
                         prefs[KEY_DYNAMIC_COLOR_ENABLED] = latest.dynamicColorEnabled
                         prefs[KEY_POST_HEADER_EMPHASIS] = latest.postHeaderEmphasis.name
                         latest.christmasSweater?.let { prefs[KEY_CHRISTMAS_SWEATER] = it }

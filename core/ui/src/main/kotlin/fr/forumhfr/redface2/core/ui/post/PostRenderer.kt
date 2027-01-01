@@ -110,6 +110,7 @@ import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
 import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
 import fr.forumhfr.redface2.core.ui.pager.reserveHorizontalScroll
 import fr.forumhfr.redface2.core.ui.R
+import fr.forumhfr.redface2.core.ui.theme.LocalAdjustableDarkSurface
 import fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors
 import fr.forumhfr.redface2.core.ui.theme.LocalEgoQuotePseudo
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
@@ -118,6 +119,7 @@ import fr.forumhfr.redface2.core.ui.theme.LocalPostImageCorners
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageMaxWidth
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingTileOutline
 import fr.forumhfr.redface2.core.ui.theme.egoHighlightColors
+import fr.forumhfr.redface2.core.ui.theme.usesAmoledBase
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
@@ -1191,8 +1193,7 @@ private fun SpoilerBlock(
 ) {
     val (revealed, toggle) = postFold(block, "spoiler")
     val readingColors = readingContentColors()
-    val containerColor = LocalModerationHighlightColors.current?.subSurfaceContainer
-        ?: spoilerContainerColor(MaterialTheme.colorScheme)
+    val containerColor = spoilerContainerColor()
     Card(
         colors = CardDefaults.cardColors(
             containerColor = containerColor,
@@ -1242,8 +1243,14 @@ private fun SpoilerBlock(
     }
 }
 
-internal fun spoilerContainerColor(scheme: ColorScheme): Color =
-    if (scheme.surface == Color.Black) scheme.surfaceBright else scheme.surfaceContainerLow
+/** Shared by the renderer and the colour preview so a raised dark surface keeps a visible spoiler. */
+@Composable
+fun spoilerContainerColor(): Color = LocalModerationHighlightColors.current?.subSurfaceContainer
+    ?: LocalAdjustableDarkSurface.current?.spoiler
+    ?: spoilerContainerColor(MaterialTheme.colorScheme)
+
+internal fun spoilerContainerColor(scheme: ColorScheme, level: Int? = null): Color =
+    if (scheme.surface.usesAmoledBase(level)) scheme.surfaceBright else scheme.surfaceContainerLow
 
 /**
  * Centred, bounded block image on its own line. The home of a standalone `PostBlock.Image`, and

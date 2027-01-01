@@ -104,6 +104,17 @@ Les choix design de base sont actés et étendus en Phase 4 :
 | Rendu de posts | **`PostContent` AST** + `AnnotatedString` inline + composables block | Contrat cible acté, implémentation Phase 1. HTML HFR et BBCode éditeur convergent vers la même AST, avec le parser BBCode différable jusqu'à l'éditeur Phase 2. Cf. [ADR-011]({{ site.baseurl }}/adr/011-postcontent-ast) et [#3](https://github.com/ForumHFR/redface2/issues/3). |
 | Thèmes v1 | **Clair, Sombre, AMOLED** | AMOLED est un ton de surface sombre true-black qui conserve l'accent actif ; seule la combinaison historique `ROSE + AMOLED` reste byte-identique. |
 
+**Fond sombre réglable (#1884, lot 1).** Le moteur de thème accepte un gris de 0 à 34 et une teinte facultative.
+Ce mode reste interne, sans réglage à l’écran ni enregistrement. Le cran zéro reprend la palette AMOLED de
+l’accent actif, y compris pour les couleurs du système. Sans teinte, les crans 18 et 34 donnent `#121212` et
+`#222222`. La teinte suit l’accent effectif avant la recoloration de saison et conserve le cran de gris
+après arrondi. Le thème clair ignore le ton sombre.
+
+Dans le Forum et les Drapeaux, le style « Actuel » éclaircit progressivement les titres non lus et relève
+si nécessaire l’opacité du texte lu. Le contraste visé est d’au moins 4,5 pour lire et 2,9 entre les titres
+quand la couleur distingue les états. « Gras » conserve les mêmes couleurs pour les deux états. Le Forum
+garde aussi les couleurs propres au sujet qui vient d’être créé.
+
 Le draft `drafts/material3-ui-ux.md` contient les détails étendus (30 color roles, 15 typography styles, motion tokens, adaptive layouts) — c'est un document de référence pédagogique, pas une spec canonique.
 
 ### Material 3 Adaptive (tablettes, pliables, desktop Android)

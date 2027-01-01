@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.model.Post
+import fr.forumhfr.redface2.core.ui.theme.AdjustableDarkSurface
+import fr.forumhfr.redface2.core.ui.theme.LocalAdjustableDarkSurface
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalEgoQuotePseudo
 import fr.forumhfr.redface2.core.ui.theme.LocalIgnoreInlineColors
@@ -172,7 +174,10 @@ fun ReadingPostCard(
                                     PostRenderer(
                                         content = signature,
                                         modifier = Modifier.alpha(
-                                            readingPostSignatureAlpha(isModeration = moderationColors != null),
+                                            readingPostSignatureAlpha(
+                                                isModeration = moderationColors != null,
+                                                adjustable = LocalAdjustableDarkSurface.current,
+                                            ),
                                         ),
                                     )
                                 }
@@ -221,12 +226,14 @@ private fun ReadingPostContentProvider(
  */
 const val READING_POST_SIGNATURE_DIVIDER_TAG = "ReadingPostSignatureDivider"
 
-/** #330 — normal signatures keep the historical subdued opacity. */
+/** #330 — baseline for ordinary signatures on the historical surfaces. */
 internal const val READING_POST_SIGNATURE_ALPHA = 0.7f
 
-/** RF1 moderation uses an opaque light text variant; normal signatures retain their 0.7 alpha. */
-internal fun readingPostSignatureAlpha(isModeration: Boolean): Float =
-    if (isModeration) 1f else READING_POST_SIGNATURE_ALPHA
+/** RF1 moderation needs its opaque light ink even when ordinary signatures are subdued. */
+internal fun readingPostSignatureAlpha(
+    isModeration: Boolean,
+    adjustable: AdjustableDarkSurface? = null,
+): Float = if (isModeration) 1f else adjustable?.signatureAlpha ?: READING_POST_SIGNATURE_ALPHA
 
 /**
  * #1042/#1112 — the single resolved card container: EgoPost (#874) wins on every surface, then the

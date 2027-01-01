@@ -36,6 +36,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
+import fr.forumhfr.redface2.core.ui.post.spoilerContainerColor
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
 
 internal const val SETTINGS_COLOR_PREVIEW_TAG = "settings_color_preview"
@@ -220,7 +221,7 @@ private fun PreviewQuote() {
 @Composable
 private fun PreviewSpoiler() {
     val readingColors = readingContentColors()
-    val spoilerContainerColor = previewSpoilerContainerColor()
+    val spoilerContainerColor = spoilerContainerColor()
     Card(
         modifier = Modifier
             .testTag(SETTINGS_COLOR_PREVIEW_SPOILER_TAG)
@@ -273,12 +274,4 @@ private fun PreviewFooter() {
             Text(stringResource(R.string.settings_colors_preview_button))
         }
     }
-}
-
-// Mirrors PostRenderer.spoilerContainerColor (#978). Reads MaterialTheme directly: the Konsist rule
-// keeps the material3 ColorScheme type confined to core ui.
-@Composable
-private fun previewSpoilerContainerColor(): Color {
-    val scheme = MaterialTheme.colorScheme
-    return if (scheme.surface == Color.Black) scheme.surfaceBright else scheme.surfaceContainerLow
 }

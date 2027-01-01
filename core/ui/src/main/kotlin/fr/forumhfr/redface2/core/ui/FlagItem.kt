@@ -34,6 +34,7 @@ import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.pagesToRead
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
+import fr.forumhfr.redface2.core.ui.theme.LocalAdjustableDarkSurface
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
 import fr.forumhfr.redface2.core.ui.theme.forumRowTextColors
@@ -281,7 +282,9 @@ fun forumRowTextStyles(readState: RowReadState, standardTitle: TextStyle): Forum
     val settings = LocalForumRowTextSettings.current
     val faded = readState == RowReadState.READ && settings.unreadTitles != UnreadTitleWeight.BOLD
     val scheme = MaterialTheme.colorScheme
-    val colors = remember(scheme, settings.textStyle, faded) {
+    val colors = LocalAdjustableDarkSurface.current?.rowColors(settings.textStyle, faded) ?: remember(
+        scheme, settings.textStyle, faded,
+    ) {
         forumRowTextColors(faded, scheme, settings.textStyle)
     }
     val scale = LocalReadingFontScale.current

@@ -214,7 +214,10 @@ interface UserPreferencesRepository {
     /** Complete app colour preferences (#595/#883): accent, surface tones and Android 12+ dynamic color. */
     fun observeThemeColorPreferences(): Flow<ThemeColorPreferences>
 
-    /** Persists [observeThemeColorPreferences] atomically. */
+    /**
+     * Persists [observeThemeColorPreferences] atomically.
+     * @throws IllegalArgumentException for [DarkSurfaceTone.Adjustable] until storage supports it (#1884).
+     */
     suspend fun setThemeColorPreferences(preferences: ThemeColorPreferences)
 
     /**

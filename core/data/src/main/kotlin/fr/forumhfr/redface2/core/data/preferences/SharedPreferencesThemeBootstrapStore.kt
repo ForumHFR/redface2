@@ -67,8 +67,10 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         prefs.edit().putString(KEY_LIGHT_SURFACE_TONE, tone.name).apply()
     }
 
+    /** Rejects adjustable tones until the mirror can store more than the AMOLED bit. */
     override fun writeDarkSurfaceTone(tone: DarkSurfaceTone) {
-        prefs.edit().putBoolean(KEY_AMOLED_ENABLED, tone == DarkSurfaceTone.AMOLED).apply()
+        val amoled = tone.legacyAmoledEnabled()
+        prefs.edit().putBoolean(KEY_AMOLED_ENABLED, amoled).apply()
     }
 
     override fun writeDynamicColorEnabled(enabled: Boolean) {
@@ -83,14 +85,17 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         prefs.edit().apply { putChristmasSweater(choice) }.apply()
     }
 
-    // Both callers (disk hydration and successful persist) run on IO in the repository. Wait for
-    // the mirror's disk write so a process exit after this call keeps the confirmed first-frame theme.
+    /**
+     * Both callers run on IO and wait for the mirror so the next process sees the confirmed theme.
+     * An adjustable tone rejects the whole bundle because the legacy bit cannot represent it.
+     */
     @SuppressLint("ApplySharedPref")
     override fun writeThemeColorPreferences(preferences: ThemeColorPreferences) {
+        val amoled = preferences.darkSurfaceTone.legacyAmoledEnabled()
         prefs.edit().apply {
             putThemeAccent(preferences.accent)
             putString(KEY_LIGHT_SURFACE_TONE, preferences.lightSurfaceTone.name)
-            putBoolean(KEY_AMOLED_ENABLED, preferences.darkSurfaceTone == DarkSurfaceTone.AMOLED)
+            putBoolean(KEY_AMOLED_ENABLED, amoled)
             putBoolean(KEY_DYNAMIC_COLOR_ENABLED, preferences.dynamicColorEnabled)
             putString(KEY_POST_HEADER_EMPHASIS, preferences.postHeaderEmphasis.name)
             putChristmasSweater(preferences.christmasSweater)
@@ -153,4 +158,11 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
 
         val DEFAULT_ACCENT = ThemeAccent.Preset(AccentPreset.ROSE)
     }
+}
+
+/** Both stores must reject adjustable tones until the boolean format is replaced (#1884). */
+internal fun DarkSurfaceTone.legacyAmoledEnabled(): Boolean = when (this) {
+    DarkSurfaceTone.MaterialTinted -> false
+    DarkSurfaceTone.Amoled -> true
+    is DarkSurfaceTone.Adjustable -> throw IllegalArgumentException("Adjustable dark tones cannot be saved yet")
 }

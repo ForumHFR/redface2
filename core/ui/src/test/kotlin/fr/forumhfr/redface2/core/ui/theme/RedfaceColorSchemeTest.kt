@@ -265,7 +265,11 @@ class RedfaceColorSchemeTest {
     fun `AMOLED Ego highlights stand out on black and keep reading text legible across accents`() {
         val ego = egoHighlightColors(surface = Color.Black)
         val containers = listOf("EgoPost" to ego.postContainer, "EgoQuote" to ego.quoteContainer)
-        val amoled = allSchemes().filter { (_, scheme) -> scheme.surface == Color.Black }
+        val amoled = AccentPreset.entries.map { preset ->
+            "$preset AMOLED" to buildScheme(preset, darkTheme = true, darkSurfaceTone = DarkSurfaceTone.AMOLED)
+        } + customRgbs.map { rgb ->
+            "custom $rgb" to buildScheme(rgb, darkTheme = true, darkSurfaceTone = DarkSurfaceTone.AMOLED)
+        }
         assertEquals(AccentPreset.entries.size + customRgbs.size, amoled.size)
 
         containers.forEach { (role, container) ->
@@ -337,7 +341,7 @@ class RedfaceColorSchemeTest {
             LightSurfaceTone.entries.forEach { tone ->
                 cases += "$preset light $tone" to buildScheme(preset, darkTheme = false, lightSurfaceTone = tone)
             }
-            DarkSurfaceTone.entries.forEach { tone ->
+            listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED).forEach { tone ->
                 cases += "$preset dark $tone" to buildScheme(preset, darkTheme = true, darkSurfaceTone = tone)
             }
         }
@@ -345,7 +349,7 @@ class RedfaceColorSchemeTest {
             LightSurfaceTone.entries.forEach { tone ->
                 cases += "custom $rgb light $tone" to buildScheme(rgb, darkTheme = false, lightSurfaceTone = tone)
             }
-            DarkSurfaceTone.entries.forEach { tone ->
+            listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED).forEach { tone ->
                 cases += "custom $rgb dark $tone" to buildScheme(rgb, darkTheme = true, darkSurfaceTone = tone)
             }
         }

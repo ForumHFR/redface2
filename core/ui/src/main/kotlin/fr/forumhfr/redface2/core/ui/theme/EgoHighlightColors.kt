@@ -15,25 +15,18 @@ data class EgoHighlightColors(
     val postContainer: Color,
 )
 
-/**
- * Resolves the Ego containers from the effective Material surface.
- *
- * RedfaceTheme does not expose its AMOLED flag in composition. Its pure-black surface is unique
- * among the static schemes, so it is the stable discriminator here; the remaining schemes follow
- * the same surface-luminance split as CreatorHighlight. Every returned colour is opaque so a
- * highlight looks identical in an inset card and over the full-width topic background.
- */
+/** The same RGB surface can belong to Material or to a user-selected grey. */
 @Composable
 fun egoHighlightColors(): EgoHighlightColors {
+    LocalAdjustableDarkSurface.current?.let { return it.ego }
     val surface = MaterialTheme.colorScheme.surface
     return remember(surface) { egoHighlightColors(surface = surface) }
 }
 
-/** Pure palette decision extracted for exhaustive JVM coverage. */
-internal fun egoHighlightColors(surface: Color): EgoHighlightColors = when {
-    surface == RedfaceAmoledColorScheme.surface -> EgoHighlightColors(
-        quoteContainer = EgoQuoteContainerAmoled,
-        postContainer = EgoPostContainerAmoled,
+internal fun egoHighlightColors(surface: Color, level: Int? = null): EgoHighlightColors = when {
+    surface.usesAmoledBase(level) -> EgoHighlightColors(
+        quoteContainer = interpolateDarkColor(EgoQuoteContainerAmoled, EgoQuoteContainerMax, level),
+        postContainer = interpolateDarkColor(EgoPostContainerAmoled, EgoPostContainerMax, level),
     )
     surface.luminance() < DARK_SURFACE_LUMINANCE -> EgoHighlightColors(
         quoteContainer = EgoQuoteContainerDark,
@@ -68,5 +61,9 @@ private val EgoPostContainerDark = Color(0xFF16233A)
 private val EgoQuoteContainerDark = Color(0xFF241C3D)
 private val EgoPostContainerAmoled = Color(0xFF1B2C4A)
 private val EgoQuoteContainerAmoled = Color(0xFF2D234D)
+
+// The two highlights need to stay distinct from both a raised card and the full-width surface.
+private val EgoPostContainerMax = Color(0xFF30466A)
+private val EgoQuoteContainerMax = Color(0xFF493E70)
 
 private const val DARK_SURFACE_LUMINANCE = 0.5f

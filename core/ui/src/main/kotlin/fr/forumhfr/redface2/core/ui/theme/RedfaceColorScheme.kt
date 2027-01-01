@@ -44,7 +44,14 @@ internal fun buildRedfaceColorScheme(options: RedfaceColorSchemeOptions): ColorS
 
 private fun legacyColorScheme(options: RedfaceColorSchemeOptions): ColorScheme? {
     val preset = (options.accent as? ThemeAccent.Preset)?.preset ?: return null
-    return LegacyColorSchemes[options.toLegacySchemeKey(preset)]
+    val tone = options.darkSurfaceTone
+    return if (options.darkTheme && tone is DarkSurfaceTone.Adjustable) {
+        // Only Rose has a hand-authored AMOLED ladder, including its non-transparent surface tint.
+        val key = LegacySchemeKey(preset, darkTheme = true, darkSurfaceTone = DarkSurfaceTone.AMOLED)
+        LegacyColorSchemes[key]?.withAdjustableDarkSurface(tone)
+    } else {
+        LegacyColorSchemes[options.toLegacySchemeKey(preset)]
+    }
 }
 
 private fun RedfaceColorSchemeOptions.toLegacySchemeKey(preset: AccentPreset): LegacySchemeKey =

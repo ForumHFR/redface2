@@ -23,7 +23,9 @@ import fr.forumhfr.redface2.core.domain.preferences.forumToday
 import fr.forumhfr.redface2.core.domain.preferences.seasonalLook
 import fr.forumhfr.redface2.core.domain.preferences.toAccentPreset
 import fr.forumhfr.redface2.core.ui.browser.LocalAlwaysAskLinkApp
+import fr.forumhfr.redface2.core.ui.theme.AdjustableDarkSurface
 import fr.forumhfr.redface2.core.ui.theme.DisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.LocalAdjustableDarkSurface
 import fr.forumhfr.redface2.core.ui.theme.LocalSeasonalDye
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
@@ -83,15 +85,21 @@ fun RedfaceTheme(
     val resolvedColorPreferences = today?.let(storedColorPreferences::forSeason) ?: storedColorPreferences
     val viewerBarsIntent = remember { ViewerBarsIntent() }
     val dye = today?.let(storedColorPreferences::seasonalLook)?.let { SeasonalDye.of(it, darkTheme) }
-    val colorScheme = remember(context, darkTheme, resolvedColorPreferences, dye) {
+    val palette = remember(context, darkTheme, resolvedColorPreferences, dye) {
         redfaceColorScheme(context, darkTheme, resolvedColorPreferences)
             .let { scheme -> if (dye != null) scheme.dyed(dye) else scheme }
     }
+    val tone = resolvedColorPreferences.darkSurfaceTone
+    val adjustable = remember(darkTheme, tone, palette) {
+        if (darkTheme && tone is DarkSurfaceTone.Adjustable) AdjustableDarkSurface(tone, palette) else null
+    }
+    val colorScheme = adjustable?.scheme ?: palette
     val tileOutline = remember(darkTheme, resolvedColorPreferences.lightSurfaceTone, colorScheme.outlineVariant) {
         tileOutlineFor(resolvedColorPreferences.lightSurfaceTone, darkTheme, colorScheme.outlineVariant)
     }
 
     CompositionLocalProvider(
+        LocalAdjustableDarkSurface provides adjustable,
         LocalReadingTileOutline provides tileOutline,
         LocalDisplayMetrics provides DisplayMetrics.of(reading.density),
         LocalReadingFontScale provides reading.fontScale.factor,
