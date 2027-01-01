@@ -66,6 +66,7 @@ class ForumCategoryCollapseTest {
     fun `the category screen forwards tab arrivals only while current`() {
         val model = mockk<CategoryViewModel>(relaxUnitFun = true) {
             every { uiState } returns MutableStateFlow(contentState())
+            every { rowTextSettings } returns MutableStateFlow(ForumRowTextSettings())
             every { favoriteAction } returns MutableStateFlow(CategoryFavoriteAction.Idle)
             every { favoriteFeedback } returns emptyFlow()
         }
