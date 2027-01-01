@@ -933,28 +933,28 @@ class CategoryViewModel @AssistedInject constructor(
         val pageCount: Int,
     )
 
-    private data class FilterSlice(
-        val flagFilter: CategoryFlagFilter,
-        val flagFilterTopics: TopicsUiState,
-    )
-
-    private data class LayoutSearchSlice(
-        val search: SearchSlice,
-        val menusCollapsed: Boolean?,
-        val stickyTopicsCollapsed: Boolean?,
-        val rowTextSettings: ForumRowTextSettings?,
-    )
-
-    private data class SearchSlice(
-        val query: String,
-        val active: Boolean,
-    )
-
     private companion object {
         const val TAB_RETURN_DELAY_MS = 300L
         const val STOP_TIMEOUT_MS: Long = 5_000L
     }
 }
+
+private data class FilterSlice(
+    val flagFilter: CategoryFlagFilter,
+    val flagFilterTopics: TopicsUiState,
+)
+
+private data class LayoutSearchSlice(
+    val search: SearchSlice,
+    val menusCollapsed: Boolean?,
+    val stickyTopicsCollapsed: Boolean?,
+    val rowTextSettings: ForumRowTextSettings?,
+)
+
+private data class SearchSlice(
+    val query: String,
+    val active: Boolean,
+)
 
 private fun List<TopicSummary>.findTopic(topic: TopicSummary): TopicSummary? =
     firstOrNull { it.cat == topic.cat && it.topicId == topic.topicId }
