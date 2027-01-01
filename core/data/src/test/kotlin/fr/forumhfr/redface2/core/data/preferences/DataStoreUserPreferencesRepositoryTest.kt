@@ -1102,6 +1102,56 @@ class DataStoreUserPreferencesRepositoryTest {
         }
     }
 
+    @Test
+    fun `dark tone reads tolerate old and malformed data and respect changes made during a downgrade`() =
+        runTest(dispatcher) {
+            val tone = stringPreferencesKey("dark_surface_tone")
+            val amoled = booleanPreferencesKey("amoled_enabled")
+            suspend fun readTone() = newRepository().observeThemeColorPreferences().first().darkSurfaceTone
+
+            dataStore.edit { it[amoled] = false }
+            assertEquals(DarkSurfaceTone.MaterialTinted, readTone())
+            dataStore.edit {
+                it.remove(amoled)
+                it[tone] = "ADJUSTABLE:0:1"
+            }
+            assertEquals(DarkSurfaceTone.Adjustable(0, true), readTone())
+            dataStore.edit { it[amoled] = false }
+            assertEquals(DarkSurfaceTone.MaterialTinted, readTone())
+            dataStore.edit {
+                it[tone] = "ADJUSTABLE:18:0"
+                it[amoled] = true
+            }
+            assertEquals(DarkSurfaceTone.Amoled, readTone())
+            dataStore.edit { it[tone] = "ADJUSTABLE:35:1" }
+            assertEquals(DarkSurfaceTone.Amoled, readTone())
+            dataStore.edit { it[intPreferencesKey("dark_surface_tone")] = 18 }
+            assertEquals(DarkSurfaceTone.Amoled, readTone())
+            dataStore.edit {
+                it.remove(amoled)
+                it[tone] = "ADJUSTABLE:18:2"
+            }
+            assertEquals(DarkSurfaceTone.MaterialTinted, readTone())
+        }
+
+    @Test
+    fun `each dark tone write replaces both keys and survives repository recreation`() = runTest(dispatcher) {
+        suspend fun assertStored(tone: DarkSurfaceTone, encoded: String, amoled: Boolean) {
+            val preferences = ThemeColorPreferences(darkSurfaceTone = tone)
+            repository.setThemeColorPreferences(preferences)
+            val stored = dataStore.data.first()
+            assertEquals(encoded, stored[stringPreferencesKey("dark_surface_tone")])
+            assertEquals(amoled, stored[booleanPreferencesKey("amoled_enabled")])
+            assertEquals(preferences, themeBootstrapStore.read().colorPreferences)
+            assertEquals(preferences, newRepository().observeThemeColorPreferences().first())
+        }
+
+        assertStored(DarkSurfaceTone.Adjustable(0, true), "ADJUSTABLE:0:1", true)
+        assertStored(DarkSurfaceTone.Adjustable(34, false), "ADJUSTABLE:34:0", false)
+        assertStored(DarkSurfaceTone.Amoled, "AMOLED", true)
+        assertStored(DarkSurfaceTone.MaterialTinted, "MATERIAL_TINTED", false)
+    }
+
     private fun newRepository() = DataStoreUserPreferencesRepository(
         dataStore = dataStore,
         themeBootstrapStore = themeBootstrapStore,
@@ -1214,6 +1264,29 @@ class DataStoreUserPreferencesRepositoryTest {
             assertEquals(listOf(confirmed), themeBootstrapStore.colorWrites)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `a failed adjustable write rolls back the level and tint in both stores`() = runTest(dispatcher) {
+        val confirmed = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(0, true))
+        val desired = confirmed.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(18, false))
+        repository.setThemeColorPreferences(confirmed)
+        val gated = GatedCommitDataStore(dataStore)
+        val repo = repositoryWith(gated)
+
+        repo.observeThemeColorPreferences().test {
+            assertEquals(confirmed, awaitItem())
+            val write = async { runCatching { repo.setThemeColorPreferences(desired) } }
+            gated.commitStarted.await()
+            assertEquals(desired, awaitItem())
+            gated.finishCommit.completeExceptionally(IOException("Disk full"))
+            assertTrue(write.await().exceptionOrNull() is IOException)
+            assertEquals(confirmed, awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(listOf(confirmed), themeBootstrapStore.colorWrites)
+        assertEquals(confirmed, themeBootstrapStore.read().colorPreferences)
+        assertEquals(confirmed, newRepository().observeThemeColorPreferences().first())
     }
 
     @Test

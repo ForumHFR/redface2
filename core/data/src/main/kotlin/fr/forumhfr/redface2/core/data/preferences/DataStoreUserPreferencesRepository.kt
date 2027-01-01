@@ -138,9 +138,8 @@ class DataStoreUserPreferencesRepository @Inject constructor(
     private val forumCategoryStickyTopicsCollapsedCache = MutableStateFlow<Boolean?>(null)
     private val forumCategoryLayoutWriteMutex = Mutex()
 
-    // Same cache-first contract for the grouped theme-colour bundle (#1250 H3). Each UI action
-    // persists five DataStore keys; the cache is the in-session source of truth while queued disk
-    // commits converge on the latest complete bundle, not a stale caller snapshot.
+    // Same cache-first contract for the grouped theme-colour bundle (#1250 H3). The cache is the
+    // in-session source of truth while queued disk commits converge on the latest complete bundle.
     private val themeColorPreferencesCache = MutableStateFlow<ThemeColorPreferences?>(null)
 
     // #1132 — serialises the disk writes of THIS key so two rapid choices cannot interleave; combined
@@ -391,9 +390,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             .distinctUntilChanged()
             .catch { emit(ThemeColorPreferences()) }
 
-    /** Rejects adjustable tones before publishing to the optimistic cache or scheduling a write. */
     override suspend fun setThemeColorPreferences(preferences: ThemeColorPreferences) {
-        preferences.darkSurfaceTone.legacyAmoledEnabled()
         val stale = themeColorPreferencesCache.value
         themeColorPreferencesCache.value = preferences
         try {
@@ -403,7 +400,8 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                     dataStore.edit { prefs ->
                         writeThemeAccent(prefs, latest.accent)
                         prefs[KEY_LIGHT_SURFACE_TONE] = latest.lightSurfaceTone.name
-                        prefs[KEY_AMOLED_ENABLED] = latest.darkSurfaceTone.legacyAmoledEnabled()
+                        prefs[KEY_DARK_SURFACE_TONE] = DarkSurfaceToneCodec.encode(latest.darkSurfaceTone)
+                        prefs[KEY_AMOLED_ENABLED] = latest.darkSurfaceTone.amoledEnabled
                         prefs[KEY_DYNAMIC_COLOR_ENABLED] = latest.dynamicColorEnabled
                         prefs[KEY_POST_HEADER_EMPHASIS] = latest.postHeaderEmphasis.name
                         latest.christmasSweater?.let { prefs[KEY_CHRISTMAS_SWEATER] = it }
@@ -1338,8 +1336,13 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             ?.let { stored -> LightSurfaceTone.entries.firstOrNull { it.name == stored } }
             ?: LightSurfaceTone.REDFACE1_GRAY
 
-    private fun readDarkSurfaceTone(prefs: Preferences): DarkSurfaceTone =
-        if (prefs[KEY_AMOLED_ENABLED] == true) DarkSurfaceTone.AMOLED else DarkSurfaceTone.MATERIAL_TINTED
+    private fun readDarkSurfaceTone(prefs: Preferences): DarkSurfaceTone {
+        val values = prefs.asMap()
+        return DarkSurfaceToneCodec.resolve(
+            values[KEY_DARK_SURFACE_TONE] as? String,
+            values[KEY_AMOLED_ENABLED] as? Boolean,
+        )
+    }
 
     private fun readPostHeaderEmphasis(prefs: Preferences): PostHeaderEmphasis =
         prefs[KEY_POST_HEADER_EMPHASIS]
@@ -1360,7 +1363,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
     }
 
     private fun backfillThemeColorBootstrap(preferences: ThemeColorPreferences) {
-        if (themeBootstrapStore.read().colorPreferences != preferences) {
+        if (!themeBootstrapStore.matchesThemeColorPreferences(preferences)) {
             themeBootstrapStore.writeThemeColorPreferences(preferences)
         }
     }
@@ -1564,9 +1567,10 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         fun flagsUnreadOnlyKey(type: FlagType) =
             booleanPreferencesKey("flags_unread_only_${type.name.lowercase()}")
 
-        // #286 — app theme selection (ThemeMode.name, defensively parsed) + AMOLED toggle.
+        // #286 — app theme selection (ThemeMode.name, defensively parsed).
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
-        val KEY_AMOLED_ENABLED = booleanPreferencesKey("amoled_enabled")
+        val KEY_DARK_SURFACE_TONE = stringPreferencesKey(DarkSurfaceToneCodec.TONE_KEY)
+        val KEY_AMOLED_ENABLED = booleanPreferencesKey(DarkSurfaceToneCodec.AMOLED_KEY)
         val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
         val KEY_ACCENT_CUSTOM_RGB = intPreferencesKey("accent_custom_rgb")
         val KEY_LIGHT_SURFACE_TONE = stringPreferencesKey("light_surface_tone")

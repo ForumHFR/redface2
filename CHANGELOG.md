@@ -10,7 +10,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
 
 ### Changed
 
-- Règles de couleur du fond sombre réglable (lot 1) ([#1884](https://github.com/ForumHFR/redface2/issues/1884)).
+- Fond sombre réglable (lots 1 et 2) — couleurs, enregistrement et premier affichage
+  ([#1884](https://github.com/ForumHFR/redface2/issues/1884)).
 - Le Forum suit les deux réglages de texte des Drapeaux ([#1877](https://github.com/ForumHFR/redface2/issues/1877)).
 - ADR-017 — Style du texte et graisse des titres non lus ([#1885](https://github.com/ForumHFR/redface2/issues/1885)).
 - Interligne régulier des messages avec smileys et images ([#1830](https://github.com/ForumHFR/redface2/issues/1830)).

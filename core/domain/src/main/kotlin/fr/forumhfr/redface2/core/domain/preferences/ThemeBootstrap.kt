@@ -27,7 +27,7 @@ data class ThemeBootstrap(
     )
 
     val amoledEnabled: Boolean
-        get() = darkSurfaceTone == DarkSurfaceTone.AMOLED
+        get() = darkSurfaceTone.amoledEnabled
 
     val colorPreferences: ThemeColorPreferences
         get() = ThemeColorPreferences(
@@ -54,6 +54,11 @@ data class ThemeBootstrap(
  */
 interface ThemeBootstrapStore {
     fun read(): ThemeBootstrap
+
+    /** A legacy mirror can decode to the right colours while still needing a format upgrade. */
+    fun matchesThemeColorPreferences(preferences: ThemeColorPreferences): Boolean =
+        read().colorPreferences == preferences
+
     fun writeThemeMode(mode: ThemeMode)
     fun writeThemeAccent(accent: ThemeAccent) = Unit
     fun writeLightSurfaceTone(tone: LightSurfaceTone) = Unit

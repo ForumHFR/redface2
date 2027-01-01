@@ -40,17 +40,29 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         lightSurfaceTone = prefs.getString(KEY_LIGHT_SURFACE_TONE, null)
             ?.let { stored -> LightSurfaceTone.entries.firstOrNull { it.name == stored } }
             ?: LightSurfaceTone.REDFACE1_GRAY,
-        darkSurfaceTone = if (prefs.getBoolean(KEY_AMOLED_ENABLED, false)) {
-            DarkSurfaceTone.AMOLED
-        } else {
-            DarkSurfaceTone.MATERIAL_TINTED
-        },
+        darkSurfaceTone = readDarkSurfaceTone(),
         dynamicColorEnabled = prefs.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, false),
         postHeaderEmphasis = prefs.getString(KEY_POST_HEADER_EMPHASIS, null)
             ?.let { stored -> PostHeaderEmphasis.entries.firstOrNull { it.name == stored } }
             ?: PostHeaderEmphasis.SUBTLE,
         christmasSweater = KEY_CHRISTMAS_SWEATER.takeIf(prefs::contains)?.let { prefs.getBoolean(it, false) },
     )
+
+    private fun readDarkSurfaceTone(): DarkSurfaceTone {
+        val values = prefs.all
+        return DarkSurfaceToneCodec.resolve(
+            values[DarkSurfaceToneCodec.TONE_KEY] as? String,
+            values[DarkSurfaceToneCodec.AMOLED_KEY] as? Boolean,
+        )
+    }
+
+    override fun matchesThemeColorPreferences(preferences: ThemeColorPreferences): Boolean {
+        val values = prefs.all
+        val tone = preferences.darkSurfaceTone
+        return values[DarkSurfaceToneCodec.TONE_KEY] == DarkSurfaceToneCodec.encode(tone) &&
+            values[DarkSurfaceToneCodec.AMOLED_KEY] == tone.amoledEnabled &&
+            super.matchesThemeColorPreferences(preferences)
+    }
 
     // Per-key helpers stay non-blocking: observeThemeMode can backfill on the main thread.
     override fun writeThemeMode(mode: ThemeMode) {
@@ -67,10 +79,8 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         prefs.edit().putString(KEY_LIGHT_SURFACE_TONE, tone.name).apply()
     }
 
-    /** Rejects adjustable tones until the mirror can store more than the AMOLED bit. */
     override fun writeDarkSurfaceTone(tone: DarkSurfaceTone) {
-        val amoled = tone.legacyAmoledEnabled()
-        prefs.edit().putBoolean(KEY_AMOLED_ENABLED, amoled).apply()
+        prefs.edit().apply { putDarkSurfaceTone(tone) }.apply()
     }
 
     override fun writeDynamicColorEnabled(enabled: Boolean) {
@@ -85,21 +95,22 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
         prefs.edit().apply { putChristmasSweater(choice) }.apply()
     }
 
-    /**
-     * Both callers run on IO and wait for the mirror so the next process sees the confirmed theme.
-     * An adjustable tone rejects the whole bundle because the legacy bit cannot represent it.
-     */
+    /** Both callers run on IO and wait for the mirror so the next process sees the confirmed theme. */
     @SuppressLint("ApplySharedPref")
     override fun writeThemeColorPreferences(preferences: ThemeColorPreferences) {
-        val amoled = preferences.darkSurfaceTone.legacyAmoledEnabled()
         prefs.edit().apply {
             putThemeAccent(preferences.accent)
             putString(KEY_LIGHT_SURFACE_TONE, preferences.lightSurfaceTone.name)
-            putBoolean(KEY_AMOLED_ENABLED, amoled)
+            putDarkSurfaceTone(preferences.darkSurfaceTone)
             putBoolean(KEY_DYNAMIC_COLOR_ENABLED, preferences.dynamicColorEnabled)
             putString(KEY_POST_HEADER_EMPHASIS, preferences.postHeaderEmphasis.name)
             putChristmasSweater(preferences.christmasSweater)
         }.commit()
+    }
+
+    private fun android.content.SharedPreferences.Editor.putDarkSurfaceTone(tone: DarkSurfaceTone) {
+        putString(DarkSurfaceToneCodec.TONE_KEY, DarkSurfaceToneCodec.encode(tone))
+        putBoolean(DarkSurfaceToneCodec.AMOLED_KEY, tone.amoledEnabled)
     }
 
     private fun android.content.SharedPreferences.Editor.putChristmasSweater(choice: Boolean?) {
@@ -144,7 +155,6 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
     private companion object {
         const val FILE_NAME = "theme_bootstrap"
         const val KEY_THEME_MODE = "theme_mode"
-        const val KEY_AMOLED_ENABLED = "amoled_enabled"
         const val KEY_ACCENT_COLOR = "accent_color"
         const val KEY_ACCENT_CUSTOM_RGB = "accent_custom_rgb"
         const val KEY_LIGHT_SURFACE_TONE = "light_surface_tone"
@@ -158,11 +168,4 @@ class SharedPreferencesThemeBootstrapStore @Inject constructor(
 
         val DEFAULT_ACCENT = ThemeAccent.Preset(AccentPreset.ROSE)
     }
-}
-
-/** Both stores must reject adjustable tones until the boolean format is replaced (#1884). */
-internal fun DarkSurfaceTone.legacyAmoledEnabled(): Boolean = when (this) {
-    DarkSurfaceTone.MaterialTinted -> false
-    DarkSurfaceTone.Amoled -> true
-    is DarkSurfaceTone.Adjustable -> throw IllegalArgumentException("Adjustable dark tones cannot be saved yet")
 }

@@ -2,6 +2,10 @@ package fr.forumhfr.redface2.core.domain.preferences
 
 /** Dark-theme surface policy applied after dynamic or seeded chromatic roles are resolved. */
 sealed interface DarkSurfaceTone {
+    /** Older releases only have an AMOLED switch. Level zero uses their black palette with either tint. */
+    val amoledEnabled: Boolean
+        get() = this == Amoled || (this is Adjustable && level == 0)
+
     data object MaterialTinted : DarkSurfaceTone
     data object Amoled : DarkSurfaceTone
 
@@ -17,7 +21,8 @@ sealed interface DarkSurfaceTone {
     }
 
     companion object {
-        val MATERIAL_TINTED: DarkSurfaceTone = MaterialTinted
-        val AMOLED: DarkSurfaceTone = Amoled
+        // A singleton can trigger interface initialisation before its own JVM instance is assigned.
+        val MATERIAL_TINTED: DarkSurfaceTone get() = MaterialTinted
+        val AMOLED: DarkSurfaceTone get() = Amoled
     }
 }
