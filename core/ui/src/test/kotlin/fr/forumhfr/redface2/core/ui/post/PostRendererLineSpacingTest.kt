@@ -335,8 +335,9 @@ class PostRendererLineSpacingTest {
         }
         for (line in 0 until layout.lineCount) {
             val message = "$label line $line"
-            // Fractional font metrics at S can round a trimmed first line that holds a tall sprite by a pixel.
-            val rounding = if (line <= 1 && media.any { it.first == 0 }) 1f else 0f
+            // At S, fractional font metrics can round the descent of a line that a tall sprite stretches.
+            val stretched = (line - 1).coerceAtLeast(0)..line
+            val rounding = if (stretched.any { expected[it] > step }) 1f else 0f
             if (line > 0) assertEquals(message, expected[line], layout.step(line), rounding)
             // Plain prose splits its leading around the glyphs: only its baselines compare to these heights.
             if (media.isNotEmpty()) assertEquals(message, expected[line], layout.lineHeight(line), rounding)
