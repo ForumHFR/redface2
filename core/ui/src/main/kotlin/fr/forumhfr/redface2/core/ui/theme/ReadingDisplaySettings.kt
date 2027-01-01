@@ -39,4 +39,7 @@ data class ReadingDisplaySettings(
     // that enlarged small smileys was rejected for making the picker lie about the published size
     // (#1022). Provided as LocalSmileyPickerDecoration.
     val smileyPickerDecoration: SmileyPickerDecoration = SmileyPickerDecoration.NONE,
+    // #1412 — « Plein écran » preference. By default block images reserve the navigation bar's
+    // full height even while the viewer hides it.
+    val navigationBarHidden: Boolean = false,
 )

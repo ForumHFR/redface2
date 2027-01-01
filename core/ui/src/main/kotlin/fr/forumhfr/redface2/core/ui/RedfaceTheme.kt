@@ -28,6 +28,7 @@ import fr.forumhfr.redface2.core.ui.theme.LocalSeasonalDye
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import fr.forumhfr.redface2.core.ui.theme.LocalMidnightStage
+import fr.forumhfr.redface2.core.ui.theme.LocalNavigationBarHidden
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageCorners
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageMaxWidth
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
@@ -102,6 +103,8 @@ fun RedfaceTheme(
         LocalShowScrollbar provides reading.showScrollbar,
         // #991 — expose the maximum fImage width to all post content-image paths.
         LocalPostImageMaxWidth provides reading.postImageMaxWidth,
+        // #1412 — keep the block height cap stable when system bars appear or disappear.
+        LocalNavigationBarHidden provides reading.navigationBarHidden,
         // #985 — expose the selected corner shape to all post content-image paths.
         LocalPostImageCorners provides reading.postImageCorners,
         // #989 — expose the picker's cell delimiter (read via LocalSmileyPickerDecoration.current in

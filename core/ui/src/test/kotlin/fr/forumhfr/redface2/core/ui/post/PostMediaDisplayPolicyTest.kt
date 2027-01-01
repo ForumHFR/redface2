@@ -149,7 +149,48 @@ class PostMediaDisplayPolicyTest {
         // La cible de la décision #993 : fenêtre utile RÉELLE mesurée par sonde sur S10e portrait
         // (2124 px = 708 dp @d3) → 0,70 × 2124 = 1486,8 px ≈ 496 dp, soit les ~500 dp arbitrés.
         assertEquals(1486.8f, blockImageColdCapPx(usefulHeightPx = 2124, floor400DpPx = 1200f), 0.001f)
-        assertEquals(0, usefulWindowHeightPx(100, 60, 60))
+        assertEquals(0, usefulWindowHeightPx(100, 60, 60, 0, 0, navigationBarHidden = false))
+    }
+
+    @Test
+    fun `full screen keeps the status bar and releases either navigation bar height`() {
+        // #1412 — mdpi, gesture navigation (24 dp) and three buttons (48 dp).
+        assertEquals(752, usefulWindowHeightPx(800, 24, 24, 0, 0, navigationBarHidden = false))
+        assertEquals(728, usefulWindowHeightPx(800, 24, 48, 0, 0, navigationBarHidden = false))
+        for (bottom in listOf(24, 48)) {
+            assertEquals(776, usefulWindowHeightPx(800, 24, bottom, 0, 0, navigationBarHidden = true))
+        }
+    }
+
+    @Test
+    fun `each edge counts the larger inset and full screen always keeps the bottom cutout`() {
+        assertEquals(716, usefulWindowHeightPx(800, 24, 48, 36, 12, navigationBarHidden = false))
+        assertEquals(752, usefulWindowHeightPx(800, 24, 48, 36, 12, navigationBarHidden = true))
+        assertEquals(724, usefulWindowHeightPx(800, 24, 48, 12, 52, navigationBarHidden = false))
+        assertEquals(724, usefulWindowHeightPx(800, 24, 48, 12, 52, navigationBarHidden = true))
+    }
+
+    @Test
+    fun `a short window bounds the cap by its useful height even in full screen`() {
+        val regular = usefulWindowHeightPx(360, 24, 48, 0, 0, navigationBarHidden = false)
+        val fullScreen = usefulWindowHeightPx(360, 24, 48, 0, 0, navigationBarHidden = true)
+        assertEquals(288f, blockImageColdCapPx(regular, 400f), 0.001f)
+        assertEquals(336f, blockImageColdCapPx(fullScreen, 400f), 0.001f)
+    }
+
+    @Test
+    fun `full screen never reduces the useful height or the block cap`() {
+        for (height in listOf(40, 360, 500, 640, 800)) {
+            for (bottom in listOf(24, 48)) {
+                for (cutout in listOf(0, 12, 36, 52)) {
+                    val regular = usefulWindowHeightPx(height, 24, bottom, 0, cutout, navigationBarHidden = false)
+                    val fullScreen = usefulWindowHeightPx(height, 24, bottom, 0, cutout, navigationBarHidden = true)
+                    val case = "height=$height bottom=$bottom cutout=$cutout"
+                    assertTrue(case, fullScreen >= regular)
+                    assertTrue(case, blockImageColdCapPx(fullScreen, 400f) >= blockImageColdCapPx(regular, 400f))
+                }
+            }
+        }
     }
 
     @Test
