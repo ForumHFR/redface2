@@ -46,9 +46,9 @@ internal fun egoHighlightColors(surface: Color): EgoHighlightColors = when {
 }
 
 /**
- * Canonical pseudo of the authenticated topic reader when EgoQuote is enabled, otherwise `null`.
- * The topic body is the only production provider; MP threads, signatures and editor previews keep
- * the safe `null` default. Static like every other reading local of this module
+ * Canonical pseudo of the authenticated reader when EgoQuote is enabled, otherwise `null`.
+ * Topic bodies and MP threads provide it; signatures and editor previews keep the safe `null`
+ * default. Static like every other reading local of this module
  * ([fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors],
  * [fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes]): the value only flips on
  * login/logout or a preference toggle, and reads are scoped to quote frames. A static local
