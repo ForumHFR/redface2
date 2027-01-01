@@ -260,6 +260,25 @@ class ReadingPostCardTest {
         ).assert(SemanticsMatcher.keyNotDefined(PostCardShellBorderWidthKey))
     }
 
+    // #1878 — literal values: resolving them through the same function would hide a wrong theme lookup.
+    @Test
+    fun `the AMOLED theme paints the visible Ego blue and violet`() {
+        var quote = Color.Unspecified
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = true, amoledTheme = true, dynamicColor = false) {
+                quote = egoHighlightColors().quoteContainer
+                ReadingPostCard(
+                    post = samplePost(content = paragraph(BODY_TEXT)),
+                    presentation = ReadingPostCardPresentation(egoPostHighlighted = true),
+                    identity = { Text(IDENTITY_TEXT) },
+                )
+            }
+        }
+
+        assertShellColor(Color(0xFF1B2C4A))
+        assertEquals(Color(0xFF2D234D), quote)
+    }
+
     @Test
     fun `multi-quote selection still draws its 2dp primary border on a moderation post`() {
         var expectedPrimary = Color.Unspecified

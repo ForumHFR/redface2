@@ -46,9 +46,9 @@ internal fun egoHighlightColors(surface: Color): EgoHighlightColors = when {
 }
 
 /**
- * Canonical pseudo of the authenticated topic reader when EgoQuote is enabled, otherwise `null`.
- * The topic body is the only production provider; MP threads, signatures and editor previews keep
- * the safe `null` default. Static like every other reading local of this module
+ * Canonical pseudo of the authenticated reader when EgoQuote is enabled, otherwise `null`.
+ * Topic bodies and MP threads provide it; signatures and editor previews keep the safe `null`
+ * default. Static like every other reading local of this module
  * ([fr.forumhfr.redface2.core.ui.theme.LocalBlockedQuoteAuthors],
  * [fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes]): the value only flips on
  * login/logout or a preference toggle, and reads are scoped to quote frames. A static local
@@ -66,7 +66,7 @@ private val EgoPostContainerLight = Color(0xFFE4EDFF)
 private val EgoQuoteContainerLight = Color(0xFFEDE7FF)
 private val EgoPostContainerDark = Color(0xFF16233A)
 private val EgoQuoteContainerDark = Color(0xFF241C3D)
-private val EgoPostContainerAmoled = Color(0xFF0A1526)
-private val EgoQuoteContainerAmoled = Color(0xFF150F28)
+private val EgoPostContainerAmoled = Color(0xFF1B2C4A)
+private val EgoQuoteContainerAmoled = Color(0xFF2D234D)
 
 private const val DARK_SURFACE_LUMINANCE = 0.5f
