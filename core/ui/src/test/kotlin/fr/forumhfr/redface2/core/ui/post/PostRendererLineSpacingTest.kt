@@ -325,6 +325,7 @@ class PostRendererLineSpacingTest {
     ) {
         val label = "$settings ${media.toList()}"
         val step = plain.step(1)
+        val halfSp = with(layout.layoutInput.density) { 0.5.sp.toPx() }
         assertEquals(label, media.map { it.first }, layout.mediaLines())
         media.forEachIndexed { index, (line, inline) -> layout.assertMediaBounds(index, line, inline) }
         // Trim.Both removes the leading above the first line and below the last one.
@@ -335,9 +336,9 @@ class PostRendererLineSpacingTest {
         }
         for (line in 0 until layout.lineCount) {
             val message = "$label line $line"
-            // At S, fractional font metrics can round the descent of a line that a tall sprite stretches.
+            // Next to a stretched line, the descent can grow by a fraction of an sp: at S, 1 px at 1x, 2 px at 2x.
             val stretched = (line - 1).coerceAtLeast(0)..line
-            val rounding = if (stretched.any { expected[it] > step }) 1f else 0f
+            val rounding = if (stretched.any { expected[it] > step }) halfSp else 0f
             if (line > 0) assertEquals(message, expected[line], layout.step(line), rounding)
             // Plain prose splits its leading around the glyphs: only its baselines compare to these heights.
             if (media.isNotEmpty()) assertEquals(message, expected[line], layout.lineHeight(line), rounding)
