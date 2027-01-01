@@ -937,7 +937,8 @@ Deux sources distinctes :
   `bodyMedium` entre les coupures possibles, avant les styles de l’auteur. Pour limiter le coût,
   ces plages couvrent au plus 400 caractères en début de paragraphe et après chaque média.
   Elles s’arrêtent au premier saut de ligne explicite, qui réinitialise déjà les métriques.
-  L’alignement `Proportional` et le rognage `Trim.Both` restent ceux du texte seul.
+  Dans ces paragraphes, l’espace en plus se place au-dessus du texte (`Alignment.Bottom`) : un smiley
+  de 20 sp tient ainsi dans une ligne de 20 sp. Le rognage `Trim.Both` reste celui du texte seul.
   Les smileys intégrés ont une taille connue
   (`builtinSmileySize`), `16×16` par défaut et plus grande pour sept d'entre eux, comme `:jap:`
   (`20×20`) ou `:bounce:` (`31×31`). Avant mesure, un smiley perso

@@ -180,12 +180,12 @@ class PostRendererLineSpacingTest {
     }
 
     @Test
-    fun `small inline media keep the plain baseline step and smile keeps the outer trim`() = forEachSize { plain ->
+    fun `small inline media keep the plain baseline step and the outer trim`() = forEachSize { plain ->
         for (media in listOf(smile, jap, micro, image)) {
             val layout = middle(media)
             assertEquals("$settings $media", plain.lineCount, layout.lineCount)
             assertSpacing(plain, layout, 2 to media)
-            if (media == smile) assertEquals(settings, plain.size.height, layout.size.height)
+            if (media != jap) assertEquals("$settings $media", plain.size.height, layout.size.height)
         }
     }
 
@@ -327,36 +327,17 @@ class PostRendererLineSpacingTest {
         val step = plain.step(1)
         assertEquals(label, media.map { it.first }, layout.mediaLines())
         media.forEachIndexed { index, (line, inline) -> layout.assertMediaBounds(index, line, inline) }
-        val byLine = media.toMap()
-        val tolerance = with(layout.layoutInput.density) { 0.1.sp.toPx() }
-        // The 20 sp builtin can exceed preset S's 18 sp line, depending on platform font scaling.
-        val japIsTall = with(plain.layoutInput.density) { ceil(20.sp.toPx()) > step }
-        for (line in 1 until layout.lineCount) {
-            val message = "$label line $line"
-            val current = byLine[line]
-            if (current == tall || (current == jap && japIsTall)) {
-                assertTrue(message, layout.step(line) >= step)
-                continue
-            }
-            assertEquals(message, step, layout.step(line), plain.allowedShift(current ?: byLine[line - 1], tolerance))
-            // A correct baseline alone can hide a second expanded line after a tall placeholder.
-            if (current == null && line < layout.lineCount - 1) {
-                assertEquals(message, step, layout.lineHeight(line), tolerance)
-            }
+        // Trim.Both removes the leading above the first line and below the last one.
+        val firstLine = plain.size.height - (plain.lineCount - 1) * step
+        val expected = FloatArray(layout.lineCount) { if (it == 0) firstLine else step }
+        media.forEachIndexed { index, (line, _) ->
+            expected[line] = maxOf(expected[line], requireNotNull(layout.placeholderRects[index]).height)
         }
-    }
-
-    /**
-     * TextBottom can consume the extra descent that plain prose trims off its final line (3 px at M, 1x).
-     * Only the two baseline intervals touching a placeholder can shift by that much.
-     */
-    private fun TextLayoutResult.allowedShift(media: PostInline?, tolerance: Float): Float {
-        val descentTrim = step(1) - lineHeight(lineCount - 1)
-        return when (media) {
-            tall -> descentTrim
-            jap -> if (preset == FontScalePreference.L) 1f else descentTrim
-            smile, micro, image -> 1f
-            else -> tolerance
+        for (line in 0 until layout.lineCount) {
+            val message = "$label line $line"
+            if (line > 0) assertEquals(message, expected[line], layout.step(line), 0f)
+            // Plain prose splits its leading around the glyphs: only its baselines compare to these heights.
+            if (media.isNotEmpty()) assertEquals(message, expected[line], layout.lineHeight(line), 0f)
         }
     }
 }

@@ -61,7 +61,7 @@ internal object PostMediaDisplayPolicy {
     /**
      * **Not the #175 production size** — since intrinsic sizing landed, this fixed box survives only
      * as the default [collectInlineMedia] resolver used by tests (production sizes from the measured
-     * native px, see the object KDoc; the in-flight cold fallback is [builtinPreseedSize]).
+     * native px, see the object KDoc; built-ins use [builtinSmileySize]).
      *
      * Built-in HFR smileys (`:jap:`, `:o`, `:D`, `;)`, `:??:`, …) — served from `/icones/<x>.gif`
      * and `/icones/smilies/<x>.gif`. HFR ships them at 16×16 historically; the 18-sp box is

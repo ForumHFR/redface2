@@ -590,8 +590,17 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
     }
 }
 
-/** PerLine gives tall placeholders room to grow. [withLineMetricRuns] confines that growth to their line. */
-internal val InlineMediaLineHeightStyle = LineHeightStyle.Default.copy(mode = LineHeightStyle.Mode.PerLine)
+/**
+ * PerLine gives tall placeholders room to grow. [withLineMetricRuns] confines that growth to their line.
+ *
+ * Bottom keeps all the extra leading above the glyphs, where a TextBottom placeholder can use it: a 20 sp
+ * sprite then fits a 20 sp line. The default Proportional would leave a share of it below the placeholder,
+ * shifting the lines around it. Trim.Both makes both alignments identical for the text itself.
+ */
+internal val InlineMediaLineHeightStyle = LineHeightStyle.Default.copy(
+    alignment = LineHeightStyle.Alignment.Bottom,
+    mode = LineHeightStyle.Mode.PerLine,
+)
 
 // A 1280 dp landscape tablet leaves 1260 dp in compact full-width cards. At S (12.6 sp, 1x),
 // even repeated "i " fits about 380 characters per line in Roboto. This is a prose budget:
