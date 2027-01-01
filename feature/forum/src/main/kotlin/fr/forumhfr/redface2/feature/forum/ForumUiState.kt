@@ -8,6 +8,7 @@ import fr.forumhfr.redface2.core.model.Category
 import fr.forumhfr.redface2.core.model.SubCategory
 import fr.forumhfr.redface2.core.model.TopicListPage
 import fr.forumhfr.redface2.core.model.TopicSummary
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import kotlin.math.ceil
 
 /**
@@ -76,8 +77,11 @@ data class CategoryUiState(
     /** Global installation layout preferences (#1303), independent of authentication and search. */
     val menusCollapsed: Boolean = false,
     val stickyTopicsCollapsed: Boolean = false,
-    /** No expandable commands or list until BOTH stored layout preferences have emitted. */
+    /** The list waits for both collapse preferences and the stored row text settings to avoid a first-frame flash. */
     val layoutPreferencesReady: Boolean = false,
+    /** Commands only depend on the collapse preferences and can appear before the text settings arrive. */
+    val headerPreferencesReady: Boolean = layoutPreferencesReady,
+    val rowTextSettings: ForumRowTextSettings = ForumRowTextSettings(),
     /** Filtered view over `topics.page.topics` per [searchQuery]. */
     val filteredTopics: List<TopicSummary>,
     /**

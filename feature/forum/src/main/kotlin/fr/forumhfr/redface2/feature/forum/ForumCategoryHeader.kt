@@ -57,11 +57,11 @@ import fr.forumhfr.redface2.core.ui.R as CoreUiR
 internal fun ForumCategoryHeader(state: CategoryUiState, callbacks: ForumCategoryCallbacks) {
     Column {
         CategoryTitle(state, callbacks)
-        if (state.layoutPreferencesReady && state.menusCollapsed) {
+        if (state.headerPreferencesReady && state.menusCollapsed) {
             ActiveFiltersSummary(state, callbacks.onSetMenusCollapsed)
         }
         AnimatedVisibility(
-            visible = state.layoutPreferencesReady && !state.menusCollapsed,
+            visible = state.headerPreferencesReady && !state.menusCollapsed,
             enter = expandVertically(expandFrom = Alignment.Top),
             exit = shrinkVertically(shrinkTowards = Alignment.Top),
         ) {
@@ -74,7 +74,7 @@ internal fun ForumCategoryHeader(state: CategoryUiState, callbacks: ForumCategor
                 if (!state.searchActive) SearchPill(onOpenSearch = callbacks.onOpenSearch)
             }
         }
-        if (state.layoutPreferencesReady && state.searchActive) {
+        if (state.headerPreferencesReady && state.searchActive) {
             ActiveSearchField(state.searchQuery, callbacks.onQueryChange, callbacks.onCloseSearch)
         }
     }
@@ -104,7 +104,7 @@ private fun CategoryTitle(state: CategoryUiState, callbacks: ForumCategoryCallba
             val searchLabel = stringResource(R.string.category_search_open)
             IconButton(
                 onClick = callbacks.onOpenSearch,
-                enabled = state.layoutPreferencesReady,
+                enabled = state.headerPreferencesReady,
                 modifier = Modifier.size(48.dp).semantics { contentDescription = searchLabel },
             ) {
                 RedfaceVectorIcon(CoreUiR.drawable.ic_search)
@@ -112,7 +112,7 @@ private fun CategoryTitle(state: CategoryUiState, callbacks: ForumCategoryCallba
         }
         IconButton(
             onClick = { callbacks.onSetMenusCollapsed(!state.menusCollapsed) },
-            enabled = state.layoutPreferencesReady,
+            enabled = state.headerPreferencesReady,
             modifier = Modifier.size(48.dp).semantics {
                 contentDescription = toggleLabel
                 stateDescription = expandedState

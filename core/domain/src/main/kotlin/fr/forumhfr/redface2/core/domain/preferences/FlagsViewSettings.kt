@@ -2,7 +2,8 @@ package fr.forumhfr.redface2.core.domain.preferences
 
 /**
  * Resolved Drapeaux layout for one tab (#309), with the same appearance on every tab.
- * [textStyle] and [unreadTitles] apply independently, including on DT and Super.
+ * [textStyle] and [unreadTitles] apply independently to all tabs, including DT and Super,
+ * and to topic lists in Forum categories.
  * Only these fields can vary by tab:
  *
  * - [groupByCategory] — group flags by forum category (sticky bands) vs. the legacy flat list.

@@ -24,7 +24,7 @@ fun Flag.rowReadState(): RowReadState = when {
 
 /** What TalkBack says of the state, or `null` when there is nothing true to say. */
 @Composable
-internal fun RowReadState.spokenState(): String? = when (this) {
+fun RowReadState.spokenState(): String? = when (this) {
     RowReadState.UNREAD -> stringResource(R.string.row_state_unread)
     RowReadState.READ -> stringResource(R.string.row_state_read)
     RowReadState.UNKNOWN -> null

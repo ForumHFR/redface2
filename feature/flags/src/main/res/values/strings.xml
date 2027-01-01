@@ -242,13 +242,15 @@
     <string name="flags_view_settings_preview_read_date">30-04-2026 à 18:30</string>
     <string name="flags_view_settings_text_style_title">Style du texte</string>
     <string name="flags_view_settings_text_style_description">
-        Taille, espacement et couleur des titres et de la ligne du dessous.
+        Taille, espacement et couleur des titres et de la ligne du dessous. Vaut aussi pour le Forum.
     </string>
     <string name="flags_view_settings_text_style_standard">Actuel</string>
     <string name="flags_view_settings_text_style_prominent">Titres en avant</string>
     <string name="flags_view_settings_text_style_redface1">Comme Redface 1</string>
     <string name="flags_view_settings_unread_titles_title">Titres non lus</string>
-    <string name="flags_view_settings_unread_titles_description">« Gras » n’estompe plus les sujets lus.</string>
+    <string name="flags_view_settings_unread_titles_description">
+        « Gras » n’estompe plus les sujets lus. Vaut aussi pour le Forum.
+    </string>
     <string name="flags_view_settings_unread_titles_normal">Normal</string>
     <string name="flags_view_settings_unread_titles_medium">Un peu plus gras</string>
     <string name="flags_view_settings_unread_titles_bold">Gras</string>

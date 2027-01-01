@@ -118,6 +118,7 @@ private val VIEW_SETTINGS_SYNONYMS = listOf(
     "graisse",
     "police",
     "taille",
+    "forum",
     "aperçu",
     "drapal",
     "estomper",

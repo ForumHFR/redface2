@@ -16,6 +16,19 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.7` — `internal` (dev) — 2027-01-01
+
+Messages :
+- L'interligne est le même partout, avec ou sans smiley ([#1830](https://github.com/ForumHFR/redface2/issues/1830)). Un smiley ne resserre plus son paragraphe ; seule la ligne d'un grand smiley s'agrandit.
+- En thème noir AMOLED, le fond de vos messages et celui des citations de vous se voient mieux ([#1878](https://github.com/ForumHFR/redface2/issues/1878)).
+
+Forum ([#1877](https://github.com/ForumHFR/redface2/issues/1877)) :
+- La liste des sujets suit les réglages des Drapeaux « Style du texte » et « Titres non lus ».
+- Par défaut, les titres non lus ne sont plus en gras et les sujets lus sont estompés. Avec « Gras », la liste reste comme avant.
+
+Limite connue :
+- Un mot plus long que la ligne, collé à un grand smiley, peut encore agrandir les lignes suivantes.
+
 ## `0.78.6` — `internal` (dev) — 2027-01-01
 
 Drapeaux, deux réglages à essayer ([#1885](https://github.com/ForumHFR/redface2/issues/1885)) :

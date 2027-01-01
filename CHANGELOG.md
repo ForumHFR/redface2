@@ -10,6 +10,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
 
 ### Changed
 
+- Le Forum suit les deux réglages de texte des Drapeaux ([#1877](https://github.com/ForumHFR/redface2/issues/1877)).
 - ADR-017 — Style du texte et graisse des titres non lus ([#1885](https://github.com/ForumHFR/redface2/issues/1885)).
 - Interligne régulier des messages avec smileys et images ([#1830](https://github.com/ForumHFR/redface2/issues/1830)).
 - Pages d'entrée (`README.md`, `AGENTS.md`, `docs/index.md`, `docs/guides/contributing.md`) : état du projet = bêta publique **0.78.3**.
