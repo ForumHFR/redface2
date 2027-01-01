@@ -262,6 +262,24 @@ class RedfaceColorSchemeTest {
     }
 
     @Test
+    fun `AMOLED Ego highlights stand out on black and keep reading text legible across accents`() {
+        val ego = egoHighlightColors(surface = Color.Black)
+        val containers = listOf("EgoPost" to ego.postContainer, "EgoQuote" to ego.quoteContainer)
+        val amoled = allSchemes().filter { (_, scheme) -> scheme.surface == Color.Black }
+        assertEquals(AccentPreset.entries.size + customRgbs.size, amoled.size)
+
+        containers.forEach { (role, container) ->
+            assertContrast("$role/black", container, Color.Black, MIN_EGO_SURFACE_CONTRAST)
+            amoled.forEach { (name, scheme) ->
+                // Quote titles switch to primary when clickable, so links need full text contrast too.
+                assertContrast("$name onSurface/$role", scheme.onSurface, container, MIN_TEXT_CONTRAST)
+                assertContrast("$name onSurfaceVariant/$role", scheme.onSurfaceVariant, container, MIN_TEXT_CONTRAST)
+                assertContrast("$name primary/$role", scheme.primary, container, MIN_TEXT_CONTRAST)
+            }
+        }
+    }
+
+    @Test
     fun `both metals read as text on every post header, seasonal ones included`() {
         allSchemes().forEach { (name, scheme) ->
             val dyes = SeasonalDye.entries.filter { it.dark == scheme.surface.luminance() < HALF }
@@ -449,6 +467,7 @@ class RedfaceColorSchemeTest {
         const val MIN_LINK_CONTRAST = 3f
         const val MIN_MARKER_CONTRAST = 1.5f
         const val MIN_LARGE_BOLD_CONTRAST = 3f
+        const val MIN_EGO_SURFACE_CONTRAST = 1.3f
         const val MIN_CONTAINER_DISTANCE = 0.015f
         const val MAX_NEUTRAL_CHANNEL_SPREAD = 0.02f
         const val LUMINANCE_OFFSET = 0.05f

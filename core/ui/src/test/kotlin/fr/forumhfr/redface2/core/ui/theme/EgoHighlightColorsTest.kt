@@ -30,8 +30,8 @@ class EgoHighlightColorsTest {
     fun `pure black surface selects the AMOLED opaque palette`() {
         val colors = egoHighlightColors(surface = Color(0xFF000000))
 
-        assertEquals(Color(0xFF150F28), colors.quoteContainer)
-        assertEquals(Color(0xFF0A1526), colors.postContainer)
+        assertEquals(Color(0xFF2D234D), colors.quoteContainer)
+        assertEquals(Color(0xFF1B2C4A), colors.postContainer)
         assertOpaque(colors)
     }
 

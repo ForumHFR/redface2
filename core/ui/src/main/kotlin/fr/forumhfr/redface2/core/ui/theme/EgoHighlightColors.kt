@@ -66,7 +66,7 @@ private val EgoPostContainerLight = Color(0xFFE4EDFF)
 private val EgoQuoteContainerLight = Color(0xFFEDE7FF)
 private val EgoPostContainerDark = Color(0xFF16233A)
 private val EgoQuoteContainerDark = Color(0xFF241C3D)
-private val EgoPostContainerAmoled = Color(0xFF0A1526)
-private val EgoQuoteContainerAmoled = Color(0xFF150F28)
+private val EgoPostContainerAmoled = Color(0xFF1B2C4A)
+private val EgoQuoteContainerAmoled = Color(0xFF2D234D)
 
 private const val DARK_SURFACE_LUMINANCE = 0.5f
