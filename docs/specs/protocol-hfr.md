@@ -939,7 +939,8 @@ Deux sources distinctes :
   Elles s’arrêtent au premier saut de ligne explicite, qui réinitialise déjà les métriques.
   L’alignement `Proportional` et le rognage `Trim.Both` restent ceux du texte seul.
   Les smileys intégrés ont une taille connue
-  (`builtinSmileySize`), `16×16` par défaut et `20×20` pour `:jap:`. Avant mesure, un smiley perso
+  (`builtinSmileySize`), `16×16` par défaut et plus grande pour sept d'entre eux, comme `:jap:`
+  (`20×20`) ou `:bounce:` (`31×31`). Avant mesure, un smiley perso
   réserve `70×50` (`persoColdFallbackSize`). L'enfant `AsyncImage` suit le
   placeholder `sp` via `Modifier.fillMaxSize()` (accessibilité `fontScale`), `ContentScale.Fit`.
   *Avant #175 (Phase 1) : bucket fixe (builtin 18×18, perso 70×50, `Fit`, upscale des
