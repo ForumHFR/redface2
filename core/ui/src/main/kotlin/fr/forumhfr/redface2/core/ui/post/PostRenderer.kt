@@ -620,14 +620,21 @@ internal fun AnnotatedString.withLineMetricRuns(letterSpacing: TextUnit, locale:
     return buildAnnotatedString {
         fun addWindow(from: Int, until: Int) {
             val limit = minOf(from + LINE_METRIC_WINDOW, until)
+            val newline = source.text.indexOf('\n', startIndex = from)
+            val stop = when (newline) {
+                from -> from
+                // Left out of its word's run, a newline is measured alone, with a fallback font's metrics.
+                in from until limit -> newline + 1
+                else -> limit
+            }
+            fun nextEnd(start: Int) = if (start < stop) minOf(breaks.following(start), until) else BreakIterator.DONE
+
             var start = from
-            while (start < limit && source[start] != '\n') {
-                val end = minOf(breaks.following(start), until)
-                if (end == BreakIterator.DONE || end > limit) break
-                // A newline left out of the run would be measured alone, with a fallback font's metrics.
+            var end = nextEnd(start)
+            while (end in start + 1..stop) {
                 addStyle(style, start, end)
-                if (source[end - 1] == '\n') break
                 start = end
+                end = nextEnd(start)
             }
         }
 
