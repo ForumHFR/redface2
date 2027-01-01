@@ -111,7 +111,11 @@ class SharedPreferencesThemeBootstrapStoreTest {
             assertTrue(store.read().amoledEnabled)
 
             val grey = DarkSurfaceTone.Adjustable(18, false)
-            store.writeThemeColorPreferences(ThemeColorPreferences(darkSurfaceTone = grey))
+            val written = ThemeColorPreferences(darkSurfaceTone = grey)
+            store.writeThemeColorPreferences(written)
+            assertTrue(store.matchesThemeColorPreferences(written))
+            val otherAccent = written.copy(accent = ThemeAccent.Preset(AccentPreset.BLUE))
+            assertFalse(store.matchesThemeColorPreferences(otherAccent))
             assertEquals("ADJUSTABLE:18:0", mirror.getString("dark_surface_tone", null))
             assertEquals(false, mirror.all["amoled_enabled"])
             assertEquals(grey, SharedPreferencesThemeBootstrapStore(context).read().darkSurfaceTone)

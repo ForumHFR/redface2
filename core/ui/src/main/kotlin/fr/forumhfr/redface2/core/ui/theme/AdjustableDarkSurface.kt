@@ -100,7 +100,8 @@ private fun resolveTint(primary: Color, tone: Adjustable): Tint {
     val green = (g - mean) * scale
     val blue = (b - mean) * scale
     // Centring cancels the linear term. Subtract the second-order luminance lift
-    // (variance times f'' / 2f') before rounding, without iterating over colours.
+    // (variance times f'' / 2f') before rounding, without iterating over colours. Below byte 10 sRGB
+    // is linear, but the excess stays under a fiftieth of a step there.
     val variance = RED_WEIGHT * red * red + GREEN_WEIGHT * green * green + BLUE_WEIGHT * blue * blue
     val lift = HALF_EXPONENT_DELTA * variance / (tone.level + SRGB_OFFSET)
     return Tint(red - lift, green - lift, blue - lift)

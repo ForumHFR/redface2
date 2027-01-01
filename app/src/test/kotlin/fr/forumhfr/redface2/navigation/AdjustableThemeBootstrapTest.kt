@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.navigation
 import android.app.Application
 import android.os.Looper
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -98,6 +100,7 @@ class AdjustableThemeBootstrapTest {
             val first = vm.themeColorPreferences.value
             assertEquals(ThemeMode.DARK, firstMode)
             assertEquals(saved, first)
+            assertNotEquals(Color.Black, window)
             compose.setContent {
                 RedfaceTheme(darkTheme = firstMode == ThemeMode.DARK, themeColorPreferences = first) {
                     assertEquals(window, MaterialTheme.colorScheme.background)

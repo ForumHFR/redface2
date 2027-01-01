@@ -109,14 +109,16 @@ Ce mode reste interne, sans réglage à l’écran. Le cran zéro reprend la pal
 l’accent actif, y compris pour les couleurs du système. Sans teinte, les crans 18 et 34 donnent `#121212` et
 `#222222`. La teinte suit l’accent effectif avant la recoloration de saison et conserve le cran de gris
 après arrondi. Le thème clair ignore le ton sombre. D’un cran à l’autre, un fond change de 2 unités sur 255 au plus.
-Une encre du système trop sombre est éclaircie une seule fois, de la même façon pour tous les crans.
+Une encre du système trop sombre est éclaircie une seule fois, de la même façon pour les crans 1 à 34. Le cran 0 garde
+l’encre d’origine.
 
 DataStore et le miroir synchrone du premier affichage (#386) enregistrent `dark_surface_tone` sous la forme
 `MATERIAL_TINTED`, `AMOLED` ou `ADJUSTABLE:<cran>:<teinte>` (0 sans teinte, 1 avec teinte). Les deux écrivent aussi
 `amoled_enabled` pour les anciennes versions. Ce booléen vaut vrai pour AMOLED et pour le cran zéro, faux sinon.
 Si le texte manque, est invalide ou contredit le booléen, le booléen prévaut. Une ancienne version a pu changer
 ce seul réglage. Sans valeur utilisable, le fond reste « Teinté M3 ». À la première lecture de DataStore,
-le miroir passe au nouveau format même si les couleurs restent identiques.
+le miroir passe au nouveau format même si les couleurs restent identiques. Si une ancienne version active puis coupe
+AMOLED, rien ne permet de le savoir : le fond réglable enregistré avant elle revient à la mise à jour suivante.
 
 Dans le Forum et les Drapeaux, le style « Actuel » éclaircit progressivement les titres non lus et relève
 si nécessaire l’opacité du texte lu. Le contraste visé est d’au moins 4,5 pour lire et 2,9 entre les titres

@@ -109,12 +109,14 @@ class AdjustableDarkSurfaceTest {
         name: String,
         previous: AdjustableDarkSurface,
         current: AdjustableDarkSurface,
-        limit: Int = 2,
+        rowTextLimit: Int = 2,
     ) {
         assertTrue(name, current.scheme.surface.luminance() > previous.scheme.surface.luminance())
         val before = previous.paintedColors()
+        val surfaces = before.size - ForumRowTextStyle.entries.size * 4
         for ((index, color) in current.paintedColors().withIndex()) {
             val old = before[index]
+            val limit = if (index < surfaces) 2 else rowTextLimit
             val step = maxOf(abs(old.red - color.red), abs(old.green - color.green), abs(old.blue - color.blue))
             assertTrue("$name step from $old to $color", (step * 255).roundToInt() <= limit)
         }
@@ -280,8 +282,8 @@ class AdjustableDarkSurfaceTest {
             checkReading("$name ${step.tone}", step)
             checkRows("$name ${step.tone}", step)
         }
-        // Repaired inks start from any colour, so a row title or its date may move three bytes.
-        steps.zipWithNext { before, after -> checkStep("$name ${after.tone}", before, after, limit = 3) }
+        // System inks start from any colour, so a row title or its date may move three bytes.
+        steps.zipWithNext { before, after -> checkStep("$name ${after.tone}", before, after, rowTextLimit = 3) }
         val inks = steps.map { listOf(it.scheme.primary, it.scheme.onSurface, it.scheme.onSurfaceVariant) }
         assertEquals("$name ink", 1, inks.distinct().size)
     }
