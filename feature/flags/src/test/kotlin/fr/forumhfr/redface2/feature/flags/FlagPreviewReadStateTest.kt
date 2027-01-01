@@ -20,13 +20,16 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.messages.PrivateMessageSummary
 import fr.forumhfr.redface2.core.ui.FlagItem
 import fr.forumhfr.redface2.core.ui.FlagItemDivider
-import fr.forumhfr.redface2.core.ui.LocalForumRowUnreadBold
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
+import fr.forumhfr.redface2.core.ui.LocalForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.RowReadState
 import java.time.Instant
@@ -51,18 +54,26 @@ class FlagPreviewReadStateTest {
 
     @Test
     fun `the preview draws the drapeaux like the list`() =
-        assertSameRows(unreadBold = false, flagPreview) { FlagRows() }
+        assertSameRows(ForumRowTextSettings(), flagPreview) { FlagRows() }
 
     @Test
     fun `the preview draws the drapeaux like the list with bold unread titles`() =
-        assertSameRows(unreadBold = true, flagPreview) { FlagRows() }
+        assertSameRows(bold, flagPreview) { FlagRows() }
 
     @Test
-    fun `the preview draws the DT like the list`() = assertSameRows(unreadBold = false, dtPreview) { DtRows() }
+    fun `the preview draws prominent titles with medium unread weight like the list`() =
+        assertSameRows(prominent, flagPreview) { FlagRows() }
+
+    @Test
+    fun `the preview draws the DT like the list`() = assertSameRows(ForumRowTextSettings(), dtPreview) { DtRows() }
 
     @Test
     fun `the preview draws the DT like the list with bold unread titles`() =
-        assertSameRows(unreadBold = true, dtPreview) { DtRows() }
+        assertSameRows(bold, dtPreview) { DtRows() }
+
+    @Test
+    fun `the preview draws DT prominent titles with medium unread weight like the list`() =
+        assertSameRows(prominent, dtPreview) { DtRows() }
 
     @Test
     fun `a DT conversation outside the first inbox page has no known state`() {
@@ -91,10 +102,10 @@ class FlagPreviewReadStateTest {
         assertTrue(rows.all { it.getOrNull(SemanticsProperties.StateDescription) == null })
     }
 
-    private fun assertSameRows(unreadBold: Boolean, preview: FlagTabPreview, rows: @Composable () -> Unit) {
+    private fun assertSameRows(text: ForumRowTextSettings, preview: FlagTabPreview, rows: @Composable () -> Unit) {
         compose.setContent {
             RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
-                CompositionLocalProvider(LocalForumRowUnreadBold provides unreadBold) {
+                CompositionLocalProvider(LocalForumRowTextSettings provides text) {
                     Column {
                         Pane(LIST_TAG) { Column { rows() } }
                         Pane(PREVIEW_TAG) { FlagPreviewPane(preview, CategoryBandStyle.MINIMAL, funny = false) }
@@ -133,6 +144,9 @@ class FlagPreviewReadStateTest {
     private companion object {
         const val LIST_TAG = "list"
         const val PREVIEW_TAG = "preview"
+
+        val bold = ForumRowTextSettings(unreadTitles = UnreadTitleWeight.BOLD)
+        val prominent = ForumRowTextSettings(ForumRowTextStyle.PROMINENT_TITLES, UnreadTitleWeight.MEDIUM)
 
         private val flag = Flag(
             cat = 1,

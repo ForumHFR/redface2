@@ -106,9 +106,14 @@ stable par catégorie** (clé = identité catégorie, pas un index fragile).
   GLOBAUX réellement livrés (#603, non soumis à l'override per-onglet) : `markerStyle` (défaut
   **STRIPE**), `singleLineTitle`, `categoryBandStyle` (défaut **MINIMAL**), `markerBorder`,
   `plusLusIndicatorStyle` (défaut **Ring**, cf. #661/#721), `flagGlyphStyle` (défaut **Flag**),
-  `showLoadingBar` (défaut **on**, cf. #728) et `unreadBold` (défaut **off** : les sujets lus sont
-  estompés et aucun titre n'est en gras, cf. #1824). Les champs existants (`groupByCategory`,
-  `hideReadCategories`, `unreadOnly`) sont conservés.
+  `showLoadingBar` (défaut **on**, cf. #728), `textStyle` (défaut **STANDARD**) et `unreadTitles`
+  (défaut **NORMAL**). Les champs existants (`groupByCategory`, `hideReadCategories`, `unreadOnly`) sont conservés.
+- Le **style du texte** (#1885) et la graisse des titres non lus se combinent sur tous les onglets,
+  DT et Super compris. Chaque style (**STANDARD**, **PROMINENT_TITLES** ou **REDFACE1**) estompe les
+  sujets lus avec **NORMAL** ou **MEDIUM** et garde leur contraste avec **BOLD**.
+  Si `flags_unread_titles` manque ou est illisible, l’ancien réglage « Non-lus en gras » activé
+  (`flags_unread_bold`, #1824) donne **BOLD**, sinon **NORMAL**. Le premier choix de graisse supprime
+  l’ancienne clé dans la même écriture.
 - **Note (audit 2026-06-29)** : la **densité** d'affichage envisagée initialement ici n'a finalement
   **pas** été intégrée à `FlagsViewSettings` ; elle vit comme préférence **globale séparée**
   (`DisplayDensity`) et n'est pas (encore) consommée par la vue Drapeaux.

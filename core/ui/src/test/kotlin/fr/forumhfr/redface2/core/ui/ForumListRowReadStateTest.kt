@@ -2,6 +2,9 @@ package fr.forumhfr.redface2.core.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -14,8 +17,14 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -36,31 +45,71 @@ class ForumListRowReadStateTest {
     private var onSurface = Color.Unspecified
     private var onSurfaceVariant = Color.Unspecified
 
+    private var rowState by mutableStateOf(RowReadState.UNREAD)
+    private var settings by mutableStateOf(ForumRowTextSettings())
+
     @Test
-    fun `only the read row is faded, and nothing is bold`() {
-        assertEquals(RowLook(READ_TITLE, FontWeight.Normal, READ_METADATA, FontWeight.Normal), look(RowReadState.READ))
+    fun `every style and weight preserves the expected look for each read state`() {
+        mount()
+        val standard = RowLook(1f, FontWeight.Normal, 1f, FontWeight.Normal)
+        // Opacities for the light Rose palette, rounded to the same precision as the original rows.
+        val prominent = RowLook(
+            1f, FontWeight.Normal, 0.86f, FontWeight.Normal,
+            Metrics(15.sp, 20.sp, 0.sp), Metrics(12.sp, 16.sp, 0.25.sp),
+        )
+        val redface1 = prominent.copy(metadataWeight = FontWeight.Light, metadata = Metrics(13.sp, 18.sp, 0.sp))
+
+        assertWeights(ForumRowTextStyle.STANDARD, standard, READ_TITLE, READ_METADATA, FontWeight.Medium)
+        assertWeights(ForumRowTextStyle.PROMINENT_TITLES, prominent, 0.62f, 0.76f, FontWeight.Normal)
+        assertWeights(ForumRowTextStyle.REDFACE1, redface1, 0.62f, 0.76f, FontWeight.Light)
+    }
+
+    private fun assertWeights(
+        style: ForumRowTextStyle,
+        plain: RowLook,
+        readTitle: Float,
+        readMetadata: Float,
+        boldMetadata: FontWeight,
+    ) {
+        val faded = plain.copy(titleAlpha = readTitle, metadataAlpha = readMetadata)
+        val medium = plain.copy(titleWeight = FontWeight.Medium)
+        val strong = plain.copy(metadataWeight = boldMetadata)
+        val bold = strong.copy(titleWeight = FontWeight.SemiBold)
+
+        assertRows(style, UnreadTitleWeight.NORMAL, unread = plain, read = faded, unknown = plain)
+        assertRows(style, UnreadTitleWeight.MEDIUM, unread = medium, read = faded, unknown = plain)
+        assertRows(style, UnreadTitleWeight.BOLD, unread = bold, read = strong, unknown = strong)
+    }
+
+    private fun assertRows(
+        style: ForumRowTextStyle,
+        weight: UnreadTitleWeight,
+        unread: RowLook,
+        read: RowLook,
+        unknown: RowLook,
+    ) {
+        val rows = listOf(RowReadState.UNREAD to unread, RowReadState.READ to read, RowReadState.UNKNOWN to unknown)
+        for ((state, expected) in rows) {
+            compose.runOnIdle {
+                settings = ForumRowTextSettings(style, weight)
+                rowState = state
+            }
+            assertEquals("$style $weight $state", expected, look())
+        }
     }
 
     @Test
-    fun `an unread row keeps the plain colours without bold`() {
-        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Normal), look(RowReadState.UNREAD))
-    }
+    fun `small reading size scales both lines but keeps letter spacing`() = assertScale(FontScalePreference.S)
 
     @Test
-    fun `an unknown row is neither faded nor bold`() {
-        assertEquals(RowLook(1f, FontWeight.Normal, 1f, FontWeight.Normal), look(RowReadState.UNKNOWN))
-    }
+    fun `large reading size scales both lines but keeps letter spacing`() = assertScale(FontScalePreference.L)
 
-    @Test
-    fun `the bold option marks the unread row`() {
-        val bold = RowLook(1f, FontWeight.SemiBold, 1f, FontWeight.Medium)
-        assertEquals(bold, look(RowReadState.UNREAD, unreadBold = true))
-    }
-
-    @Test
-    fun `the bold option fades nothing`() {
-        val plain = RowLook(1f, FontWeight.Normal, 1f, FontWeight.Medium)
-        assertEquals(plain, look(RowReadState.READ, unreadBold = true))
+    private fun assertScale(scale: FontScalePreference) {
+        settings = ForumRowTextSettings(textStyle = ForumRowTextStyle.PROMINENT_TITLES)
+        mount(scale = scale)
+        val row = look()
+        assertEquals(Metrics((15 * scale.factor).sp, (20 * scale.factor).sp, 0.sp), row.title)
+        assertEquals(Metrics((12 * scale.factor).sp, (16 * scale.factor).sp, 0.25.sp), row.metadata)
     }
 
     @Test
@@ -85,8 +134,7 @@ class ForumListRowReadStateTest {
         assertEquals(RowReadState.UNKNOWN, flag.copy(resolvedFromServer = false).rowReadState())
     }
 
-    private fun look(state: RowReadState, unreadBold: Boolean = false): RowLook {
-        mount(state, unreadBold = unreadBold)
+    private fun look(): RowLook {
         val title = textStyle(TITLE)
         val metadata = textStyle(AUTHOR)
         assertEquals(onSurface, title.color.copy(alpha = 1f))
@@ -94,25 +142,30 @@ class ForumListRowReadStateTest {
         val date = textStyle(DATE)
         assertEquals("author and date share one look", metadata.color, date.color)
         assertEquals("author and date share one weight", metadata.fontWeight, date.fontWeight)
-        return RowLook(title.color.rounded(), title.fontWeight, metadata.color.rounded(), metadata.fontWeight)
+        assertEquals("author and date share one size and spacing", metadata.metrics(), date.metrics())
+        return RowLook(
+            title.color.rounded(), title.fontWeight, metadata.color.rounded(), metadata.fontWeight,
+            title.metrics(), metadata.metrics(),
+        )
     }
 
     private fun spokenState(state: RowReadState, contentDescription: String? = null): String? {
-        mount(state, contentDescription = contentDescription)
+        rowState = state
+        mount(contentDescription = contentDescription)
         return compose.onNode(hasClickAction()).fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.StateDescription)
     }
 
-    private fun mount(state: RowReadState, unreadBold: Boolean = false, contentDescription: String? = null) {
+    private fun mount(scale: FontScalePreference = FontScalePreference.M, contentDescription: String? = null) {
         compose.setContent {
-            RedfaceTheme(darkTheme = false, amoledTheme = false, dynamicColor = false) {
+            RedfaceTheme(darkTheme = false, reading = ReadingDisplaySettings(fontScale = scale)) {
                 onSurface = MaterialTheme.colorScheme.onSurface
                 onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-                CompositionLocalProvider(LocalForumRowUnreadBold provides unreadBold) {
+                CompositionLocalProvider(LocalForumRowTextSettings provides settings) {
                     ForumListRow(
                         title = TITLE,
                         metadata = FlagMetadata(start = AUTHOR, end = DATE),
-                        readState = state,
+                        readState = rowState,
                         onClick = {},
                         contentDescription = contentDescription,
                     )
@@ -131,11 +184,17 @@ class ForumListRowReadStateTest {
     /** Colours keep 8 bits per channel: compare the opacity at that precision. */
     private fun Color.rounded(): Float = Math.round(alpha * 100) / 100f
 
+    private fun TextStyle.metrics() = Metrics(fontSize, lineHeight, letterSpacing)
+
+    private data class Metrics(val size: TextUnit, val lineHeight: TextUnit, val letterSpacing: TextUnit)
+
     private data class RowLook(
         val titleAlpha: Float,
         val titleWeight: FontWeight?,
         val metadataAlpha: Float,
         val metadataWeight: FontWeight?,
+        val title: Metrics = Metrics(14.sp, 20.sp, 0.25.sp),
+        val metadata: Metrics = Metrics(11.sp, 16.sp, 0.5.sp),
     )
 
     private companion object {

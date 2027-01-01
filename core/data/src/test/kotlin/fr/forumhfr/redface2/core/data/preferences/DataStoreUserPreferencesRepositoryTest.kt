@@ -19,6 +19,7 @@ import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
@@ -42,6 +43,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrap
 import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.domain.upload.UploadProviderId
 import fr.forumhfr.redface2.core.model.editor.EditorImageInsert
 import fr.forumhfr.redface2.core.model.editor.EditorPreviewDirection
@@ -645,30 +647,76 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
-    fun `unreadBold defaults to false on an empty store`() = runTest(dispatcher) {
-        repository.observeFlagsViewSettings(FlagType.CYAN).test {
-            assertEquals(false, awaitItem().unreadBold)
-            cancelAndIgnoreRemainingEvents()
-        }
+    fun `row text defaults to the standard style and normal titles`() = runTest(dispatcher) {
+        val settings = repository.observeFlagsViewSettings(FlagType.CYAN).first()
+        assertEquals(ForumRowTextStyle.STANDARD, settings.textStyle)
+        assertEquals(UnreadTitleWeight.NORMAL, settings.unreadTitles)
     }
 
     @Test
-    fun `setFlagsUnreadBold holds for every tab, per-tab settings included`() = runTest(dispatcher) {
-        // #1824 GLOBAL: written once, observed on any tab type and on both resolution paths.
-        repository.setFlagsUnreadBold(true)
-        repository.observeFlagsViewSettings(FlagType.RED).test {
-            assertEquals(true, awaitItem().unreadBold)
-            cancelAndIgnoreRemainingEvents()
+    fun `the old bold switch applies to every tab even with per-tab grouping`() = runTest(dispatcher) {
+        dataStore.edit { it[booleanPreferencesKey("flags_unread_bold")] = true }
+        repository.setFlagsGroupByCategoryForType(FlagType.RED, false)
+        assertRowTextOnEveryTab(ForumRowTextStyle.STANDARD, UnreadTitleWeight.BOLD)
+        repository.setFlagsTextStyle(ForumRowTextStyle.REDFACE1)
+        assertRowTextOnEveryTab(ForumRowTextStyle.REDFACE1, UnreadTitleWeight.BOLD)
+    }
+
+    @Test
+    fun `the old switch turned off keeps normal titles`() = runTest(dispatcher) {
+        dataStore.edit { it[booleanPreferencesKey("flags_unread_bold")] = false }
+        assertEquals(UnreadTitleWeight.NORMAL, repository.observeFlagsViewSettings(FlagType.RED).first().unreadTitles)
+    }
+
+    @Test
+    fun `choosing normal retires the old bold switch for good`() = runTest(dispatcher) {
+        val legacy = booleanPreferencesKey("flags_unread_bold")
+        dataStore.edit { it[legacy] = true }
+        repository.setFlagsUnreadTitles(UnreadTitleWeight.NORMAL)
+
+        val saved = dataStore.data.first()
+        assertNull(saved[legacy])
+        assertEquals("NORMAL", saved[stringPreferencesKey("flags_unread_titles")])
+        val reopened = repositoryWith(dataStore).observeFlagsViewSettings(FlagType.CYAN).first()
+        assertEquals(UnreadTitleWeight.NORMAL, reopened.unreadTitles)
+    }
+
+    @Test
+    fun `unknown row text values fall back to the standard style and the old switch`() = runTest(dispatcher) {
+        dataStore.edit {
+            it[stringPreferencesKey("flags_text_style")] = "UNKNOWN"
+            it[stringPreferencesKey("flags_unread_titles")] = "UNKNOWN"
         }
-        repository.setFlagsPerTabOverride(true)
-        repository.observeFlagsViewSettings(FlagType.FAVORITE).test {
-            assertEquals(true, awaitItem().unreadBold)
-            cancelAndIgnoreRemainingEvents()
-        }
-        repository.setFlagsUnreadBold(false)
-        repository.observeFlagsViewSettings(FlagType.CYAN).test {
-            assertEquals(false, awaitItem().unreadBold)
-            cancelAndIgnoreRemainingEvents()
+        val settings = repository.observeFlagsViewSettings(FlagType.FAVORITE)
+        assertEquals(ForumRowTextStyle.STANDARD, settings.first().textStyle)
+        assertEquals(UnreadTitleWeight.NORMAL, settings.first().unreadTitles)
+
+        dataStore.edit { it[booleanPreferencesKey("flags_unread_bold")] = true }
+        assertEquals(UnreadTitleWeight.BOLD, settings.first().unreadTitles)
+        dataStore.edit { it[stringPreferencesKey("flags_unread_titles")] = "MEDIUM" }
+        assertEquals(UnreadTitleWeight.MEDIUM, settings.first().unreadTitles)
+    }
+
+    @Test
+    fun `row text choices persist independently of each other and per-tab grouping`() = runTest(dispatcher) {
+        repository.setFlagsGroupByCategoryForType(FlagType.RED, false)
+        repository.setFlagsTextStyle(ForumRowTextStyle.PROMINENT_TITLES)
+        repository.setFlagsUnreadTitles(UnreadTitleWeight.MEDIUM)
+        assertRowTextOnEveryTab(ForumRowTextStyle.PROMINENT_TITLES, UnreadTitleWeight.MEDIUM)
+
+        repository.setFlagsUnreadTitles(UnreadTitleWeight.BOLD)
+        repository.setFlagsTextStyle(ForumRowTextStyle.REDFACE1)
+        assertRowTextOnEveryTab(ForumRowTextStyle.REDFACE1, UnreadTitleWeight.BOLD)
+    }
+
+    private suspend fun assertRowTextOnEveryTab(style: ForumRowTextStyle, weight: UnreadTitleWeight) {
+        for (perTab in listOf(false, true)) {
+            repository.setFlagsPerTabOverride(perTab)
+            for (type in FlagType.entries) {
+                val settings = repository.observeFlagsViewSettings(type).first()
+                assertEquals("$type perTab=$perTab", style, settings.textStyle)
+                assertEquals("$type perTab=$perTab", weight, settings.unreadTitles)
+            }
         }
     }
 

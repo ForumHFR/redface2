@@ -23,6 +23,7 @@ import fr.forumhfr.redface2.core.domain.flags.FlagsResult
 import fr.forumhfr.redface2.core.domain.flags.FlagCategoryCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagCoverage
 import fr.forumhfr.redface2.core.domain.flags.FlagRefreshStatus
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.stats.NetworkAction
 import fr.forumhfr.redface2.core.domain.stats.NetworkActionRecorder
@@ -59,6 +60,7 @@ import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteSnapshot
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteTopic
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.domain.upload.UploadProviderId
@@ -2173,7 +2175,7 @@ class FlagsViewModelTest {
             // (#728) then saw the flag glyph and the bar reappear the moment they landed on DT/Super. The
             // fix resolves the appearance fields via observeFlagsViewSettings(CYAN) and only overwrites the
             // group/hide pair + an inert unreadOnly. This pins that the globals (here: flagGlyphStyle,
-            // showLoadingBar and #1824 unreadBold) survive, while group/hide mirror the globals and
+            // showLoadingBar, textStyle and unreadTitles) survive, while group/hide mirror the globals and
             // unreadOnly is false.
             val flags = FakeFlagRepository()
             val forum = FakeForumRepository(catIds = listOf(1))
@@ -2185,8 +2187,9 @@ class FlagsViewModelTest {
                 flagGlyphStyle = FlagGlyphStyle.Dot,
                 showLoadingBar = false,
             )
-            prefs.setFlagsUnreadBold(true)
             val vm = viewModel(auth, flags, forum, prefs)
+            vm.setFlagsTextStyle(ForumRowTextStyle.PROMINENT_TITLES)
+            vm.setFlagsUnreadTitles(UnreadTitleWeight.MEDIUM)
 
             // Read the RESOLVED current value after the scheduler settles rather than awaiting
             // separate Turbine emissions: DT and Super (both flagType == null) resolve to an
@@ -2196,14 +2199,16 @@ class FlagsViewModelTest {
             val cyan = vm.flagsViewSettings.value
             assertEquals(FlagGlyphStyle.Dot, cyan.flagGlyphStyle)
             assertEquals(false, cyan.showLoadingBar)
-            assertTrue(cyan.unreadBold)
+            assertEquals(ForumRowTextStyle.PROMINENT_TITLES, cyan.textStyle)
+            assertEquals(UnreadTitleWeight.MEDIUM, cyan.unreadTitles)
 
             vm.selectTab(FlagTab.Dt)
             advanceUntilIdle()
             val dt = vm.flagsViewSettings.value
             assertEquals("DT must keep glyph = Dot, not reset to Flag", FlagGlyphStyle.Dot, dt.flagGlyphStyle)
             assertEquals("DT must keep the loading bar OFF, not reappear", false, dt.showLoadingBar)
-            assertTrue("DT must keep bold unread titles", dt.unreadBold)
+            assertEquals(ForumRowTextStyle.PROMINENT_TITLES, dt.textStyle)
+            assertEquals(UnreadTitleWeight.MEDIUM, dt.unreadTitles)
             assertFalse("DT mirrors the global flat layout", dt.groupByCategory)
             assertTrue("DT mirrors the global hide-read", dt.hideReadCategories)
             assertFalse("DT carries an inert unreadOnly (no list to filter)", dt.unreadOnly)
@@ -2213,7 +2218,8 @@ class FlagsViewModelTest {
             val sup = vm.flagsViewSettings.value
             assertEquals("Super must keep glyph = Dot", FlagGlyphStyle.Dot, sup.flagGlyphStyle)
             assertEquals("Super must keep the loading bar OFF", false, sup.showLoadingBar)
-            assertTrue("Super must keep bold unread titles", sup.unreadBold)
+            assertEquals(ForumRowTextStyle.PROMINENT_TITLES, sup.textStyle)
+            assertEquals(UnreadTitleWeight.MEDIUM, sup.unreadTitles)
             assertFalse("Super mirrors the global flat layout", sup.groupByCategory)
             assertTrue("Super mirrors the global hide-read", sup.hideReadCategories)
             assertFalse("Super carries an inert unreadOnly", sup.unreadOnly)
@@ -4135,7 +4141,8 @@ class FlagsViewModelTest {
         private val funnyEmpty = MutableStateFlow(funnyEmptyState)
         private val glyphStyle = MutableStateFlow(flagGlyphStyle)
         private val loadingBar = MutableStateFlow(showLoadingBar)
-        private val unreadBold = MutableStateFlow(false)
+        private val textStyle = MutableStateFlow(ForumRowTextStyle.STANDARD)
+        private val unreadTitles = MutableStateFlow(UnreadTitleWeight.NORMAL)
         private val perTypeGroup: Map<FlagType, MutableStateFlow<Boolean?>> =
             FlagType.entries.associateWith { MutableStateFlow<Boolean?>(null) }
         private val perTypeHide: Map<FlagType, MutableStateFlow<Boolean?>> =
@@ -4195,12 +4202,19 @@ class FlagsViewModelTest {
                 }
             }
             // #603 audit — fold in the GLOBAL appearance fields the DT/Super path must preserve.
-            val appearance = combine(markerStyle, glyphStyle, loadingBar, unreadBold) { marker, glyph, bar, bold ->
+            val appearance = combine(
+                markerStyle,
+                glyphStyle,
+                loadingBar,
+                textStyle,
+                unreadTitles,
+            ) { marker, glyph, bar, style, weight ->
                 FlagsViewSettings(
                     markerStyle = marker,
                     flagGlyphStyle = glyph,
                     showLoadingBar = bar,
-                    unreadBold = bold,
+                    textStyle = style,
+                    unreadTitles = weight,
                 )
             }
             return combine(
@@ -4248,8 +4262,11 @@ class FlagsViewModelTest {
         override suspend fun setFlagsSingleLineTitle(enabled: Boolean) = Unit
         override suspend fun setFlagsCategoryBandStyle(style: CategoryBandStyle) = Unit
         override suspend fun setFlagsMarkerBorder(enabled: Boolean) = Unit
-        override suspend fun setFlagsUnreadBold(enabled: Boolean) {
-            unreadBold.value = enabled
+        override suspend fun setFlagsTextStyle(style: ForumRowTextStyle) {
+            textStyle.value = style
+        }
+        override suspend fun setFlagsUnreadTitles(weight: UnreadTitleWeight) {
+            unreadTitles.value = weight
         }
         override suspend fun setFlagsShowLoadingBar(enabled: Boolean) {
             loadingBar.value = enabled

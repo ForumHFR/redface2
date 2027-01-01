@@ -16,6 +16,7 @@ import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryFlagFilter
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshPolicy
 import fr.forumhfr.redface2.core.domain.flags.FlagsRefreshStrategy
@@ -43,6 +44,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.upload.UploadProviderId
 import fr.forumhfr.redface2.core.model.editor.EditorImageInsert
@@ -298,11 +300,17 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         }
     }
 
-    override suspend fun setFlagsUnreadBold(enabled: Boolean) {
-        // #1824 — GLOBAL toggle, a single key (mirrors the marker outline toggle).
+    override suspend fun setFlagsTextStyle(style: ForumRowTextStyle) {
+        persist {
+            dataStore.edit { prefs -> prefs[KEY_FLAGS_TEXT_STYLE] = style.name }
+        }
+    }
+
+    override suspend fun setFlagsUnreadTitles(weight: UnreadTitleWeight) {
         persist {
             dataStore.edit { prefs ->
-                prefs[KEY_FLAGS_UNREAD_BOLD] = enabled
+                prefs[KEY_FLAGS_UNREAD_TITLES] = weight.name
+                prefs.remove(KEY_FLAGS_UNREAD_BOLD)
             }
         }
     }
@@ -1408,8 +1416,8 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val flagGlyphStyle = readFlagGlyphStyle(prefs)
         // #728 — GLOBAL « afficher la barre de chargement » toggle: resolved once, added to both paths.
         val showLoadingBar = prefs[KEY_FLAGS_SHOW_LOADING_BAR] ?: true
-        // #1824 — GLOBAL « unread titles in bold » toggle: resolved once, added to both return paths.
-        val unreadBold = prefs[KEY_FLAGS_UNREAD_BOLD] ?: false
+        val textStyle = readFlagsTextStyle(prefs)
+        val unreadTitles = readFlagsUnreadTitles(prefs)
         if (prefs[KEY_FLAGS_PER_TAB_OVERRIDE] != true) {
             return FlagsViewSettings(
                 groupByCategory = globalGroup,
@@ -1422,7 +1430,8 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                 plusLusIndicatorStyle = plusLusIndicatorStyle,
                 flagGlyphStyle = flagGlyphStyle,
                 showLoadingBar = showLoadingBar,
-                unreadBold = unreadBold,
+                textStyle = textStyle,
+                unreadTitles = unreadTitles,
             )
         }
         return FlagsViewSettings(
@@ -1436,9 +1445,19 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             plusLusIndicatorStyle = plusLusIndicatorStyle,
             flagGlyphStyle = flagGlyphStyle,
             showLoadingBar = showLoadingBar,
-            unreadBold = unreadBold,
+            textStyle = textStyle,
+            unreadTitles = unreadTitles,
         )
     }
+
+    private fun readFlagsTextStyle(prefs: Preferences): ForumRowTextStyle =
+        runCatching { prefs[KEY_FLAGS_TEXT_STYLE]?.let { ForumRowTextStyle.valueOf(it) } }.getOrNull()
+            ?: ForumRowTextStyle.STANDARD
+
+    // Choosing a text style alone must not undo the old bold preference.
+    private fun readFlagsUnreadTitles(prefs: Preferences): UnreadTitleWeight =
+        runCatching { prefs[KEY_FLAGS_UNREAD_TITLES]?.let { UnreadTitleWeight.valueOf(it) } }.getOrNull()
+            ?: if (prefs[KEY_FLAGS_UNREAD_BOLD] == true) UnreadTitleWeight.BOLD else UnreadTitleWeight.NORMAL
 
     /**
      * Reads [KEY_FLAGS_MARKER_STYLE] defensively (#603 PR6): an unknown / corrupt stored value falls
@@ -1513,7 +1532,9 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         val KEY_FLAGS_CATEGORY_BAND_STYLE = stringPreferencesKey("flags_category_band_style")
         // #690 — GLOBAL « marker outline » toggle (thin dark border around the marker).
         val KEY_FLAGS_MARKER_BORDER = booleanPreferencesKey("flags_marker_border")
-        // #1824 — GLOBAL « unread titles in bold » toggle for the Drapeaux rows.
+        val KEY_FLAGS_TEXT_STYLE = stringPreferencesKey("flags_text_style")
+        val KEY_FLAGS_UNREAD_TITLES = stringPreferencesKey("flags_unread_titles")
+        // #1824 — fallback for installs that predate the three weights.
         val KEY_FLAGS_UNREAD_BOLD = booleanPreferencesKey("flags_unread_bold")
         // #728 — GLOBAL « afficher la barre de chargement » toggle (thin top bar on auto / cold loads).
         val KEY_FLAGS_SHOW_LOADING_BAR = booleanPreferencesKey("flags_show_loading_bar")

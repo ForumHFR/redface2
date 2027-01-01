@@ -13,28 +13,35 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.pagesToRead
 import fr.forumhfr.redface2.core.ui.icon.categoryIcon
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.LocalReadingFontScale
 import fr.forumhfr.redface2.core.ui.theme.forumRowTextColors
 
 /**
  * #603 — GLOBAL « single-line topic titles » preference, surfaced as a CompositionLocal so the leaf
  * [ForumListRow] reads it WITHOUT threading the flag through every list composable. Default 2 (the
  * historical 2-line wrap); FlagsRoute provides 1 when the user enables single-line titles. Other
- * [ForumListRow] consumers (forum / search / DT) keep the default unless they provide their own.
+ * [ForumListRow] consumers (forum / search) keep the default unless they provide their own.
  */
 val LocalForumRowTitleMaxLines = compositionLocalOf { 2 }
 
@@ -46,20 +53,23 @@ val LocalForumRowTitleMaxLines = compositionLocalOf { 2 }
  */
 val LocalFlagMarkerBorder = compositionLocalOf { false }
 
-/**
- * #1824 — GLOBAL « unread titles in bold » preference (same pattern as [LocalForumRowTitleMaxLines]).
- * Default `false`: no title is bold and the rows already read are faded. `true` brings back the bold
- * unread titles, and nothing is faded then.
- */
-val LocalForumRowUnreadBold = compositionLocalOf { false }
+/** Global Drapeaux preferences shared by live rows and passive previews, including DT. */
+@Immutable
+data class ForumRowTextSettings(
+    val textStyle: ForumRowTextStyle = ForumRowTextStyle.STANDARD,
+    val unreadTitles: UnreadTitleWeight = UnreadTitleWeight.NORMAL,
+)
+
+/** Other lists keep their original typography and fade read rows. */
+val LocalForumRowTextSettings = compositionLocalOf { ForumRowTextSettings() }
 
 /**
  * Renders one row of the user's drapeaux list.
  *
  * Visual hierarchy mirrors what HFR users have spent ~20 years training their eyes on:
  * a colored dot on the left for the flag type (cyan / red / yellow), the topic title
- * in the dominant slot, and a [metadata] footer line. A topic already read is faded, so the
- * unread ones stand out (#1824); [LocalForumRowUnreadBold] switches to bold unread titles instead.
+ * in the dominant slot, and a [metadata] footer line. [LocalForumRowTextSettings] controls
+ * the typography and unread emphasis. Only [UnreadTitleWeight.BOLD] disables fading for read rows.
  *
  * The footer string is passed in pre-formatted from the caller (`:feature:flags`)
  * because `:core:ui` has no localized resources of its own — keeping the i18n boundary
@@ -204,10 +214,19 @@ fun ForumListRowContent(
 ) {
     // #287 — listing-row vertical rhythm from the density preset (Comfort = 10 dp, the lot A value).
     val m = LocalDisplayMetrics.current
-    val unreadBold = LocalForumRowUnreadBold.current
-    val faded = readState == RowReadState.READ && !unreadBold
-    val textColors = forumRowTextColors(faded, MaterialTheme.colorScheme)
-    val metadataStyle = MaterialTheme.typography.labelSmall
+    val settings = LocalForumRowTextSettings.current
+    val faded = readState == RowReadState.READ && settings.unreadTitles != UnreadTitleWeight.BOLD
+    val scheme = MaterialTheme.colorScheme
+    val textColors = remember(scheme, settings.textStyle, faded) {
+        forumRowTextColors(faded, scheme, settings.textStyle)
+    }
+    val scale = LocalReadingFontScale.current
+    val body = MaterialTheme.typography.bodyMedium
+    val titleStyle = if (settings.textStyle == ForumRowTextStyle.STANDARD) {
+        body
+    } else {
+        body.copy(fontSize = (15 * scale).sp, lineHeight = (20 * scale).sp, letterSpacing = 0.sp)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -240,13 +259,9 @@ fun ForumListRowContent(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = titleStyle,
                     color = textColors.title,
-                    fontWeight = if (unreadBold && readState == RowReadState.UNREAD) {
-                        FontWeight.SemiBold
-                    } else {
-                        FontWeight.Normal
-                    },
+                    fontWeight = settings.titleWeight(readState),
                     // #603 — GLOBAL single-line-title pref via CompositionLocal (default = 2-line wrap).
                     maxLines = LocalForumRowTitleMaxLines.current,
                     overflow = TextOverflow.Ellipsis,
@@ -258,12 +273,38 @@ fun ForumListRowContent(
             // common to the drapeaux / catégorie / recherche / DT lists.
             TopicMetadataLine(
                 metadata = metadata,
-                // Without the bold option titles are regular: a medium weight here would outweigh them.
-                style = if (unreadBold) metadataStyle else metadataStyle.copy(fontWeight = FontWeight.Normal),
+                style = settings.metadataStyle(MaterialTheme.typography.labelSmall, scale),
                 color = textColors.metadata,
             )
         }
     }
+}
+
+private fun ForumRowTextSettings.titleWeight(state: RowReadState): FontWeight {
+    if (state != RowReadState.UNREAD) return FontWeight.Normal
+    return when (unreadTitles) {
+        UnreadTitleWeight.NORMAL -> FontWeight.Normal
+        UnreadTitleWeight.MEDIUM -> FontWeight.Medium
+        UnreadTitleWeight.BOLD -> FontWeight.SemiBold
+    }
+}
+
+private fun ForumRowTextSettings.metadataStyle(label: TextStyle, scale: Float): TextStyle = when (textStyle) {
+    // The old bold option kept labelSmall at its original medium weight, even on read rows.
+    ForumRowTextStyle.STANDARD ->
+        if (unreadTitles == UnreadTitleWeight.BOLD) label else label.copy(fontWeight = FontWeight.Normal)
+    ForumRowTextStyle.PROMINENT_TITLES -> label.copy(
+        fontSize = (12 * scale).sp,
+        lineHeight = (16 * scale).sp,
+        letterSpacing = 0.25.sp,
+        fontWeight = FontWeight.Normal,
+    )
+    ForumRowTextStyle.REDFACE1 -> label.copy(
+        fontSize = (13 * scale).sp,
+        lineHeight = (18 * scale).sp,
+        letterSpacing = 0.sp,
+        fontWeight = FontWeight.Light,
+    )
 }
 
 /**
