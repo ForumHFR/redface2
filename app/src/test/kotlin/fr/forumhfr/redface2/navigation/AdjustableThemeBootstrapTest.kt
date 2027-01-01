@@ -1,6 +1,7 @@
 package fr.forumhfr.redface2.navigation
 
 import android.app.Application
+import android.os.Looper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -33,6 +34,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalTestApi::class)
@@ -103,7 +105,11 @@ class AdjustableThemeBootstrapTest {
             }
             compose.waitForIdle()
             release.complete(Unit)
-            compose.waitUntil(10_000) { hydratedMode != null && hydrated != null }
+            compose.waitUntil(10_000) {
+                // The view model collects on the main looper, which Robolectric only runs on request.
+                shadowOf(Looper.getMainLooper()).idle()
+                hydratedMode != null && hydrated != null
+            }
             assertEquals(firstMode, hydratedMode)
             assertEquals(first, hydrated)
             assertEquals(first, vm.themeColorPreferences.value)
