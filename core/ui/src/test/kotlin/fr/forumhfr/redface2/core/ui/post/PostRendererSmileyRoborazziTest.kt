@@ -122,7 +122,7 @@ class PostRendererSmileyRoborazziTest {
             PostBlock.Paragraph(
                 inlines = listOf(
                     PostInline.Text("Builtin "),
-                    builtin("jap"),
+                    builtin(":o"),
                     PostInline.Text(" (16px) · micro perso "),
                     perso("micro15", microUrl),
                     PostInline.Text(" (15px, jamais upscalé) · perso "),

@@ -259,7 +259,10 @@ class PostRendererLineSpacingTest {
         for (index in 0..1) prose[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(around) }
         for (layout in around) {
             assertEquals(plain.size.height, layout.size.height)
-            for (line in 1 until plain.lineCount) assertEquals(plain.step(line), layout.step(line), 0f)
+            for (line in 0 until plain.lineCount) {
+                assertEquals(plain.getLineBaseline(line), layout.getLineBaseline(line), 0f)
+                assertEquals(plain.lineHeight(line), layout.lineHeight(line), 0f)
+            }
         }
     }
 

@@ -104,7 +104,7 @@ Les dépôts en cylindre (`MPStorage2`, `hfr-redflag`) sont des **dépendances e
   `:app` avec `AnimatedImageDecoder.Factory()` pour les GIF animés. Les dimensions intrinsèques
   ont remplacé les formats fixes pour les smileys perso (#175, PR #222) et les images `[img]`
   dans le texte (#224). Les médias s’alignent sur le bas du texte (`TextBottom`). Seule la ligne
-  qui accueille un média trop haut grandit (#1830). Voir [Smileys]({{ site.baseurl }}/specs/protocol-hfr#smileys).
+  qui accueille un média trop haut grandit (#1830), sauf deux cas rares. Voir [Smileys]({{ site.baseurl }}/specs/protocol-hfr#smileys).
 - [x] **Réglage largeur maximale des images (#991, Phase 4)** — choix `90 %` / `95 %` (défaut) /
   `99 %` / `100 %` dans Réglages → Affichage, persisté en DataStore. Le défaut conserve le cap
   historique `0,95 × conteneur`; la valeur passe par `RedfaceTheme` / `LocalPostImageMaxWidth` et

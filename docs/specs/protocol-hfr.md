@@ -937,6 +937,8 @@ Deux sources distinctes :
   `bodyMedium` entre les coupures possibles, avant les styles de l’auteur. Pour limiter le coût,
   ces plages couvrent au plus 400 caractères en début de paragraphe et après chaque média.
   Elles s’arrêtent au premier saut de ligne explicite, qui réinitialise déjà les métriques.
+  Deux cas rares restent : une ligne de plus de 400 caractères, et un mot plus long que la ligne,
+  collé à un grand smiley. La ligne suivante garde alors la hauteur du smiley.
   Dans ces paragraphes, l’espace en plus se place au-dessus du texte (`Alignment.Bottom`) : un smiley
   de 20 sp tient ainsi dans une ligne de 20 sp. Le rognage `Trim.Both` reste celui du texte seul.
   Les smileys intégrés ont une taille connue

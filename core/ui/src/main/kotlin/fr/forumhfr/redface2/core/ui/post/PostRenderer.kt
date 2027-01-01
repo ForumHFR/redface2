@@ -618,6 +618,9 @@ private const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineC
  *
  * Use the text layout's [locale] for break opportunities. Keep each placeholder atomic even when
  * its alternative text contains spaces, and restart the window at its end to avoid duplicate spans.
+ *
+ * Known gap: a word wider than the line, glued to a tall placeholder, offers no break to split its run.
+ * Its second line then inherits the placeholder's height. Fixing it would need a second text layout.
  */
 internal fun AnnotatedString.withLineMetricRuns(letterSpacing: TextUnit, locale: Locale): AnnotatedString {
     val media = getStringAnnotations(INLINE_CONTENT_TAG, 0, length)
@@ -629,12 +632,13 @@ internal fun AnnotatedString.withLineMetricRuns(letterSpacing: TextUnit, locale:
     return buildAnnotatedString {
         fun addWindow(from: Int, until: Int) {
             val limit = minOf(from + LINE_METRIC_WINDOW, until)
-            val newline = source.text.indexOf('\n', startIndex = from)
+            // Bounded: every media opens a window, and a post can hold dozens of them.
+            val newline = (from until limit).firstOrNull { source[it] == '\n' }
             val stop = when (newline) {
+                null -> limit
                 from -> from
                 // Left out of its word's run, a newline is measured alone, with a fallback font's metrics.
-                in from until limit -> newline + 1
-                else -> limit
+                else -> newline + 1
             }
             fun nextEnd(start: Int) = if (start < stop) minOf(breaks.following(start), until) else BreakIterator.DONE
 
