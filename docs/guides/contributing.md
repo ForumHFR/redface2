@@ -134,6 +134,12 @@ Le projet utilisera un **Gradle version catalog** (`gradle/libs.versions.toml`) 
 
 **Pourquoi pas de tableau de versions exact ici** : une doc qui liste `kotlin = "2.3.20"` dérive en 3 mois. La source unique est le fichier `libs.versions.toml` du repo, interrogeable aussi via Context7/Docfork (cf. [#19](https://github.com/ForumHFR/redface2/issues/19)) pour générer du code aligné avec les APIs stables courantes.
 
+Pour les outils de compilation (AGP, Kotlin, KSP, Hilt, Gradle), **une montée par PR**.
+Lire les notes de version et les tickets ouverts pour la version visée et les suivantes.
+Fusionner au plus tôt **21 jours après la sortie stable**, sauf si la version corrige un défaut qui touche le projet.
+KSP 2.3.13, fusionnée 8 jours après sa sortie ([#1549](https://github.com/ForumHFR/redface2/pull/1549)), perdait des modules Hilt par intermittence : une version dev plantait au lancement.
+Les versions en attente et leurs conditions de levée figurent dans `.github/dependabot.yml`, que Dependabot lit sur `main`.
+
 ### MCP documentaire optionnel
 
 Pour les contributeurs qui travaillent avec un agent IA, l'outil recommandé par défaut est **Context7**. **Docfork** reste un fallback crédible si votre client l'intègre mieux. Aucun des deux n'est un prérequis du projet.
