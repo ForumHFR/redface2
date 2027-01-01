@@ -244,6 +244,19 @@ class PostRendererLineSpacingTest {
     }
 
     @Test
+    fun `a smiley right before a hard break keeps the step and the outer trim`() = forEachSize { plain ->
+        // The usual shape of a post: the newline follows the sprite directly and cannot join a word's run.
+        for (media in listOf(smile, micro, image)) {
+            val middle = render(PostInline.Text("one\ntwo\na "), media, PostInline.Text("\nfour\nfive"))
+            assertSpacing(plain, middle, 2 to media)
+            val first = render(media, PostInline.Text("\ntwo\nthree\nfour\nfive"))
+            assertSpacing(plain, first, 0 to media)
+            val last = render(PostInline.Text("one\ntwo\nthree\nfour\n"), media)
+            assertSpacing(plain, last, 4 to media)
+        }
+    }
+
+    @Test
     fun `wrapped text on both sides of block images keeps the plain layout`() {
         val words = PostInline.Text("some words ".repeat(18).trim())
         val plain = render(words)
