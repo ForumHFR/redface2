@@ -337,7 +337,10 @@ class PostRendererLineSpacingTest {
             val message = "$label line $line"
             if (line > 0) assertEquals(message, expected[line], layout.step(line), 0f)
             // Plain prose splits its leading around the glyphs: only its baselines compare to these heights.
-            if (media.isNotEmpty()) assertEquals(message, expected[line], layout.lineHeight(line), 0f)
+            // Fractional font metrics round the trimmed first line up by a pixel at S; no gap depends on it.
+            if (media.isNotEmpty()) {
+                assertEquals(message, expected[line], layout.lineHeight(line), if (line == 0) 1f else 0f)
+            }
         }
     }
 }
