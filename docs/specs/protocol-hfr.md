@@ -923,15 +923,18 @@ Deux sources distinctes :
   `67×50` (1142), puis beaucoup de variantes `W×50`; les micro-smileys existent aussi (`15×15`
   701, `19×19` 399, `16×16` 206). **Depuis #175 (Phase 2F, PR #222), RF2 fait du rendu
   INTRINSÈQUE** (`:core:ui` `PostMediaDisplayPolicy`), plus de bucket fixe : la taille native du
-  smiley est **mesurée** via Coil (`ImageLoader.execute()` + `IntrinsicMediaSizeCache`) et
+  smiley perso est **mesurée** via Coil (`ImageLoader.execute()` + `IntrinsicMediaSizeCache`) et
   appliquée **sans upscale** — un sprite `15×15` reste `15×15` (comme le rendu web HFR, qui montre
   l'`<img>` à sa taille native sous `img { max-width: 90% }`). Caps : **absolu `70 sp` hauteur /
   `240 sp` largeur** (`SMILEY_MAX_HEIGHT_SP` / `SMILEY_MAX_WIDTH_SP`, `intrinsicSmileyDisplaySize`)
   puis **relatif `0,9 × largeur du conteneur`** (`SMILEY_RELATIVE_MAX_WIDTH_FRACTION` via
-  `BoxWithConstraints`, réplique le `max-width:90%` de RF1). Alignement **`AboveBaseline`** +
-  `lineHeight` libérée (`TextUnit.Unspecified`) pour laisser la ligne **croître** au lieu de
-  chevaucher (corrige le bug #129). Cold-fallback avant mesure : builtin `16×16`
-  (`builtinPreseedSize`), perso `70×50` (`persoColdFallbackSize`). L'enfant `AsyncImage` suit le
+  `BoxWithConstraints`, réplique le `max-width:90%` de RF1). Les smileys et les images dans le
+  texte s’alignent sur le bas du texte (`TextBottom`). L’interligne reste celui de `bodyMedium`
+  (20 sp par défaut). Avec `LineHeightStyle.Mode.PerLine`, seule la ligne qui contient un média
+  trop haut grandit pour éviter le chevauchement (#129, #1830). L’alignement `Proportional` et
+  le rognage `Trim.Both` restent ceux du texte seul. Les smileys intégrés ont une taille connue
+  (`builtinSmileySize`), `16×16` par défaut et `20×20` pour `:jap:`. Avant mesure, un smiley perso
+  réserve `70×50` (`persoColdFallbackSize`). L'enfant `AsyncImage` suit le
   placeholder `sp` via `Modifier.fillMaxSize()` (accessibilité `fontScale`), `ContentScale.Fit`.
   *Avant #175 (Phase 1) : bucket fixe (builtin 18×18, perso 70×50, `Fit`, upscale des
   micro-smileys) — remplacé car peu fidèle au web.* Les images inline `[img]` ont ensuite migré
