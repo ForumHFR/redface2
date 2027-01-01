@@ -1,8 +1,9 @@
 package fr.forumhfr.redface2.core.domain.preferences
 
 /**
- * Resolved Drapeaux view layout for one tab (#309). Bundles the two persisted toggles the Flags
- * screen consumes:
+ * Resolved Drapeaux layout for one tab (#309), with the same appearance on every tab.
+ * [textStyle] and [unreadTitles] apply independently, including on DT and Super.
+ * Only these fields can vary by tab:
  *
  * - [groupByCategory] — group flags by forum category (sticky bands) vs. the legacy flat list.
  * - [hideReadCategories] — trim categories without an unread flag in the grouped view (no effect
@@ -57,7 +58,12 @@ data class FlagsViewSettings(
     // always signalled by the redface puck regardless). Default true (keep the bar). Not subject to the
     // per-tab override (like [markerStyle]). Carried on every resolution path.
     val showLoadingBar: Boolean = true,
-    // #1824 — GLOBAL: bold unread titles instead of faded read rows. Default false (faded read rows).
-    // Not subject to the per-tab override (like [markerStyle]). Carried on every resolution path.
-    val unreadBold: Boolean = false,
+    val textStyle: ForumRowTextStyle = ForumRowTextStyle.STANDARD,
+    val unreadTitles: UnreadTitleWeight = UnreadTitleWeight.NORMAL,
 )
+
+/** The title and metadata share a preset so their relative emphasis survives reading size changes. */
+enum class ForumRowTextStyle { STANDARD, PROMINENT_TITLES, REDFACE1 }
+
+/** Only [BOLD] keeps read rows at full strength, preserving the former bold option. */
+enum class UnreadTitleWeight { NORMAL, MEDIUM, BOLD }

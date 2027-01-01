@@ -115,7 +115,7 @@ private inline fun Color.towards(limit: Color, enough: (Color) -> Boolean): Colo
     return limit
 }
 
-private fun contrast(first: Color, second: Color): Float {
+internal fun contrast(first: Color, second: Color): Float {
     val a = first.luminance() + CONTRAST_OFFSET
     val b = second.luminance() + CONTRAST_OFFSET
     return maxOf(a, b) / minOf(a, b)

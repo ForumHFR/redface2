@@ -152,12 +152,11 @@ interface UserPreferencesRepository {
      */
     suspend fun setFlagsMarkerBorder(enabled: Boolean)
 
-    /**
-     * Persists the GLOBAL « unread titles in bold » toggle (#1824). Like [setFlagsMarkerStyle] it is
-     * NOT subject to [observeFlagsPerTabOverride]; surfaced through [observeFlagsViewSettings]
-     * ([FlagsViewSettings.unreadBold]). Defaults to `false` (read rows are faded) until the first call.
-     */
-    suspend fun setFlagsUnreadBold(enabled: Boolean)
+    /** Sets [FlagsViewSettings.textStyle] for every tab, independently of [observeFlagsPerTabOverride]. */
+    suspend fun setFlagsTextStyle(style: ForumRowTextStyle)
+
+    /** Sets [FlagsViewSettings.unreadTitles] for every tab, replacing the former bold toggle. */
+    suspend fun setFlagsUnreadTitles(weight: UnreadTitleWeight)
 
     /**
      * Persists the GLOBAL « +lus » indicator style (#661/#603): the shape and place of the read-items

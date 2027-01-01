@@ -20,7 +20,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.Flag
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.testing.captureRoboImage
@@ -96,7 +98,7 @@ class FlagItemRefonteRoborazziTest {
         }
     }
 
-    /** #1824 — default look: unread, read, then a stale position, which must not look read. */
+    /** #1824 — a stale position must remain distinct from a read row in every fading style. */
     @Composable
     private fun ReadStates() {
         Column(Modifier.fillMaxSize()) {
@@ -173,6 +175,37 @@ class FlagItemRefonteRoborazziTest {
     }
 
     @Test
+    fun prominentTitlesLight() = captureText(ForumRowTextStyle.PROMINENT_TITLES, dark = false)
+
+    @Test
+    fun prominentTitlesDark() = captureText(ForumRowTextStyle.PROMINENT_TITLES, dark = true)
+
+    @Test
+    fun prominentTitlesAmoled() = captureText(ForumRowTextStyle.PROMINENT_TITLES, dark = true, amoled = true)
+
+    @Test
+    fun redface1Light() = captureText(ForumRowTextStyle.REDFACE1, dark = false)
+
+    @Test
+    fun redface1Dark() = captureText(ForumRowTextStyle.REDFACE1, dark = true)
+
+    @Test
+    fun redface1Amoled() = captureText(ForumRowTextStyle.REDFACE1, dark = true, amoled = true)
+
+    private fun captureText(style: ForumRowTextStyle, dark: Boolean, amoled: Boolean = false) {
+        val theme = when {
+            amoled -> "amoled"
+            dark -> "dark"
+            else -> "light"
+        }
+        capture(dark, amoled, name = "flags_text_${style.name.lowercase()}_$theme") {
+            CompositionLocalProvider(LocalForumRowTextSettings provides ForumRowTextSettings(textStyle = style)) {
+                ReadStates()
+            }
+        }
+    }
+
+    @Test
     fun pastilleRowsLight() {
         capture(darkTheme = false, amoled = false, name = "flags_pastille_row_light", content = { PastilleRows() })
     }
@@ -226,7 +259,8 @@ class FlagItemRefonteRoborazziTest {
         name: String,
         // #1824 — these references predate the fading: they pin the « unread in bold » option.
         content: @Composable () -> Unit = {
-            CompositionLocalProvider(LocalForumRowUnreadBold provides true) { Showcase() }
+            val text = ForumRowTextSettings(unreadTitles = UnreadTitleWeight.BOLD)
+            CompositionLocalProvider(LocalForumRowTextSettings provides text) { Showcase() }
         },
     ) {
         composeTestRule.setContent {

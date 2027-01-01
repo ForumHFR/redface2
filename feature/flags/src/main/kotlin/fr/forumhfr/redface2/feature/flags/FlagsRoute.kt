@@ -114,9 +114,10 @@ import fr.forumhfr.redface2.core.ui.FlagItemLongPress
 import fr.forumhfr.redface2.core.ui.FlagMetadata
 import fr.forumhfr.redface2.core.ui.ForumListRow
 import fr.forumhfr.redface2.core.ui.ForumListRowGeometry
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder
+import fr.forumhfr.redface2.core.ui.LocalForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.LocalForumRowTitleMaxLines
-import fr.forumhfr.redface2.core.ui.LocalForumRowUnreadBold
 import fr.forumhfr.redface2.core.ui.R as CoreUiR
 import fr.forumhfr.redface2.core.ui.error.sharedLabelResOrNull
 import fr.forumhfr.redface2.core.ui.formatLastReplyTimestamp
@@ -541,9 +542,10 @@ fun FlagsRoute(
                                 // #690 — marker outline (GLOBAL pref); the leaf FlagMarker reads this local,
                                 // same no-threading pattern as the single-line titles above.
                                 LocalFlagMarkerBorder provides flagsViewSettings.markerBorder,
-                                // #1824 — bold unread titles instead of faded read rows (GLOBAL pref),
-                                // same no-threading pattern; the swipe previews read it too.
-                                LocalForumRowUnreadBold provides flagsViewSettings.unreadBold,
+                                LocalForumRowTextSettings provides ForumRowTextSettings(
+                                    flagsViewSettings.textStyle,
+                                    flagsViewSettings.unreadTitles,
+                                ),
                                 LocalFlagsMarkerStyle provides flagsViewSettings.markerStyle,
                             ) {
                                 AuthenticatedBody(
@@ -622,7 +624,8 @@ fun FlagsRoute(
                 onMarkerStyleChange = viewModel::setFlagsMarkerStyle,
                 onMarkerBorderChange = viewModel::setFlagsMarkerBorder,
                 onSingleLineTitleChange = viewModel::setFlagsSingleLineTitle,
-                onUnreadBoldChange = viewModel::setFlagsUnreadBold,
+                onTextStyleChange = viewModel::setFlagsTextStyle,
+                onUnreadTitlesChange = viewModel::setFlagsUnreadTitles,
                 onCategoryBandStyleChange = viewModel::setFlagsCategoryBandStyle,
                 onPlusLusIndicatorStyleChange = viewModel::setFlagsPlusLusIndicatorStyle,
                 onGlyphStyleChange = viewModel::setFlagsGlyphStyle,
@@ -863,7 +866,7 @@ internal fun flagsSearchEnabled(authState: AuthState?, tab: FlagTab): Boolean =
     }
 
 // #603 — extracted so the single-line-title branch doesn't count against FlagsRoute's cyclomatic budget.
-private fun flagTitleMaxLines(singleLineTitle: Boolean): Int = if (singleLineTitle) 1 else 2
+internal fun flagTitleMaxLines(singleLineTitle: Boolean): Int = if (singleLineTitle) 1 else 2
 
 // #603 — arm the display-settings sheet only on a configurable tab. Extracted (like barLoadingGated) so
 // its `if` stays off FlagsRoute's cyclomatic budget (already at the detekt threshold of 15). Defensive

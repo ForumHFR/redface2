@@ -1,28 +1,37 @@
 package fr.forumhfr.redface2.feature.flags
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -30,8 +39,22 @@ import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
+import fr.forumhfr.redface2.core.model.FlagType
+import fr.forumhfr.redface2.core.ui.FlagItemDivider
+import fr.forumhfr.redface2.core.ui.FlagMarker
+import fr.forumhfr.redface2.core.ui.FlagMetadata
+import fr.forumhfr.redface2.core.ui.ForumListRowContent
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
+import fr.forumhfr.redface2.core.ui.LocalFlagMarkerBorder
+import fr.forumhfr.redface2.core.ui.LocalForumRowTextSettings
+import fr.forumhfr.redface2.core.ui.LocalForumRowTitleMaxLines
+import fr.forumhfr.redface2.core.ui.PagesToReadPill
+import fr.forumhfr.redface2.core.ui.RowReadState
+import fr.forumhfr.redface2.core.ui.icon.categoryIcon
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import kotlinx.coroutines.launch
@@ -54,7 +77,8 @@ internal data class FlagsViewSettingsActions(
     val onMarkerStyleChange: (MarkerStyle) -> Unit,
     val onMarkerBorderChange: (Boolean) -> Unit,
     val onSingleLineTitleChange: (Boolean) -> Unit,
-    val onUnreadBoldChange: (Boolean) -> Unit,
+    val onTextStyleChange: (ForumRowTextStyle) -> Unit,
+    val onUnreadTitlesChange: (UnreadTitleWeight) -> Unit,
     val onCategoryBandStyleChange: (CategoryBandStyle) -> Unit,
     val onPlusLusIndicatorStyleChange: (PlusLusIndicatorStyle) -> Unit,
     val onGlyphStyleChange: (FlagGlyphStyle) -> Unit,
@@ -205,6 +229,47 @@ private fun ListAppearanceSettings(settings: FlagsViewSettings, actions: FlagsVi
         stringResource(R.string.flags_view_settings_list_section),
         stringResource(R.string.flags_view_settings_list_section_description),
     )
+    ListAppearancePreview(settings)
+    RadioSetting(
+        title = stringResource(R.string.flags_view_settings_text_style_title),
+        description = stringResource(R.string.flags_view_settings_text_style_description),
+        options = listOf(
+            RedfaceSettingsChoice(
+                ForumRowTextStyle.STANDARD,
+                stringResource(R.string.flags_view_settings_text_style_standard),
+            ),
+            RedfaceSettingsChoice(
+                ForumRowTextStyle.PROMINENT_TITLES,
+                stringResource(R.string.flags_view_settings_text_style_prominent),
+            ),
+            RedfaceSettingsChoice(
+                ForumRowTextStyle.REDFACE1,
+                stringResource(R.string.flags_view_settings_text_style_redface1),
+            ),
+        ),
+        selected = settings.textStyle,
+        onSelected = actions.onTextStyleChange,
+    )
+    RadioSetting(
+        title = stringResource(R.string.flags_view_settings_unread_titles_title),
+        description = stringResource(R.string.flags_view_settings_unread_titles_description),
+        options = listOf(
+            RedfaceSettingsChoice(
+                UnreadTitleWeight.NORMAL,
+                stringResource(R.string.flags_view_settings_unread_titles_normal),
+            ),
+            RedfaceSettingsChoice(
+                UnreadTitleWeight.MEDIUM,
+                stringResource(R.string.flags_view_settings_unread_titles_medium),
+            ),
+            RedfaceSettingsChoice(
+                UnreadTitleWeight.BOLD,
+                stringResource(R.string.flags_view_settings_unread_titles_bold),
+            ),
+        ),
+        selected = settings.unreadTitles,
+        onSelected = actions.onUnreadTitlesChange,
+    )
     ChoiceSetting(
         title = stringResource(R.string.flags_view_settings_marker_title),
         description = stringResource(R.string.flags_view_settings_marker_description),
@@ -228,12 +293,6 @@ private fun ListAppearanceSettings(settings: FlagsViewSettings, actions: FlagsVi
         checked = settings.singleLineTitle,
         onCheckedChange = actions.onSingleLineTitleChange,
     )
-    ViewSettingsSwitchRow(
-        title = stringResource(R.string.flags_view_settings_unread_bold_title),
-        description = stringResource(R.string.flags_view_settings_unread_bold_description),
-        checked = settings.unreadBold,
-        onCheckedChange = actions.onUnreadBoldChange,
-    )
     ChoiceSetting(
         title = stringResource(R.string.flags_view_settings_band_title),
         description = stringResource(R.string.flags_view_settings_band_description),
@@ -251,6 +310,100 @@ private fun ListAppearanceSettings(settings: FlagsViewSettings, actions: FlagsVi
         // Only the grouped list has bands.
         enabled = settings.groupByCategory,
     )
+}
+
+@Composable
+private fun ListAppearancePreview(settings: FlagsViewSettings) {
+    val description = stringResource(R.string.flags_view_settings_preview)
+    val shape = MaterialTheme.shapes.medium
+    // Neither the sheet nor the Settings page is inside the live list's providers.
+    CompositionLocalProvider(
+        LocalForumRowTextSettings provides ForumRowTextSettings(settings.textStyle, settings.unreadTitles),
+        LocalFlagMarkerBorder provides settings.markerBorder,
+        LocalForumRowTitleMaxLines provides flagTitleMaxLines(settings.singleLineTitle),
+    ) {
+        Column(
+            Modifier
+                .background(MaterialTheme.colorScheme.surface, shape)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                .clearAndSetSemantics { contentDescription = description },
+        ) {
+            PreviewRow(
+                title = stringResource(R.string.flags_view_settings_preview_unread_title),
+                metadata = FlagMetadata(
+                    stringResource(R.string.flags_view_settings_preview_unread_author),
+                    stringResource(R.string.flags_view_settings_preview_unread_date),
+                ),
+                markerStyle = settings.markerStyle,
+                unread = true,
+            )
+            FlagItemDivider()
+            PreviewRow(
+                title = stringResource(R.string.flags_view_settings_preview_read_title),
+                metadata = FlagMetadata(
+                    stringResource(R.string.flags_view_settings_preview_read_author),
+                    stringResource(R.string.flags_view_settings_preview_read_date),
+                ),
+                markerStyle = settings.markerStyle,
+                unread = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewRow(title: String, metadata: FlagMetadata, markerStyle: MarkerStyle, unread: Boolean) {
+    ForumListRowContent(
+        title = title,
+        metadata = metadata,
+        readState = if (unread) RowReadState.UNREAD else RowReadState.READ,
+        leading = {
+            FlagMarker(
+                style = markerStyle,
+                type = FlagType.CYAN,
+                isFavorite = false,
+                hasUnread = unread,
+                categoryIconRes = categoryIcon(if (unread) 16 else 14),
+            )
+        },
+        trailing = if (unread) {
+            { PagesToReadPill(count = 3) }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun <T> RadioSetting(
+    title: String,
+    description: String,
+    options: List<RedfaceSettingsChoice<T>>,
+    selected: T,
+    onSelected: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingLabel(title, description)
+        Column(Modifier.selectableGroup()) {
+            options.forEach { option ->
+                val checked = option.value == selected
+                Row(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .selectable(
+                            selected = checked,
+                            role = Role.RadioButton,
+                            onClick = { onSelected(option.value) },
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = checked, onClick = null)
+                    Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
 }
 
 @Composable

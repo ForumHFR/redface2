@@ -108,7 +108,7 @@ internal fun FlagsViewSettingsPage(
     }
 }
 
-/** What the search of Réglages must answer with this page. `FlagsViewSettingsSearchTest` keeps it complete. */
+/** What the search of Réglages must answer with this page. `FlagsViewSettingsContentTest` keeps it complete. */
 @Composable
 fun flagsViewSettingsSearchTerms(): List<String> =
     VIEW_SETTINGS_SYNONYMS + VIEW_SETTINGS_LABELS.map { stringResource(it) }
@@ -116,6 +116,9 @@ fun flagsViewSettingsSearchTerms(): List<String> =
 private val VIEW_SETTINGS_SYNONYMS = listOf(
     "gras",
     "graisse",
+    "police",
+    "taille",
+    "aperçu",
     "drapal",
     "estomper",
     "+lus",
@@ -125,6 +128,7 @@ private val VIEW_SETTINGS_SYNONYMS = listOf(
     "regroupement",
     "feuille",
     // Former names.
+    "Non-lus en gras",
     "masquer les catégories sans non-lu",
     "réglages différents par onglet",
 )
@@ -140,13 +144,20 @@ private val VIEW_SETTINGS_LABELS = listOf(
     R.string.flags_view_settings_group_title,
     R.string.flags_view_settings_hide_read_title,
     R.string.flags_view_settings_list_section,
+    R.string.flags_view_settings_text_style_title,
+    R.string.flags_view_settings_text_style_standard,
+    R.string.flags_view_settings_text_style_prominent,
+    R.string.flags_view_settings_text_style_redface1,
+    R.string.flags_view_settings_unread_titles_title,
+    R.string.flags_view_settings_unread_titles_normal,
+    R.string.flags_view_settings_unread_titles_medium,
+    R.string.flags_view_settings_unread_titles_bold,
     R.string.flags_view_settings_marker_title,
     R.string.flags_view_settings_marker_stripe,
     R.string.flags_view_settings_marker_pastille,
     R.string.flags_view_settings_marker_dot,
     R.string.flags_view_settings_marker_border_title,
     R.string.flags_view_settings_single_line_title_title,
-    R.string.flags_view_settings_unread_bold_title,
     R.string.flags_view_settings_band_title,
     R.string.flags_view_settings_band_minimal,
     R.string.flags_view_settings_band_soft,

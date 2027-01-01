@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import kotlin.math.max
@@ -21,35 +22,72 @@ import org.junit.Test
 class ForumRowTextColorsTest {
 
     @Test
-    fun `the texts of a read row stay readable in every scheme`() = assertEveryScheme(MIN_TEXT_CONTRAST) { scheme ->
-        val read = forumRowTextColors(faded = true, scheme = scheme)
-        listOf(
-            "title" to contrastRatio(read.title.compositeOver(scheme.surface), scheme.surface),
-            "metadata" to contrastRatio(read.metadata.compositeOver(scheme.surface), scheme.surface),
-        )
+    fun `every style keeps both texts legible and faded titles distinct in every scheme`() {
+        for ((name, scheme) in selectableSchemes) {
+            for (style in ForumRowTextStyle.entries) {
+                val faded = forumRowTextColors(true, scheme, style)
+                val plain = forumRowTextColors(false, scheme, style)
+                val surface = scheme.surface
+                for ((state, colors) in listOf("faded" to faded, "plain" to plain)) {
+                    val title = contrastRatio(colors.title.compositeOver(surface), surface)
+                    val metadata = contrastRatio(colors.metadata.compositeOver(surface), surface)
+                    assertTrue("$name $style $state title $title", title >= MIN_TEXT_CONTRAST)
+                    assertTrue("$name $style $state metadata $metadata", metadata >= MIN_TEXT_CONTRAST)
+                }
+                val gap = contrastRatio(faded.title.compositeOver(surface), plain.title.compositeOver(surface))
+                assertTrue("$name $style read/unread $gap", gap >= MIN_STATE_CONTRAST)
+            }
+        }
     }
 
     @Test
-    fun `a read title is told from an unread one in every scheme`() = assertEveryScheme(MIN_STATE_CONTRAST) { scheme ->
-        val read = forumRowTextColors(faded = true, scheme = scheme).title.compositeOver(scheme.surface)
-        val unread = forumRowTextColors(faded = false, scheme = scheme).title
-        listOf("read/unread title" to contrastRatio(read, unread))
-    }
-
-    @Test
-    fun `a row that is not faded keeps the plain roles`() = selectableSchemes.forEach { (name, scheme) ->
+    fun `standard keeps the original roles and fixed opacities`() = selectableSchemes.forEach { (name, scheme) ->
+        val dark = scheme.surface.luminance() < 0.5f
         assertEquals(
             name,
             ForumRowTextColors(title = scheme.onSurface, metadata = scheme.onSurfaceVariant),
-            forumRowTextColors(faded = false, scheme = scheme),
+            forumRowTextColors(false, scheme, ForumRowTextStyle.STANDARD),
+        )
+        assertEquals(
+            name,
+            ForumRowTextColors(
+                title = scheme.onSurface.copy(alpha = if (dark) 0.53f else 0.63f),
+                metadata = scheme.onSurfaceVariant.copy(alpha = if (dark) 0.62f else 0.80f),
+            ),
+            forumRowTextColors(true, scheme, ForumRowTextStyle.STANDARD),
         )
     }
 
-    private fun assertEveryScheme(minimum: Float, ratios: (ColorScheme) -> List<Pair<String, Float>>) {
-        val failures = selectableSchemes.flatMap { (name, scheme) ->
-            ratios(scheme).filter { (_, ratio) -> ratio < minimum }.map { (what, ratio) -> "$name / $what: $ratio" }
+    @Test
+    fun `new styles use the least opacity reaching each target including unfaded metadata`() {
+        for ((name, scheme) in selectableSchemes) {
+            val surface = scheme.surface
+            val dark = surface.luminance() < 0.5f
+            val title = if (dark) Color.White else scheme.onSurface
+            for (style in listOf(ForumRowTextStyle.PROMINENT_TITLES, ForumRowTextStyle.REDFACE1)) {
+                val plain = forumRowTextColors(false, scheme, style)
+                val faded = forumRowTextColors(true, scheme, style)
+                assertEquals("$name $style", title, plain.title)
+                assertEquals("$name $style", title, faded.title.copy(alpha = 1f))
+                assertEquals("$name $style", scheme.onSurfaceVariant, plain.metadata.copy(alpha = 1f))
+                assertEquals("$name $style", scheme.onSurfaceVariant, faded.metadata.copy(alpha = 1f))
+                assertTarget("$name $style metadata", plain.metadata, surface, if (dark) 7f else 6f)
+                assertTarget("$name $style faded title", faded.title, surface, 4.75f)
+                assertTarget("$name $style faded metadata", faded.metadata, surface, 4.6f)
+            }
         }
-        assertTrue("contrast below $minimum:\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
+    @Test
+    fun `unreachable contrast keeps full opacity`() {
+        assertEquals(1f, opacityForContrast(Color.LightGray, Color.White, 7f), 0f)
+    }
+
+    private fun assertTarget(name: String, color: Color, surface: Color, target: Float) {
+        val ratio = contrastRatio(color.compositeOver(surface), surface)
+        if (color.alpha < 1f) assertTrue("$name $ratio", ratio in target..(target + 0.3f))
+        val lower = color.copy(alpha = color.alpha - 1f / 255)
+        assertTrue("$name could be dimmer", contrastRatio(lower.compositeOver(surface), surface) < target)
     }
 
     /** WCAG 2.x contrast ratio from the relative luminance of the two colours. */

@@ -2,17 +2,56 @@ package fr.forumhfr.redface2.core.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 
 /** Text colours of a forum-list row: its title, and the author and date below. */
 internal data class ForumRowTextColors(val title: Color, val metadata: Color)
+
+internal fun forumRowTextColors(
+    faded: Boolean,
+    scheme: ColorScheme,
+    style: ForumRowTextStyle,
+): ForumRowTextColors {
+    if (style == ForumRowTextStyle.STANDARD) return standardRowTextColors(faded, scheme)
+
+    val surface = scheme.surface
+    val dark = surface.luminance() < DARK_SURFACE_LUMINANCE
+    val title = if (dark) Color.White else scheme.onSurface
+    val metadata = scheme.onSurfaceVariant
+    val metadataTarget = when {
+        faded -> 4.6f
+        dark -> 7f
+        else -> 6f
+    }
+    return ForumRowTextColors(
+        title = if (faded) title.copy(alpha = opacityForContrast(title, surface, 4.75f)) else title,
+        metadata = metadata.copy(alpha = opacityForContrast(metadata, surface, metadataTarget)),
+    )
+}
+
+/** Lowest representable opacity reaching [target] over [background], or full opacity if unreachable. */
+internal fun opacityForContrast(color: Color, background: Color, target: Float): Float {
+    if (contrast(color, background) < target) return 1f
+    // Search the stored alpha steps to avoid rounding a passing contrast down below the target.
+    val steps = if (color.colorSpace.isSrgb) 255 else 1023
+    var low = 0
+    var high = steps
+    while (low < high) {
+        val mid = (low + high) / 2
+        val painted = color.copy(alpha = mid.toFloat() / steps).compositeOver(background)
+        if (contrast(painted, background) >= target) high = mid else low = mid + 1
+    }
+    return low.toFloat() / steps
+}
 
 /**
  * #1824 — a [faded] row (already read) recedes as one block. The opacities are set per text, on the
  * colour: a single one for both would leave the smaller line under the readable contrast. The dark
  * schemes need their own, because the same opacity separates light text on black less.
  */
-internal fun forumRowTextColors(faded: Boolean, scheme: ColorScheme): ForumRowTextColors {
+private fun standardRowTextColors(faded: Boolean, scheme: ColorScheme): ForumRowTextColors {
     if (!faded) return ForumRowTextColors(title = scheme.onSurface, metadata = scheme.onSurfaceVariant)
     val dark = scheme.surface.luminance() < DARK_SURFACE_LUMINANCE
     return ForumRowTextColors(

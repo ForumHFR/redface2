@@ -4,8 +4,10 @@ import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.model.FlagType
 import io.mockk.coEvery
@@ -164,12 +166,12 @@ class FlagsViewSettingsViewModelTest {
     @Test
     fun `a write keeps the tab shown when it was tapped`() = runTest(dispatcher) {
         val stored = CompletableDeferred<Unit>()
-        coEvery { preferences.setFlagsUnreadBold(true) } coAnswers { stored.await() }
+        coEvery { preferences.setFlagsUnreadTitles(UnreadTitleWeight.MEDIUM) } coAnswers { stored.await() }
         val viewModel = shownViewModel()
         viewModel.selectTab(FlagTab.Red)
         val onScreen = viewModel.onScreen()
 
-        onScreen.onUnreadBoldChange(true)
+        onScreen.onUnreadTitlesChange(UnreadTitleWeight.MEDIUM)
         onScreen.onUnreadOnlyChange(true)
         viewModel.selectTab(FlagTab.Favorite)
         stored.complete(Unit)
@@ -179,7 +181,15 @@ class FlagsViewSettingsViewModelTest {
     }
 
     @Test
-    fun `the values follow the picked tab`() = runTest(dispatcher) {
+    fun `the values follow the picked tab and keep the global text choices`() = runTest(dispatcher) {
+        perTab.value = true
+        val stored = FlagsViewSettings(
+            textStyle = ForumRowTextStyle.REDFACE1,
+            unreadTitles = UnreadTitleWeight.MEDIUM,
+        )
+        every { preferences.observeFlagsViewSettings(any()) } answers {
+            flowOf(stored.copy(unreadOnly = firstArg<FlagType>() == FlagType.CYAN))
+        }
         val viewModel = shownViewModel()
         assertEquals(FlagTab.Cyan, viewModel.state.value.values?.tab)
         assertEquals(true, viewModel.state.value.values?.settings?.unreadOnly)
@@ -187,7 +197,7 @@ class FlagsViewSettingsViewModelTest {
         viewModel.selectTab(FlagTab.Red)
 
         assertEquals(FlagTab.Red, viewModel.state.value.values?.tab)
-        assertEquals(false, viewModel.state.value.values?.settings?.unreadOnly)
+        assertEquals(stored, viewModel.state.value.values?.settings)
     }
 
     @Test
@@ -216,7 +226,8 @@ class FlagsViewSettingsViewModelTest {
         actions.onMarkerStyleChange(MarkerStyle.DOT)
         actions.onMarkerBorderChange(true)
         actions.onSingleLineTitleChange(true)
-        actions.onUnreadBoldChange(true)
+        actions.onTextStyleChange(ForumRowTextStyle.REDFACE1)
+        actions.onUnreadTitlesChange(UnreadTitleWeight.MEDIUM)
         actions.onCategoryBandStyleChange(CategoryBandStyle.SOFT)
         actions.onPlusLusIndicatorStyleChange(PlusLusIndicatorStyle.Eye)
         actions.onGlyphStyleChange(FlagGlyphStyle.Dot)
@@ -227,7 +238,8 @@ class FlagsViewSettingsViewModelTest {
             preferences.setFlagsMarkerStyle(MarkerStyle.DOT)
             preferences.setFlagsMarkerBorder(true)
             preferences.setFlagsSingleLineTitle(true)
-            preferences.setFlagsUnreadBold(true)
+            preferences.setFlagsTextStyle(ForumRowTextStyle.REDFACE1)
+            preferences.setFlagsUnreadTitles(UnreadTitleWeight.MEDIUM)
             preferences.setFlagsCategoryBandStyle(CategoryBandStyle.SOFT)
             preferences.setFlagsPlusLusIndicatorStyle(PlusLusIndicatorStyle.Eye)
             preferences.setFlagsGlyphStyle(FlagGlyphStyle.Dot)

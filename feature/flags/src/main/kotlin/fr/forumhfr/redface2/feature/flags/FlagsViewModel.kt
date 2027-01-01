@@ -25,9 +25,11 @@ import fr.forumhfr.redface2.core.domain.preferences.AvatarAppearance
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagsViewSettings
+import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.MarkerStyle
 import fr.forumhfr.redface2.core.domain.preferences.PlusLusIndicatorStyle
 import fr.forumhfr.redface2.core.domain.preferences.SuperFavoriteRepository
+import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.preferences.matches
 import fr.forumhfr.redface2.core.domain.stats.NetworkAction
@@ -362,7 +364,7 @@ class FlagsViewModel @Inject constructor(
 
     /**
      * Display-settings bottom sheet state (#309). Tracks the RESOLVED view settings for the
-     * currently selected tab so the sheet's two switches reflect what the list is actually using
+     * currently selected tab so the sheet reflects what the list is actually using
      * (global, or this tab's override). The DT tab and local [FlagTab.Super] list have no real
      * [FlagType], so they resolve the GLOBAL appearance fields (via the CYAN path) plus the global
      * group/hide pair.
@@ -370,13 +372,10 @@ class FlagsViewModel @Inject constructor(
     val flagsViewSettings: StateFlow<FlagsViewSettings> = selectedTab
         .flatMapLatest { tab ->
             when (val type = tab.flagType) {
-                // #603 audit fix — DT/Super (no real FlagType) must KEEP the 8 GLOBAL appearance
-                // fields (markerStyle, flagGlyphStyle, plusLusIndicatorStyle, showLoadingBar,
-                // markerBorder, singleLineTitle, categoryBandStyle, unreadBold). Resolving via CYAN carries them
-                // verbatim (they are type-agnostic on every resolution path); the per-type triplet
-                // is then overwritten with the GLOBAL group/hide and an inert unreadOnly. Without
-                // this, a user who turned the loading bar OFF (#728) or picked glyph=Dot / +lus=Eye
-                // saw the bar reappear and the glyph/indicator reset to defaults on DT/Super.
+                // DT and Super have no FlagType. Resolving via CYAN preserves all global fields
+                // (markerStyle, flagGlyphStyle, plusLusIndicatorStyle, showLoadingBar, markerBorder,
+                // singleLineTitle, categoryBandStyle, textStyle and unreadTitles) without inheriting
+                // CYAN's grouping or unread filter.
                 null -> combine(
                     userPreferencesRepository.observeFlagsViewSettings(FlagType.CYAN),
                     userPreferencesRepository.observeFlagsGroupByCategory(),
@@ -955,9 +954,12 @@ class FlagsViewModel @Inject constructor(
         viewModelScope.launch { userPreferencesRepository.setFlagsMarkerBorder(enabled) }
     }
 
-    /** Bottom-sheet write for the GLOBAL « unread titles in bold » toggle (#1824). */
-    fun setFlagsUnreadBold(enabled: Boolean) {
-        viewModelScope.launch { userPreferencesRepository.setFlagsUnreadBold(enabled) }
+    fun setFlagsTextStyle(style: ForumRowTextStyle) {
+        viewModelScope.launch { userPreferencesRepository.setFlagsTextStyle(style) }
+    }
+
+    fun setFlagsUnreadTitles(weight: UnreadTitleWeight) {
+        viewModelScope.launch { userPreferencesRepository.setFlagsUnreadTitles(weight) }
     }
 
     /** Bottom-sheet write for the GLOBAL « afficher la barre de chargement » toggle (#728). */
