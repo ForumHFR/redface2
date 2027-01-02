@@ -5,6 +5,7 @@ import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
+import fr.forumhfr.redface2.core.model.sharesListSpacingWith
 
 internal enum class ExcerptKind { Text, LineBreak, BlockGap, Url, Image, Smiley, Bullet }
 
@@ -135,7 +136,14 @@ internal class RenderedExcerptProjection(private val preview: Boolean = false) {
     private fun appendBlocks(content: PostContent, parent: String, frames: List<ExcerptFrame>) {
         content.blocks.forEachIndexed { index, block ->
             val path = "$parent/$index"
-            if (index > 0) appendMarker(ExcerptKind.BlockGap, "", frames)
+            val previous = content.blocks.getOrNull(index - 1)
+            when {
+                previous.sharesListSpacingWith(block) -> appendMarker(ExcerptKind.LineBreak, "\n", frames)
+                // In the BBCode round trip even a paragraph opening with [*] follows a double LF.
+                preview && previous is PostBlock.Paragraph && block is PostBlock.Paragraph ->
+                    repeat(2) { appendMarker(ExcerptKind.LineBreak, "\n", frames) }
+                previous != null -> appendMarker(ExcerptKind.BlockGap, "", frames)
+            }
             appendBlock(block, path, frames)
         }
     }

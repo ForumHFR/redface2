@@ -903,6 +903,37 @@ HFR peut "crypter" certaines URLs externes (anti-scraping, tracking). Redface v1
 
 ---
 
+## Listes à puces
+
+En lecture (#1830), HFR rend les éléments `[*]` dans un `<ul>` avec un `<li>` par élément.
+Chaque liste forme un paragraphe marqué, y compris dans une citation. Les puces restent du texte
+sélectionnable (`• `) et un saut de ligne sépare les éléments. Une puce tapée dans un `<p>`
+reste du texte ordinaire. Les délimiteurs `[list]` et `[/list]` restent visibles sur HFR.
+
+La frontière entre une liste et un paragraphe de texte ou une autre liste fournit déjà un saut
+de ligne. Les lignes vides supplémentaires se comptent avant le nettoyage des bords (#466, #532).
+Chaque `&nbsp;` orphelin entre les blocs vaut une ligne vide. Chaque `<br>` en tête du paragraphe
+suivant en ajoute une. Le dernier `<br>` du paragraphe précédent termine sa ligne.
+Ainsi, `<br />&nbsp;<br /></p><ul>` laisse une ligne vide, celle qui contient l’espace insécable.
+
+Dans la [page DEV 129](https://forum.hardware.fr/hfr/gsmgpspda/android/redface-canal-developpement-sujet_35421_129.htm),
+les deux introductions terminées par `<br /></p><ul>` enchaînent directement sur la première puce.
+Après la liste, le message 2809522 reprend immédiatement par « C’est dans… » (`</ul><p>`).
+Le message 2809533 laisse une ligne vide avant « Dites… » (`</ul><p><br />`).
+La capture réduite est dans `topic_dev_129_bullets.html`.
+
+Le rendu garde un seul `Text` par liste et le pas de `bodyMedium` entre les lignes (20 sp en M).
+Le retrait de la puce vaut 8 dp en M à zoom normal et suit la taille du texte. Les lignes repliées
+s’alignent sur le texte grâce à la largeur mesurée de `• `. Les médias en ligne et leur préchargement
+utilisent la largeur restante. Les blocs de citation, de code et d’image, y compris les galeries,
+gardent leur espacement de 8 dp. Aucun blanc de bord ne s’ajoute à celui-ci.
+
+Les sauts supplémentaires terminent le paragraphe précédent pour conserver les décalages de sélection
+(#381). La copie du message conserve les lignes vides. Seule la source BBCode vérifiée peut restituer
+`[*]` dans une citation de portion. Le repli à partir du texte affiché conserve `• `.
+
+---
+
 ## Smileys
 
 Deux sources distinctes :
@@ -940,7 +971,8 @@ Deux sources distinctes :
   Deux cas rares restent : une ligne de plus de 400 caractères, et un mot plus long que la ligne,
   collé à un grand smiley. La ligne suivante garde alors la hauteur du smiley.
   Dans ces paragraphes, l’espace en plus se place au-dessus du texte (`Alignment.Bottom`) : un smiley
-  de 20 sp tient ainsi dans une ligne de 20 sp. Le rognage `Trim.Both` reste celui du texte seul.
+  de 20 sp tient ainsi dans une ligne de 20 sp. Le rognage `Trim.Both` s’applique aux paragraphes
+  isolés. Autour des [listes à puces](#listes-à-puces), seuls les bords extérieurs du groupe sont rognés.
   Les smileys intégrés ont une taille connue
   (`builtinSmileySize`), `16×16` par défaut et plus grande pour sept d'entre eux, comme `:jap:`
   (`20×20`) ou `:bounce:` (`31×31`). Avant mesure, un smiley perso

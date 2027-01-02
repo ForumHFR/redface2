@@ -1,5 +1,7 @@
 package fr.forumhfr.redface2.core.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -30,12 +32,20 @@ data class PostContent(
     @SerialName("blocks") val blocks: List<PostBlock>,
 )
 
+/** A list boundary already supplies one newline. Extra empty lines end the preceding paragraph. */
+fun PostBlock?.sharesListSpacingWith(next: PostBlock?): Boolean =
+    this is PostBlock.Paragraph && next is PostBlock.Paragraph && (isBulletList || next.isBulletList)
+
 @Serializable
 sealed interface PostBlock {
+    @OptIn(ExperimentalSerializationApi::class)
     @Serializable
     @SerialName("fr.forumhfr.redface2.core.model.PostBlock.Paragraph")
     data class Paragraph(
         @SerialName("inlines") val inlines: List<PostInline>,
+        // The cache encodes defaults. Omit false so existing paragraphs keep their exact JSON.
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        @SerialName("isBulletList") val isBulletList: Boolean = false,
     ) : PostBlock
 
     @Serializable

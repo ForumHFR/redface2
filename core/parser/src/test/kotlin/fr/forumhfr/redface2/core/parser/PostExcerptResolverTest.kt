@@ -198,6 +198,41 @@ class PostExcerptResolverTest {
     }
 
     @Test
+    fun `a selection across two lists requires the exact source gap and retains literal bullets`() {
+        for (extra in 0..1) {
+            val separator = "\n".repeat(1 + extra)
+            val first = PostBlock.Paragraph(
+                listOf(PostInline.Text("• one")) + List(extra) { PostInline.LineBreak },
+                isBulletList = true,
+            )
+            val second = PostBlock.Paragraph(listOf(PostInline.Text("• two")), isBulletList = true)
+            val pair = Pairing("[*]one${separator}[*]two", PostContent(listOf(first, second)))
+            val start = pair.range("/0", "ne")
+            val end = pair.range("/1", "• tw")
+            assertEquals("ne${separator}[*]tw", pair.resolve(start, end).enriched())
+            val edited = pair.copy(source = pair.source.replace(separator, "\n".repeat(2 - extra)))
+            assertEquals(fallback(Reason.AmbiguousAlignment), edited.resolve(start, end))
+        }
+        val literal = "• plain text"
+        val pair = Pairing(literal, PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text(literal))))))
+        pair.assertEnriched("/0", literal, literal)
+    }
+
+    @Test
+    fun `marked boundaries reject a changed separator while old caches keep the DEV rules`() {
+        val original = pair(2808604, "dev")
+        val list = original.displayed.blocks[1] as PostBlock.Paragraph
+        val before = original.range("/1", "message.")
+        val after = original.range("/2", "À tester")
+        val edited = original.copy(source = original.source.replaceFirst("message.\n\n[b]À", "message.\n[b]À"))
+        assertEquals(fallback(Reason.AmbiguousAlignment), edited.resolve(before, after))
+        val oldBlocks = original.displayed.blocks.toMutableList()
+        oldBlocks[1] = list.copy(inlines = list.inlines.dropLast(1), isBulletList = false)
+        val cached = original.copy(displayed = PostContent(oldBlocks))
+        assertEquals("message.\n\n[b]À tester[/b]", cached.resolve(before, after).enriched())
+    }
+
+    @Test
     fun `favori DEV list separators cannot carry a foreign quote after an edit`() =
         assertForeignSeparatorRefused(2808604, "message.")
 

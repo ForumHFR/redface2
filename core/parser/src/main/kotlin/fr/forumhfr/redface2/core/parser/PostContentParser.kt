@@ -24,7 +24,7 @@ class PostContentParser {
             select("${HfrSelectors.POST_EDITED}, ${HfrSelectors.POST_SIGNATURE}").remove()
         }
 
-        val parsedBlocks = parseBlocks(sanitized.childNodes())
+        val parsedBlocks = parseBlocks(if (sanitized.isBulletList()) listOf(sanitized) else sanitized.childNodes())
         val ast = if (parsedBlocks.isEmpty()) deletedFallbackAst() else PostContent(blocks = parsedBlocks)
         val quotedAuthors = collectQuotedAuthors(ast)
 
@@ -74,14 +74,66 @@ class PostContentParser {
         blocks = listOf(PostBlock.Paragraph(listOf(PostInline.Text(DELETED_PLACEHOLDER)))),
     )
 
-    @Suppress("CyclomaticComplexMethod")
     private fun parseBlocks(nodes: List<Node>): List<PostBlock> {
+        val firstList = nodes.indexOfFirst { it.isBulletList() }
+        if (firstList < 0) return parseBlockRun(nodes)
+
+        val blocks = mutableListOf<PostBlock>()
+        var start = 0
+        for (index in firstList..nodes.size) {
+            val list = nodes.getOrNull(index)
+            if (list != null && !list.isBulletList()) continue
+            val between = nodes.subList(start, index)
+            val run = parseBlockRun(between)
+            // A blank <p> between lists has no block of its own. Count it only once.
+            if (run.firstOrNull() is PostBlock.Paragraph || (run.isEmpty() && list != null)) {
+                blocks.appendBlankLines(between.listEdgeBlanks(leading = true))
+            }
+            blocks += run
+            if (list != null) {
+                if (run.lastOrNull() is PostBlock.Paragraph) {
+                    blocks.appendBlankLines(between.listEdgeBlanks(leading = false))
+                }
+                val items = parseInline(list).dropWhile { it.isBlankOrBreak() }.dropLastWhile { it.isBlankOrBreak() }
+                if (items.isNotEmpty()) blocks += PostBlock.Paragraph(items, isBulletList = true)
+            }
+            start = index + 1
+        }
+        return blocks
+    }
+
+    private fun Node.isBulletList(): Boolean = this is Element && tagName() == "ul"
+
+    // Keep the first character of each following selectable at offset zero (#381).
+    private fun MutableList<PostBlock>.appendBlankLines(count: Int) {
+        val previous = lastOrNull() as? PostBlock.Paragraph ?: return
+        if (count > 0) {
+            this[lastIndex] = previous.copy(inlines = previous.inlines + List(count) { PostInline.LineBreak })
+        }
+    }
+
+    // #532 — orphan NBSPs are visible lines. Inside <p>, blanks between breaks occupy that
+    // line, and only the trailing border break is already paid for by the block boundary.
+    private fun List<Node>.listEdgeBlanks(leading: Boolean): Int {
+        val ordered = if (leading) this else asReversed()
+        val spaces = ordered.takeWhile { it is TextNode && it.wholeText.isBlank() }
+        val orphans = spaces.sumOf { orphanNbspCount(it as TextNode) }
+        val edge = ordered.getOrNull(spaces.size) as? Element
+        if (edge?.tagName() != "p") return orphans
+        val body = if (leading) edge.childNodes() else edge.childNodes().asReversed()
+        val breaks = body.takeWhile { it.isLineBreakElement() || (it is TextNode && it.wholeText.isBlank()) }
+            .count { it.isLineBreakElement() }
+        return orphans + if (leading) breaks else (breaks - 1).coerceAtLeast(0)
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun parseBlockRun(nodes: List<Node>): List<PostBlock> {
         val blocks = mutableListOf<PostBlock>()
         val paragraph = mutableListOf<PostInline>()
 
         // #466 (Codex review) — true ONLY while [paragraph]'s tail is the inline body of a CLOSED
         // inline-only <p> with nothing appended after it, kept buffered so a FOLLOWING <p> can still
-        // merge with it. Any other sibling closes the merge window: an inline-classified <ul> or a
+        // merge with it. Any other sibling closes the merge window: an inline node or a
         // block flushes the buffered <p> as its own paragraph (the sibling is not appended to it),
         // and a top-level <br> appends its LineBreak but clears this flag (the extended buffer is no
         // longer a pristine <p> body, so the next <p> must not merge with it).
@@ -163,9 +215,7 @@ class PostContentParser {
 
                 NodeKind.INLINE -> {
                     if (pendingParagraph) {
-                        // A buffered closed <p> followed by a non-<p> inline sibling (HFR emits
-                        // `</p>&nbsp;<ul>…`): close the <p> as its own paragraph and drop the lone
-                        // separator — do NOT run the list/inline content into it (#466 Codex review).
+                        // Only two sibling <p> bodies can merge across this separator (#466).
                         flushParagraph()
                         pendingNbsp = 0
                     } else if (pendingNbsp > 0) {

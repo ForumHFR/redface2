@@ -10,6 +10,35 @@ import org.junit.Test
 class PostContentPlainTextTest {
 
     @Test
+    fun `list boundaries add just one newline and keep explicit blank lines`() {
+        val intro = paragraph(PostInline.Text("intro"))
+        val items = paragraph(PostInline.Text("• one"), PostInline.LineBreak, PostInline.Text("• two"))
+        val list = items.copy(isBulletList = true)
+        val end = paragraph(PostInline.Text("end"))
+        fun copied(vararg blocks: PostBlock) = postContentPlainText(PostContent(blocks.toList()))
+
+        assertEquals("intro\n• one\n• two\nend", copied(intro, list, end))
+        assertEquals("intro\n\n• one\n• two\n\nend", copied(intro, items, end))
+        assertEquals(
+            "intro\n\n• one\n• two\n\nend",
+            copied(
+                intro.copy(inlines = intro.inlines + PostInline.LineBreak),
+                list.copy(inlines = list.inlines + PostInline.LineBreak),
+                end,
+            ),
+        )
+    }
+
+    @Test
+    fun `a gallery at a list edge leaves no line at either end of the copy`() {
+        val br = PostInline.LineBreak
+        val photo = PostInline.InlineImage("https://example.test/photo.png", null)
+        val list = paragraph(PostInline.Text("• one"), br).copy(isBulletList = true)
+        val gallery = paragraph(photo, br, photo)
+        assertEquals("• one", postContentPlainText(PostContent(listOf(gallery, list, gallery))))
+    }
+
+    @Test
     fun `paragraphs use blank separators and line breaks stay explicit`() {
         val content = PostContent(
             blocks = listOf(

@@ -3,7 +3,7 @@ package fr.forumhfr.redface2.core.model
 /**
  * Locale-neutral full-text projection of a post, intended for user-initiated copy actions.
  *
- * Non-empty blocks are separated by a blank line. Inline formatting is flattened, links retain
+ * Non-empty blocks outside list runs are separated by a blank line. Inline formatting is flattened, links retain
  * their visible text and add a distinct URL, preformatted blocks keep their internal line breaks,
  * and images are omitted. Quotes use `> ` line prefixes with an optional `— author` attribution;
  * spoilers use explicit `[spoiler]` / `[/spoiler]` delimiters. Spoiler labels are ignored because
@@ -14,11 +14,21 @@ package fr.forumhfr.redface2.core.model
  * collapses whitespace or truncates the result.
  */
 fun postContentPlainText(content: PostContent): String = buildString {
-    content.blocks.forEach { block ->
+    var previous: PostBlock? = null
+    content.blocks.forEachIndexed { index, block ->
         val blockText = block.plainText()
-        if (blockText.isNotEmpty()) {
-            if (isNotEmpty()) append(BLOCK_SEPARATOR)
+        val joined = previous.sharesListSpacingWith(block)
+        val nearList = joined || block.sharesListSpacingWith(content.blocks.getOrNull(index + 1))
+        if (blockText.isEmpty() || (nearList && blockText.isBlank())) {
+            // A gallery beside a list consumes its edge breaks and leaves no text to copy.
+            if (joined) {
+                while (lastOrNull() == '\n') deleteAt(lastIndex)
+            }
+            previous = null
+        } else {
+            if (isNotEmpty()) append(if (joined) "\n" else BLOCK_SEPARATOR)
             append(blockText)
+            previous = block
         }
     }
 }
