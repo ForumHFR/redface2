@@ -916,8 +916,8 @@ La frontière entre une liste et un paragraphe de texte ou une autre liste fourn
 de ligne. Les lignes vides supplémentaires se comptent avant le nettoyage des bords (#466, #532).
 Chaque `&nbsp;` orphelin entre les blocs vaut une ligne vide. Chaque `<br>` en tête du paragraphe
 suivant en ajoute une. Le dernier `<br>` du paragraphe précédent termine sa ligne.
-La même règle vaut pour les `<br>` de premier niveau. Un `<p>` vide ou réduit à un `&nbsp;` ou
-à un `<br>` entre le texte et la liste vaut une ligne vide.
+La même règle vaut pour les `<br>` de premier niveau. Un `<p>` réduit à un `&nbsp;` ou à un `<br>`
+entre le texte et la liste vaut une ligne vide. Un `<p>` sans contenu n’en vaut aucune.
 Ainsi, `<br />&nbsp;<br /></p><ul>` laisse une ligne vide, celle qui contient l’espace insécable.
 
 Dans la [page DEV 129](https://forum.hardware.fr/hfr/gsmgpspda/android/redface-canal-developpement-sujet_35421_129.htm),

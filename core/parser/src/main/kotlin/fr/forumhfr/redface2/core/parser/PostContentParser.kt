@@ -117,7 +117,7 @@ class PostContentParser {
         }
     }
 
-    // #532 — orphan NBSPs and empty paragraphs occupy lines of their own. Only the final
+    // #532 — orphan NBSPs and blank paragraphs occupy lines of their own. Only the final
     // break after text is already supplied by the list boundary.
     private fun List<Node>.listEdgeBlanks(leading: Boolean): Int {
         fun List<Node>.fromEdge() = if (leading) this else asReversed()
@@ -134,12 +134,18 @@ class PostContentParser {
                     val edge = body.takeWhile { it.isBlankOrBreak() }
                     val count = edge.count { it.isLineBreakElement() }
                     if (edge.size < body.size) return blanks + breaks + extraBreaks(count)
-                    blanks += count.coerceAtLeast(1)
+                    blanks += body.blankParagraphLines()
                 }
                 else -> break
             }
         }
         return blanks + extraBreaks(breaks)
+    }
+
+    // An empty <p> has no height on the site. A break or an NBSP gives it a line.
+    private fun List<Node>.blankParagraphLines(): Int {
+        val spaces = sumOf { (it as? TextNode)?.let(::orphanNbspCount) ?: 0 }
+        return count { it.isLineBreakElement() }.coerceAtLeast(spaces.coerceAtMost(1))
     }
 
     private fun Node.isBlankOrBreak(): Boolean = isLineBreakElement() || (this is TextNode && wholeText.isBlank())

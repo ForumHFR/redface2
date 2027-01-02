@@ -71,7 +71,7 @@ class PostContentBulletListTest {
     }
 
     @Test
-    fun `top level breaks and empty paragraphs count as blank lines beside lists`() {
+    fun `top level breaks and blank paragraphs count as blank lines beside lists`() {
         val br = checkNotNull(intro.selectFirst("br"))
         val text = intro.childNodes().filterIsInstance<TextNode>().last()
         val blocks = parsed(text, br, br, list, br, text)
@@ -82,7 +82,9 @@ class PostContentBulletListTest {
 
         val empty = intro.clone().empty()
         val direct = dev.select("#para2809522 p")[1]
-        val blanks = listOf(empty, empty.clone().appendChild(orphan.clone()), empty.clone().appendChild(br.clone()))
+        assertEquals(0, (parsed(intro, empty, list).first() as PostBlock.Paragraph).blanks())
+        assertEquals(0, (parsed(list, empty, direct).first() as PostBlock.Paragraph).blanks())
+        val blanks = listOf(empty.clone().appendChild(orphan.clone()), empty.clone().appendChild(br.clone()))
         for (blank in blanks) {
             assertEquals(1, (parsed(intro, blank, list).first() as PostBlock.Paragraph).blanks())
             assertEquals(1, (parsed(list, blank, direct).first() as PostBlock.Paragraph).blanks())
