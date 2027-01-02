@@ -16,6 +16,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.10` — `internal` (dev) — 2027-01-02
+
+Interligne des messages au choix ([#1897](https://github.com/ForumHFR/redface2/issues/1897)) :
+- Réglages > Affichage > « Interligne des messages » : « Serré », « Normal » (par défaut, comme avant) ou « Aéré », avec un exemple.
+- Le choix vaut pour les sujets, les MP, les citations, les signatures et l'aperçu de l'éditeur. Les listes de sujets, les menus et les blocs de code ne changent pas.
+- Drapeaux, « Style du texte » : « Actuel » s'appelle maintenant « Standard » ([#1885](https://github.com/ForumHFR/redface2/issues/1885)).
+
 ## `0.78.9` — `internal` (dev) — 2027-01-02
 
 Listes à puces, dans les sujets et les messages privés ([#1830](https://github.com/ForumHFR/redface2/issues/1830)) :

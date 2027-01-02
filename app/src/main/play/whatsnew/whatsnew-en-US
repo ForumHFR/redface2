@@ -1,6 +1,6 @@
-Redface 2 v0.78.9 — beta.
+Redface 2 v0.78.10 — beta.
 - Adjustable dark background, from black to gray (Settings > Display > Colors).
 - Flags and Forum: choose the text style and the weight of unread titles. By default, the Forum no longer shows unread titles in bold, and read topics are faded.
-- Posts: even line spacing, bullet lists laid out as on the site.
+- Posts: even, adjustable line spacing, bullets as on the site.
 - Black background: your posts and quotes of your posts stand out more.
 - Full screen: page ends and very tall images stay steadier when the Android bar moves.
