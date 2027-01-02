@@ -16,6 +16,18 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.8` — `internal` (dev) — 2027-01-02
+
+Fond sombre réglable, dans Réglages > Affichage > Couleurs ([#1884](https://github.com/ForumHFR/redface2/issues/1884)) :
+- Un curseur règle le fond, du noir au gris de Redface 1, avec des boutons − et +, trois raccourcis (« Noir », « Gris foncé », « Gris RF1 ») et un champ `#RRGGBB`. D'une couleur saisie, seule la clarté est gardée.
+- « Teinter avec l'accent » garde ou retire la nuance de l'accent, sans effet sur le noir. « Revenir au fond d'origine » remet le fond par défaut.
+- L'aperçu reste en haut pendant le réglage, sauf si la place manque.
+- « AMOLED » s'appelle maintenant « Noir ». Vos couleurs ne changent pas tant que vous ne touchez pas au réglage.
+
+Couleurs ([#1892](https://github.com/ForumHFR/redface2/issues/1892)) :
+- Si l'enregistrement d'une couleur échoue, l'app revient à la dernière couleur enregistrée, même si vous avez quitté les réglages.
+- Si la lecture des couleurs échoue au lancement, le changement suivant ne remplace plus vos couleurs par celles par défaut.
+
 ## `0.78.7` — `internal` (dev) — 2027-01-01
 
 Messages :

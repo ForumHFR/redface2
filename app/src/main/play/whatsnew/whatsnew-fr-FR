@@ -1,6 +1,6 @@
-Redface 2 v0.78.7 — bêta.
-- Drapeaux : style du texte et graisse des titres non lus au choix, avec un aperçu. Le Forum suit ces réglages : par défaut, ses titres non lus ne sont plus en gras et ses sujets lus sont estompés.
+Redface 2 v0.78.8 — bêta.
+- Fond sombre réglable, du noir au gris (Réglages > Affichage > Couleurs).
+- Drapeaux et Forum : style du texte et graisse des titres non lus au choix. Par défaut, le Forum n'a plus de titres non lus en gras et estompe les sujets lus.
 - Messages : interligne régulier, avec ou sans smiley.
-- Noir AMOLED : vos messages et les citations de vous se voient mieux.
-- Une petite surprise pour les fêtes.
-- Réglages : « Pull moche de Noël » devient « Thèmes des grandes occasions ».
+- Fond noir : vos messages et les citations de vous se voient mieux.
+- Plein écran : fin de page et images très hautes plus stables quand la barre Android bouge.

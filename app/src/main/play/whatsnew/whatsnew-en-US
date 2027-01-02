@@ -1,6 +1,6 @@
-Redface 2 v0.78.7 — beta.
-- Flags: choose the text style and the weight of unread titles, with a preview. The Forum follows these settings: by default, its unread titles are no longer bold and its read topics are faded.
+Redface 2 v0.78.8 — beta.
+- Adjustable dark background, from black to gray (Settings > Display > Colors).
+- Flags and Forum: choose the text style and the weight of unread titles. By default, the Forum no longer shows unread titles in bold, and read topics are faded.
 - Posts: even line spacing, with or without smileys.
-- AMOLED black: your posts and quotes of you stand out more.
-- A little surprise for the holidays.
-- Settings: “Ugly Christmas sweater” is now “Special occasion themes”.
+- Black background: your posts and quotes of your posts stand out more.
+- Full screen: page ends and very tall images stay steadier when the Android bar moves.
