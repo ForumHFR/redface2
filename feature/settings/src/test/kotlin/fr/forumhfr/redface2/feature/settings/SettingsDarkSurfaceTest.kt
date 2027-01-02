@@ -132,7 +132,8 @@ class SettingsDarkSurfaceTest {
             moveTo(center)
         }
         compose.onNodeWithText(DARK_PREVIEW).assertIsDisplayed()
-        slider.performTouchInput { moveTo(Offset(width.toFloat(), center.y)) }
+        // Past the end: the touch slop is lost at the start of the drag.
+        slider.performTouchInput { moveTo(Offset(width * 2f, center.y)) }
         assertLevel(34, "#222222")
         compose.onNodeWithTag(SETTINGS_COLOR_PREVIEW_POST_TAG, useUnmergedTree = true)
             .assert(SemanticsMatcher.expectValue(SettingsColorPreviewPostContainerColorKey, Color(0xFF2A2A2A)))
