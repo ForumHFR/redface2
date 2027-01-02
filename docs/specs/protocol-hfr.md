@@ -913,8 +913,8 @@ le nom du préréglage sous `post_line_spacing`. Une valeur absente ou inconnue 
 `PostRenderer` applique ce réglage aux paragraphes, y compris les puces du message, les citations,
 les spoilers, les signatures et l’aperçu de l’éditeur. Les listes de navigation, les menus, le champ
 de saisie et les blocs `[fixed]` et `[code]` gardent leur interligne. Le réglage ne modifie ni la
-taille des caractères ni celle des médias, sauf une grande image en tête de citation repliée, limitée
-par la hauteur de l’aperçu.
+taille des caractères ni celle des médias, sauf dans l’aperçu d’une citation repliée : une image en
+bloc y est réduite à la hauteur restante de l’aperçu, qui suit le réglage.
 
 Pour une citation repliée, le plafond historique de cinq hauteurs de ligne est converti en dp
 avant application du facteur. « Normal » conserve ainsi le même plafond, y compris avec le zoom
