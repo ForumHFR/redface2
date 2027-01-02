@@ -13,6 +13,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.model.LagTone
+import fr.forumhfr.redface2.core.ui.post.ReadingContentColors
 import fr.forumhfr.redface2.core.ui.post.moderationHighlightColors
 import fr.forumhfr.redface2.core.ui.post.readingPostSignatureAlpha
 import kotlin.math.abs
@@ -21,6 +22,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -36,6 +38,8 @@ class AdjustableDarkSurfaceTest {
 
     @Test
     fun `the tint follows the effective accent and neutral targets keep the specified spacing`() {
+        val black = RedfaceAmoledColorScheme.withAdjustableDarkSurface(Adjustable(0, tinted = false))
+        assertEquals(Color(0xFF120D0C), black.surfaceColorAtElevation(2.dp))
         val max = Adjustable(34, tinted = true)
         val rose = RedfaceAmoledColorScheme.withAdjustableDarkSurface(max)
         val tinted = listOf(0xFF272021, 0xFF2B2525, 0xFF2F2929, 0xFF332D2D, 0xFF373131, 0xFF3B3535)
@@ -54,13 +58,13 @@ class AdjustableDarkSurfaceTest {
 
     @Test
     fun `light palettes ignore every dark setting`() {
-        for (light in LightSurfaceTone.entries) {
-            val options = RedfaceColorSchemeOptions(lightSurfaceTone = light)
+        for (preset in manualPresets) for (light in LightSurfaceTone.entries) {
+            val options = RedfaceColorSchemeOptions(ThemeAccent.Preset(preset), lightSurfaceTone = light)
             val expected = buildRedfaceColorScheme(options).roles()
             val tones = listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED) + adjustableTones
             for (tone in tones) {
                 val actual = buildRedfaceColorScheme(options.copy(darkSurfaceTone = tone))
-                assertEquals("Rose $light $tone", expected, actual.roles())
+                assertEquals("$preset $light $tone", expected, actual.roles())
             }
         }
     }
@@ -75,17 +79,25 @@ class AdjustableDarkSurfaceTest {
     }
 
     private fun checkRange(options: RedfaceColorSchemeOptions, amoled: ColorScheme, tinted: Boolean) {
+        val preset = (options.accent as? ThemeAccent.Preset)?.preset
         var previous: AdjustableDarkSurface? = null
         for (level in 0..34) {
             val tone = Adjustable(level, tinted)
             val name = "${options.accent} $tone"
             // Only generate HCT at the endpoints. All other steps use the same pure transformation.
-            val palette = if (level == 0 || level == 34) {
+            val palette = if (preset in manualPresets || level == 0 || level == 34) {
                 buildRedfaceColorScheme(options.copy(darkSurfaceTone = tone))
             } else {
                 amoled.withAdjustableDarkSurface(tone)
             }
             val current = AdjustableDarkSurface(tone, palette)
+            assertEquals(name, amoled.withAdjustableDarkSurface(tone).roles(), current.scheme.roles())
+            if (preset == AccentPreset.ROUGE_REDFACE1 && level > 0) {
+                val signature = ReadingContentColors(amoled.onSurface, amoled.onSurfaceVariant, Color(0xFFFFABA3))
+                assertEquals(name, signature, current.signatureColors)
+            } else {
+                assertNull(name, current.signatureColors)
+            }
             if (level == 0) checkZero(name, amoled, current)
             previous?.let { checkStep(name, it, current) }
             checkSurfaces(name, current, amoled)
@@ -102,6 +114,7 @@ class AdjustableDarkSurfaceTest {
         assertEquals(name, egoHighlightColors(amoled.surface), current.ego)
         assertEquals(name, moderationHighlightColors(amoled.surface), current.moderation)
         assertEquals(name, 0.7f, current.signatureAlpha, 0f)
+        assertNull(name, current.signatureColors)
         for (style in ForumRowTextStyle.entries) for (faded in listOf(false, true)) {
             val expected = forumRowTextColors(faded, amoled, style)
             assertEquals("$name $style $faded", expected, current.rowColors(style, faded))
@@ -198,11 +211,29 @@ class AdjustableDarkSurfaceTest {
         for (background in scheme.ladder() + highlights) {
             for (ink in inks) assertContrast("$name reading", ink, background)
         }
+        assertContrast("$name search and preview", scheme.primary, scheme.surfaceVariant)
+        assertContrast("$name flags banner", scheme.primary, scheme.secondaryContainer)
+        assertContrast("$name login error", scheme.primary, scheme.errorContainer)
+        checkSignature(name, current)
+    }
+
+    private fun checkSignature(name: String, current: AdjustableDarkSurface) {
+        val scheme = current.scheme
         val alpha = readingPostSignatureAlpha(false, current)
         assertEquals(name, 0.7f + 0.2f * current.tone.level / 34, alpha, 0.00001f)
         assertEquals(name, 1f, readingPostSignatureAlpha(true, current), 0f)
-        for (host in hosts + ego.postContainer) {
-            for (ink in inks) assertContrast("$name signature", ink.copy(alpha = alpha), host)
+        val signature = current.signatureColors
+            ?: ReadingContentColors(scheme.onSurface, scheme.onSurfaceVariant, scheme.primary)
+        for (host in listOf(scheme.surface, scheme.surfaceContainer, current.ego.postContainer)) {
+            assertContrast("$name signature", signature.onBody.copy(alpha = alpha), host)
+            assertContrast("$name signature variant", signature.onBodyVariant.copy(alpha = alpha), host)
+            val link = signature.linkColor.copy(alpha = alpha)
+            if (current.tone.level == 0 && host == current.ego.postContainer && scheme.primary == Color(0xFFFF988F)) {
+                // Zero keeps the AMOLED link at 70%, including its known shortfall on an EgoPost.
+                assertEquals(name, 4.0382f, contrast(link.compositeOver(host), host), 0.0001f)
+            } else {
+                assertContrast("$name signature link", link, host)
+            }
         }
     }
 
@@ -223,6 +254,10 @@ class AdjustableDarkSurfaceTest {
     }
 
     private fun checkIndicators(name: String, scheme: ColorScheme) {
+        assertContrast("$name vivid header", scheme.onPrimary, scheme.primary)
+        assertContrast("$name reply button", scheme.onPrimaryContainer, scheme.primaryContainer)
+        assertContrast("$name date", scheme.onSurfaceVariant, scheme.secondaryContainer)
+        assertContrast("$name anchor date", scheme.onSurfaceVariant, scheme.tertiaryContainer)
         val fills = PollResultRole.entries.map { role ->
             val poll = pollResultColors(role, scheme)
             if (role != PollResultRole.BLANK) assertContrast("$name $role", poll.fill, poll.track, 3f)
@@ -276,25 +311,36 @@ class AdjustableDarkSurfaceTest {
         val dim = RedfaceDarkColorScheme.copy(
             primary = Color(0xFF553344), onSurface = Color.DarkGray, onSurfaceVariant = Color.Gray,
         )
-        for (source in listOf(RedfaceDarkColorScheme, RedfaceRedDarkColorScheme, dim)) {
-            for (tinted in listOf(false, true)) checkSystemRange(source, tinted)
+        for (tinted in listOf(false, true)) {
+            checkSystemRange(RedfaceDarkColorScheme, tinted, RedfaceDarkColorScheme)
+            val red = RedfaceRedDarkColorScheme.copy(primary = Color(0xFFFF988F))
+            checkSystemRange(RedfaceRedDarkColorScheme, tinted, red, Color(0xFFFFABA3))
+            val grey = Color(0xFFBFBFBF)
+            val repaired = dim.copy(primary = Color(0xFFBEB1B7), onSurface = grey, onSurfaceVariant = grey)
+            checkSystemRange(dim, tinted, repaired, Color(0xFFC8BDC2))
         }
     }
 
-    private fun checkSystemRange(source: ColorScheme, tinted: Boolean) {
+    private fun checkSystemRange(source: ColorScheme, tinted: Boolean, expected: ColorScheme, link: Color? = null) {
         fun resolve(tone: DarkSurfaceTone) = source.withRedfaceSurfaceTones(true, LightSurfaceTone.WHITE, tone)
         fun surface(level: Int) = Adjustable(level, tinted).let { AdjustableDarkSurface(it, resolve(it)) }
         val name = "system ${source.primary}"
         checkZero(name, resolve(DarkSurfaceTone.AMOLED), surface(0))
+        val signature = link?.let { ReadingContentColors(expected.onSurface, expected.onSurfaceVariant, it) }
         val steps = (1..34).map(::surface)
         for (step in steps) {
+            val palette = resolve(step.tone).copy(
+                primary = expected.primary,
+                onSurface = expected.onSurface,
+                onSurfaceVariant = expected.onSurfaceVariant,
+            )
+            assertEquals(name, palette.roles(), step.scheme.roles())
+            assertEquals(name, signature, step.signatureColors)
             checkReading("$name ${step.tone}", step)
             checkRows("$name ${step.tone}", step)
         }
         // System inks start from any colour, so a row title or its date may move three bytes.
         steps.zipWithNext { before, after -> checkStep("$name ${after.tone}", before, after, rowTextLimit = 3) }
-        val inks = steps.map { listOf(it.scheme.primary, it.scheme.onSurface, it.scheme.onSurfaceVariant) }
-        assertEquals("$name ink", 1, inks.distinct().size)
     }
 
     @Test
@@ -322,6 +368,7 @@ class AdjustableDarkSurfaceTest {
     }
 
     private companion object {
+        val manualPresets = listOf(AccentPreset.ROSE, AccentPreset.ROUGE_REDFACE1)
         val adjustableTones = (0..34).flatMap { listOf(Adjustable(it, false), Adjustable(it, true)) }
         val accents = AccentPreset.entries.map(ThemeAccent::Preset) + listOf(
             0x000000, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFF00FF, 0x00FF00, 0x0000FF, 0xFF0000, 0x808080,

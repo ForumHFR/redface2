@@ -97,12 +97,23 @@ Les choix design de base sont actés et étendus en Phase 4 :
 
 | Décision | Valeur | Pourquoi |
 |---|---|---|
-| Accents HFR | `ROSE` `#A62C2C` par défaut, `ROUGE_REDFACE1`, 6 presets froids/chauds/neutres et RGB custom | Les rôles chromatiques sont générés par `com.materialkolor:material-color-utilities`; les deux presets historiques restent manuels quand le ton M3 teinté legacy est choisi. |
+| Accents HFR | `ROSE` par défaut, `ROUGE_REDFACE1`, six autres préréglages et RVB personnalisé | Rose (graine `#A62C2C`) et Rouge RF1 utilisent leurs palettes manuelles sur tous les fonds (#1898). Les six autres préréglages et tout RVB saisi, même identique à une graine historique, passent par `com.materialkolor:material-color-utilities`. |
 | Ton clair par défaut | **Gris RF1** `#F0F0F0` | Aligne le fond avec Redface 1 (#883) tout en gardant `Blanc` et `Teinté M3` comme sorties utilisateur. |
 | Dynamic color par défaut | **OFF** (libellé « Couleurs du système », Android 12+) | Préserve l'identité visuelle HFR constante ; Material You reste disponible via toggle utilisateur et laisse le ton du fond post-traiter les surfaces. |
 | Font family | **Roboto** (système Android) | 0 KB APK impact. Roboto Flex / Inter = trendy sans bénéfice technique pour une app forum |
 | Rendu de posts | **`PostContent` AST** + `AnnotatedString` inline + composables block | Contrat cible acté, implémentation Phase 1. HTML HFR et BBCode éditeur convergent vers la même AST, avec le parser BBCode différable jusqu'à l'éditeur Phase 2. Cf. [ADR-011]({{ site.baseurl }}/adr/011-postcontent-ast) et [#3](https://github.com/ForumHFR/redface2/issues/3). |
-| Thèmes v1 | **Clair, Sombre, AMOLED** | AMOLED est un ton de surface sombre true-black qui conserve l'accent actif ; seule la combinaison historique `ROSE + AMOLED` reste byte-identique. |
+| Thèmes v1 | **Clair, Sombre, AMOLED** | Le fond teinté M3 conserve les couleurs d’origine, y compris celles des liens et des signatures. Rose conserve aussi sa palette AMOLED dédiée. |
+
+**Couleur principale (#1898).** En clair, Rose garde `#8E1D24` sur tous les fonds. Rouge RF1 passe de
+`#C62828` sur le fond d’origine à `#C12727` sur le blanc et le gris RF1. En sombre, Rose garde `#FFB3B1`.
+Rouge RF1 passe de `#FF8A80` sur le fond d’origine à `#FF988F` sur le noir AMOLED et les 35 crans du curseur.
+Les boutons de réponse gardent leur fond (`primaryContainer`) pour chaque accent et chaque mode.
+
+Sur les nouveaux fonds, la palette ajuste une seule fois `primary` vers le noir en clair ou vers le blanc
+en sombre. Les textes opaques atteignent ainsi 4,5:1 dans la recherche, l’aperçu BBCode, les propositions
+de brouillons, le bandeau des Drapeaux et les messages du lecteur. Le bouton sur le fond d’erreur de connexion
+impose la correction la plus forte. En sombre, l’action des messages éphémères (`inversePrimary`) suit la même
+règle et passe de `#C62828` à `#C12727`. La teinte et le miroir de démarrage utilisent la même couleur principale.
 
 **Fond sombre réglable (#1884).** Dans Réglages > Affichage > Couleurs, « Fond sombre » propose
 « Noir » (0), « Gris foncé » (18) et « Gris RF1 » (34). Le curseur et les boutons − et + couvrent les 35 crans.
@@ -123,11 +134,16 @@ Le choix du fond clair, de l’accent, du mode de thème, des couleurs du systè
 au thème actif.
 
 Le cran zéro reprend la palette AMOLED de l’accent actif, y compris pour les couleurs du système.
-Sans teinte, les crans 18 et 34 donnent `#121212` et `#222222`. La barre de recherche dans un sujet reste grise,
-même avec l’accent Rose. La teinte suit l’accent effectif avant la recoloration de saison et conserve le cran de gris
-après arrondi. Le thème clair ignore le ton sombre. D’un cran à l’autre, un fond change de 2 unités sur 255 au plus.
-Une encre du système trop sombre est éclaircie une seule fois, de la même façon pour les crans 1 à 34. Le cran 0 garde
-l’encre d’origine.
+Avec Rose, la barre de recherche dans un sujet garde alors la teinte AMOLED à 2 dp d’élévation (`#120D0C`).
+Sans teinte, elle reste grise du cran 1 au cran 34. Les fonds des crans 18 et 34 valent alors `#121212` et
+`#222222`. La teinte suit l’accent effectif avant la recoloration de saison et conserve le cran de gris après
+arrondi. Le thème clair ignore le ton sombre. D’un cran à l’autre, un fond change de 2 unités sur 255 au plus.
+
+Du cran 1 au cran 34, les liens de signature ont leur propre encre pour rester lisibles à l’opacité de la
+signature, qui augmente jusqu’à 90 %. Avec Rouge RF1, ils utilisent `#FFABA3`. Si une couleur du système
+est trop sombre, le thème l’éclaircit séparément pour le texte opaque et pour la signature, avec les mêmes
+valeurs sur ces 34 crans. En clair, sur le fond sombre d’origine et sur le noir AMOLED (cran zéro compris),
+les liens des signatures ordinaires gardent `primary` à 70 %. Leur contraste peut alors rester inférieur à 4,5:1.
 
 DataStore et le miroir synchrone du premier affichage (#386) enregistrent `dark_surface_tone` sous la forme
 `MATERIAL_TINTED`, `AMOLED` ou `ADJUSTABLE:<cran>:<teinte>` (0 sans teinte, 1 avec teinte). Les deux écrivent aussi

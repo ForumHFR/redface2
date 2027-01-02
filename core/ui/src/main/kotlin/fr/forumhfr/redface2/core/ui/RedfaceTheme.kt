@@ -187,8 +187,8 @@ private fun redfaceColorScheme(
 /**
  * Static (non-dynamic) scheme resolution kept for legacy callers and JVM tests.
  *
- * ROSE + AMOLED preserves the historical manual AMOLED scheme. Other AMOLED accents keep their
- * chromatic seed and only replace the dark surfaces with true black.
+ * Rose keeps its historical AMOLED scheme. RF1 reuses its manual dark palette with a lighter
+ * primary for the replacement surfaces.
  */
 internal fun staticColorScheme(
     darkTheme: Boolean,
@@ -241,5 +241,5 @@ fun redfaceBootstrapWindowBackground(
     context: Context,
     darkTheme: Boolean,
     preferences: ThemeColorPreferences,
-): androidx.compose.ui.graphics.Color = 
-    redfaceColorScheme(context, darkTheme, preferences.forSeason(forumToday())).background
+    today: LocalDate = forumToday(),
+): Color = redfaceColorScheme(context, darkTheme, preferences.forSeason(today)).background

@@ -2,6 +2,7 @@ package fr.forumhfr.redface2.core.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.hct.Hct
@@ -18,6 +19,7 @@ import fr.forumhfr.redface2.core.model.LagTone
 import fr.forumhfr.redface2.core.ui.post.ModerationHighlightColors
 import fr.forumhfr.redface2.core.ui.post.moderationHighlightColors
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
+import fr.forumhfr.redface2.core.ui.post.readingPostSignatureAlpha
 import fr.forumhfr.redface2.core.ui.post.spoilerContainerColor
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -42,7 +44,7 @@ class RedfaceColorSchemeTest {
     }
 
     @Test
-    fun `red AMOLED keeps the red seed and only switches to black surfaces`() {
+    fun `red AMOLED keeps the hand-authored red palette even when a custom seed matches it`() {
         val scheme = buildScheme(
             preset = AccentPreset.ROUGE_REDFACE1,
             darkTheme = true,
@@ -56,14 +58,88 @@ class RedfaceColorSchemeTest {
 
         assertNotSame(RedfaceAmoledColorScheme, scheme)
         assertNotEquals(RedfaceAmoledColorScheme.primary, scheme.primary)
-        assertNotEquals(LegacyRoseAmoledOnSurface, scheme.onSurface)
-        assertEquals(customRedScheme.onSurface, scheme.onSurface)
+        val expected = RedfaceRedDarkColorScheme
+            .copy(primary = Color(0xFFFF988F), inversePrimary = Color(0xFFC12727))
+            .withRedfaceSurfaceTones(true, LightSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED)
+        assertEquals(expected.roles(), scheme.roles())
+        assertEquals(Color(0xFFB71C1C), scheme.primaryContainer)
+        assertNotEquals(RedfaceAmoledColorScheme.onSurface, scheme.onSurface)
+        assertEquals(tonalSpotPrimary(AccentPreset.ROUGE_REDFACE1, darkTheme = true), customRedScheme.primary)
+        assertNotEquals(customRedScheme.primary, scheme.primary)
         assertContrast("red AMOLED onSurface/black", scheme.onSurface, Color.Black, MIN_TEXT_CONTRAST)
         assertContrast("red AMOLED onBackground/black", scheme.onBackground, Color.Black, MIN_TEXT_CONTRAST)
         assertEquals(Color.Black, scheme.surface)
         assertEquals(Color.Black, scheme.background)
         assertAmoledSurfaceLadder("red AMOLED", scheme)
         assertEquals(Color.Transparent, scheme.surfaceTint)
+    }
+
+    @Test
+    fun `white and RF1 grey retain the distinct hand-authored light accents`() {
+        val originals = listOf(
+            AccentPreset.ROSE to RedfaceLightColorScheme,
+            AccentPreset.ROUGE_REDFACE1 to RedfaceRedLightColorScheme.copy(primary = Color(0xFFC12727)),
+        )
+        for (tone in listOf(LightSurfaceTone.WHITE, LightSurfaceTone.REDFACE1_GRAY)) {
+            for ((preset, original) in originals) {
+                val actual = buildScheme(preset, darkTheme = false, lightSurfaceTone = tone)
+                val expected = original.withRedfaceSurfaceTones(false, tone, DarkSurfaceTone.MATERIAL_TINTED)
+                assertEquals("$preset $tone", expected.roles(), actual.roles())
+            }
+        }
+    }
+
+    @Test
+    fun `one less step towards black or white would leave the login action below text contrast`() {
+        val light = buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.REDFACE1_GRAY)
+        val dark = buildScheme(AccentPreset.ROUGE_REDFACE1, true, darkSurfaceTone = DarkSurfaceTone.AMOLED)
+        assertEquals(4.4976f, contrastRatio(Color(0xFFC22727), light.errorContainer), 0.0001f)
+        assertEquals(4.4852f, contrastRatio(Color(0xFFFF978E), dark.errorContainer), 0.0001f)
+        assertEquals(4.5307f, contrastRatio(light.primary, light.errorContainer), 0.0001f)
+        assertEquals(4.5167f, contrastRatio(dark.primary, dark.errorContainer), 0.0001f)
+    }
+
+    @Test
+    fun `generated presets and custom colours keep their generated roles on replacement surfaces`() {
+        val generated = AccentPreset.entries - setOf(AccentPreset.ROSE, AccentPreset.ROUGE_REDFACE1)
+        val custom = customRgbs + listOf(AccentPreset.ROSE.seedRgb, AccentPreset.ROUGE_REDFACE1.seedRgb)
+        val accents = generated.map(ThemeAccent::Preset) + custom.map(ThemeAccent::Custom)
+        for (accent in accents) {
+            val seed = ThemeAccent.Custom(accent.seedArgb() and 0xFFFFFF)
+            val light = buildRedfaceColorScheme(RedfaceColorSchemeOptions(seed))
+            val dark = buildRedfaceColorScheme(RedfaceColorSchemeOptions(seed, darkTheme = true))
+            for (tone in LightSurfaceTone.entries) {
+                val options = RedfaceColorSchemeOptions(accent, lightSurfaceTone = tone)
+                val expected = light.withRedfaceSurfaceTones(false, tone, options.darkSurfaceTone)
+                assertEquals("$options", expected.roles(), buildRedfaceColorScheme(options).roles())
+            }
+            for (tone in listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED)) {
+                val options = RedfaceColorSchemeOptions(accent, darkTheme = true, darkSurfaceTone = tone)
+                val expected = dark.withRedfaceSurfaceTones(true, options.lightSurfaceTone, tone)
+                assertEquals("$options", expected.roles(), buildRedfaceColorScheme(options).roles())
+            }
+        }
+    }
+
+    @Test
+    fun `ordinary signature links retain the measured 70 percent contrast on an EgoPost`() {
+        // The historical opacity leaves some links below 4.5 on light surfaces, Material dark and AMOLED.
+        val cases = listOf(
+            RedfaceRedLightColorScheme to 3.1673f,
+            RedfaceRedDarkColorScheme to 4.0455f,
+            RedfaceLightColorScheme to 4.1056f,
+            buildScheme(AccentPreset.ROSE, false, LightSurfaceTone.REDFACE1_GRAY) to 4.1056f,
+            buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.WHITE) to 3.2572f,
+            buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.REDFACE1_GRAY) to 3.2572f,
+            buildScheme(AccentPreset.ROUGE_REDFACE1, true, darkSurfaceTone = DarkSurfaceTone.AMOLED) to 4.0382f,
+        )
+        val alpha = readingPostSignatureAlpha(isModeration = false, adjustable = null)
+        assertEquals(0.7f, alpha, 0f)
+        for ((scheme, expected) in cases) {
+            val host = egoHighlightColors(scheme.surface).postContainer
+            val painted = scheme.primary.copy(alpha = alpha).compositeOver(host)
+            assertEquals("${scheme.primary} on $host", expected, contrastRatio(painted, host), 0.0001f)
+        }
     }
 
     @Test
@@ -131,7 +207,7 @@ class RedfaceColorSchemeTest {
 
     @Test
     fun `foreground and link contrast holds across presets customs and surface tones`() {
-        allSchemes().forEach { (name, scheme) ->
+        allSchemes().forEach { (name, scheme, replacement, manual) ->
             assertContrast("$name onSurface/surface", scheme.onSurface, scheme.surface, MIN_TEXT_CONTRAST)
             assertContrast(
                 "$name onSecondaryContainer/secondaryContainer",
@@ -139,9 +215,34 @@ class RedfaceColorSchemeTest {
                 scheme.secondaryContainer,
                 MIN_TEXT_CONTRAST,
             )
-            assertContrast("$name primary/surface", scheme.primary, scheme.surface, MIN_ACCENT_CONTRAST)
-            assertContrast("$name primary/post", scheme.primary, scheme.surfaceContainer, MIN_LINK_CONTRAST)
+            assertContrast("$name primary/surface", scheme.primary, scheme.surface, MIN_TEXT_CONTRAST)
+            assertContrast("$name primary/post", scheme.primary, scheme.surfaceContainer, MIN_TEXT_CONTRAST)
+            assertContrast("$name reply button", scheme.onPrimaryContainer, scheme.primaryContainer, MIN_TEXT_CONTRAST)
+            if (replacement) checkReading(name, scheme)
+            if (manual) checkDates(name, scheme)
         }
+    }
+
+    private fun checkReading(name: String, scheme: ColorScheme) {
+        val ego = egoHighlightColors(scheme.surface)
+        val hosts = listOf(scheme.surface, scheme.surfaceContainer, ego.postContainer)
+        val quotes = listOf(scheme.surfaceContainerHighest, ego.quoteContainer)
+        for (host in hosts + quotes + scheme.surfaceContainerHigh + spoilerContainerColor(scheme)) {
+            for (ink in listOf(scheme.onSurface, scheme.onSurfaceVariant, scheme.primary)) {
+                assertContrast("$name reading $ink on $host", ink, host, MIN_TEXT_CONTRAST)
+            }
+        }
+        assertContrast("$name search and preview", scheme.primary, scheme.surfaceVariant, MIN_TEXT_CONTRAST)
+        assertContrast("$name flags banner", scheme.primary, scheme.secondaryContainer, MIN_TEXT_CONTRAST)
+        assertContrast("$name login error", scheme.primary, scheme.errorContainer, MIN_TEXT_CONTRAST)
+        assertContrast("$name snackbar action", scheme.inversePrimary, scheme.inverseSurface, MIN_TEXT_CONTRAST)
+    }
+
+    private fun checkDates(name: String, scheme: ColorScheme) {
+        assertContrast("$name date", scheme.onSurfaceVariant, scheme.secondaryContainer, MIN_TEXT_CONTRAST)
+        assertContrast("$name anchor date", scheme.onSurfaceVariant, scheme.tertiaryContainer, MIN_TEXT_CONTRAST)
+        val date = scheme.onSecondaryContainer.copy(alpha = 0.74f).compositeOver(scheme.secondaryContainer)
+        assertContrast("$name created date", date, scheme.secondaryContainer, MIN_TEXT_CONTRAST)
     }
 
     @Test
@@ -162,6 +263,10 @@ class RedfaceColorSchemeTest {
         SeasonalDye.entries.forEach { dye ->
             val accent = if (dye.look == SeasonalLook.CHRISTMAS) AccentPreset.ROUGE_REDFACE1 else AccentPreset.BLUE
             val scheme = buildScheme(accent, darkTheme = dye.dark).dyed(dye)
+            if (dye.look == SeasonalLook.CHRISTMAS) {
+                checkReading("$dye", scheme)
+                checkDates("$dye", scheme)
+            }
             PostHeaderEmphasis.entries.forEach { emphasis ->
                 val header = dye.postHeaderColors(emphasis)
                 assertContrast("$dye $emphasis", header.contentColor, header.containerColor, MIN_TEXT_CONTRAST)
@@ -169,11 +274,11 @@ class RedfaceColorSchemeTest {
             // The date and the buttons of a subtle header keep the theme's own roles.
             val band = dye.postHeaderColors(PostHeaderEmphasis.SUBTLE).containerColor
             assertContrast("$dye date", scheme.onSurfaceVariant, band, MIN_TEXT_CONTRAST)
-            assertContrast("$dye buttons", scheme.primary, band, MIN_ACCENT_CONTRAST)
+            assertContrast("$dye buttons", scheme.primary, band, MIN_TEXT_CONTRAST)
             assertContrast("$dye band icons", dye.bandAccent, scheme.surface, MIN_ACCENT_CONTRAST)
             assertContrast("$dye accent pair", scheme.onPrimary, scheme.primary, MIN_TEXT_CONTRAST)
             assertContrast("$dye pale pair", scheme.onSecondaryContainer, scheme.secondaryContainer, MIN_TEXT_CONTRAST)
-            assertContrast("$dye links", scheme.primary, scheme.surfaceContainer, MIN_LINK_CONTRAST)
+            assertContrast("$dye links", scheme.primary, scheme.surfaceContainer, MIN_TEXT_CONTRAST)
         }
     }
 
@@ -252,7 +357,7 @@ class RedfaceColorSchemeTest {
             val moderation = moderationHighlightColors(surface)
             moderation.containers().forEach { container ->
                 assertContrast("$name moderation", moderation.onModeration, container, MIN_TEXT_CONTRAST)
-                assertContrast("$name moderation link", moderation.linkColor, container, MIN_ACCENT_CONTRAST)
+                assertContrast("$name moderation link", moderation.linkColor, container, MIN_TEXT_CONTRAST)
             }
 
             val creator = pseudoSheenColors(PseudoSheen.GOLD, surface)
@@ -335,25 +440,29 @@ class RedfaceColorSchemeTest {
         ),
     )
 
-    private fun allSchemes(): List<Pair<String, ColorScheme>> {
-        val cases = mutableListOf<Pair<String, ColorScheme>>()
-        AccentPreset.entries.forEach { preset ->
-            LightSurfaceTone.entries.forEach { tone ->
-                cases += "$preset light $tone" to buildScheme(preset, darkTheme = false, lightSurfaceTone = tone)
+    private data class SchemeCase(
+        val name: String,
+        val scheme: ColorScheme,
+        val replacement: Boolean,
+        val manual: Boolean,
+    )
+
+    private fun allSchemes(): List<SchemeCase> = buildList {
+        val accents = AccentPreset.entries.map(ThemeAccent::Preset) + customRgbs.map(ThemeAccent::Custom)
+        for (accent in accents) {
+            val preset = (accent as? ThemeAccent.Preset)?.preset
+            val manual = preset == AccentPreset.ROSE || preset == AccentPreset.ROUGE_REDFACE1
+            for (tone in LightSurfaceTone.entries) {
+                val options = RedfaceColorSchemeOptions(accent, lightSurfaceTone = tone)
+                val replacement = tone != LightSurfaceTone.MATERIAL_TINTED
+                add(SchemeCase("$accent light $tone", buildRedfaceColorScheme(options), replacement, manual))
             }
-            listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED).forEach { tone ->
-                cases += "$preset dark $tone" to buildScheme(preset, darkTheme = true, darkSurfaceTone = tone)
+            for (tone in listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED)) {
+                val options = RedfaceColorSchemeOptions(accent, darkTheme = true, darkSurfaceTone = tone)
+                val replacement = tone == DarkSurfaceTone.AMOLED
+                add(SchemeCase("$accent dark $tone", buildRedfaceColorScheme(options), replacement, manual))
             }
         }
-        customRgbs.forEach { rgb ->
-            LightSurfaceTone.entries.forEach { tone ->
-                cases += "custom $rgb light $tone" to buildScheme(rgb, darkTheme = false, lightSurfaceTone = tone)
-            }
-            listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED).forEach { tone ->
-                cases += "custom $rgb dark $tone" to buildScheme(rgb, darkTheme = true, darkSurfaceTone = tone)
-            }
-        }
-        return cases
     }
 
     private fun representativeSurfaces(): List<Pair<String, Color>> = listOf(
@@ -458,7 +567,6 @@ class RedfaceColorSchemeTest {
         val Rf1GraySurface = Color(0xFFF0F0F0)
         val WhiteSurface = Color.White
         val WhiteContainerHighest = Color(0xFFF2F2F2)
-        val LegacyRoseAmoledOnSurface = Color(0xFFF0DEDC)
         val LegacyRoseAmoledSurfaceVariant = Color(0xFF4A3A3A)
         val LegacyRoseAmoledContainer = Color(0xFF0B0909)
         val SlateTertiaryContainerLight = Color(0xFFDAE5F1)
@@ -468,7 +576,6 @@ class RedfaceColorSchemeTest {
         const val MIN_TEXT_CONTRAST = 4.5f
         const val MIN_GLINT_CONTRAST = 1.2f
         const val MIN_ACCENT_CONTRAST = 3f
-        const val MIN_LINK_CONTRAST = 3f
         const val MIN_MARKER_CONTRAST = 1.5f
         const val MIN_LARGE_BOLD_CONTRAST = 3f
         const val MIN_EGO_SURFACE_CONTRAST = 1.3f

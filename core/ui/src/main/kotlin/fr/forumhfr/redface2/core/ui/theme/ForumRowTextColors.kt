@@ -47,7 +47,7 @@ internal fun standardDarkRows(scheme: ColorScheme, level: Int): ForumRowColors {
     )
     // At #222222 onSurface alone cannot sustain both 4.5:1 for read and 2.9:1 between states.
     val title = interpolateDarkColor(scheme.onSurface, Color.White, level)
-        .lightenedForContrast(faded.title.compositeOver(surface), 2.9f)
+        .adjustedForContrast(faded.title.compositeOver(surface), 2.9f)
     return ForumRowColors(ForumRowTextColors(title, scheme.onSurfaceVariant), faded)
 }
 
@@ -59,12 +59,17 @@ internal fun opacityForContrast(color: Color, background: Color, target: Float):
     }
 }
 
-/** Keep system ink intact when it passes, otherwise mix in just enough white in sRGB. */
-internal fun Color.lightenedForContrast(background: Color, target: Float, opacity: Float = 1f): Color {
+/** Keep passing ink intact, otherwise mix in just enough of a readable colour in sRGB. */
+internal fun Color.adjustedForContrast(
+    background: Color,
+    target: Float,
+    opacity: Float = 1f,
+    towards: Color = Color.White,
+): Color {
     fun readable(ink: Color) = contrast(ink.copy(alpha = opacity).compositeOver(background), background) >= target
     if (readable(this)) return this
-    fun lighter(alpha: Float) = Color.White.copy(alpha = alpha).compositeOver(this)
-    return lighter(minimumOpacity(255) { readable(lighter(it)) })
+    fun mix(alpha: Float) = towards.copy(alpha = alpha).compositeOver(this)
+    return mix(minimumOpacity(255) { readable(mix(it)) })
 }
 
 // Search stored alpha steps so rounding cannot undo a passing contrast.

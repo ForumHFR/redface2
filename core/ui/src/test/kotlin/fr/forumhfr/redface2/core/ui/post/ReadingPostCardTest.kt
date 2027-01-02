@@ -26,7 +26,10 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.test.FakeImageLoaderEngine
+import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
@@ -171,6 +174,55 @@ class ReadingPostCardTest {
         // assert on and this test does not capture a screenshot, so an accidental edit of the
         // historical 0.7f is what this line catches — nothing more.
         assertEquals("historical signature alpha", 0.7f, READING_POST_SIGNATURE_ALPHA, 0f)
+    }
+
+    @Test
+    fun `only the signature link gets extra contrast on raised dark surfaces`() {
+        fun linkedParagraph(text: String): PostContent {
+            val link = PostInline.Link(url = "https://forum.hardware.fr", children = listOf(PostInline.Text(text)))
+            return PostContent(listOf(PostBlock.Paragraph(inlines = listOf(link))))
+        }
+        val body = linkedParagraph(BODY_TEXT)
+        val signature = linkedParagraph(SIGNATURE_TEXT)
+        val red = ThemeColorPreferences(
+            accent = ThemeAccent.Preset(AccentPreset.ROUGE_REDFACE1),
+            lightSurfaceTone = LightSurfaceTone.MATERIAL_TINTED,
+        )
+        val dark = mutableStateOf(false)
+        val preferences = mutableStateOf(red)
+        val moderation = mutableStateOf(false)
+        composeTestRule.setContent {
+            RedfaceTheme(darkTheme = dark.value, themeColorPreferences = preferences.value) {
+                ReadingPostCard(
+                    post = samplePost(body, signature, isModerationPost = moderation.value),
+                    identity = { Text(IDENTITY_TEXT) },
+                    presentation = ReadingPostCardPresentation(showSignature = true),
+                )
+            }
+        }
+
+        fun assertLinks(bodyInk: Color, signatureInk: Color = bodyInk) {
+            composeTestRule.onNodeWithText(BODY_TEXT, useUnmergedTree = true)
+                .assert(SemanticsMatcher.expectValue(PostRendererLinkColorKey, bodyInk))
+            composeTestRule.onNodeWithText(SIGNATURE_TEXT, useUnmergedTree = true)
+                .assert(SemanticsMatcher.expectValue(PostRendererLinkColorKey, signatureInk))
+        }
+        assertLinks(Color(0xFFC62828))
+        composeTestRule.runOnIdle { preferences.value = red.copy(lightSurfaceTone = LightSurfaceTone.REDFACE1_GRAY) }
+        assertLinks(Color(0xFFC12727))
+        composeTestRule.runOnIdle { dark.value = true }
+        assertLinks(Color(0xFFFF8A80))
+        composeTestRule.runOnIdle { preferences.value = red.copy(darkSurfaceTone = DarkSurfaceTone.AMOLED) }
+        val primary = Color(0xFFFF988F)
+        assertLinks(primary)
+        for (level in listOf(0, 1, 34, 0, 18)) {
+            composeTestRule.runOnIdle {
+                preferences.value = red.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(level, tinted = true))
+            }
+            assertLinks(primary, if (level == 0) primary else Color(0xFFFFABA3))
+        }
+        composeTestRule.runOnIdle { moderation.value = true }
+        assertLinks(moderationHighlightColors(Color.Black, 18).linkColor)
     }
 
     @Test

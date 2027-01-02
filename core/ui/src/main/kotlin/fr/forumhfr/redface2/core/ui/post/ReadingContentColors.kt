@@ -15,14 +15,14 @@ data class ReadingContentColors(
     val linkColor: Color,
 )
 
-/** Null outside a structurally highlighted reading post, including editor previews. */
+/** Overrides for moderation and subdued signature links. Null in ordinary bodies and editor previews. */
 val LocalReadingContentColors = staticCompositionLocalOf<ReadingContentColors?> { null }
 
 /**
  * Returns the active structural reading colours, or the exact historical Material roles.
  *
  * Consumers can route every text role through this accessor without branching. Code that needs to
- * distinguish moderation from a normal post (for example `[color]` neutralisation) must inspect
+ * detect an override (for example `[color]` neutralisation) must inspect
  * [LocalReadingContentColors] directly instead of comparing colour values.
  */
 @Composable

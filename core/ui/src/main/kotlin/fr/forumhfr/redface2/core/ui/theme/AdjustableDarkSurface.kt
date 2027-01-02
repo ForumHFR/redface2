@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.luminance
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone.Adjustable
 import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
 import fr.forumhfr.redface2.core.ui.post.READING_POST_SIGNATURE_ALPHA
+import fr.forumhfr.redface2.core.ui.post.ReadingContentColors
 import fr.forumhfr.redface2.core.ui.post.moderationHighlightColors
 import fr.forumhfr.redface2.core.ui.post.spoilerContainerColor
 import kotlin.math.abs
@@ -27,8 +28,14 @@ internal class AdjustableDarkSurface(val tone: Adjustable, palette: ColorScheme)
     val scheme = if (tone.level == 0) palette else palette.copy(
         onSurface = readingInk(palette.onSurface),
         onSurfaceVariant = readingInk(palette.onSurfaceVariant),
-        primary = readingInk(palette.primary),
+        primary = palette.primaryForDarkSurfaces(),
     )
+
+    // Only the signature needs a link that can withstand its opacity. Keep opaque links and buttons intact.
+    val signatureColors = if (tone.level == 0) null else {
+        val link = readingInk(palette.primary)
+        if (link == scheme.primary) null else ReadingContentColors(scheme.onSurface, scheme.onSurfaceVariant, link)
+    }
 
     private val standard = standardDarkRows(scheme, tone.level)
     // The two larger presets differ in typography alone.
@@ -43,6 +50,12 @@ internal class AdjustableDarkSurface(val tone: Adjustable, palette: ColorScheme)
     }
 }
 
+// These fixed hosts are brighter than the raised search, preview and draft surfaces at every step.
+internal fun ColorScheme.primaryForDarkSurfaces(): Color {
+    val lightest = listOf(EgoPostContainerMax, secondaryContainer, errorContainer).maxBy { it.luminance() }
+    return primary.adjustedForContrast(lightest, TEXT_CONTRAST)
+}
+
 private fun signatureAlphaAt(level: Int): Float =
     READING_POST_SIGNATURE_ALPHA + SIGNATURE_LIFT * level / Adjustable.MAX_LEVEL
 
@@ -53,7 +66,7 @@ private fun signatureAlphaAt(level: Int): Float =
 private fun readingInk(ink: Color): Color = (1..Adjustable.MAX_LEVEL)
     .map { level ->
         val post = egoHighlightColors(Color.Black, level).postContainer
-        ink.lightenedForContrast(post, TEXT_CONTRAST, signatureAlphaAt(level))
+        ink.adjustedForContrast(post, TEXT_CONTRAST, signatureAlphaAt(level))
     }
     .maxBy { it.luminance() }
 
@@ -178,4 +191,4 @@ private const val GREY_TOLERANCE = 0.44f
 
 // A link at the old 70% opacity falls below AA on the lightest EgoPost.
 private const val SIGNATURE_LIFT = 0.20f
-private const val TEXT_CONTRAST = 4.5f
+internal const val TEXT_CONTRAST = 4.5f
