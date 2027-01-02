@@ -1388,6 +1388,55 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `an old failed write leaves a later identical choice alone`() = runTest(dispatcher) {
+        fun grey(level: Int) = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(level, true))
+        repository.setThemeColorPreferences(grey(18))
+        val failFirst = CompletableDeferred<Unit>()
+        var calls = 0
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                    if (calls++ > 0) return dataStore.updateData(transform)
+                    failFirst.await()
+                    throw IOException("Disk full")
+                }
+            },
+        )
+        assertEquals(grey(18), repo.observeThemeColorPreferences().first())
+
+        val writes = listOf(19, 20, 19).map { level ->
+            async { runCatching { repo.setThemeColorPreferences(grey(level)) } }.also { runCurrent() }
+        }
+        failFirst.complete(Unit)
+
+        assertEquals(listOf(false, true, true), writes.map { it.await().isSuccess })
+        assertEquals(grey(19), repo.observeThemeColorPreferences().first())
+        assertEquals(grey(19), newRepository().observeThemeColorPreferences().first())
+        assertEquals(grey(19), themeBootstrapStore.read().colorPreferences)
+    }
+
+    @Test
+    fun `a failed write after a failed first read returns to the mirror`() = runTest(dispatcher) {
+        val mirrored = ThemeColorPreferences(accent = ThemeAccent.Preset(AccentPreset.BLUE))
+        themeBootstrapStore.stored = ThemeBootstrap(accent = mirrored.accent)
+        val desired = mirrored.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(19, true))
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override val data = flow<Preferences> { throw IOException("Disk unavailable") }
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                    throw IOException("Disk unavailable")
+            },
+        )
+
+        repo.observeThemeColorPreferences().test {
+            assertEquals(mirrored, awaitItem())
+            assertTrue(runCatching { repo.setThemeColorPreferences(desired) }.isFailure)
+            assertEquals(mirrored, expectMostRecentItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `failed hydration falls back to the mirror without rewriting it`() = runTest(dispatcher) {
         val confirmed = ThemeBootstrap(accent = ThemeAccent.Preset(AccentPreset.BLUE))
         themeBootstrapStore.stored = confirmed

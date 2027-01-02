@@ -14,7 +14,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsSearchTopBarLabels
 import fr.forumhfr.redface2.core.ui.theme.SeasonalTopBar
@@ -110,6 +112,7 @@ internal fun RedfaceSettingsScaffold(
 internal fun PreferencePersistError(messageRes: Int) {
     Text(
         text = stringResource(messageRes),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error,
     )

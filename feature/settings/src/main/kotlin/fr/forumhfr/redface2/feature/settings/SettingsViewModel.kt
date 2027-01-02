@@ -423,7 +423,8 @@ class SettingsViewModel @Inject constructor(
                 }
             is SettingsIntent.LightSurfaceToneChanged -> updateLightSurfaceTone(intent.tone)
             is SettingsIntent.DarkSurfaceToneChanged -> updateDarkSurfaceTone(intent.tone)
-            is SettingsIntent.DarkSurfaceStepped -> stepDarkSurface(intent)
+            is SettingsIntent.DarkSurfaceEdited ->
+                updateThemeColorPreferences { it.copy(darkSurfaceTone = intent.applyTo(it.darkSurfaceTone)) }
             is SettingsIntent.DynamicColorEnabledChanged -> updateDynamicColor(intent.enabled)
             is SettingsIntent.SeasonalLooksChanged ->
                 updateThemeColorPreferences { it.copy(christmasSweater = intent.enabled) }
@@ -728,13 +729,6 @@ class SettingsViewModel @Inject constructor(
 
     private fun updateLightSurfaceTone(tone: LightSurfaceTone) {
         updateThemeColorPreferences { preferences -> preferences.copy(lightSurfaceTone = tone) }
-    }
-
-    private fun stepDarkSurface(intent: SettingsIntent.DarkSurfaceStepped) {
-        // Several taps can arrive before Compose has rendered the preceding step.
-        val current = _state.value.themeColorPreferences.darkSurfaceTone.editable(intent.materialLevel)
-        val level = (current.level + intent.delta).coerceIn(0, DarkSurfaceTone.Adjustable.MAX_LEVEL)
-        updateDarkSurfaceTone(current.copy(level = level))
     }
 
     private fun updateDarkSurfaceTone(tone: DarkSurfaceTone) {

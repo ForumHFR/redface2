@@ -92,7 +92,7 @@ internal val DISPLAY_LABELS = listOf(
 )
 
 internal val COLORS_SYNONYMS = listOf(
-    "hexa", "hexadécimal", "fond", "gris", "noir", "OLED", "AMOLED", "teinte", "contraste",
+    "hexa", "hexadécimal", "fond", "gris", "noir", "OLED", "AMOLED", "teinte", "contraste", "luminosité",
 )
 
 internal val COLORS_LABELS = listOf(

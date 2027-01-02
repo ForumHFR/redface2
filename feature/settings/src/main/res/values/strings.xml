@@ -346,7 +346,7 @@
     <string name="settings_colors_lighter">Plus gris</string>
     <string name="settings_colors_dark_value">Valeur</string>
     <string name="settings_colors_dark_invalid">Tapez 6 caractères hexadécimaux, par exemple #181818.</string>
-    <string name="settings_colors_dark_clipped">Ramené au plus clair possible, #222222.</string>
+    <string name="settings_colors_dark_clipped">Ramené au plus clair possible.</string>
     <string name="settings_colors_dark_colored">Seule la clarté est gardée, pas la couleur.</string>
     <string name="settings_colors_dark_tint">Teinter avec l\'accent</string>
     <string name="settings_colors_dark_tint_description">Le fond garde une légère nuance de la couleur choisie.

@@ -537,7 +537,16 @@ sealed interface SettingsIntent {
     data class PostHeaderEmphasisChanged(val emphasis: PostHeaderEmphasis) : SettingsIntent
     data class LightSurfaceToneChanged(val tone: LightSurfaceTone) : SettingsIntent
     data class DarkSurfaceToneChanged(val tone: DarkSurfaceTone) : SettingsIntent
-    data class DarkSurfaceStepped(val delta: Int, val materialLevel: Int) : SettingsIntent
+    /**
+     * Names only what changes: quick taps can arrive before Compose has rendered the preceding one.
+     * The first edit starts at [materialLevel], the brightness of the original background.
+     */
+    data class DarkSurfaceEdited(
+        val materialLevel: Int,
+        val level: Int? = null,
+        val delta: Int = 0,
+        val tinted: Boolean? = null,
+    ) : SettingsIntent
     data class DynamicColorEnabledChanged(val enabled: Boolean) : SettingsIntent
     data class SeasonalLooksChanged(val enabled: Boolean) : SettingsIntent
 
@@ -674,6 +683,14 @@ sealed interface SettingsIntent {
 
 sealed interface SettingsEffect {
     data class RestartOnLauncherAlias(val icon: AppLauncherIcon) : SettingsEffect
+}
+
+internal fun SettingsIntent.DarkSurfaceEdited.applyTo(tone: DarkSurfaceTone): DarkSurfaceTone.Adjustable {
+    val current = tone.editable(materialLevel)
+    return DarkSurfaceTone.Adjustable(
+        level = ((level ?: current.level) + delta).coerceIn(0, DarkSurfaceTone.Adjustable.MAX_LEVEL),
+        tinted = tinted ?: current.tinted,
+    )
 }
 
 internal fun DarkSurfaceTone.editable(materialLevel: Int): DarkSurfaceTone.Adjustable = when (this) {

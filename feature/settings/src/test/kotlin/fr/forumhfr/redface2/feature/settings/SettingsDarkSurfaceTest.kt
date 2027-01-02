@@ -117,7 +117,8 @@ class SettingsDarkSurfaceTest {
         plus().performScrollTo().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         repeat(3) { plus().performClick() }
         minus().assertIsEnabled().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
-        assertEquals(listOf(1, 1, 1, -1).map { SettingsIntent.DarkSurfaceStepped(it, 18) }, intents)
+        assertEquals(listOf(1, 1, 1, -1), intents.map { (it as SettingsIntent.DarkSurfaceEdited).delta })
+        assertTone(Adjustable(20, false))
     }
 
     @Test
@@ -136,7 +137,8 @@ class SettingsDarkSurfaceTest {
             .assert(SemanticsMatcher.expectValue(SettingsColorPreviewPostContainerColorKey, Color(0xFF2A2A2A)))
         assertTrue(intents.isEmpty())
         slider.performTouchInput { up() }
-        assertEquals(listOf(SettingsIntent.DarkSurfaceToneChanged(Adjustable(34, false))), intents)
+        assertEquals(1, intents.size)
+        assertTone(Adjustable(34, false))
         compose.runOnIdle { state = state.copy(isUpdatingThemeColors = true) }
         assertLevel(34, "#222222")
         compose.runOnIdle {
@@ -275,9 +277,13 @@ class SettingsDarkSurfaceTest {
 
     private fun dispatch(intent: SettingsIntent) {
         intents += intent
-        if (intent is SettingsIntent.DarkSurfaceToneChanged) {
-            state = state.copy(themeColorPreferences = state.themeColorPreferences.copy(darkSurfaceTone = intent.tone))
+        val colors = state.themeColorPreferences
+        val tone = when (intent) {
+            is SettingsIntent.DarkSurfaceToneChanged -> intent.tone
+            is SettingsIntent.DarkSurfaceEdited -> intent.applyTo(colors.darkSurfaceTone)
+            else -> return
         }
+        state = state.copy(themeColorPreferences = colors.copy(darkSurfaceTone = tone))
     }
 
     private fun enter(text: String) {
@@ -286,7 +292,7 @@ class SettingsDarkSurfaceTest {
     }
 
     private fun assertTone(tone: DarkSurfaceTone) {
-        assertEquals(SettingsIntent.DarkSurfaceToneChanged(tone), intents.last())
+        assertEquals(tone, state.themeColorPreferences.darkSurfaceTone)
     }
 
     private fun assertMessage(text: String) {
@@ -316,7 +322,7 @@ class SettingsDarkSurfaceTest {
         const val RESET = "Revenir au fond d'origine"
         const val TINT = "Teinter avec l'accent"
         const val DARK_PREVIEW = "Aperçu en thème sombre"
-        const val CLIPPED = "Ramené au plus clair possible, #222222."
+        const val CLIPPED = "Ramené au plus clair possible."
         const val COLORED = "Seule la clarté est gardée, pas la couleur."
     }
 }

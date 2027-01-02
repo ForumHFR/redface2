@@ -73,40 +73,40 @@ internal fun DarkSurfaceToneSetting(
 ) {
     val rgb = color.toArgb() and 0xFFFFFF
     val current = tone.editable(rgb.toDarkSurfaceInput().level)
-    fun select(value: DarkSurfaceTone) {
+    fun edit(level: Int? = null, delta: Int = 0, tinted: Boolean? = null) {
         editor.edit()
-        onIntent(SettingsIntent.DarkSurfaceToneChanged(value))
+        onIntent(SettingsIntent.DarkSurfaceEdited(current.level, level, delta, tinted))
     }
-    DarkShortcuts(tone, enabled) { select(current.copy(level = it)) }
+    DarkShortcuts(tone, enabled) { edit(level = it) }
     DarkSlider(
         current = current,
         hex = rgb.toThemeAccentHex(),
         enabled = enabled,
         actions = DarkSliderActions(
-            onStep = { delta ->
-                editor.edit()
-                onIntent(SettingsIntent.DarkSurfaceStepped(delta, current.level))
-            },
+            onStep = { edit(delta = it) },
             onDrag = { level ->
                 editor.edit()
                 editor.drag = current.copy(level = level)
             },
             onFinish = {
-                editor.drag?.let { select(it) }
+                editor.drag?.let { edit(level = it.level) }
                 editor.drag = null
             },
         ),
     )
-    DarkHexField(editor, rgb, enabled) { select(current.copy(level = it)) }
+    DarkHexField(editor, rgb, enabled) { edit(level = it) }
     ColorsToggleRow(
         title = stringResource(R.string.settings_colors_dark_tint),
         description = stringResource(R.string.settings_colors_dark_tint_description),
         checked = current.tinted,
         enabled = enabled,
-        onCheckedChange = { select(current.copy(tinted = it)) },
+        onCheckedChange = { edit(tinted = it) },
     )
     TextButton(
-        onClick = { select(DarkSurfaceTone.MaterialTinted) },
+        onClick = {
+            editor.edit()
+            onIntent(SettingsIntent.DarkSurfaceToneChanged(DarkSurfaceTone.MaterialTinted))
+        },
         enabled = enabled && tone != DarkSurfaceTone.MaterialTinted,
     ) {
         Text(stringResource(R.string.settings_colors_dark_reset))

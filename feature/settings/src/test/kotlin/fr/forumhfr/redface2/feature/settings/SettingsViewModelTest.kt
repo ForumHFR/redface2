@@ -843,7 +843,7 @@ class SettingsViewModelTest {
         val first = CompletableDeferred<Unit>()
         val second = CompletableDeferred<Unit>()
         repository.themeColorWriteGate = first
-        val step = SettingsIntent.DarkSurfaceStepped(delta = 1, materialLevel = 19)
+        val step = SettingsIntent.DarkSurfaceEdited(materialLevel = 19, delta = 1)
         viewModel.submit(step)
         repository.themeColorWriteGate = second
         viewModel.submit(step)
@@ -870,9 +870,14 @@ class SettingsViewModelTest {
         assertEquals(0, repository.themeColorPreferencesSetCalls)
         assertEquals(DarkSurfaceTone.Amoled, viewModel.state.value.themeColorPreferences.darkSurfaceTone)
 
-        repeat(3) { viewModel.submit(SettingsIntent.DarkSurfaceStepped(1, 0)) }
-        viewModel.submit(SettingsIntent.DarkSurfaceStepped(-1, 0))
+        repeat(3) { viewModel.submit(SettingsIntent.DarkSurfaceEdited(0, delta = 1)) }
+        viewModel.submit(SettingsIntent.DarkSurfaceEdited(0, delta = -1))
         assertEquals(DarkSurfaceTone.Adjustable(2, false), repository.lastThemeColorPreferencesSet?.darkSurfaceTone)
+        // The screen still shows the level it had before the steps.
+        viewModel.submit(SettingsIntent.DarkSurfaceEdited(0, tinted = true))
+        assertEquals(DarkSurfaceTone.Adjustable(2, true), repository.lastThemeColorPreferencesSet?.darkSurfaceTone)
+        viewModel.submit(SettingsIntent.DarkSurfaceEdited(0, level = 34))
+        assertEquals(DarkSurfaceTone.Adjustable(34, true), repository.lastThemeColorPreferencesSet?.darkSurfaceTone)
         viewModel.submit(SettingsIntent.DarkSurfaceToneChanged(DarkSurfaceTone.MaterialTinted))
         assertEquals(original, repository.lastThemeColorPreferencesSet)
     }
