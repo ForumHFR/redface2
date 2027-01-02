@@ -231,7 +231,13 @@ class SettingsDarkSurfaceTest {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            assertFalse(label, layouts.single().hasVisualOverflow)
+            // The reported paragraph width is the available one, so hasVisualOverflow is always true here.
+            val text = layouts.single()
+            assertFalse(label, text.didOverflowHeight)
+            for (line in 0 until text.lineCount) {
+                val drawn = text.getLineRight(line) - text.getLineLeft(line)
+                assertTrue("$label: $drawn in ${text.size}", drawn <= text.size.width)
+            }
         }
     }
 
