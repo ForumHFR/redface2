@@ -91,7 +91,9 @@ internal val DISPLAY_LABELS = listOf(
     R.string.settings_display_nav_bar_reveal_on_scroll_up,
 )
 
-internal val COLORS_SYNONYMS = listOf("hexa", "hexadécimal", "fond", "gris")
+internal val COLORS_SYNONYMS = listOf(
+    "hexa", "hexadécimal", "fond", "gris", "noir", "OLED", "AMOLED", "teinte", "contraste",
+)
 
 internal val COLORS_LABELS = listOf(
     R.string.settings_theme_title,
@@ -117,7 +119,14 @@ internal val COLORS_LABELS = listOf(
     R.string.settings_colors_surface_material_tinted,
     R.string.settings_colors_surface_white,
     R.string.settings_colors_surface_redface1_gray,
-    R.string.settings_colors_surface_amoled,
+    R.string.settings_colors_dark_black,
+    R.string.settings_colors_dark_grey,
+    R.string.settings_colors_dark_brightness,
+    R.string.settings_colors_darker,
+    R.string.settings_colors_lighter,
+    R.string.settings_colors_dark_value,
+    R.string.settings_colors_dark_tint,
+    R.string.settings_colors_dark_reset,
 )
 
 internal val APP_ICON_SYNONYMS = listOf("icône", "lanceur", "launcher", "logo", "application", "RF1")

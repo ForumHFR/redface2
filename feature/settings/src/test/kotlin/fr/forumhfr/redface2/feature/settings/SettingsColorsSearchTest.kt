@@ -20,7 +20,11 @@ class SettingsColorsSearchTest {
     @Test
     fun `colour keywords find the colours row through the real catalogue`() {
         val searchable = buildCatalogue().map { it.toSearchable() }
-        val queries = listOf("couleurs", "accent", "hexa", "Material You", "AMOLED", "fond", "blanc", "gris")
+        val queries = listOf(
+            "couleurs", "accent", "hexa", "Material You", "AMOLED", "fond", "blanc", "gris",
+            "noir", "OLED", "teinte", "contraste", "Gris foncé", "Clarté du fond sombre",
+            "Teinter avec l'accent", "Revenir au fond d'origine", "Plus gris",
+        )
 
         queries.forEach { query ->
             val resultIds = filterSettingsSections(searchable, query)

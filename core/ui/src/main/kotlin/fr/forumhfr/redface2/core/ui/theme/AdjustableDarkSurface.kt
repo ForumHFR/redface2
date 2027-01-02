@@ -67,6 +67,8 @@ internal fun ColorScheme.withAdjustableDarkSurface(tone: Adjustable): ColorSchem
     return copy(
         background = base,
         surface = base,
+        // M3 replaces the tint's alpha at elevation. A neutral overlay keeps Rose search bars grey.
+        surfaceTint = if (!tone.tinted && surfaceTint != Color.Transparent) base else surfaceTint,
         surfaceDim = base,
         surfaceContainerLowest = base,
         surfaceContainerLow = raised(surfaceContainerLow, LOW),

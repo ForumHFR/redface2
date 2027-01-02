@@ -784,6 +784,19 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `colour preview follows the shared title style and unread weight without a theme write`() = runTest {
+        val viewModel = newViewModel()
+        repository.flagSettings.value = FlagsViewSettings(
+            textStyle = ForumRowTextStyle.REDFACE1,
+            unreadTitles = UnreadTitleWeight.BOLD,
+        )
+        val preview = viewModel.state.value.rowTextSettings
+        assertEquals(ForumRowTextStyle.REDFACE1, preview.textStyle)
+        assertEquals(UnreadTitleWeight.BOLD, preview.unreadTitles)
+        assertEquals(0, repository.themeColorPreferencesSetCalls)
+    }
+
+    @Test
     fun `ThemeModeChanged persists the new mode and clears the updating flag`() = runTest {
         val viewModel = newViewModel()
         assertEquals("SYSTEM is the default", ThemeMode.SYSTEM, viewModel.state.value.themeMode)
@@ -822,6 +835,46 @@ class SettingsViewModelTest {
         assertFalse(viewModel.state.value.isUpdatingThemeColors)
         assertEquals(1, repository.themeColorPreferencesSetCalls)
         assertEquals(expected, repository.lastThemeColorPreferencesSet)
+    }
+
+    @Test
+    fun `rapid steps use the latest requested level and keep the last confirmed one on failure`() = runTest {
+        val viewModel = newViewModel()
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        repository.themeColorWriteGate = first
+        val step = SettingsIntent.DarkSurfaceStepped(delta = 1, materialLevel = 19)
+        viewModel.submit(step)
+        repository.themeColorWriteGate = second
+        viewModel.submit(step)
+        val requested = DarkSurfaceTone.Adjustable(21, true)
+        assertEquals(requested, viewModel.state.value.themeColorPreferences.darkSurfaceTone)
+        assertEquals(2, repository.themeColorPreferencesSetCalls)
+
+        first.complete(Unit)
+        assertTrue(viewModel.state.value.isUpdatingThemeColors)
+        assertEquals(requested, viewModel.state.value.themeColorPreferences.darkSurfaceTone)
+        repository.failOnThemeColorPreferencesSet = true
+        second.complete(Unit)
+        val state = viewModel.state.value
+        assertEquals(DarkSurfaceTone.Adjustable(20, true), state.themeColorPreferences.darkSurfaceTone)
+        assertFalse(state.isUpdatingThemeColors)
+        assertTrue(state.themeColorsError)
+    }
+
+    @Test
+    fun `steps from stored AMOLED preserve neutral grey and reset restores the original bundle`() = runTest {
+        val original = ThemeColorPreferences(accent = ThemeAccent.Preset(AccentPreset.BLUE))
+        repository.emitThemeColorPreferences(original.copy(darkSurfaceTone = DarkSurfaceTone.Amoled))
+        val viewModel = newViewModel()
+        assertEquals(0, repository.themeColorPreferencesSetCalls)
+        assertEquals(DarkSurfaceTone.Amoled, viewModel.state.value.themeColorPreferences.darkSurfaceTone)
+
+        repeat(3) { viewModel.submit(SettingsIntent.DarkSurfaceStepped(1, 0)) }
+        viewModel.submit(SettingsIntent.DarkSurfaceStepped(-1, 0))
+        assertEquals(DarkSurfaceTone.Adjustable(2, false), repository.lastThemeColorPreferencesSet?.darkSurfaceTone)
+        viewModel.submit(SettingsIntent.DarkSurfaceToneChanged(DarkSurfaceTone.MaterialTinted))
+        assertEquals(original, repository.lastThemeColorPreferencesSet)
     }
 
     @Test
@@ -2586,12 +2639,14 @@ class SettingsViewModelTest {
         }
 
         var themeColorPreferencesGate: CompletableDeferred<Unit>? = null
+        var themeColorWriteGate: CompletableDeferred<Unit>? = null
 
         override fun observeThemeColorPreferences(): Flow<ThemeColorPreferences> =
             themeColorPreferences.onStart { themeColorPreferencesGate?.await() }
 
         override suspend fun setThemeColorPreferences(preferences: ThemeColorPreferences) {
             themeColorPreferencesSetCalls += 1
+            themeColorWriteGate?.await()
             if (cancelOnThemeColorPreferencesSet) throw CancellationException("caller left")
             check(!failOnThemeColorPreferencesSet) { "boom" }
             lastThemeColorPreferencesSet = preferences
@@ -3178,9 +3233,9 @@ class SettingsViewModelTest {
             topicTopBarAutoHide.value = value
         }
 
-        // Per-type resolution / writes are exercised by the Flags ViewModel, not Settings; stubbed.
-        override fun observeFlagsViewSettings(type: FlagType): Flow<FlagsViewSettings> =
-            MutableStateFlow(FlagsViewSettings())
+        val flagSettings = MutableStateFlow(FlagsViewSettings())
+
+        override fun observeFlagsViewSettings(type: FlagType): Flow<FlagsViewSettings> = flagSettings
 
         override suspend fun setFlagsGroupByCategoryForType(type: FlagType, enabled: Boolean) = Unit
 

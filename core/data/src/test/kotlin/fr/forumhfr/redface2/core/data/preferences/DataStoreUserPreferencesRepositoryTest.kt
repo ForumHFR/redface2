@@ -1267,6 +1267,33 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `two failed overlapping writes restore the confirmed bundle in all three stores`() = runTest(dispatcher) {
+        val confirmed = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(18, true))
+        repository.setThemeColorPreferences(confirmed)
+        val gated = GatedCommitDataStore(dataStore)
+        val repo = repositoryWith(gated)
+        val first = confirmed.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(19, true))
+        val second = confirmed.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(20, true))
+
+        repo.observeThemeColorPreferences().test {
+            assertEquals(confirmed, awaitItem())
+            val a = async { runCatching { repo.setThemeColorPreferences(first) } }
+            gated.commitStarted.await()
+            assertEquals(first, awaitItem())
+            val b = async { runCatching { repo.setThemeColorPreferences(second) } }
+            assertEquals(second, awaitItem())
+            gated.finishCommit.completeExceptionally(IOException("Disk full"))
+            assertTrue(a.await().exceptionOrNull() is IOException)
+            assertTrue(b.await().exceptionOrNull() is IOException)
+            assertEquals(confirmed, awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(confirmed, repo.observeThemeColorPreferences().first())
+        assertEquals(confirmed, themeBootstrapStore.read().colorPreferences)
+        assertEquals(confirmed, newRepository().observeThemeColorPreferences().first())
+    }
+
+    @Test
     fun `a failed adjustable write rolls back the level and tint in both stores`() = runTest(dispatcher) {
         val confirmed = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(0, true))
         val desired = confirmed.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(18, false))
@@ -1316,6 +1343,43 @@ class DataStoreUserPreferencesRepositoryTest {
         assertEquals(confirmed, repository.observeThemeColorPreferences().first())
         assertEquals(listOf(confirmed), themeBootstrapStore.colorWrites)
         assertEquals(ThemeMode.DARK, themeBootstrapStore.read().themeMode)
+    }
+
+    @Test
+    fun `two downgrades changing the switch cannot resurrect an abandoned adjustable tone`() = runTest(dispatcher) {
+        val toneKey = stringPreferencesKey("dark_surface_tone")
+        val amoled = booleanPreferencesKey("amoled_enabled")
+        suspend fun assertHydrated(tone: DarkSurfaceTone, encoded: String) {
+            val colors = newRepository().observeThemeColorPreferences().first()
+            assertEquals(tone, colors.darkSurfaceTone)
+            val disk = dataStore.data.first()
+            assertEquals(encoded, disk[toneKey])
+            assertEquals(tone.amoledEnabled, disk[amoled])
+            assertEquals(colors, themeBootstrapStore.read().colorPreferences)
+        }
+
+        val initial = DarkSurfaceTone.Adjustable(18, true)
+        repository.setThemeColorPreferences(ThemeColorPreferences(darkSurfaceTone = initial))
+        assertHydrated(initial, "ADJUSTABLE:18:1")
+        dataStore.edit { it[amoled] = true }
+        assertHydrated(DarkSurfaceTone.Amoled, "AMOLED")
+        dataStore.edit { it[amoled] = false }
+        assertHydrated(DarkSurfaceTone.MaterialTinted, "MATERIAL_TINTED")
+    }
+
+    @Test
+    fun `failed tone repair still displays and mirrors the legacy switch`() = runTest(dispatcher) {
+        val initial = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(0, true))
+        repository.setThemeColorPreferences(initial)
+        dataStore.edit { it[booleanPreferencesKey("amoled_enabled")] = false }
+        val gated = GatedCommitDataStore(dataStore)
+        gated.finishCommit.completeExceptionally(IOException("Disk full"))
+
+        val colors = repositoryWith(gated).observeThemeColorPreferences().first()
+        assertTrue(gated.commitStarted.isCompleted)
+        assertEquals(DarkSurfaceTone.MaterialTinted, colors.darkSurfaceTone)
+        assertEquals(colors, themeBootstrapStore.read().colorPreferences)
+        assertEquals("ADJUSTABLE:0:1", dataStore.data.first()[stringPreferencesKey("dark_surface_tone")])
     }
 
     @Test

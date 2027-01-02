@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import fr.forumhfr.redface2.core.domain.author.areSilverPseudosOn
 import fr.forumhfr.redface2.core.domain.preferences.AccentColor
@@ -48,6 +49,7 @@ import fr.forumhfr.redface2.core.ui.theme.buildRedfaceColorScheme
 import fr.forumhfr.redface2.core.ui.theme.dyed
 import fr.forumhfr.redface2.core.ui.theme.scaledForReading
 import fr.forumhfr.redface2.core.ui.theme.tileOutlineFor
+import fr.forumhfr.redface2.core.ui.theme.withAdjustableDarkSurface
 import fr.forumhfr.redface2.core.ui.theme.withRedfaceSlateTertiary
 import fr.forumhfr.redface2.core.ui.theme.withRedfaceSurfaceTones
 import fr.forumhfr.redface2.core.ui.viewer.LocalViewerBarsIntent
@@ -71,12 +73,10 @@ fun RedfaceTheme(
     // #1207 — chooser policy is global and read by the external-link menu leaves.
     alwaysAskLinkApp: Boolean = false,
     dynamicColor: Boolean = false,
-    // Only the app root passes the date: without it no seasonal look applies, so previews and tests
-    // render the same on December 24th as on any other day.
+    // A missing date keeps standalone previews and tests independent of the season.
     today: LocalDate? = null,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
     val storedColorPreferences = themeColorPreferences ?: legacyThemeColorPreferences(
         amoledTheme = amoledTheme,
         accentColor = accentColor,
@@ -85,10 +85,8 @@ fun RedfaceTheme(
     val resolvedColorPreferences = today?.let(storedColorPreferences::forSeason) ?: storedColorPreferences
     val viewerBarsIntent = remember { ViewerBarsIntent() }
     val dye = today?.let(storedColorPreferences::seasonalLook)?.let { SeasonalDye.of(it, darkTheme) }
-    val palette = remember(context, darkTheme, resolvedColorPreferences, dye) {
-        redfaceColorScheme(context, darkTheme, resolvedColorPreferences)
-            .let { scheme -> if (dye != null) scheme.dyed(dye) else scheme }
-    }
+    val scheme = rememberRedfacePalette(darkTheme, resolvedColorPreferences)
+    val palette = remember(scheme, dye) { if (dye != null) scheme.dyed(dye) else scheme }
     val tone = resolvedColorPreferences.darkSurfaceTone
     val adjustable = remember(darkTheme, tone, palette) {
         if (darkTheme && tone is DarkSurfaceTone.Adjustable) AdjustableDarkSurface(tone, palette) else null
@@ -135,6 +133,27 @@ fun RedfaceTheme(
             shapes = RedfaceShapes,
             content = content,
         )
+    }
+}
+
+/** The editor also needs the actual dark surface while the app and its preview are light. */
+@Composable
+fun rememberDarkSurfaceColor(preferences: ThemeColorPreferences, today: LocalDate?): Color =
+    rememberRedfacePalette(true, today?.let(preferences::forSeason) ?: preferences).surface
+
+@Composable
+private fun rememberRedfacePalette(darkTheme: Boolean, preferences: ThemeColorPreferences): ColorScheme {
+    val context = LocalContext.current
+    val tone = preferences.darkSurfaceTone
+    // Keep the expensive accent generation out of slider updates.
+    val base = if (darkTheme && tone is DarkSurfaceTone.Adjustable) {
+        preferences.copy(darkSurfaceTone = DarkSurfaceTone.Amoled)
+    } else {
+        preferences
+    }
+    val palette = remember(context, darkTheme, base) { redfaceColorScheme(context, darkTheme, base) }
+    return remember(palette, darkTheme, tone) {
+        if (darkTheme && tone is DarkSurfaceTone.Adjustable) palette.withAdjustableDarkSurface(tone) else palette
     }
 }
 

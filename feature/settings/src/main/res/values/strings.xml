@@ -300,15 +300,17 @@
     <!-- #595 / #883 — sous-page Couleurs : accent, RGB custom, dynamic color et tons de surface. -->
     <string name="settings_colors_persist_failed">Impossible de mémoriser les couleurs. Réessayez.</string>
     <string name="settings_colors_preview_title">Aperçu</string>
-    <string name="settings_colors_preview_description">Aperçu des couleurs des messages</string>
+    <string name="settings_colors_preview_dark">Aperçu en thème sombre</string>
+    <string name="settings_colors_preview_description">Aperçu des sujets et des messages</string>
+    <string name="settings_colors_preview_unread">Sujet non lu</string>
+    <string name="settings_colors_preview_read">Sujet lu</string>
     <string name="settings_colors_preview_pseudo">XaTriX</string>
     <string name="settings_colors_preview_date">Aujourd\'hui, 15:32</string>
-    <string name="settings_colors_preview_body">Un message de démonstration avec les surfaces de lecture.</string>
-    <string name="settings_colors_preview_link">Lien forum.hardware.fr</string>
+    <string name="settings_colors_preview_body">Un message.</string>
+    <string name="settings_colors_preview_link">Voir le sujet</string>
     <string name="settings_colors_preview_quote_author">Citation de Sol</string>
-    <string name="settings_colors_preview_quote_body">Le conteneur de citation suit le thème choisi.</string>
+    <string name="settings_colors_preview_quote_body">Qui vient samedi ?</string>
     <string name="settings_colors_preview_spoiler">Spoiler fermé</string>
-    <string name="settings_colors_preview_flag">Drapeau</string>
     <string name="settings_colors_preview_button">Répondre</string>
     <string name="settings_colors_seasonal_title">Thèmes des grandes occasions</string>
     <string name="settings_colors_seasonal_description">Le pull moche de Noël, proposé du 21 décembre au 6 janvier, et le Nouvel An, les 31 décembre et 1er janvier. Sans choix de votre part, le pull est actif du 24 au 26 décembre, et le Nouvel An ces deux jours-là. Désactivé, aucun ne s\'affiche. Vos couleurs ne sont pas modifiées et reviennent ensuite.</string>
@@ -336,7 +338,20 @@
     <string name="settings_colors_surface_material_tinted">Teinté M3</string>
     <string name="settings_colors_surface_white">Blanc</string>
     <string name="settings_colors_surface_redface1_gray">Gris RF1</string>
-    <string name="settings_colors_surface_amoled">AMOLED</string>
+    <string name="settings_colors_dark_black">Noir</string>
+    <string name="settings_colors_dark_grey">Gris foncé</string>
+    <string name="settings_colors_grey">Gris</string>
+    <string name="settings_colors_dark_brightness">Clarté du fond sombre</string>
+    <string name="settings_colors_darker">Plus noir</string>
+    <string name="settings_colors_lighter">Plus gris</string>
+    <string name="settings_colors_dark_value">Valeur</string>
+    <string name="settings_colors_dark_invalid">Tapez 6 caractères hexadécimaux, par exemple #181818.</string>
+    <string name="settings_colors_dark_clipped">Ramené au plus clair possible, #222222.</string>
+    <string name="settings_colors_dark_colored">Seule la clarté est gardée, pas la couleur.</string>
+    <string name="settings_colors_dark_tint">Teinter avec l\'accent</string>
+    <string name="settings_colors_dark_tint_description">Le fond garde une légère nuance de la couleur choisie.
+        Sans effet sur le noir.</string>
+    <string name="settings_colors_dark_reset">Revenir au fond d\'origine</string>
 
     <!-- #287 — Préréglages de lecture. Densité (Confort/Compact = espacement des listes et des
          messages) + taille de la police de lecture (S/M/L, appliquée en plus du zoom du système),
