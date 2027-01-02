@@ -513,6 +513,10 @@ class SettingsColorsScreenTest {
             themeColorPreferences.copy(darkSurfaceTone = intent.tone),
             onPersist,
         )
+        is SettingsIntent.DarkSurfaceEdited -> persistForTest(
+            themeColorPreferences.copy(darkSurfaceTone = intent.applyTo(themeColorPreferences.darkSurfaceTone)),
+            onPersist,
+        )
         is SettingsIntent.DynamicColorEnabledChanged -> persistForTest(
             themeColorPreferences.copy(dynamicColorEnabled = intent.enabled),
             onPersist,
