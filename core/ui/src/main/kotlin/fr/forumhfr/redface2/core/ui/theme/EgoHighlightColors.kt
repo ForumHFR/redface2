@@ -63,7 +63,7 @@ private val EgoPostContainerAmoled = Color(0xFF1B2C4A)
 private val EgoQuoteContainerAmoled = Color(0xFF2D234D)
 
 // The two highlights need to stay distinct from both a raised card and the full-width surface.
-private val EgoPostContainerMax = Color(0xFF30466A)
+internal val EgoPostContainerMax = Color(0xFF30466A)
 private val EgoQuoteContainerMax = Color(0xFF493E70)
 
 private const val DARK_SURFACE_LUMINANCE = 0.5f

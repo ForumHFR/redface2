@@ -45,13 +45,18 @@ internal fun buildRedfaceColorScheme(options: RedfaceColorSchemeOptions): ColorS
 private fun legacyColorScheme(options: RedfaceColorSchemeOptions): ColorScheme? {
     val preset = (options.accent as? ThemeAccent.Preset)?.preset ?: return null
     val tone = options.darkSurfaceTone
-    return if (options.darkTheme && tone is DarkSurfaceTone.Adjustable) {
+    val exact = if (options.darkTheme && tone is DarkSurfaceTone.Adjustable) {
         // Only Rose has a hand-authored AMOLED ladder, including its non-transparent surface tint.
         val key = LegacySchemeKey(preset, darkTheme = true, darkSurfaceTone = DarkSurfaceTone.AMOLED)
         LegacyColorSchemes[key]?.withAdjustableDarkSurface(tone)
     } else {
         LegacyColorSchemes[options.toLegacySchemeKey(preset)]
     }
+    return exact ?: ReplacementPalettes[preset to options.darkTheme]?.withRedfaceSurfaceTones(
+        darkTheme = options.darkTheme,
+        lightSurfaceTone = options.lightSurfaceTone,
+        darkSurfaceTone = tone,
+    )
 }
 
 private fun RedfaceColorSchemeOptions.toLegacySchemeKey(preset: AccentPreset): LegacySchemeKey =
@@ -94,6 +99,28 @@ private val LegacyColorSchemes = mapOf(
         darkTheme = true,
         darkSurfaceTone = DarkSurfaceTone.MATERIAL_TINTED,
     ) to RedfaceRedDarkColorScheme,
+)
+
+// Search inside a topic: RF1 grey raised by 2 dp, the darkest light surface that carries accent text.
+private val DarkestLightSurface = Color(0xFFDFDFDF)
+
+// Hand-authored palettes for the surfaces that have none of their own. Rose dark has its AMOLED ladder above.
+private val ReplacementPalettes = mapOf(
+    (AccentPreset.ROSE to false) to RedfaceLightColorScheme.readableOnNewSurfaces(dark = false),
+    (AccentPreset.ROUGE_REDFACE1 to false) to RedfaceRedLightColorScheme.readableOnNewSurfaces(dark = false),
+    (AccentPreset.ROUGE_REDFACE1 to true) to RedfaceRedDarkColorScheme.readableOnNewSurfaces(dark = true),
+)
+
+private fun ColorScheme.readableOnNewSurfaces(dark: Boolean): ColorScheme = copy(
+    primary = if (dark) {
+        primaryForDarkSurfaces()
+    } else {
+        primary.adjustedForContrast(DarkestLightSurface, TEXT_CONTRAST, towards = Color.Black)
+    },
+    // Snackbar actions.
+    inversePrimary = inversePrimary.adjustedForContrast(
+        inverseSurface, TEXT_CONTRAST, towards = if (dark) Color.Black else Color.White,
+    ),
 )
 
 private fun generatedColorScheme(options: RedfaceColorSchemeOptions): ColorScheme {

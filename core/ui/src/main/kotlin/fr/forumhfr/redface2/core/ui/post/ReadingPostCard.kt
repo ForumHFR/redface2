@@ -156,13 +156,14 @@ fun ReadingPostCard(
                                     modifier = Modifier.testTag(READING_POST_SIGNATURE_DIVIDER_TAG),
                                     color = MaterialTheme.colorScheme.outlineVariant,
                                 )
+                                val adjustable = LocalAdjustableDarkSurface.current
                                 val signatureColors = moderationColors?.let {
                                     ReadingContentColors(
                                         onBody = it.onModerationVariant,
                                         onBodyVariant = it.onModerationVariant,
                                         linkColor = it.linkColor,
                                     )
-                                }
+                                } ?: adjustable?.signatureColors
                                 val signatureContentColor = signatureColors?.onBody
                                     ?: MaterialTheme.colorScheme.onSurface
                                 CompositionLocalProvider(
@@ -176,7 +177,7 @@ fun ReadingPostCard(
                                         modifier = Modifier.alpha(
                                             readingPostSignatureAlpha(
                                                 isModeration = moderationColors != null,
-                                                adjustable = LocalAdjustableDarkSurface.current,
+                                                adjustable = adjustable,
                                             ),
                                         ),
                                     )
