@@ -24,7 +24,7 @@ class PostContentParser {
             select("${HfrSelectors.POST_EDITED}, ${HfrSelectors.POST_SIGNATURE}").remove()
         }
 
-        val parsedBlocks = parseBlocks(if (sanitized.isBulletList()) listOf(sanitized) else sanitized.childNodes())
+        val parsedBlocks = parseBlocks(sanitized.childNodes())
         val ast = if (parsedBlocks.isEmpty()) deletedFallbackAst() else PostContent(blocks = parsedBlocks)
         val quotedAuthors = collectQuotedAuthors(ast)
 
@@ -43,7 +43,7 @@ class PostContentParser {
      * HFR opens every signature span with a literal separator « --------------- » (a dashes-only
      * text node, then a `<br>`) before the author's real signature, and closes it with a trailing
      * `clear: both` spacer div. The spacer edge-trims away, but the dashes are a NON-blank text node
-     * so [parseBlocks]' edge-trim never drops them (they leaked as the first signature line, web
+     * so [parseBlockRun]'s edge trim never drops them (they leaked as the first signature line, web
      * separator chrome the app must not show — XaaT). The leading separator node is therefore removed
      * explicitly before parsing; its following `<br>` then becomes a leading break and edge-trims
      * away too. A signature that is ONLY the separator + decoration yields no real block and is
@@ -81,21 +81,21 @@ class PostContentParser {
         val blocks = mutableListOf<PostBlock>()
         var start = 0
         for (index in firstList..nodes.size) {
-            val list = nodes.getOrNull(index)
-            if (list != null && !list.isBulletList()) continue
+            // Leave empty lists in the ordinary run. Null marks the end of the input.
+            val items = nodes.getOrNull(index)?.bulletItems()
+            if (items?.isEmpty() == true) continue
             val between = nodes.subList(start, index)
             val run = parseBlockRun(between)
             // A blank <p> between lists has no block of its own. Count it only once.
-            if (run.firstOrNull() is PostBlock.Paragraph || (run.isEmpty() && list != null)) {
+            if (run.firstOrNull() is PostBlock.Paragraph || (run.isEmpty() && items != null)) {
                 blocks.appendBlankLines(between.listEdgeBlanks(leading = true))
             }
             blocks += run
-            if (list != null) {
+            if (items != null) {
                 if (run.lastOrNull() is PostBlock.Paragraph) {
                     blocks.appendBlankLines(between.listEdgeBlanks(leading = false))
                 }
-                val items = parseInline(list).dropWhile { it.isBlankOrBreak() }.dropLastWhile { it.isBlankOrBreak() }
-                if (items.isNotEmpty()) blocks += PostBlock.Paragraph(items, isBulletList = true)
+                blocks += PostBlock.Paragraph(items, isBulletList = true)
             }
             start = index + 1
         }
@@ -103,6 +103,11 @@ class PostContentParser {
     }
 
     private fun Node.isBulletList(): Boolean = this is Element && tagName() == "ul"
+
+    private fun Node.bulletItems(): List<PostInline> {
+        if (!isBulletList()) return emptyList()
+        return parseInline(this).dropWhile { it.isBlankOrBreak() }.dropLastWhile { it.isBlankOrBreak() }
+    }
 
     // Keep the first character of each following selectable at offset zero (#381).
     private fun MutableList<PostBlock>.appendBlankLines(count: Int) {
@@ -112,19 +117,31 @@ class PostContentParser {
         }
     }
 
-    // #532 — orphan NBSPs are visible lines. Inside <p>, blanks between breaks occupy that
-    // line, and only the trailing border break is already paid for by the block boundary.
+    // #532 — orphan NBSPs and empty paragraphs occupy lines of their own. Only the final
+    // break after text is already supplied by the list boundary.
     private fun List<Node>.listEdgeBlanks(leading: Boolean): Int {
-        val ordered = if (leading) this else asReversed()
-        val spaces = ordered.takeWhile { it is TextNode && it.wholeText.isBlank() }
-        val orphans = spaces.sumOf { orphanNbspCount(it as TextNode) }
-        val edge = ordered.getOrNull(spaces.size) as? Element
-        if (edge?.tagName() != "p") return orphans
-        val body = if (leading) edge.childNodes() else edge.childNodes().asReversed()
-        val breaks = body.takeWhile { it.isLineBreakElement() || (it is TextNode && it.wholeText.isBlank()) }
-            .count { it.isLineBreakElement() }
-        return orphans + if (leading) breaks else (breaks - 1).coerceAtLeast(0)
+        fun List<Node>.fromEdge() = if (leading) this else asReversed()
+        fun extraBreaks(count: Int) = if (leading) count else (count - 1).coerceAtLeast(0)
+        var blanks = 0
+        var breaks = 0
+        for (node in fromEdge()) {
+            when {
+                node.isLineBreakElement() -> breaks++
+                node is TextNode && node.wholeText.isBlank() -> blanks += orphanNbspCount(node)
+                node is Element && node.tagName() == "p" -> {
+                    val body = node.childNodes().fromEdge()
+                    val edge = body.takeWhile { it.isBlankOrBreak() }
+                    val count = edge.count { it.isLineBreakElement() }
+                    if (edge.size < body.size) return blanks + breaks + extraBreaks(count)
+                    blanks += count.coerceAtLeast(1)
+                }
+                else -> break
+            }
+        }
+        return blanks + extraBreaks(breaks)
     }
+
+    private fun Node.isBlankOrBreak(): Boolean = isLineBreakElement() || (this is TextNode && wholeText.isBlank())
 
     @Suppress("CyclomaticComplexMethod")
     private fun parseBlockRun(nodes: List<Node>): List<PostBlock> {
@@ -267,7 +284,7 @@ class PostContentParser {
      * A `<p>` that does carry a nested block keeps the legacy path: flush, then sub-parse so the
      * inner block surfaces.
      */
-    @Suppress("LongParameterList") // shares parseBlocks' mutable state (blocks/paragraph) + the merge
+    @Suppress("LongParameterList") // shares parseBlockRun's mutable state (blocks/paragraph) + the merge
     // inputs (pendingNbsp/pendingParagraph) and its flush closure; a wrapper object would only hide it.
     private fun parseParagraphContainer(
         element: Element,
@@ -355,7 +372,7 @@ class PostContentParser {
     private fun classifyNonElement(node: Node): NodeKind = when {
         node !is TextNode -> NodeKind.IGNORE
         // #466/#532 — a whitespace-only text node carrying at least one `&nbsp;` (U+00A0) can be
-        // HFR's compressed inter-paragraph empty-line run. It is BLANK_TEXT so parseBlocks can defer
+        // HFR's compressed inter-paragraph empty-line run. It is BLANK_TEXT so parseBlockRun can defer
         // the decision until it sees the following node. A whitespace text node WITHOUT `&nbsp;`
         // stays INLINE: it is genuine word spacing inside a paragraph and must survive between two
         // text runs.
@@ -562,7 +579,7 @@ class PostContentParser {
     @Suppress("CyclomaticComplexMethod")
     private fun parseInlineElement(element: Element): List<PostInline> = when (element.tagName()) {
         // Every <br> is an intra-paragraph LineBreak (#333/#280):
-        //   - top-level <br> joins the running paragraph in parseBlocks (it used to FLUSH it,
+        //   - top-level <br> joins the running paragraph in parseBlockRun (it used to FLUSH it,
         //     which split each authored line into its own block — see the comment there).
         //   - <br> nested inside any inline parent (<strong>, <a>, <span>, <font>, …) keeps
         //     the author's intra-paragraph break as an explicit LineBreak so the renderer
@@ -702,7 +719,7 @@ class PostContentParser {
         else -> true
     }
 
-    /** #333 — edge-trim predicate for [parseBlocks]: breaks and whitespace-only fragments. */
+    /** #333 — edge-trim predicate for [parseBlockRun]: breaks and whitespace-only fragments. */
     private fun PostInline.isBlankOrBreak(): Boolean = when (this) {
         PostInline.LineBreak -> true
         is PostInline.Text -> value.isBlank()

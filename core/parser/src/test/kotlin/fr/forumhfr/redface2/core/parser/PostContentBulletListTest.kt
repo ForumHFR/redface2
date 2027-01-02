@@ -4,7 +4,6 @@ import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.postContentPlainText
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import org.junit.Assert.assertEquals
@@ -61,6 +60,41 @@ class PostContentBulletListTest {
         val history = checkNotNull(fixture("topic_page_multipage").selectFirst("ul")?.previousElementSibling())
         // The last br closes the paragraph. The preceding br opens the line occupied by NBSP.
         assertEquals(1, gap(history, list))
+    }
+
+    @Test
+    fun `an empty list leaves the surrounding paragraphs on the legacy inline path`() {
+        val leading = dev.select("#para2809533 p")[1]
+        val empty = list.clone().empty()
+        val expected = parsed(intro) + parsed(leading)
+        assertEquals(expected, parsed(intro, orphan, empty, leading))
+    }
+
+    @Test
+    fun `top level breaks and empty paragraphs count as blank lines beside lists`() {
+        val br = checkNotNull(intro.selectFirst("br"))
+        val text = intro.childNodes().filterIsInstance<TextNode>().last()
+        val blocks = parsed(text, br, br, list, br, text)
+        assertEquals(3, blocks.size)
+        assertEquals(1, (blocks[0] as PostBlock.Paragraph).blanks())
+        assertEquals(1, (blocks[1] as PostBlock.Paragraph).blanks())
+
+        val empty = intro.clone().empty()
+        val direct = dev.select("#para2809522 p")[1]
+        val blanks = listOf(empty, empty.clone().appendChild(orphan.clone()), empty.clone().appendChild(br.clone()))
+        for (blank in blanks) {
+            assertEquals(1, (parsed(intro, blank, list).first() as PostBlock.Paragraph).blanks())
+            assertEquals(1, (parsed(list, blank, direct).first() as PostBlock.Paragraph).blanks())
+            assertEquals(1, (parsed(list, blank, list).first() as PostBlock.Paragraph).blanks())
+        }
+    }
+
+    @Test
+    fun `copy consumes gallery edge breaks after a list but keeps the linked image target`() {
+        val page = fixture("topic_page_multipage")
+        val post = parser.parse(checkNotNull(page.selectFirst("#para520052"))).ast
+        val copy = postContentPlainText(post)
+        assertTrue(copy.contains("• puces\nhttp://www.google.fr\n\n"))
     }
 
     @Test

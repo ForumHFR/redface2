@@ -598,7 +598,7 @@ class PostContentParserTest {
     }
 
     @Test
-    fun `lone nbsp between a paragraph and an inline-classified list keeps them separate - 466 codex`() {
+    fun `lone nbsp before a bullet list adds a blank line to the preceding paragraph`() {
         // #466/#1830 — the orphan space occupies a line even though the two blocks stay distinct.
         val parser = PostContentParser()
         val element = jsoupBody(

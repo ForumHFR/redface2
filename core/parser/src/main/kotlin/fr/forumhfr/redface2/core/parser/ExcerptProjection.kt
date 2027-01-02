@@ -7,7 +7,7 @@ import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.model.sharesListSpacingWith
 
-internal enum class ExcerptKind { Text, LineBreak, BlockGap, Url, Image, Smiley, Bullet }
+internal enum class ExcerptKind { Text, LineBreak, ListBoundary, BlockGap, Url, Image, Smiley, Bullet }
 
 internal data class ExcerptKey(val kind: ExcerptKind, val value: String)
 
@@ -19,7 +19,10 @@ internal data class ExcerptAtom(
     val frames: List<ExcerptFrame>,
     val unproved: Boolean = false,
 ) {
-    val isBreak: Boolean get() = key.kind == ExcerptKind.LineBreak || key.kind == ExcerptKind.BlockGap
+    val isBreak: Boolean get() = when (key.kind) {
+        ExcerptKind.LineBreak, ExcerptKind.ListBoundary, ExcerptKind.BlockGap -> true
+        else -> false
+    }
 }
 
 internal enum class ExcerptTag { Strong, Emphasis, Underline, Strike, Color, Link, Quote, Spoiler, Fixed, Code }
@@ -138,10 +141,7 @@ internal class RenderedExcerptProjection(private val preview: Boolean = false) {
             val path = "$parent/$index"
             val previous = content.blocks.getOrNull(index - 1)
             when {
-                previous.sharesListSpacingWith(block) -> appendMarker(ExcerptKind.LineBreak, "\n", frames)
-                // In the BBCode round trip even a paragraph opening with [*] follows a double LF.
-                preview && previous is PostBlock.Paragraph && block is PostBlock.Paragraph ->
-                    repeat(2) { appendMarker(ExcerptKind.LineBreak, "\n", frames) }
+                previous.sharesListSpacingWith(block) -> appendMarker(ExcerptKind.ListBoundary, "\n", frames)
                 previous != null -> appendMarker(ExcerptKind.BlockGap, "", frames)
             }
             appendBlock(block, path, frames)

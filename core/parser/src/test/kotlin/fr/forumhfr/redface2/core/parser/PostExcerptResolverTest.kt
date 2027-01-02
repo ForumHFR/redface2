@@ -219,6 +219,56 @@ class PostExcerptResolverTest {
     }
 
     @Test
+    fun `a literal bullet after a blank line cannot silently become an authored list item`() {
+        val paragraph = PostBlock.Paragraph(listOf(
+            PostInline.Text("A"), PostInline.LineBreak, PostInline.LineBreak, PostInline.Text("• B"),
+        ))
+        val pair = Pairing("A\n\n[*]B", PostContent(listOf(paragraph)))
+        val range = pair.range("/0", "A\n\n• B")
+        val mixed = pair.withTrailingList()
+        val mismatch = fallback(Reason.RoundTripMismatch)
+        assertEquals(mismatch, pair.resolve(range))
+        assertEquals(mismatch, mixed.resolve(range))
+        assertEquals(mismatch, mixed.resolve(range, mixed.range("/1", "• item")))
+    }
+
+    @Test
+    fun `linked images keep the legacy paragraph gap on either side even across a separate list`() {
+        val target = "https://example.org/full"
+        val image = "https://example.org/thumb.png"
+        val linked = PostInline.Link(target, listOf(PostInline.InlineImage(image, null)))
+        for (breaks in 3..4) {
+            for ((left, right) in listOf(breaks to 1, 1 to breaks)) {
+                val source = "before" + "\n".repeat(left) + "[url=$target][img]$image[/img][/url]" +
+                    "\n".repeat(right) + "after"
+                val paragraph = PostBlock.Paragraph(
+                    listOf(PostInline.Text("before")) + List(left) { PostInline.LineBreak } + linked +
+                        List(right) { PostInline.LineBreak } + PostInline.Text("after"),
+                )
+                val pair = Pairing(source, PostContent(listOf(paragraph)))
+                val before = pair.range("/0", "before")
+                val after = pair.range("/0", "after")
+                val selection = PostExcerptSelection(
+                    listOf(before, after),
+                    mediaGaps = listOf(PostExcerptRange("/0", before.endExclusive, after.start)),
+                )
+                val mixed = pair.withTrailingList()
+                val full = selection.copy(ranges = selection.ranges + mixed.range("/1", "• item"))
+                assertEquals(source, resolver.resolve(source, pair.displayed, selection).enriched())
+                assertEquals(source, resolver.resolve(mixed.source, mixed.displayed, selection).enriched())
+                assertEquals(mixed.source, resolver.resolve(mixed.source, mixed.displayed, full).enriched())
+            }
+        }
+    }
+
+    private fun Pairing.withTrailingList(): Pairing {
+        val first = displayed.blocks.single() as PostBlock.Paragraph
+        val intro = first.copy(inlines = first.inlines + PostInline.LineBreak)
+        val list = PostBlock.Paragraph(listOf(PostInline.Text("• item")), isBulletList = true)
+        return Pairing("$source\n\n[*]item", PostContent(listOf(intro, list)))
+    }
+
+    @Test
     fun `marked boundaries reject a changed separator while old caches keep the DEV rules`() {
         val original = pair(2808604, "dev")
         val list = original.displayed.blocks[1] as PostBlock.Paragraph

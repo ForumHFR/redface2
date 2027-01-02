@@ -445,6 +445,10 @@ Les anciennes versions ignorent cette clé inconnue. En son absence, la valeur `
 rendu historique des paragraphes, y compris les listes déjà en cache, jusqu’au prochain chargement.
 Le discriminateur du paragraphe reste inchangé.
 
+Deux paragraphes consécutifs partagent un saut de ligne si au moins l’un des deux est une liste à puces.
+Un paragraphe voisin d’une liste peut se terminer par des `PostInline.LineBreak` qui représentent les
+lignes vides à cette frontière.
+
 `PostContent` est le contrat cible décrit par [ADR-011]({{ site.baseurl }}/adr/011-postcontent-ast). La dette de fragment HTML brut dans le slice topic fixe est résorbée par [#80](https://github.com/ForumHFR/redface2/pull/80) ; les blocs monospace `[fixed]` / `[code]` sont parsés depuis Phase 1 via [#79](https://github.com/ForumHFR/redface2/issues/79). `PostInline.Color.colorHex` conserve la couleur sous forme textuelle normalisée (`#RRGGBB` ou `#AARRGGBB`) pour préserver le round-trip BBCode HFR.
 
 ---

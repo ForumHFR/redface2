@@ -16,14 +16,15 @@ package fr.forumhfr.redface2.core.model
 fun postContentPlainText(content: PostContent): String = buildString {
     var previous: PostBlock? = null
     content.blocks.forEachIndexed { index, block ->
-        val blockText = block.plainText()
         val joined = previous.sharesListSpacingWith(block)
         val nearList = joined || block.sharesListSpacingWith(content.blocks.getOrNull(index + 1))
-        if (blockText.isEmpty() || (nearList && blockText.isBlank())) {
-            // A gallery beside a list consumes its edge breaks and leaves no text to copy.
-            if (joined) {
-                while (lastOrNull() == '\n') deleteAt(lastIndex)
-            }
+        // A gallery consumes the list's trailing breaks even when an image link leaves a URL to copy.
+        val gallery = nearList && block is PostBlock.Paragraph && (block.inlines.galleryImageCount() ?: 0) > 0
+        if (joined && gallery) {
+            while (lastOrNull() == '\n') deleteAt(lastIndex)
+        }
+        val blockText = if (gallery) block.plainText().trim() else block.plainText()
+        if (blockText.isEmpty()) {
             previous = null
         } else {
             if (isNotEmpty()) append(if (joined) "\n" else BLOCK_SEPARATOR)
@@ -31,6 +32,26 @@ fun postContentPlainText(content: PostContent): String = buildString {
             previous = block
         }
     }
+}
+
+// Zero for separators, null for prose. A link without an image is prose even if its label is blank.
+private fun List<PostInline>.galleryImageCount(): Int? {
+    var count = 0
+    for (inline in this) count += inline.galleryImageCount() ?: return null
+    return count
+}
+
+private fun PostInline.galleryImageCount(): Int? = when (this) {
+    PostInline.LineBreak -> 0
+    is PostInline.Text -> if (value.isBlank()) 0 else null
+    is PostInline.InlineImage -> if (isCcImageUrl(url)) null else 1
+    is PostInline.Smiley -> null
+    is PostInline.Strong -> children.galleryImageCount()
+    is PostInline.Emphasis -> children.galleryImageCount()
+    is PostInline.Underline -> children.galleryImageCount()
+    is PostInline.Strike -> children.galleryImageCount()
+    is PostInline.Color -> children.galleryImageCount()
+    is PostInline.Link -> children.galleryImageCount()?.takeIf { it > 0 }
 }
 
 private fun PostBlock.plainText(): String = when (this) {

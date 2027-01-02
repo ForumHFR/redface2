@@ -32,10 +32,6 @@ data class PostContent(
     @SerialName("blocks") val blocks: List<PostBlock>,
 )
 
-/** A list boundary already supplies one newline. Extra empty lines end the preceding paragraph. */
-fun PostBlock?.sharesListSpacingWith(next: PostBlock?): Boolean =
-    this is PostBlock.Paragraph && next is PostBlock.Paragraph && (isBulletList || next.isBulletList)
-
 @Serializable
 sealed interface PostBlock {
     @OptIn(ExperimentalSerializationApi::class)
@@ -84,6 +80,13 @@ sealed interface PostBlock {
         @SerialName("language") val language: String?,
     ) : PostBlock
 }
+
+/**
+ * Two adjacent paragraphs share one newline when at least one is a bullet list.
+ * A paragraph next to a list may end with [PostInline.LineBreak] nodes representing blank lines at that boundary.
+ */
+fun PostBlock?.sharesListSpacingWith(next: PostBlock?): Boolean =
+    this is PostBlock.Paragraph && next is PostBlock.Paragraph && (isBulletList || next.isBulletList)
 
 @Serializable
 sealed interface PostInline {

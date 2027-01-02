@@ -906,14 +906,18 @@ HFR peut "crypter" certaines URLs externes (anti-scraping, tracking). Redface v1
 ## Listes à puces
 
 En lecture (#1830), HFR rend les éléments `[*]` dans un `<ul>` avec un `<li>` par élément.
-Chaque liste forme un paragraphe marqué, y compris dans une citation. Les puces restent du texte
-sélectionnable (`• `) et un saut de ligne sépare les éléments. Une puce tapée dans un `<p>`
-reste du texte ordinaire. Les délimiteurs `[list]` et `[/list]` restent visibles sur HFR.
+Un `<ul>` non vide au niveau des blocs forme un paragraphe marqué, y compris dans une citation.
+Une liste à l’intérieur d’une balise de mise en forme comme `<b>` ou d’une balise de couleur
+conserve le rendu historique sans marquage. Les puces restent du texte sélectionnable (`• `)
+et un saut de ligne sépare les éléments. Une puce tapée dans un `<p>` reste du texte ordinaire.
+Les délimiteurs `[list]` et `[/list]` restent visibles sur HFR.
 
 La frontière entre une liste et un paragraphe de texte ou une autre liste fournit déjà un saut
 de ligne. Les lignes vides supplémentaires se comptent avant le nettoyage des bords (#466, #532).
 Chaque `&nbsp;` orphelin entre les blocs vaut une ligne vide. Chaque `<br>` en tête du paragraphe
 suivant en ajoute une. Le dernier `<br>` du paragraphe précédent termine sa ligne.
+La même règle vaut pour les `<br>` de premier niveau. Un `<p>` vide ou réduit à un `&nbsp;` ou
+à un `<br>` entre le texte et la liste vaut une ligne vide.
 Ainsi, `<br />&nbsp;<br /></p><ul>` laisse une ligne vide, celle qui contient l’espace insécable.
 
 Dans la [page DEV 129](https://forum.hardware.fr/hfr/gsmgpspda/android/redface-canal-developpement-sujet_35421_129.htm),
@@ -922,7 +926,8 @@ Après la liste, le message 2809522 reprend immédiatement par « C’est dans�
 Le message 2809533 laisse une ligne vide avant « Dites… » (`</ul><p><br />`).
 La capture réduite est dans `topic_dev_129_bullets.html`.
 
-Le rendu garde un seul `Text` par liste et le pas de `bodyMedium` entre les lignes (20 sp en M).
+Le rendu garde un seul `Text` par liste, sauf lorsqu’une galerie la coupe en plusieurs segments
+de texte. L’interligne suit le pas de `bodyMedium` (20 sp en M).
 Le retrait de la puce vaut 8 dp en M à zoom normal et suit la taille du texte. Les lignes repliées
 s’alignent sur le texte grâce à la largeur mesurée de `• `. Les médias en ligne et leur préchargement
 utilisent la largeur restante. Les blocs de citation, de code et d’image, y compris les galeries,

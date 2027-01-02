@@ -458,7 +458,10 @@ private fun WithPostSelectionFrame(path: String, tag: PostSelectionTag, content:
     )
 }
 
-/** Android rounds each leading margin up to whole pixels. Measure the space inside a line. */
+/**
+ * Android rounds each leading margin up to whole pixels. Measure up to the first letter
+ * so the space after the bullet counts even when the layout trims trailing whitespace.
+ */
 @Composable
 internal fun rememberBulletIndent(): TextIndent {
     val body = MaterialTheme.typography.bodyMedium
@@ -796,9 +799,9 @@ private fun ParagraphProse(
         // so the padded inline node still fits the column, and the 200 sp inline height cap at the
         // current density × fontScale. Converted once here — the only place density is known.
         val postImageMaxWidth = LocalPostImageMaxWidth.current
-        val constraints = with(density) { inlineMediaConstraints(available.toPx(), postImageMaxWidth) }
-        val maxImageWidthPx = constraints.maxWidthPx
-        val maxImageHeightPx = constraints.maxHeightPx
+        val imageConstraints = with(density) { inlineMediaConstraints(available.toPx(), postImageMaxWidth) }
+        val maxImageWidthPx = imageConstraints.maxWidthPx
+        val maxImageHeightPx = imageConstraints.maxHeightPx
         val inlineContent = remember(
             inlines, smileySizes, imageSizes, deadSmileyUrls,
             maxMediaWidthSp, maxImageWidthPx, maxImageHeightPx, density,

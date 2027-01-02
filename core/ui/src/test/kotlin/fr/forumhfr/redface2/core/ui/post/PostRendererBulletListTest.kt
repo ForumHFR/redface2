@@ -54,9 +54,11 @@ class PostRendererBulletListTest {
     @get:Rule val compose = createComposeRule()
 
     private val br = PostInline.LineBreak
+    private val small = PostInline.Smiley(SmileyKind.Builtin(":)"), "https://example.org/smile.gif")
     private val tall = PostInline.Smiley(SmileyKind.Perso("franzhermann"), "https://example.org/tall.gif")
     private val wide = PostInline.Smiley(SmileyKind.Perso("franzhermann"), "https://example.org/wide.gif")
     private val image = PostInline.InlineImage("https://example.org/wide.png", "photo")
+    private val icon = PostInline.InlineImage("https://example.org/icon.png", "icon")
     private var content by mutableStateOf(PostContent(emptyList()))
     private var scale by mutableStateOf(1f)
     private var preset by mutableStateOf(FontScalePreference.M)
@@ -68,14 +70,16 @@ class PostRendererBulletListTest {
         val ledger = MediaAttemptLedger()
         val engine = FakeImageLoaderEngine.Builder()
         val sizes = mapOf(
+            checkNotNull(small.imageUrl) to IntSize(16, 16),
             checkNotNull(tall.imageUrl) to IntSize(70, 50),
             checkNotNull(wide.imageUrl) to IntSize(240, 50),
             image.url to IntSize(1600, 320),
+            icon.url to IntSize(48, 48),
         )
         for ((url, size) in sizes) {
             val metadata = IntrinsicMediaMetadata(size, mimeType = null)
             cache.putSuccess(url, metadata)
-            if (url == image.url) ledger.acceptGeometry(url, 0, metadata, MediaAttemptKind.PROBE)
+            if (url == image.url || url == icon.url) ledger.acceptGeometry(url, 0, metadata, MediaAttemptKind.PROBE)
             engine.intercept(url, ColorImage(0xFF1565C0.toInt(), width = size.width, height = size.height))
         }
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -122,6 +126,44 @@ class PostRendererBulletListTest {
             val texts = listOf(before, list, after).map { it.layout.layoutInput.text }
             val captured = checkNotNull(capturePostExcerpt(texts, texts))
             assertEquals(listOf("/0", "/1", "/2"), captured.selection.ranges.map { it.path })
+        }
+    }
+
+    @Test
+    fun `one sided inline media keep the baseline step across the list boundary and its blank line`() = forEachSize {
+        val text = PostBlock.Paragraph(listOf(PostInline.Text("a ")))
+        val item = PostInline.Text("• b")
+        val prefix = PostInline.Text("• ")
+        val list = PostBlock.Paragraph(listOf(item, br, item), isBulletList = true)
+        val plain = render(list).single()
+        val step = plain.baseline(1) - plain.baseline(0)
+        for (blanks in 0..1) {
+            assertBoundaryStep(text.copy(inlines = text.inlines + small), list, blanks, step)
+            assertBoundaryStep(text, list.copy(inlines = listOf(prefix, small, br, item)), blanks, step)
+            assertBoundaryStep(list.copy(inlines = listOf(item, br, prefix, tall)), text, blanks, step)
+            assertBoundaryStep(text.copy(inlines = text.inlines + icon), list, blanks, step)
+        }
+    }
+
+    private fun assertBoundaryStep(
+        before: PostBlock.Paragraph,
+        after: PostBlock.Paragraph,
+        blanks: Int,
+        step: Float,
+    ) {
+        val (left, right) = render(before.copy(inlines = before.inlines + List(blanks) { br }), after)
+        val message = "$label $before → $after, blanks=$blanks"
+        val last = before.inlines.count { it == br }
+        assertEquals(message, last + blanks + 1, left.layout.lineCount)
+        val media = listOf(left, right).single { it.layout.layoutInput.placeholders.isNotEmpty() }
+        val placeholder = media.layout.layoutInput.placeholders.single()
+        assertEquals(message, if (media === left) last else 0, media.layout.getLineForOffset(placeholder.start))
+        // A newline measured alone after a placeholder can change the descent by a fraction of an sp.
+        val rounding = with(left.layout.layoutInput.density) { 0.5.sp.toPx() }
+        assertEquals(message, step, right.baseline(0) - left.baseline(last + blanks), rounding)
+        if (blanks == 1) {
+            assertEquals(message, step, left.baseline(last + 1) - left.baseline(last), rounding)
+            assertEquals(message, 2 * step, right.baseline(0) - left.baseline(last), rounding)
         }
     }
 
