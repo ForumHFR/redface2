@@ -2,7 +2,6 @@ package fr.forumhfr.redface2.core.ui.theme
 
 import android.content.Context
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -79,8 +78,8 @@ class AdjustableDarkThemeTest {
     }
 
     @Test
-    @RequiresApi(Build.VERSION_CODES.S)
     fun `wallpaper colours bypass both manual palettes on original and replacement surfaces`() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) throw AssertionError("Wallpaper colours need Android 12")
         val context = ApplicationProvider.getApplicationContext<Context>()
         val light = dynamicLightColorScheme(context)
         val dark = dynamicDarkColorScheme(context)
