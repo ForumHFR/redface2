@@ -37,7 +37,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -296,7 +295,10 @@ class SettingsDarkSurfaceTest {
                         SettingsColorsContent(
                             state = state,
                             callbacks = SettingsColorsCallbacks(onBack = {}, onIntent = ::dispatch),
-                            environment = SettingsColorsEnvironment(effectiveDark = false, systemColorsAvailable = true),
+                            environment = SettingsColorsEnvironment(
+                                effectiveDark = false,
+                                systemColorsAvailable = true,
+                            ),
                         )
                     }
                 }
@@ -329,7 +331,8 @@ class SettingsDarkSurfaceTest {
         compose.runOnIdle { ViewCompat.dispatchApplyWindowInsets(hostView, insets) }
         compose.waitForIdle()
 
-        val limit = compose.onRoot().getUnclippedBoundsInRoot().bottom - keyboard
+        // The text cursor has its own root, so onRoot would be ambiguous.
+        val limit = with(compose.density) { hostView.height.toDp() } - keyboard
         val bounds = field().assertIsFocused().assertIsDisplayed().getUnclippedBoundsInRoot()
         assertEquals("The value is clipped", bounds, field().getBoundsInRoot())
         assertTrue("The keyboard covers the value", bounds.bottom <= limit)
