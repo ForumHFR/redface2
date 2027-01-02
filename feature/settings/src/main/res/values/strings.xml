@@ -366,11 +366,12 @@
     <string name="settings_display_font_scale_medium">Moyenne</string>
     <string name="settings_display_font_scale_large">Grande</string>
     <string name="settings_display_font_scale_persist_failed">Impossible de mémoriser la taille de police. Réessayez.</string>
-    <string name="settings_post_line_spacing_intro">
-        Interligne des messages. Les listes et les menus ne changent pas.
+    <string name="settings_post_line_spacing_title">Interligne des messages</string>
+    <string name="settings_post_line_spacing_hint">
+        Espace entre les lignes du texte. Les listes de sujets et les menus ne changent pas.
     </string>
     <string name="settings_post_line_spacing_preview_body">
-        Bonjour à tous !\nJe viens de finir le montage.\nMerci pour vos conseils !
+        Bonjour à tous&#160;!\nJe viens de finir le montage, tout a démarré du premier coup et les températures sont bonnes.\nMerci pour vos conseils&#160;!
     </string>
     <string name="settings_post_line_spacing_preview_description">Exemple de message. %1$s</string>
     <string name="settings_post_line_spacing_tight">Serré</string>

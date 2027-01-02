@@ -330,7 +330,12 @@ internal fun DisplayToggleRow(
 @Composable
 private fun PostLineSpacingSetting(state: SettingsState, onSelected: (PostLineSpacing) -> Unit) {
     Text(
-        text = stringResource(R.string.settings_post_line_spacing_intro),
+        text = stringResource(R.string.settings_post_line_spacing_title),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+        text = stringResource(R.string.settings_post_line_spacing_hint),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

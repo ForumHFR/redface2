@@ -50,7 +50,7 @@ internal val DISPLAY_LABELS = listOf(
     R.string.settings_display_font_scale_small,
     R.string.settings_display_font_scale_medium,
     R.string.settings_display_font_scale_large,
-    R.string.settings_post_line_spacing_intro,
+    R.string.settings_post_line_spacing_title,
     R.string.settings_post_line_spacing_tight,
     R.string.settings_post_line_spacing_normal,
     R.string.settings_post_line_spacing_airy,

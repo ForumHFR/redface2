@@ -318,8 +318,16 @@ class PostRendererLineSpacingTest {
 
     @Test
     fun `wrapped text on both sides of block images keeps the plain layout`() {
+        for (spacing in PostLineSpacing.entries) {
+            settings = PostTextCase(spacing = spacing)
+            assertProseAroundBlockImages()
+        }
+    }
+
+    private fun assertProseAroundBlockImages() {
         val words = PostInline.Text("some words ".repeat(18).trim())
         val plain = render(paragraph(words))
+        settings.assertBody(plain)
         assertTrue(plain.lineCount > 3)
         content = PostContent(
             listOf(PostBlock.Paragraph(listOf(words, PostInline.LineBreak, image, image, PostInline.LineBreak, words))),
