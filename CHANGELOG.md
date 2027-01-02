@@ -10,6 +10,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
 
 ### Changed
 
+- Interligne des messages au choix dans Réglages > Affichage ([#1897](https://github.com/ForumHFR/redface2/issues/1897)).
 - Listes à puces alignées et lignes vides préservées ([#1830](https://github.com/ForumHFR/redface2/issues/1830)).
 - Fond sombre réglable du noir au gris RF1 dans Réglages > Affichage > Couleurs, avec teinte facultative,
   aperçu en direct et prise en compte du choix dès le premier affichage

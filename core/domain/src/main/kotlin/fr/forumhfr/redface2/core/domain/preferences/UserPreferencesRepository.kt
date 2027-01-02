@@ -598,6 +598,10 @@ interface UserPreferencesRepository {
     /** Persists [observeFontScale]. Default [FontScalePreference.M] until the first call. */
     suspend fun setFontScale(scale: FontScalePreference)
 
+    fun observePostLineSpacing(): Flow<PostLineSpacing>
+
+    suspend fun setPostLineSpacing(spacing: PostLineSpacing)
+
     /**
      * Debug bounds overlay (#445): when `true`, the app draws a full-screen overlay outlining the
      * bounds of every laid-out component (walked from the Compose semantics tree) so a developer can

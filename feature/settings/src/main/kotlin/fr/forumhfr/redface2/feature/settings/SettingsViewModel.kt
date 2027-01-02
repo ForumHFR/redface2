@@ -19,6 +19,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.ProxyConfig
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
@@ -258,6 +259,11 @@ class SettingsViewModel @Inject constructor(
             apply = { state, value -> state.copy(fontScale = value) },
         )
         observePreference(
+            flow = userPreferencesRepository.observePostLineSpacing(),
+            isLocked = { it.isUpdatingPostLineSpacing },
+            apply = { state, value -> state.copy(postLineSpacing = value) },
+        )
+        observePreference(
             flow = userPreferencesRepository.observeAppLauncherIcon(),
             isLocked = { it.isUpdatingAppLauncherIcon },
             apply = { state, value ->
@@ -463,6 +469,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsIntent.FlagsScrollTopOnTopicReturnChanged -> updateFlagsScrollTopOnTopicReturn(intent.enabled)
             is SettingsIntent.DisplayDensityChanged -> updateDisplayDensity(intent.density)
             is SettingsIntent.FontScaleChanged -> updateFontScale(intent.scale)
+            is SettingsIntent.PostLineSpacingChanged -> updatePostLineSpacing(intent.spacing)
             is SettingsIntent.AppLauncherIconChanged -> selectAppLauncherIcon(intent.icon)
             SettingsIntent.ApplyAppLauncherIcon -> applyPendingAppLauncherIcon()
             SettingsIntent.AppLauncherIconRestartFailed ->
@@ -844,6 +851,30 @@ class SettingsViewModel @Inject constructor(
                         )
                     }
                 }
+        }
+    }
+
+    private fun updatePostLineSpacing(spacing: PostLineSpacing) {
+        val previous = _state.value
+        if (!previous.canChangePostLineSpacing || previous.postLineSpacing == spacing) return
+        _state.update {
+            it.copy(postLineSpacing = spacing, isUpdatingPostLineSpacing = true, postLineSpacingError = false)
+        }
+        viewModelScope.launch {
+            try {
+                userPreferencesRepository.setPostLineSpacing(spacing)
+                _state.update { it.copy(isUpdatingPostLineSpacing = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _state.update {
+                    it.copy(
+                        postLineSpacing = previous.postLineSpacing,
+                        isUpdatingPostLineSpacing = false,
+                        postLineSpacingError = true,
+                    )
+                }
+            }
         }
     }
 

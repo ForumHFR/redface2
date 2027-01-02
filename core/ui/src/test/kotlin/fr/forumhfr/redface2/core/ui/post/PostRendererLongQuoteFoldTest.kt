@@ -2,18 +2,28 @@ package fr.forumhfr.redface2.core.ui.post
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +80,46 @@ class PostRendererLongQuoteFoldTest {
         composeTestRule.onNodeWithText("Mur de texte", substring = true).assertExists()
         composeTestRule.onNodeWithText("Déplier").assertExists()
         composeTestRule.onNodeWithText("Replier").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [29, 34], qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `the folded preview scales the converted cap and keeps a similar number of lines`() {
+        val post = PostContent(listOf(longQuote()))
+        var settings by mutableStateOf(PostTextCase.all.first())
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, settings.zoom)) {
+                RedfaceTheme(reading = settings.reading) { PostRenderer(post) }
+            }
+        }
+
+        for (cases in PostTextCase.all.groupBy { it.zoom to it.preset }.values) {
+            val visible = cases.associate { case ->
+                settings = case
+                case.spacing to visibleQuoteLines(case)
+            }
+            val normal = visible.getValue(PostLineSpacing.NORMAL)
+            assertTrue(normal > 0)
+            for ((spacing, count) in visible) {
+                val case = settings.copy(spacing = spacing)
+                assertTrue("$case, lines=$visible", count in (normal - 1)..(normal + 1))
+            }
+        }
+    }
+
+    private fun visibleQuoteLines(case: PostTextCase): Int {
+        val preview = composeTestRule.onNodeWithTag(LONG_QUOTE_PREVIEW_TAG, useUnmergedTree = true)
+            .fetchSemanticsNode()
+        val body = composeTestRule.onNodeWithText(wallOfText, useUnmergedTree = true).fetchSemanticsNode()
+        val layout = body.postTextLayout()
+        case.assertBody(layout)
+        val expectedHeight = with(layout.layoutInput.density) {
+            val originalCap = (20f * case.preset.factor * 5).sp.toDp()
+            (originalCap * case.spacing.factor).roundToPx()
+        }
+        assertEquals(case.toString(), expectedHeight, preview.size.height)
+        val bottom = preview.positionInRoot.y + preview.size.height - body.positionInRoot.y
+        return (0 until layout.lineCount).count { layout.getLineBottom(it) <= bottom }
     }
 
     @Test

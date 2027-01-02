@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 
 /**
@@ -68,6 +69,8 @@ data class DisplayMetrics(
  * Defaults to [DisplayMetrics.Comfort] for previews / hosts that do not provide it.
  */
 val LocalDisplayMetrics = staticCompositionLocalOf { DisplayMetrics.Comfort }
+
+val LocalPostLineSpacing = staticCompositionLocalOf { PostLineSpacing.NORMAL }
 
 /**
  * Project CompositionLocal carrying the #332 « fold long quotes » reading preference. Same

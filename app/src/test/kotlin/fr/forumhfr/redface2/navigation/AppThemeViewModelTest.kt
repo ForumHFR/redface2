@@ -7,6 +7,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrap
 import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrapStore
@@ -65,6 +66,7 @@ class AppThemeViewModelTest {
             // #287 — eagerly collected by the VM; defaults are enough for this theme-focused test.
             every { observeDisplayDensity() } returns MutableStateFlow(DisplayDensity.COMFORT)
             every { observeFontScale() } returns MutableStateFlow(FontScalePreference.M)
+            every { observePostLineSpacing() } returns MutableStateFlow(PostLineSpacing.NORMAL)
             // #445 — eagerly collected by the VM constructor; default off is enough here.
             every { observeDebugBoundsOverlay() } returns MutableStateFlow(false)
             // #332 — eagerly collected by the VM constructor; default on is enough here.
@@ -114,6 +116,7 @@ class AppThemeViewModelTest {
             every { observeThemeColorPreferences() } returns MutableStateFlow(ThemeColorPreferences())
             every { observeDisplayDensity() } returns MutableStateFlow(DisplayDensity.COMFORT)
             every { observeFontScale() } returns MutableStateFlow(FontScalePreference.M)
+            every { observePostLineSpacing() } returns MutableStateFlow(PostLineSpacing.NORMAL)
             every { observeDebugBoundsOverlay() } returns MutableStateFlow(false)
             every { observeFoldLongQuotes() } returns MutableStateFlow(true)
             every { observeShowScrollbar() } returns MutableStateFlow(true)
@@ -149,6 +152,7 @@ class AppThemeViewModelTest {
             )
             every { observeDisplayDensity() } returns MutableStateFlow(DisplayDensity.COMFORT)
             every { observeFontScale() } returns MutableStateFlow(FontScalePreference.M)
+            every { observePostLineSpacing() } returns MutableStateFlow(PostLineSpacing.NORMAL)
             // #445 — eagerly collected by the VM constructor; default off is enough here.
             every { observeDebugBoundsOverlay() } returns MutableStateFlow(false)
             // #332 — eagerly collected by the VM constructor; default on is enough here.
@@ -186,12 +190,13 @@ class AppThemeViewModelTest {
     }
 
     @Test
-    fun `the post image display preferences hydrate from the repository`() = runTest {
+    fun `the post display preferences hydrate from the repository`() = runTest {
         val repository = mockk<UserPreferencesRepository> {
             every { observeThemeMode() } returns MutableStateFlow(ThemeMode.LIGHT)
             every { observeThemeColorPreferences() } returns MutableStateFlow(ThemeColorPreferences())
             every { observeDisplayDensity() } returns MutableStateFlow(DisplayDensity.COMFORT)
             every { observeFontScale() } returns MutableStateFlow(FontScalePreference.M)
+            every { observePostLineSpacing() } returns MutableStateFlow(PostLineSpacing.AIRY)
             every { observeDebugBoundsOverlay() } returns MutableStateFlow(false)
             every { observeFoldLongQuotes() } returns MutableStateFlow(true)
             every { observeShowScrollbar() } returns MutableStateFlow(true)
@@ -214,6 +219,7 @@ class AppThemeViewModelTest {
             neighbourImagePolicy = mockk(),
         )
 
+        assertEquals(PostLineSpacing.AIRY, vm.postLineSpacing.value)
         assertEquals(PostImageMaxWidth.P90, vm.postImageMaxWidth.value)
         assertEquals(PostImageCorners.SOFT, vm.postImageCorners.value)
     }

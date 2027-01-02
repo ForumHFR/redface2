@@ -6,13 +6,14 @@ import fr.forumhfr.redface2.core.domain.preferences.DisplayDensity
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 
 /** Font scale applied by `RedfaceTheme` to its typography on top of the system font scale. */
 val LocalReadingFontScale = staticCompositionLocalOf { FontScalePreference.M.factor }
 
 /**
- * Bundle of the two #287 reading presets passed to `RedfaceTheme` as a single parameter.
+ * Reading preferences passed to `RedfaceTheme` as a single parameter.
  *
  * Grouping [density] and [fontScale] keeps `RedfaceTheme` within detekt's `LongParameterList`
  * budget (the default threshold would otherwise trip once both presets are wired alongside
@@ -22,6 +23,7 @@ val LocalReadingFontScale = staticCompositionLocalOf { FontScalePreference.M.fac
 data class ReadingDisplaySettings(
     val density: DisplayDensity = DisplayDensity.COMFORT,
     val fontScale: FontScalePreference = FontScalePreference.M,
+    val postLineSpacing: PostLineSpacing = PostLineSpacing.NORMAL,
     // #332 — whether a long top-level citation folds to a one-line header by default. `true`
     // (default) keeps the historical fold; `false` disables it so a long quote renders expanded.
     val foldLongQuotes: Boolean = true,

@@ -903,6 +903,25 @@ HFR peut "crypter" certaines URLs externes (anti-scraping, tracking). Redface v1
 
 ---
 
+## Interligne des messages
+
+Dans **Réglages → Affichage**, « Interligne des messages » (#1897) ajuste la hauteur de ligne
+de `bodyMedium` après le choix de la taille de police. En police M, « Serré » (× 0,9), « Normal »
+(× 1, par défaut) et « Aéré » (× 1,15) donnent respectivement 18, 20 et 23 sp. DataStore conserve
+le nom du préréglage sous `post_line_spacing`. Une valeur absente ou inconnue donne « Normal ».
+
+`PostRenderer` applique ce réglage aux paragraphes, y compris les puces du message, les citations,
+les spoilers, les signatures et l’aperçu de l’éditeur. Les listes de navigation, les menus, le champ
+de saisie et les blocs `[fixed]` et `[code]` gardent leur interligne. Le réglage ne modifie ni la
+taille des caractères ni celle des médias, sauf dans l’aperçu d’une citation repliée : une image en
+bloc y est réduite à la hauteur restante de l’aperçu, qui suit le réglage.
+
+Pour une citation repliée, le plafond historique de cinq hauteurs de ligne est converti en dp
+avant application du facteur. « Normal » conserve ainsi le même plafond, y compris avec le zoom
+non linéaire d’Android. Le nombre de lignes visibles reste approximatif et dépend aussi des médias.
+
+---
+
 ## Listes à puces
 
 En lecture (#1830), HFR rend les éléments `[*]` dans un `<ul>` avec un `<li>` par élément.
@@ -927,7 +946,7 @@ Le message 2809533 laisse une ligne vide avant « Dites… » (`</ul><p><br />`)
 La capture réduite est dans `topic_dev_129_bullets.html`.
 
 Le rendu garde un seul `Text` par liste, sauf lorsqu’une galerie la coupe en plusieurs segments
-de texte. L’interligne suit le pas de `bodyMedium` (20 sp en M).
+de texte. Les puces et les lignes vides suivent l’[interligne du message](#interligne-des-messages).
 Le retrait de la puce vaut 8 dp en M à zoom normal et suit la taille du texte. Les lignes repliées
 s’alignent sur le texte grâce à la largeur mesurée de `• `. Les médias en ligne et leur préchargement
 utilisent la largeur restante. Les blocs de citation, de code et d’image, y compris les galeries,
@@ -965,8 +984,8 @@ Deux sources distinctes :
   `240 sp` largeur** (`SMILEY_MAX_HEIGHT_SP` / `SMILEY_MAX_WIDTH_SP`, `intrinsicSmileyDisplaySize`)
   puis **relatif `0,9 × largeur du conteneur`** (`SMILEY_RELATIVE_MAX_WIDTH_FRACTION` via
   `BoxWithConstraints`, réplique le `max-width:90%` de RF1). Les smileys et les images dans le
-  texte s’alignent sur le bas du texte (`TextBottom`). L’interligne reste celui de `bodyMedium`
-  (20 sp par défaut). `LineHeightStyle.Mode.PerLine` permet à la ligne qui contient un média
+  texte s’alignent sur le bas du texte (`TextBottom`). À partir de l’[interligne choisi](#interligne-des-messages),
+  `LineHeightStyle.Mode.PerLine` permet à la ligne qui contient un média
   trop haut de grandir sans chevauchement (#129, #1830). Lors d’une coupure automatique,
   `StaticLayout` peut reporter cette hauteur ou le rognage de la première ligne sur les suivantes.
   Dans les paragraphes à médias, `ParagraphProse` réapplique donc l’espacement des lettres de
@@ -978,9 +997,11 @@ Deux sources distinctes :
   Dans ces paragraphes, l’espace en plus se place au-dessus du texte (`Alignment.Bottom`) : un smiley
   de 20 sp tient ainsi dans une ligne de 20 sp. Le rognage `Trim.Both` s’applique aux paragraphes
   isolés. Autour des [listes à puces](#listes-à-puces), seuls les bords extérieurs du groupe sont rognés.
-  Les smileys intégrés ont une taille connue
-  (`builtinSmileySize`), `16×16` par défaut et plus grande pour sept d'entre eux, comme `:jap:`
-  (`20×20`) ou `:bounce:` (`31×31`). Avant mesure, un smiley perso
+  Le smiley intégré de base mesure 16 × 16 sp. Il tient même dans les 16,2 sp de la police S
+  en mode Serré. Les sept exceptions de `builtinSmileySize`, dont `:jap:` (20 × 20 sp) et
+  `:bounce:` (31 × 31 sp), gardent leur taille native et agrandissent leur ligne si nécessaire.
+  Le texte de remplacement d’un smiley indisponible mesure 14 sp et réserve 20 sp de haut.
+  Avant mesure, un smiley perso
   réserve `70×50` (`persoColdFallbackSize`). L'enfant `AsyncImage` suit le
   placeholder `sp` via `Modifier.fillMaxSize()` (accessibilité `fontScale`), `ContentScale.Fit`.
   *Avant #175 (Phase 1) : bucket fixe (builtin 18×18, perso 70×50, `Fit`, upscale des

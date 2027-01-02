@@ -109,6 +109,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import fr.forumhfr.redface2.core.domain.blacklist.canonicalizePseudo
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.ui.motion.rememberAnimationsEnabled
 import fr.forumhfr.redface2.core.ui.pager.reserveHorizontalScroll
 import fr.forumhfr.redface2.core.ui.R
@@ -119,6 +120,7 @@ import fr.forumhfr.redface2.core.ui.theme.LocalFoldLongQuotes
 import fr.forumhfr.redface2.core.ui.theme.LocalIgnoreInlineColors
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageCorners
 import fr.forumhfr.redface2.core.ui.theme.LocalPostImageMaxWidth
+import fr.forumhfr.redface2.core.ui.theme.LocalPostLineSpacing
 import fr.forumhfr.redface2.core.ui.theme.LocalReadingTileOutline
 import fr.forumhfr.redface2.core.ui.theme.egoHighlightColors
 import fr.forumhfr.redface2.core.ui.theme.usesAmoledBase
@@ -235,6 +237,10 @@ internal fun longQuotePreviewMaxHeightSp(bodyLineHeightSp: Float): Float {
     val line = if (bodyLineHeightSp > 0f) bodyLineHeightSp else LONG_QUOTE_FALLBACK_LINE_HEIGHT_SP
     return line * LONG_QUOTE_PREVIEW_LINES
 }
+
+// Scale after conversion to preserve the original cap under non-linear system font scaling.
+internal fun Density.longQuotePreviewMaxHeight(bodyLineHeightSp: Float, spacing: PostLineSpacing): Dp =
+    longQuotePreviewMaxHeightSp(bodyLineHeightSp).sp.toDp() * spacing.factor
 
 /** #784 — tolerance for the clip decision below (sub-pixel rounding of the constrained height). */
 internal const val LONG_QUOTE_CLIP_TOLERANCE_PX = 1f
@@ -542,6 +548,14 @@ private data class ListParagraphLayout(
 private fun ListParagraphLayout?.styleFor(body: TextStyle): TextStyle = this?.applyTo(body) ?: body
 
 @Composable
+internal fun postBodyStyle(): TextStyle {
+    val body = MaterialTheme.typography.bodyMedium
+    val spacing = LocalPostLineSpacing.current
+    if (spacing == PostLineSpacing.NORMAL || !body.lineHeight.isSp) return body
+    return body.copy(lineHeight = (body.lineHeight.value * spacing.factor).sp)
+}
+
+@Composable
 private fun ParagraphBlock(
     inlines: List<PostInline>,
     selectionBlock: PostSelectionBlock,
@@ -581,7 +595,7 @@ private fun ParagraphBlock(
         if (annotated.text.isNotBlank()) {
             Text(
                 text = annotated,
-                style = listLayout.styleFor(MaterialTheme.typography.bodyMedium),
+                style = listLayout.styleFor(postBodyStyle()),
                 color = readingColors.onBody,
                 modifier = Modifier.semantics {
                     this[PostRendererBodyColorKey] = readingColors.onBody
@@ -827,7 +841,7 @@ private fun ParagraphProse(
                 deadSmileyUrls = deadSmileyUrls,
             )
         }
-        val body = MaterialTheme.typography.bodyMedium
+        val body = postBodyStyle()
         // The prose around a promoted image can hold no inline media: it then renders like any plain paragraph.
         val hasInlineContent = inlineContent.isNotEmpty()
         val locale = LocalLocale.current.platformLocale
@@ -1023,12 +1037,10 @@ private fun LongQuotePreview(
 ) {
     val bodyLineHeight = MaterialTheme.typography.bodyMedium.lineHeight
     val density = LocalDensity.current
-    // Sp-based cap so the preview keeps showing ~the same LINE COUNT at any font scale.
-    val maxHeight = with(density) {
-        longQuotePreviewMaxHeightSp(
-            bodyLineHeightSp = if (bodyLineHeight.isSp) bodyLineHeight.value else 0f,
-        ).sp.toDp()
-    }
+    val maxHeight = density.longQuotePreviewMaxHeight(
+        bodyLineHeightSp = if (bodyLineHeight.isSp) bodyLineHeight.value else 0f,
+        spacing = LocalPostLineSpacing.current,
+    )
     val maxHeightPx = with(density) { maxHeight.toPx() }
     Box(
         modifier = Modifier

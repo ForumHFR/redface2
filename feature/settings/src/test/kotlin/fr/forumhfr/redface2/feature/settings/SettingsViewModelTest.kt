@@ -16,6 +16,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.CategoryBandStyle
 import fr.forumhfr.redface2.core.domain.preferences.FlagGlyphStyle
@@ -1174,6 +1175,48 @@ class SettingsViewModelTest {
         repository.emitAppLauncherIcon(AppLauncherIcon.valueOf("ROSE"))
         assertEquals(AppLauncherIcon.CLASSIC, viewModel.state.value.appLauncherIcon)
         assertEquals(AppLauncherIcon.RF1, viewModel.state.value.pendingAppLauncherIcon)
+    }
+
+    @Test
+    fun `post line spacing hydrates and ignores duplicate or concurrent writes until committed`() = runTest {
+        val commit = CompletableDeferred<Unit>()
+        repository.postLineSpacing.value = PostLineSpacing.TIGHT
+        repository.postLineSpacingCommitGate = commit
+        val viewModel = newViewModel()
+        assertEquals(PostLineSpacing.TIGHT, viewModel.state.value.postLineSpacing)
+
+        viewModel.submit(SettingsIntent.PostLineSpacingChanged(PostLineSpacing.TIGHT))
+        viewModel.submit(SettingsIntent.PostLineSpacingChanged(PostLineSpacing.AIRY))
+        viewModel.submit(SettingsIntent.PostLineSpacingChanged(PostLineSpacing.NORMAL))
+        repository.postLineSpacing.value = PostLineSpacing.NORMAL
+        assertEquals(listOf(PostLineSpacing.AIRY), repository.postLineSpacingWrites)
+        assertEquals(PostLineSpacing.AIRY, viewModel.state.value.postLineSpacing)
+        assertFalse(viewModel.state.value.canChangePostLineSpacing)
+
+        commit.complete(Unit)
+        assertEquals(PostLineSpacing.AIRY, repository.postLineSpacing.value)
+        assertTrue(viewModel.state.value.canChangePostLineSpacing)
+        repository.postLineSpacing.value = PostLineSpacing.TIGHT
+        assertEquals(PostLineSpacing.TIGHT, viewModel.state.value.postLineSpacing)
+    }
+
+    @Test
+    fun `failed line spacing write restores the previous preset and allows a retry`() = runTest {
+        val commit = CompletableDeferred<Unit>()
+        repository.postLineSpacingCommitGate = commit
+        repository.postLineSpacing.value = PostLineSpacing.AIRY
+        val viewModel = newViewModel()
+
+        viewModel.submit(SettingsIntent.PostLineSpacingChanged(PostLineSpacing.TIGHT))
+        commit.completeExceptionally(IllegalStateException("Write failed"))
+        assertEquals(PostLineSpacing.AIRY, viewModel.state.value.postLineSpacing)
+        assertTrue(viewModel.state.value.postLineSpacingError)
+        assertTrue(viewModel.state.value.canChangePostLineSpacing)
+
+        repository.postLineSpacingCommitGate = null
+        viewModel.submit(SettingsIntent.PostLineSpacingChanged(PostLineSpacing.TIGHT))
+        assertFalse(viewModel.state.value.postLineSpacingError)
+        assertEquals(PostLineSpacing.TIGHT, repository.postLineSpacing.value)
     }
 
     @Test
@@ -2578,7 +2621,7 @@ class SettingsViewModelTest {
         }
     }
 
-    private class FakeUserPreferencesRepository : UserPreferencesRepository {
+    internal class FakeUserPreferencesRepository : UserPreferencesRepository {
         override fun observeEditorPreviewPositions(): Flow<Map<EditorPreviewKey, Float>> =
             MutableStateFlow(emptyMap())
 
@@ -2736,6 +2779,18 @@ class SettingsViewModelTest {
 
         fun emitFontScale(value: FontScalePreference) {
             fontScale.value = value
+        }
+
+        val postLineSpacing = MutableStateFlow(PostLineSpacing.NORMAL)
+        val postLineSpacingWrites = mutableListOf<PostLineSpacing>()
+        var postLineSpacingCommitGate: CompletableDeferred<Unit>? = null
+
+        override fun observePostLineSpacing() = postLineSpacing
+
+        override suspend fun setPostLineSpacing(spacing: PostLineSpacing) {
+            postLineSpacingWrites += spacing
+            postLineSpacingCommitGate?.await()
+            postLineSpacing.value = spacing
         }
 
         private val appLauncherIcon = MutableStateFlow(AppLauncherIcon.CLASSIC)

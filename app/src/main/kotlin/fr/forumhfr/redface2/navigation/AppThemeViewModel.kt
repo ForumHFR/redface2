@@ -10,6 +10,7 @@ import fr.forumhfr.redface2.core.domain.preferences.NavBarLabelsBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePolicy
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.ThemeBootstrapStore
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
@@ -65,6 +66,10 @@ class AppThemeViewModel @Inject constructor(
     val fontScale: StateFlow<FontScalePreference> =
         userPreferencesRepository.observeFontScale()
             .stateIn(viewModelScope, SharingStarted.Eagerly, FontScalePreference.M)
+
+    val postLineSpacing: StateFlow<PostLineSpacing> =
+        userPreferencesRepository.observePostLineSpacing()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, PostLineSpacing.NORMAL)
 
     // #332 — « fold long quotes » reading preference, eagerly collected like the presets above.
     // No bootstrap mirror (it does not paint the pre-first-frame window); the seed is the `true`

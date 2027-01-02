@@ -1035,6 +1035,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
     // #287 — reading presets (density + font scale) resolved at the root and bundled for RedfaceTheme.
     val displayDensity by themeViewModel.displayDensity.collectAsStateWithLifecycle()
     val fontScale by themeViewModel.fontScale.collectAsStateWithLifecycle()
+    val postLineSpacing by themeViewModel.postLineSpacing.collectAsStateWithLifecycle()
     // #332 — « fold long quotes » reading preference, provided to the post renderer via RedfaceTheme.
     val foldLongQuotes by themeViewModel.foldLongQuotes.collectAsStateWithLifecycle()
     // #105 — « afficher l'ascenseur » reading preference, provided to the reading scrollbar via RedfaceTheme.
@@ -1089,6 +1090,7 @@ internal fun RedfaceApp(intentDelivery: IntentDelivery?, flagTopicReturn: FlagTo
         reading = ReadingDisplaySettings(
             density = displayDensity,
             fontScale = fontScale,
+            postLineSpacing = postLineSpacing,
             foldLongQuotes = foldLongQuotes,
             showScrollbar = showScrollbar,
             postImageMaxWidth = postImageMaxWidth,

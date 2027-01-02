@@ -1,5 +1,8 @@
 package fr.forumhfr.redface2.core.ui.post
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
@@ -246,6 +249,15 @@ class PostRendererQuoteDepthTest {
             longQuotePreviewMaxHeightSp(-1f),
             0f,
         )
+    }
+
+    @Test
+    fun `medium font preview preserves the original cap at normal spacing`() {
+        val density = Density(3f, fontScale = 1f)
+        assertEquals(90.dp, density.longQuotePreviewMaxHeight(20f, PostLineSpacing.TIGHT))
+        assertEquals(100.dp, density.longQuotePreviewMaxHeight(20f, PostLineSpacing.NORMAL))
+        assertEquals(115.dp, density.longQuotePreviewMaxHeight(20f, PostLineSpacing.AIRY))
+        assertEquals(90.dp, density.longQuotePreviewMaxHeight(0f, PostLineSpacing.TIGHT))
     }
 
     @Test

@@ -86,12 +86,12 @@ class FlagsViewSettingsContentTest {
     @Test
     fun `each text choice reports its value from a full radio row`() {
         showPage(values())
-        compose.onNodeWithText("Actuel").assertIsSelected()
+        compose.onNodeWithText("Standard").assertIsSelected()
         compose.onNodeWithText("Normal").assertIsSelected()
         compose.onNodeWithText("Non-lus en gras").assertDoesNotExist()
         val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
         listOf(
-            "Actuel" to "style=STANDARD",
+            "Standard" to "style=STANDARD",
             "Titres en avant" to "style=PROMINENT_TITLES",
             "Comme Redface 1" to "style=REDFACE1",
             "Normal" to "weight=NORMAL",
