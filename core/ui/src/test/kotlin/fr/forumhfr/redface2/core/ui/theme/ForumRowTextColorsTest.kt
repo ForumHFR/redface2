@@ -114,7 +114,7 @@ class ForumRowTextColorsTest {
                 "$accent light $tone" to buildRedfaceColorScheme(
                     RedfaceColorSchemeOptions(accent = accent, darkTheme = false, lightSurfaceTone = tone),
                 )
-            } + DarkSurfaceTone.entries.map { tone ->
+            } + listOf(DarkSurfaceTone.MATERIAL_TINTED, DarkSurfaceTone.AMOLED).map { tone ->
                 "$accent dark $tone" to buildRedfaceColorScheme(
                     RedfaceColorSchemeOptions(accent = accent, darkTheme = true, darkSurfaceTone = tone),
                 )

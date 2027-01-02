@@ -19,7 +19,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.ForumRowTextStyle
+import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.UnreadTitleWeight
 import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.TopicListPage
@@ -32,6 +34,7 @@ import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.RowReadState
 import fr.forumhfr.redface2.testing.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -90,6 +93,28 @@ class ForumCategoryTextStyleTest {
         assertEquals("$settings never opened", unread, look(neverOpened))
         val ink = Color(0xFF2C1515)
         assertEquals("$settings created", read.withColors(ink, ink.copy(alpha = 0.74f)), look(created))
+    }
+
+    @Test
+    fun `adjustable dark rows keep bold and newly created topics unfaded`() {
+        val tone = DarkSurfaceTone.Adjustable(34, tinted = true)
+        mount(darkTheme = true, preferences = ThemeColorPreferences(darkSurfaceTone = tone))
+        for (style in ForumRowTextStyle.entries) for (weight in UnreadTitleWeight.entries) {
+            compose.runOnIdle { settings = ForumRowTextSettings(style, weight) }
+            val read = look(readTopic)
+            val unread = look(unreadTopic)
+            assertEquals("$settings read", flag(RowReadState.READ).title.color, read.title.color)
+            assertEquals("$settings unread", Color.White, unread.title.color)
+            assertEquals("$settings unknown", unread.title.color, look(anonymous).title.color)
+            if (weight == UnreadTitleWeight.BOLD) {
+                assertEquals("$settings bold", unread.title.color, read.title.color)
+                assertEquals("$settings bold date", unread.metadata.color, read.metadata.color)
+            } else {
+                assertNotEquals("$settings faded", unread.title.color, read.title.color)
+            }
+            val ink = Color(0xFFFFDAD9)
+            assertEquals("$settings created", read.withColors(ink, ink.copy(alpha = 0.74f)), look(created))
+        }
     }
 
     @Test
@@ -155,9 +180,9 @@ class ForumCategoryTextStyleTest {
             RowLook(title.copy(color = titleColor), metadata.copy(color = metadataColor))
     }
 
-    private fun mount(darkTheme: Boolean = false) {
+    private fun mount(darkTheme: Boolean = false, preferences: ThemeColorPreferences? = null) {
         compose.setContent {
-            RedfaceTheme(darkTheme = darkTheme) {
+            RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences) {
                 Column {
                     ReferenceRows()
                     ForumCategoryContent(

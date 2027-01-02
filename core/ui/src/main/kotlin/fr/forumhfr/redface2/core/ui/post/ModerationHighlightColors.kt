@@ -7,7 +7,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import fr.forumhfr.redface2.core.ui.theme.RedfaceAmoledColorScheme
+import fr.forumhfr.redface2.core.ui.theme.LocalAdjustableDarkSurface
+import fr.forumhfr.redface2.core.ui.theme.interpolateDarkColor
+import fr.forumhfr.redface2.core.ui.theme.usesAmoledBase
 
 /** Opaque RF1-derived colours for a complete HFR `messageModo` post. */
 @Immutable
@@ -20,26 +22,19 @@ data class ModerationHighlightColors(
     val linkColor: Color,
 )
 
-/**
- * Resolves the structural moderation palette from the effective Material surface.
- *
- * Dynamic colour must not redefine this structural forum signal through Material's destructive
- * `error` or `primary` roles. Pure black identifies the static Redface AMOLED scheme; every other
- * scheme follows the same surface-luminance split as the reading highlight palettes. All six
- * values are opaque so inset and full-width posts render identically over any parent.
- */
+/** Moderation is a structural forum signal. A wallpaper must never replace its reds with Material error roles. */
 @Composable
 internal fun moderationHighlightColors(): ModerationHighlightColors {
+    LocalAdjustableDarkSurface.current?.let { return it.moderation }
     val surface = MaterialTheme.colorScheme.surface
     return remember(surface) { moderationHighlightColors(surface = surface) }
 }
 
-/** Pure palette decision extracted for exhaustive JVM coverage. */
-internal fun moderationHighlightColors(surface: Color): ModerationHighlightColors = when {
-    surface == RedfaceAmoledColorScheme.surface -> ModerationHighlightColors(
-        headerContainer = ModerationHeaderAmoled,
-        bodyContainer = ModerationBodyAmoled,
-        subSurfaceContainer = ModerationSubSurfaceAmoled,
+internal fun moderationHighlightColors(surface: Color, level: Int? = null): ModerationHighlightColors = when {
+    surface.usesAmoledBase(level) -> ModerationHighlightColors(
+        headerContainer = interpolateDarkColor(ModerationHeaderAmoled, ModerationHeaderDark, level),
+        bodyContainer = interpolateDarkColor(ModerationBodyAmoled, ModerationBodyDark, level),
+        subSurfaceContainer = interpolateDarkColor(ModerationSubSurfaceAmoled, ModerationSubSurfaceDark, level),
         onModeration = ModerationOn,
         onModerationVariant = ModerationOnVariant,
         linkColor = ModerationLink,

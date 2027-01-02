@@ -29,6 +29,7 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
+import fr.forumhfr.redface2.core.ui.post.spoilerContainerColor
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -310,6 +311,16 @@ class SettingsColorsScreenTest {
     }
 
     @Test
+    fun `adjustable preview uses the same raised reading surfaces as the renderer`() {
+        val expected = mountPreviewForTokenAssertions(
+            preferences = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(18, tinted = true)),
+            darkTheme = true,
+        )
+        assertEquals(expected.surfaceBright, expected.spoilerContainer)
+        assertPreviewReadingTokens(expected)
+    }
+
+    @Test
     fun `preview spoiler uses the AMOLED bright surface branch`() {
         val expected = mountPreviewForTokenAssertions(
             preferences = ThemeColorPreferences(
@@ -576,11 +587,7 @@ class SettingsColorsScreenTest {
             headerContainer = headerColors.containerColor,
             quoteContainer = scheme.surfaceContainerHighest,
             quoteAccent = scheme.primary,
-            spoilerContainer = if (scheme.surface == Color.Black) {
-                scheme.surfaceBright
-            } else {
-                scheme.surfaceContainerLow
-            },
+            spoilerContainer = spoilerContainerColor(),
             surfaceBright = scheme.surfaceBright,
         )
     }

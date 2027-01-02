@@ -31,17 +31,49 @@ internal fun forumRowTextColors(
     )
 }
 
+internal data class ForumRowColors(val plain: ForumRowTextColors, val faded: ForumRowTextColors)
+
+internal fun standardDarkRows(scheme: ColorScheme, level: Int): ForumRowColors {
+    val surface = scheme.surface
+    val original = standardRowTextColors(faded = true, scheme)
+    if (level == 0) return ForumRowColors(standardRowTextColors(faded = false, scheme), original)
+    // Aim a little above 4.5:1 for the real rendering and keep the historical opacity as a floor.
+    fun readable(ink: Color, minimum: Float) = ink.copy(
+        alpha = maxOf(minimum, opacityForContrast(ink, surface, 4.6f)),
+    )
+    val faded = ForumRowTextColors(
+        title = readable(scheme.onSurface, original.title.alpha),
+        metadata = readable(scheme.onSurfaceVariant, original.metadata.alpha),
+    )
+    // At #222222 onSurface alone cannot sustain both 4.5:1 for read and 2.9:1 between states.
+    val title = interpolateDarkColor(scheme.onSurface, Color.White, level)
+        .lightenedForContrast(faded.title.compositeOver(surface), 2.9f)
+    return ForumRowColors(ForumRowTextColors(title, scheme.onSurfaceVariant), faded)
+}
+
 /** Lowest representable opacity reaching [target] over [background], or full opacity if unreachable. */
 internal fun opacityForContrast(color: Color, background: Color, target: Float): Float {
     if (contrast(color, background) < target) return 1f
-    // Search the stored alpha steps to avoid rounding a passing contrast down below the target.
-    val steps = if (color.colorSpace.isSrgb) 255 else 1023
+    return minimumOpacity(if (color.colorSpace.isSrgb) 255 else 1023) { alpha ->
+        contrast(color.copy(alpha = alpha).compositeOver(background), background) >= target
+    }
+}
+
+/** Keep system ink intact when it passes, otherwise mix in just enough white in sRGB. */
+internal fun Color.lightenedForContrast(background: Color, target: Float, opacity: Float = 1f): Color {
+    fun readable(ink: Color) = contrast(ink.copy(alpha = opacity).compositeOver(background), background) >= target
+    if (readable(this)) return this
+    fun lighter(alpha: Float) = Color.White.copy(alpha = alpha).compositeOver(this)
+    return lighter(minimumOpacity(255) { readable(lighter(it)) })
+}
+
+// Search stored alpha steps so rounding cannot undo a passing contrast.
+private inline fun minimumOpacity(steps: Int, enough: (Float) -> Boolean): Float {
     var low = 0
     var high = steps
     while (low < high) {
         val mid = (low + high) / 2
-        val painted = color.copy(alpha = mid.toFloat() / steps).compositeOver(background)
-        if (contrast(painted, background) >= target) high = mid else low = mid + 1
+        if (enough(mid.toFloat() / steps)) high = mid else low = mid + 1
     }
     return low.toFloat() / steps
 }

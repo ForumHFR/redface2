@@ -19,12 +19,15 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.test.FakeImageLoaderEngine
+import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
+import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.model.Post
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
@@ -32,8 +35,10 @@ import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
 import fr.forumhfr.redface2.core.ui.theme.DisplayMetrics
 import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.RedfaceAmoledColorScheme
 import fr.forumhfr.redface2.core.ui.theme.RedfaceLightColorScheme
 import fr.forumhfr.redface2.core.ui.theme.egoHighlightColors
+import fr.forumhfr.redface2.core.ui.theme.withAdjustableDarkSurface
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -280,6 +285,62 @@ class ReadingPostCardTest {
     }
 
     @Test
+    fun `changing dark tones preserves an expanded own quote and updates the whole card`() {
+        val tone = mutableStateOf<DarkSurfaceTone>(DarkSurfaceTone.MATERIAL_TINTED)
+        val own = mutableStateOf(true)
+        val content = PostContent(
+            listOf(
+                PostBlock.Spoiler("secret", paragraph("hidden")),
+                PostBlock.CodeBlock("println(42)", "kotlin"),
+                PostBlock.Quote("Reader", 42, 1, paragraph("A long quote. ".repeat(24))),
+            ),
+        )
+        val post = samplePost(content, isModerationPost = true)
+        composeTestRule.setContent {
+            val preferences = ThemeColorPreferences(darkSurfaceTone = tone.value)
+            RedfaceTheme(darkTheme = true, themeColorPreferences = preferences) {
+                ReadingPostCard(
+                    post = post,
+                    identity = { ModerationTestBand(it) },
+                    presentation = ReadingPostCardPresentation(
+                        egoPostHighlighted = own.value,
+                        egoQuoteCanonicalPseudo = "reader",
+                    ),
+                )
+            }
+        }
+
+        assertContainer(POST_RENDERER_SPOILER_CONTAINER_TAG, Color(0xFF221919))
+        composeTestRule.onNodeWithText("Déplier").performClick()
+        for (level in listOf(0, 1, 18, 34, 0)) {
+            composeTestRule.runOnIdle { tone.value = DarkSurfaceTone.Adjustable(level, tinted = false) }
+            val ego = egoHighlightColors(Color.Black, level)
+            assertShellColor(ego.postContainer)
+            assertContainer(POST_RENDERER_QUOTE_CONTAINER_TAG, ego.quoteContainer)
+            val palette = RedfaceAmoledColorScheme.withAdjustableDarkSurface(DarkSurfaceTone.Adjustable(level, false))
+            assertContainer(POST_RENDERER_SPOILER_CONTAINER_TAG, palette.surfaceBright)
+            assertContainer(POST_RENDERER_MONOSPACE_CONTAINER_TAG, palette.surfaceContainerHighest)
+            composeTestRule.onNodeWithText("Replier").assertExists()
+        }
+
+        composeTestRule.runOnIdle {
+            tone.value = DarkSurfaceTone.Adjustable(18, tinted = false)
+            own.value = false
+        }
+        assertShellColor(Color(0xFF871616))
+        assertBandColor(Color(0xFF6F0D0D))
+        assertContainer(POST_RENDERER_QUOTE_CONTAINER_TAG, Color(0xFF791313))
+        assertContainer(POST_RENDERER_SPOILER_CONTAINER_TAG, Color(0xFF791313))
+        assertContainer(POST_RENDERER_MONOSPACE_CONTAINER_TAG, Color(0xFF791313))
+        composeTestRule.onNodeWithText("Replier").assertExists()
+    }
+
+    private fun assertContainer(tag: String, expected: Color) {
+        composeTestRule.onNodeWithTag(tag, useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(PostRendererContainerColorKey, expected))
+    }
+
+    @Test
     fun `multi-quote selection still draws its 2dp primary border on a moderation post`() {
         var expectedPrimary = Color.Unspecified
         composeTestRule.setContent {
@@ -316,8 +377,8 @@ class ReadingPostCardTest {
 
     @Test
     fun `moderation signature is opaque while a normal signature stays subdued`() {
-        assertEquals(1f, readingPostSignatureAlpha(isModeration = true), 0f)
-        assertEquals(0.7f, readingPostSignatureAlpha(isModeration = false), 0f)
+        assertEquals(1f, readingPostSignatureAlpha(isModeration = true, adjustable = null), 0f)
+        assertEquals(0.7f, readingPostSignatureAlpha(isModeration = false, adjustable = null), 0f)
     }
 
     @Test

@@ -2,6 +2,10 @@ package fr.forumhfr.redface2.core.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.test.core.app.ApplicationProvider
 import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
@@ -15,8 +19,12 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,19 +38,94 @@ class SharedPreferencesThemeBootstrapStoreTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val store = SharedPreferencesThemeBootstrapStore(context)
+    private val mirror = context.getSharedPreferences("theme_bootstrap", Context.MODE_PRIVATE)
 
     @Before
     fun clearMirror() {
-        context.getSharedPreferences("theme_bootstrap", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        mirror.edit().clear().commit()
     }
 
     @Test
     fun `an empty mirror reads as the SYSTEM defaults`() {
         assertEquals(ThemeBootstrap(), store.read())
     }
+
+    @Test
+    fun `the mirror reads a standalone tone and honours a switch changed by an older release`() {
+        mirror.edit().putString("dark_surface_tone", "ADJUSTABLE:18:1").commit()
+        assertEquals(DarkSurfaceTone.Adjustable(18, true), store.read().darkSurfaceTone)
+        mirror.edit().putBoolean("amoled_enabled", true).commit()
+        assertEquals(DarkSurfaceTone.Amoled, store.read().darkSurfaceTone)
+        assertFalse(store.matchesThemeColorPreferences(store.read().colorPreferences))
+
+        store.writeDarkSurfaceTone(DarkSurfaceTone.Adjustable(0, false))
+        mirror.edit().putBoolean("amoled_enabled", false).commit()
+        assertEquals(DarkSurfaceTone.MaterialTinted, store.read().darkSurfaceTone)
+    }
+
+    @Test
+    fun `malformed mirror tones fall back to the switch or the default`() {
+        mirror.edit().putString("dark_surface_tone", "ADJUSTABLE:18:2").commit()
+        assertEquals(DarkSurfaceTone.MaterialTinted, store.read().darkSurfaceTone)
+        mirror.edit().putBoolean("amoled_enabled", true).commit()
+        assertEquals(DarkSurfaceTone.Amoled, store.read().darkSurfaceTone)
+        mirror.edit().putInt("dark_surface_tone", 18).commit()
+        assertEquals(DarkSurfaceTone.Amoled, store.read().darkSurfaceTone)
+    }
+
+    @Test
+    fun `first hydration upgrades a boolean-only mirror even when its colours already match`() =
+        runBlocking(Dispatchers.IO) {
+            for (amoled in listOf(false, true)) {
+                mirror.edit().clear().putBoolean("amoled_enabled", amoled).commit()
+                val expected = ThemeBootstrap(ThemeMode.SYSTEM, amoledEnabled = amoled).colorPreferences
+                assertEquals(expected, store.read().colorPreferences)
+                assertFalse(store.matchesThemeColorPreferences(expected))
+
+                val legacy = preferencesOf(booleanPreferencesKey("amoled_enabled") to amoled)
+                val dataStore = mockk<DataStore<Preferences>> { every { data } returns flowOf(legacy) }
+                val repository = DataStoreUserPreferencesRepository(
+                    dataStore = dataStore,
+                    themeBootstrapStore = store,
+                    startScreenBootstrapStore = mockk(),
+                    navBarLabelsBootstrapStore = mockk(),
+                    ioDispatcher = Dispatchers.IO,
+                    externalScope = this,
+                )
+                assertEquals(expected, repository.observeThemeColorPreferences().first())
+                val encoded = if (amoled) "AMOLED" else "MATERIAL_TINTED"
+                assertEquals(encoded, mirror.getString("dark_surface_tone", null))
+                assertEquals(amoled, mirror.all["amoled_enabled"])
+                assertTrue(store.matchesThemeColorPreferences(expected))
+            }
+        }
+
+    @Test
+    fun `single and grouped writes keep the full tone and the downgrade switch in sync`() =
+        runBlocking(Dispatchers.IO) {
+            val black = DarkSurfaceTone.Adjustable(0, true)
+            store.writeDarkSurfaceTone(black)
+            assertEquals("ADJUSTABLE:0:1", mirror.getString("dark_surface_tone", null))
+            assertEquals(true, mirror.all["amoled_enabled"])
+            assertEquals(black, store.read().darkSurfaceTone)
+            assertTrue(store.read().amoledEnabled)
+
+            val grey = DarkSurfaceTone.Adjustable(18, false)
+            val written = ThemeColorPreferences(darkSurfaceTone = grey)
+            store.writeThemeColorPreferences(written)
+            assertTrue(store.matchesThemeColorPreferences(written))
+            val otherAccent = written.copy(accent = ThemeAccent.Preset(AccentPreset.BLUE))
+            assertFalse(store.matchesThemeColorPreferences(otherAccent))
+            assertEquals("ADJUSTABLE:18:0", mirror.getString("dark_surface_tone", null))
+            assertEquals(false, mirror.all["amoled_enabled"])
+            assertEquals(grey, SharedPreferencesThemeBootstrapStore(context).read().darkSurfaceTone)
+
+            store.writeAmoledEnabled(true)
+            assertEquals("AMOLED", mirror.getString("dark_surface_tone", null))
+            store.writeAmoledEnabled(false)
+            assertEquals("MATERIAL_TINTED", mirror.getString("dark_surface_tone", null))
+            assertEquals(DarkSurfaceTone.MaterialTinted, store.read().darkSurfaceTone)
+        }
 
     @Test
     fun `per-key writes round-trip a forced dark AMOLED selection`() {

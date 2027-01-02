@@ -73,9 +73,13 @@ private fun ColorScheme.withLightSurfaceTone(tone: LightSurfaceTone): ColorSchem
 }
 
 private fun ColorScheme.withDarkSurfaceTone(tone: DarkSurfaceTone): ColorScheme = when (tone) {
-    DarkSurfaceTone.MATERIAL_TINTED -> this
-    DarkSurfaceTone.AMOLED -> withGeneratedAmoledSurfaceTone()
+    DarkSurfaceTone.MaterialTinted -> this
+    DarkSurfaceTone.Amoled -> withGeneratedAmoledSurfaceTone()
+    is DarkSurfaceTone.Adjustable -> withGeneratedAmoledSurfaceTone().withAdjustableDarkSurface(tone)
 }
+
+/** A raised grey can also occur in Material. Only historical palettes use black as a discriminator. */
+internal fun Color.usesAmoledBase(level: Int?): Boolean = level != null || this == AmoledSurface
 
 private fun ColorScheme.withGeneratedAmoledSurfaceTone(): ColorScheme = copy(
     background = AmoledSurface,
