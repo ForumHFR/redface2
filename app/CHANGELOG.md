@@ -24,7 +24,7 @@ Accents « Rouge RF1 » et Rose ([#1898](https://github.com/ForumHFR/redface2/is
 - Ne changent pas : Rose en thème sombre, les fonds d'origine, les autres accents et les couleurs du système.
 
 Limite connue :
-- Avec « Rouge RF1 », les liens des signatures restent peu contrastés sur vos propres messages, sauf sur les gris.
+- Avec « Rouge RF1 », les liens des signatures restent peu contrastés sur vos propres messages, sauf sur les gris du fond sombre réglable.
 
 ## `0.78.10` — `internal` (dev) — 2027-01-02
 
