@@ -1416,6 +1416,34 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `a failure after the caller left returns to the last saved choice`() = runTest(dispatcher) {
+        fun grey(level: Int) = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(level, true))
+        val fail = CompletableDeferred<Unit>()
+        var failing = false
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                    if (!failing) return dataStore.updateData(transform)
+                    fail.await()
+                    throw IOException("Disk full")
+                }
+            },
+        )
+        repo.setThemeColorPreferences(grey(19))
+        failing = true
+
+        repo.observeThemeColorPreferences().test {
+            assertEquals(grey(19), awaitItem())
+            val caller = launch { repo.setThemeColorPreferences(grey(20)) }
+            assertEquals(grey(20), awaitItem())
+            caller.cancelAndJoin()
+            fail.complete(Unit)
+            assertEquals(grey(19), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `a failed write after a failed first read returns to the mirror`() = runTest(dispatcher) {
         val mirrored = ThemeColorPreferences(accent = ThemeAccent.Preset(AccentPreset.BLUE))
         themeBootstrapStore.stored = ThemeBootstrap(accent = mirrored.accent)

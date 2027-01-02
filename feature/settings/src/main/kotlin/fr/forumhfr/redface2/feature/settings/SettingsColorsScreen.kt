@@ -217,6 +217,9 @@ internal fun SettingsColorsContent(
                 ),
                 style = MaterialTheme.typography.titleSmall,
             )
+            if (state.themeColorsError) {
+                PreferencePersistError(R.string.settings_colors_persist_failed)
+            }
             DarkSurfaceToneSetting(
                 tone = preview.darkSurfaceTone,
                 color = rememberDarkSurfaceColor(preview),
@@ -224,9 +227,6 @@ internal fun SettingsColorsContent(
                 enabled = state.themeColorsLoaded,
                 onIntent = callbacks.onIntent,
             )
-            if (state.themeColorsError) {
-                PreferencePersistError(R.string.settings_colors_persist_failed)
-            }
         }
     }
 }

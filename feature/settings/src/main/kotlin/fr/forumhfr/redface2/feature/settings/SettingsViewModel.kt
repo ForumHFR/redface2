@@ -340,7 +340,7 @@ class SettingsViewModel @Inject constructor(
      * `distinctUntilChanged`, so this collect only wakes up on real changes. [isLocked] guards
      * the only window where an emission must be ignored: an optimistic write in flight
      * (`isUpdating*`) — on success DataStore re-emits the desired value (no-op convergence),
-     * on failure nothing is emitted and the local revert stands. The imgur Client-ID passes its
+     * on failure the local revert stands (colours also re-emit the confirmed bundle). The imgur Client-ID passes its
      * touch latch instead (see the init call site).
      */
     private fun <T> observePreference(
@@ -752,7 +752,6 @@ class SettingsViewModel @Inject constructor(
         val write = ++themeColorWrite
         _state.update {
             it.withThemeColorPreferences(desired).copy(
-                customAccentHexError = false,
                 isUpdatingThemeColors = true,
                 themeColorsError = false,
                 themeColorsTouchedLocally = true,

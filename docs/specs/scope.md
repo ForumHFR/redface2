@@ -82,7 +82,7 @@ Quand `docs/specs/roadmap.md` tranche explicitement une phase, cette page s'alig
 ### Personnalisation
 
 - **Choisir un thème** — sélecteur clair / sombre / système + sous-page Couleurs : 8 accents
-  prédéfinis, accent personnalisé `#RRGGBB`, fond clair, [fond sombre réglable](stack.md) du noir AMOLED
+  prédéfinis, accent personnalisé `#RRGGBB`, fond clair, [fond sombre réglable]({{ site.baseurl }}/specs/stack) du noir AMOLED
   au gris RF1 avec teinte facultative et aperçu en direct (#1884), couleurs du système
   Android 12+ (dynamic OFF par défaut, cf. [#9](https://github.com/ForumHFR/redface2/issues/9),
   [#286](https://github.com/ForumHFR/redface2/issues/286), [#595](https://github.com/ForumHFR/redface2/issues/595),

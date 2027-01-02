@@ -118,8 +118,9 @@ Une saisie invalide ne change rien. Le glissement modifie uniquement l’aperçu
 Les autres commandes enregistrent leur choix immédiatement. En cas d’échec, la dernière valeur confirmée revient.
 
 L’aperçu montre un sujet non lu, un sujet lu et un message. Il reste fixe sauf s’il dépasse la moitié
-de la hauteur disponible. En thème clair, régler le fond sombre bascule l’aperçu en sombre.
-Le choix du fond clair, de l’accent ou du mode de thème le ramène au thème actif.
+de la hauteur disponible clavier fermé. En thème clair, régler le fond sombre bascule l’aperçu en sombre.
+Le choix du fond clair, de l’accent, du mode de thème, des couleurs du système ou des grandes occasions le ramène
+au thème actif.
 
 Le cran zéro reprend la palette AMOLED de l’accent actif, y compris pour les couleurs du système.
 Sans teinte, les crans 18 et 34 donnent `#121212` et `#222222`. La barre de recherche dans un sujet reste grise,

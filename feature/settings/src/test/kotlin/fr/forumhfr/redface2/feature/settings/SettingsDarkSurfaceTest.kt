@@ -172,6 +172,7 @@ class SettingsDarkSurfaceTest {
     fun `the keyboard keeps the preview and the edited value on screen`() {
         assertFieldClearsKeyboard(300.dp)
         compose.onNodeWithTag(SETTINGS_COLOR_PREVIEW_TAG).assertIsDisplayed()
+        compose.onNodeWithText(DARK_PREVIEW).assertIsDisplayed()
     }
 
     @Test
@@ -328,7 +329,8 @@ class SettingsDarkSurfaceTest {
             .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
             .setVisible(WindowInsetsCompat.Type.ime(), true)
             .build()
-        compose.runOnIdle { ViewCompat.dispatchApplyWindowInsets(hostView, insets) }
+        // Compose reads its insets rulers from the parent of its own view.
+        compose.runOnIdle { ViewCompat.dispatchApplyWindowInsets(hostView.parent as View, insets) }
         compose.waitForIdle()
 
         // The text cursor has its own root, so onRoot would be ambiguous.

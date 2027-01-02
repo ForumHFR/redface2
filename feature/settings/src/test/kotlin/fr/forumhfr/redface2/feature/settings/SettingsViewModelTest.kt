@@ -863,6 +863,45 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `an old failed step neither reverts nor unlocks the pending one`() = runTest {
+        val viewModel = newViewModel()
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val step = SettingsIntent.DarkSurfaceEdited(materialLevel = 19, delta = 1)
+        repository.themeColorWriteGate = first
+        viewModel.submit(step)
+        repository.themeColorWriteGate = second
+        viewModel.submit(step)
+
+        repository.failOnThemeColorPreferencesSet = true
+        first.complete(Unit)
+        val pending = viewModel.state.value
+        assertEquals(DarkSurfaceTone.Adjustable(21, true), pending.themeColorPreferences.darkSurfaceTone)
+        assertTrue(pending.isUpdatingThemeColors)
+        assertFalse(pending.themeColorsError)
+
+        repository.failOnThemeColorPreferencesSet = false
+        second.complete(Unit)
+        val saved = viewModel.state.value
+        assertEquals(DarkSurfaceTone.Adjustable(21, true), saved.themeColorPreferences.darkSurfaceTone)
+        assertFalse(saved.isUpdatingThemeColors)
+        assertFalse(saved.themeColorsError)
+    }
+
+    @Test
+    fun `changing the background keeps an invalid accent draft marked as invalid`() = runTest {
+        val viewModel = newViewModel()
+        viewModel.submit(SettingsIntent.CustomAccentHexChanged("#ZZ"))
+        viewModel.submit(SettingsIntent.CustomAccentHexCommitted)
+        assertTrue(viewModel.state.value.customAccentHexError)
+
+        viewModel.submit(SettingsIntent.DarkSurfaceEdited(materialLevel = 19, level = 0))
+
+        assertEquals("#ZZ", viewModel.state.value.customAccentHexInput)
+        assertTrue(viewModel.state.value.customAccentHexError)
+    }
+
+    @Test
     fun `steps from stored AMOLED preserve neutral grey and reset restores the original bundle`() = runTest {
         val original = ThemeColorPreferences(accent = ThemeAccent.Preset(AccentPreset.BLUE))
         repository.emitThemeColorPreferences(original.copy(darkSurfaceTone = DarkSurfaceTone.Amoled))
