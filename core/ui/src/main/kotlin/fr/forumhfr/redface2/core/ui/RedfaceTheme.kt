@@ -73,7 +73,8 @@ fun RedfaceTheme(
     // #1207 — chooser policy is global and read by the external-link menu leaves.
     alwaysAskLinkApp: Boolean = false,
     dynamicColor: Boolean = false,
-    // A missing date keeps standalone previews and tests independent of the season.
+    // Only the app root passes the date: without it no seasonal look applies, so previews and tests
+    // render the same on December 24th as on any other day.
     today: LocalDate? = null,
     content: @Composable () -> Unit,
 ) {
@@ -136,10 +137,10 @@ fun RedfaceTheme(
     }
 }
 
-/** The editor also needs the actual dark surface while the app and its preview are light. */
+/** The editor needs the dark surface these colours give, even while the app is light or dressed for a season. */
 @Composable
-fun rememberDarkSurfaceColor(preferences: ThemeColorPreferences, today: LocalDate?): Color =
-    rememberRedfacePalette(true, today?.let(preferences::forSeason) ?: preferences).surface
+fun rememberDarkSurfaceColor(preferences: ThemeColorPreferences): Color =
+    rememberRedfacePalette(darkTheme = true, preferences).surface
 
 @Composable
 private fun rememberRedfacePalette(darkTheme: Boolean, preferences: ThemeColorPreferences): ColorScheme {

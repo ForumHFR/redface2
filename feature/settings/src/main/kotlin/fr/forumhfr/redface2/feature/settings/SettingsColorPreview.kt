@@ -39,7 +39,6 @@ import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.spoilerContainerColor
 import fr.forumhfr.redface2.core.ui.theme.FlagPalette
-import java.time.LocalDate
 
 internal const val SETTINGS_COLOR_PREVIEW_TAG = "settings_color_preview"
 internal const val SETTINGS_COLOR_PREVIEW_POST_TAG = "settings_color_preview_post"
@@ -73,9 +72,8 @@ internal fun SettingsColorPreview(
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
     showDarkHint: Boolean = false,
-    today: LocalDate? = null,
 ) {
-    RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences, today = today) {
+    RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences) {
         val previewDescription = stringResource(R.string.settings_colors_preview_description)
         Surface(
             modifier = modifier

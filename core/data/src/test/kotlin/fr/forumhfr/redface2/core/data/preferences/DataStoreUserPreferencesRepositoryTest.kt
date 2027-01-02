@@ -1132,6 +1132,11 @@ class DataStoreUserPreferencesRepositoryTest {
                 it[tone] = "ADJUSTABLE:18:2"
             }
             assertEquals(DarkSurfaceTone.MaterialTinted, readTone())
+            dataStore.edit {
+                it[stringPreferencesKey("amoled_enabled")] = "true"
+                it[tone] = "ADJUSTABLE:18:1"
+            }
+            assertEquals(DarkSurfaceTone.Adjustable(18, true), readTone())
         }
 
     @Test
@@ -1383,15 +1388,16 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
-    fun `failed hydration does not backfill the mirror with fallback defaults`() = runTest(dispatcher) {
+    fun `failed hydration falls back to the mirror without rewriting it`() = runTest(dispatcher) {
         val confirmed = ThemeBootstrap(accent = ThemeAccent.Preset(AccentPreset.BLUE))
         themeBootstrapStore.stored = confirmed
         val failingStore = object : DataStore<Preferences> by dataStore {
             override val data = flow<Preferences> { throw IOException("Disk unavailable") }
         }
 
-        assertEquals(ThemeColorPreferences(), repositoryWith(failingStore).observeThemeColorPreferences().first())
+        val colors = repositoryWith(failingStore).observeThemeColorPreferences().first()
 
+        assertEquals(confirmed.colorPreferences, colors)
         assertEquals(confirmed, themeBootstrapStore.read())
         assertTrue(themeBootstrapStore.colorWrites.isEmpty())
     }

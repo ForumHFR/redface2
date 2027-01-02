@@ -396,7 +396,9 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             readThemeColorPreferences(stored) to (stored.asMap()[KEY_DARK_SURFACE_TONE] as? String)
         }.getOrElse { failure ->
             if (failure is CancellationException) throw failure
-            return ThemeColorPreferences()
+            // Every change stores the whole bundle. Defaults here would replace the colours DataStore
+            // still holds, while the mirror has the last confirmed ones (#1892).
+            return themeBootstrapStore.read().colorPreferences
         }
         confirmedThemeColors = colors
         if (encoded != null && encoded != DarkSurfaceToneCodec.encode(colors.darkSurfaceTone)) {

@@ -161,7 +161,6 @@ internal fun SettingsColorsContent(
                         darkTheme = environment.effectiveDark || editor.previewDark,
                         modifier = previewModifier,
                         showDarkHint = editor.previewDark && !environment.effectiveDark,
-                        today = environment.today,
                     )
                 }
             },
@@ -218,7 +217,7 @@ internal fun SettingsColorsContent(
             )
             DarkSurfaceToneSetting(
                 tone = preview.darkSurfaceTone,
-                color = rememberDarkSurfaceColor(preview, environment.today),
+                color = rememberDarkSurfaceColor(preview),
                 editor = editor,
                 enabled = state.themeColorsLoaded,
                 onIntent = callbacks.onIntent,
