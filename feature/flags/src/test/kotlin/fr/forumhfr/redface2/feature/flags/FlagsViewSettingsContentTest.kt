@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertAll
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,11 +18,11 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -86,21 +87,27 @@ class FlagsViewSettingsContentTest {
     @Test
     fun `each text choice reports its value from a full radio row`() {
         showPage(values())
-        compose.onNodeWithText("Standard").assertIsSelected()
-        compose.onNodeWithText("Normal").assertIsSelected()
+        // « Normal » names a text style first, then the weight of unread titles.
+        compose.onAllNodesWithText("Normal").assertCountEquals(2).assertAll(isSelected())
         compose.onNodeWithText("Non-lus en gras").assertDoesNotExist()
         val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
         listOf(
-            "Standard" to "style=STANDARD",
             "Titres en avant" to "style=PROMINENT_TITLES",
             "Comme Redface 1" to "style=REDFACE1",
-            "Normal" to "weight=NORMAL",
             "Un peu plus gras" to "weight=MEDIUM",
             "Gras" to "weight=BOLD",
         ).forEach { (label, expected) ->
             taps.clear()
             compose.onNode(radio and hasText(label)).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
             assertEquals(label, listOf(expected), taps)
+        }
+        listOf("style=STANDARD", "weight=NORMAL").forEachIndexed { index, expected ->
+            taps.clear()
+            compose.onAllNodes(radio and hasText("Normal"))[index]
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+            assertEquals(listOf(expected), taps)
         }
     }
 

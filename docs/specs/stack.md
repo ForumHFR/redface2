@@ -156,7 +156,7 @@ DataStore réécrit les deux clés ensemble. En cas d’échec, la valeur résol
 sera retentée au prochain démarrage. Deux changements opposés dans une ancienne version sans lecture intermédiaire
 par la nouvelle restent indétectables. Le fond réglable peut alors revenir.
 
-Dans le Forum et les Drapeaux, le style « Standard » éclaircit progressivement les titres non lus et relève
+Dans le Forum et les Drapeaux, le style de texte « Normal » éclaircit progressivement les titres non lus et relève
 si nécessaire l’opacité du texte lu. Le contraste visé est d’au moins 4,5 pour lire et 2,9 entre les titres
 quand la couleur distingue les états. « Gras » conserve les mêmes couleurs pour les deux états. Le Forum
 garde aussi les couleurs propres au sujet qui vient d’être créé.

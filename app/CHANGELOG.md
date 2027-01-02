@@ -23,6 +23,9 @@ Accents « Rouge RF1 » et Rose ([#1898](https://github.com/ForumHFR/redface2/is
 - Rose, l'accent par défaut, retrouve son rouge profond en thème clair sur « Blanc » et « Gris RF1 ». Le thème clair change donc un peu pour qui n'a rien réglé.
 - Ne changent pas : Rose en thème sombre, les fonds d'origine, les autres accents et les couleurs du système.
 
+Drapeaux ([#1885](https://github.com/ForumHFR/redface2/issues/1885)) :
+- « Style du texte » : « Standard » s'appelle maintenant « Normal », comme pour les titres non lus et l'interligne.
+
 Limite connue :
 - Avec « Rouge RF1 », les liens des signatures restent peu contrastés sur vos propres messages, sauf sur les gris du fond sombre réglable.
 
