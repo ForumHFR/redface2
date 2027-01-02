@@ -101,6 +101,9 @@ private val LegacyColorSchemes = mapOf(
     ) to RedfaceRedDarkColorScheme,
 )
 
+// Search inside a topic: RF1 grey raised by 2 dp, the darkest light surface that carries accent text.
+private val DarkestLightSurface = Color(0xFFDFDFDF)
+
 // Hand-authored palettes for the surfaces that have none of their own. Rose dark has its AMOLED ladder above.
 private val ReplacementPalettes = mapOf(
     (AccentPreset.ROSE to false) to RedfaceLightColorScheme.readableOnNewSurfaces(dark = false),
@@ -108,12 +111,11 @@ private val ReplacementPalettes = mapOf(
     (AccentPreset.ROUGE_REDFACE1 to true) to RedfaceRedDarkColorScheme.readableOnNewSurfaces(dark = true),
 )
 
-// The light login error container is darker than search, drafts and the flags banner even on RF1 grey.
 private fun ColorScheme.readableOnNewSurfaces(dark: Boolean): ColorScheme = copy(
     primary = if (dark) {
         primaryForDarkSurfaces()
     } else {
-        primary.adjustedForContrast(errorContainer, TEXT_CONTRAST, towards = Color.Black)
+        primary.adjustedForContrast(DarkestLightSurface, TEXT_CONTRAST, towards = Color.Black)
     },
     // Snackbar actions.
     inversePrimary = inversePrimary.adjustedForContrast(

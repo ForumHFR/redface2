@@ -1,9 +1,11 @@
 package fr.forumhfr.redface2.core.ui.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.hct.Hct
 import com.materialkolor.scheme.SchemeTonalSpot
@@ -78,7 +80,7 @@ class RedfaceColorSchemeTest {
     fun `white and RF1 grey retain the distinct hand-authored light accents`() {
         val originals = listOf(
             AccentPreset.ROSE to RedfaceLightColorScheme,
-            AccentPreset.ROUGE_REDFACE1 to RedfaceRedLightColorScheme.copy(primary = Color(0xFFC12727)),
+            AccentPreset.ROUGE_REDFACE1 to RedfaceRedLightColorScheme.copy(primary = Color(0xFFBE2626)),
         )
         for (tone in listOf(LightSurfaceTone.WHITE, LightSurfaceTone.REDFACE1_GRAY)) {
             for ((preset, original) in originals) {
@@ -90,12 +92,14 @@ class RedfaceColorSchemeTest {
     }
 
     @Test
-    fun `one less step towards black or white would leave the login action below text contrast`() {
+    fun `one less step towards black or white would leave accent text below 4_5`() {
         val light = buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.REDFACE1_GRAY)
         val dark = buildScheme(AccentPreset.ROUGE_REDFACE1, true, darkSurfaceTone = DarkSurfaceTone.AMOLED)
-        assertEquals(4.4976f, contrastRatio(Color(0xFFC22727), light.errorContainer), 0.0001f)
+        val search = light.surfaceColorAtElevation(2.dp)
+        assertEquals(Color(0xFFDFDFDF), search)
+        assertEquals(4.4580f, contrastRatio(Color(0xFFBF2727), search), 0.0001f)
         assertEquals(4.4852f, contrastRatio(Color(0xFFFF978E), dark.errorContainer), 0.0001f)
-        assertEquals(4.5307f, contrastRatio(light.primary, light.errorContainer), 0.0001f)
+        assertEquals(4.5092f, contrastRatio(light.primary, search), 0.0001f)
         assertEquals(4.5167f, contrastRatio(dark.primary, dark.errorContainer), 0.0001f)
     }
 
@@ -129,8 +133,8 @@ class RedfaceColorSchemeTest {
             RedfaceRedDarkColorScheme to 4.0455f,
             RedfaceLightColorScheme to 4.1056f,
             buildScheme(AccentPreset.ROSE, false, LightSurfaceTone.REDFACE1_GRAY) to 4.1056f,
-            buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.WHITE) to 3.2572f,
-            buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.REDFACE1_GRAY) to 3.2572f,
+            buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.WHITE) to 3.3134f,
+            buildScheme(AccentPreset.ROUGE_REDFACE1, false, LightSurfaceTone.REDFACE1_GRAY) to 3.3134f,
             buildScheme(AccentPreset.ROUGE_REDFACE1, true, darkSurfaceTone = DarkSurfaceTone.AMOLED) to 4.0382f,
         )
         val alpha = readingPostSignatureAlpha(isModeration = false, adjustable = null)
@@ -207,7 +211,8 @@ class RedfaceColorSchemeTest {
 
     @Test
     fun `foreground and link contrast holds across presets customs and surface tones`() {
-        allSchemes().forEach { (name, scheme, replacement, manual) ->
+        allSchemes().forEach { case ->
+            val (name, scheme) = case
             assertContrast("$name onSurface/surface", scheme.onSurface, scheme.surface, MIN_TEXT_CONTRAST)
             assertContrast(
                 "$name onSecondaryContainer/secondaryContainer",
@@ -218,8 +223,13 @@ class RedfaceColorSchemeTest {
             assertContrast("$name primary/surface", scheme.primary, scheme.surface, MIN_TEXT_CONTRAST)
             assertContrast("$name primary/post", scheme.primary, scheme.surfaceContainer, MIN_TEXT_CONTRAST)
             assertContrast("$name reply button", scheme.onPrimaryContainer, scheme.primaryContainer, MIN_TEXT_CONTRAST)
-            if (replacement) checkReading(name, scheme)
-            if (manual) checkDates(name, scheme)
+            if (case.replacement) {
+                checkReading(name, scheme)
+                val search = scheme.surfaceColorAtElevation(2.dp)
+                assertContrast("$name topic search", scheme.primary, search, MIN_TEXT_CONTRAST)
+                assertContrast("$name snackbar action", scheme.inversePrimary, scheme.inverseSurface, MIN_TEXT_CONTRAST)
+            }
+            if (case.manual) checkDates(name, scheme)
         }
     }
 
@@ -235,7 +245,6 @@ class RedfaceColorSchemeTest {
         assertContrast("$name search and preview", scheme.primary, scheme.surfaceVariant, MIN_TEXT_CONTRAST)
         assertContrast("$name flags banner", scheme.primary, scheme.secondaryContainer, MIN_TEXT_CONTRAST)
         assertContrast("$name login error", scheme.primary, scheme.errorContainer, MIN_TEXT_CONTRAST)
-        assertContrast("$name snackbar action", scheme.inversePrimary, scheme.inverseSurface, MIN_TEXT_CONTRAST)
     }
 
     private fun checkDates(name: String, scheme: ColorScheme) {

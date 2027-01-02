@@ -209,7 +209,7 @@ class ReadingPostCardTest {
         }
         assertLinks(Color(0xFFC62828))
         composeTestRule.runOnIdle { preferences.value = red.copy(lightSurfaceTone = LightSurfaceTone.REDFACE1_GRAY) }
-        assertLinks(Color(0xFFC12727))
+        assertLinks(Color(0xFFBE2626))
         composeTestRule.runOnIdle { dark.value = true }
         assertLinks(Color(0xFFFF8A80))
         composeTestRule.runOnIdle { preferences.value = red.copy(darkSurfaceTone = DarkSurfaceTone.AMOLED) }
