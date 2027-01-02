@@ -233,6 +233,18 @@ class PostExcerptResolverTest {
     }
 
     @Test
+    fun `a typed bullet after a real list cannot become an authored list item`() {
+        val list = PostBlock.Paragraph(listOf(PostInline.Text("• A"), PostInline.LineBreak), isBulletList = true)
+        val typed = PostBlock.Paragraph(listOf(PostInline.Text("• B")))
+        val pair = Pairing("[*]A\n\n[*]B", PostContent(listOf(list, typed)))
+        val range = pair.range("/0", "• A")
+        assertEquals(fallback(Reason.RoundTripMismatch), pair.resolve(range, pair.range("/1", "• B")))
+        val second = typed.copy(isBulletList = true)
+        val lists = pair.copy(displayed = PostContent(listOf(list, second)))
+        assertEquals("[*]A\n\n[*]B", lists.resolve(range, lists.range("/1", "• B")).enriched())
+    }
+
+    @Test
     fun `linked images keep the legacy paragraph gap on either side even across a separate list`() {
         val target = "https://example.org/full"
         val image = "https://example.org/thumb.png"

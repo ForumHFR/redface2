@@ -7,7 +7,7 @@ import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.model.sharesListSpacingWith
 
-internal enum class ExcerptKind { Text, LineBreak, ListBoundary, BlockGap, Url, Image, Smiley, Bullet }
+internal enum class ExcerptKind { Text, LineBreak, ListEntry, BlockGap, Url, Image, Smiley, Bullet }
 
 internal data class ExcerptKey(val kind: ExcerptKind, val value: String)
 
@@ -20,7 +20,7 @@ internal data class ExcerptAtom(
     val unproved: Boolean = false,
 ) {
     val isBreak: Boolean get() = when (key.kind) {
-        ExcerptKind.LineBreak, ExcerptKind.ListBoundary, ExcerptKind.BlockGap -> true
+        ExcerptKind.LineBreak, ExcerptKind.ListEntry, ExcerptKind.BlockGap -> true
         else -> false
     }
 }
@@ -141,7 +141,10 @@ internal class RenderedExcerptProjection(private val preview: Boolean = false) {
             val path = "$parent/$index"
             val previous = content.blocks.getOrNull(index - 1)
             when {
-                previous.sharesListSpacingWith(block) -> appendMarker(ExcerptKind.ListBoundary, "\n", frames)
+                // Only a marked list proves that the next bullet was authored as [*]. After a list, it can be typed.
+                block is PostBlock.Paragraph && block.isBulletList && previous is PostBlock.Paragraph ->
+                    appendMarker(ExcerptKind.ListEntry, "\n", frames)
+                previous.sharesListSpacingWith(block) -> appendMarker(ExcerptKind.LineBreak, "\n", frames)
                 previous != null -> appendMarker(ExcerptKind.BlockGap, "", frames)
             }
             appendBlock(block, path, frames)

@@ -78,6 +78,7 @@ class PostContentBulletListTest {
         assertEquals(3, blocks.size)
         assertEquals(1, (blocks[0] as PostBlock.Paragraph).blanks())
         assertEquals(1, (blocks[1] as PostBlock.Paragraph).blanks())
+        assertEquals(blocks.drop(1), parsed(list, list.clone().empty(), br, text))
 
         val empty = intro.clone().empty()
         val direct = dev.select("#para2809522 p")[1]

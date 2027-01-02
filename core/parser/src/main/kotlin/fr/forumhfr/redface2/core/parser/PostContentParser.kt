@@ -128,6 +128,8 @@ class PostContentParser {
             when {
                 node.isLineBreakElement() -> breaks++
                 node is TextNode && node.wholeText.isBlank() -> blanks += orphanNbspCount(node)
+                // Only empty lists remain between two boundaries. They take no room on the site.
+                node.isBulletList() -> Unit
                 node is Element && node.tagName() == "p" -> {
                     val body = node.childNodes().fromEdge()
                     val edge = body.takeWhile { it.isBlankOrBreak() }

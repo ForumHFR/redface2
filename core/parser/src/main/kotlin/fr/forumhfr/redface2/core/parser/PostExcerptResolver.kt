@@ -53,7 +53,7 @@ private fun ExcerptAtom.isBlankText(): Boolean = key.kind == ExcerptKind.Text &&
 private data class SpacedAtom(
     val atom: ExcerptAtom,
     val before: List<ExcerptAtom>,
-    val atListBoundary: Boolean = false,
+    val entersList: Boolean = false,
 )
 
 private fun List<ExcerptAtom>.withSeparators(): List<SpacedAtom> = buildList {
@@ -77,7 +77,7 @@ private fun List<SpacedAtom>.alignsWith(other: List<SpacedAtom>): Boolean {
     return size == other.size && indices.all { index ->
         val left = this[index]
         val previousRendered = other.getOrNull(index - 1)?.atom
-        val right = if (left.atListBoundary) other[index].atPreviewListBoundary(previousRendered) else other[index]
+        val right = if (left.entersList) other[index].atPreviewListEntry(previousRendered) else other[index]
         val previous = getOrNull(index - 1)?.atom
         left.atom.key == right.atom.key && frames.matches(left.atom.frames, right.atom.frames) &&
             left.hasAnchoredSeparators(previous) &&
@@ -86,9 +86,9 @@ private fun List<SpacedAtom>.alignsWith(other: List<SpacedAtom>): Boolean {
     }
 }
 
-// Only an aligned boundary in the displayed selection proves that a preview paragraph gap
+// Only an aligned list entry in the displayed selection proves that a preview paragraph gap
 // represents two newlines even before [*]. Block images have no paragraph path.
-private fun SpacedAtom.atPreviewListBoundary(previous: ExcerptAtom?): SpacedAtom {
+private fun SpacedAtom.atPreviewListEntry(previous: ExcerptAtom?): SpacedAtom {
     val gap = before.singleOrNull() ?: return this
     val inParagraphs = previous?.location?.path != null && atom.location.path != null
     return if (inParagraphs && gap.key.kind == ExcerptKind.BlockGap) {
@@ -231,9 +231,9 @@ private fun List<SpacedAtom>.cut(
     return span.map { index ->
         val item = this[index]
         val separators = if (index == span.first) emptyList() else item.before.map { it.without(incompleteLinks) }
-        val atListBoundary = index != span.first &&
-            visible[index].before.any { it.key.kind == ExcerptKind.ListBoundary }
-        SpacedAtom(item.atom.without(incompleteLinks), separators, atListBoundary)
+        val entersList = index != span.first &&
+            visible[index].before.any { it.key.kind == ExcerptKind.ListEntry }
+        SpacedAtom(item.atom.without(incompleteLinks), separators, entersList)
     }
 }
 
