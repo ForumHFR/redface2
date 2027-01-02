@@ -14,6 +14,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
@@ -267,6 +268,9 @@ data class SettingsState(
     val isUpdatingFontScale: Boolean = false,
     val fontScaleError: Boolean = false,
     val fontScaleTouchedLocally: Boolean = false,
+    val postLineSpacing: PostLineSpacing = PostLineSpacing.NORMAL,
+    val isUpdatingPostLineSpacing: Boolean = false,
+    val postLineSpacingError: Boolean = false,
     // #326 — gallery selection stays provisional until the explicit Apply action completes.
     val appLauncherIcon: AppLauncherIcon = AppLauncherIcon.CLASSIC,
     val pendingAppLauncherIcon: AppLauncherIcon = AppLauncherIcon.CLASSIC,
@@ -454,6 +458,9 @@ data class SettingsState(
 
     val canChangeFontScale: Boolean
         get() = !isUpdatingFontScale
+
+    val canChangePostLineSpacing: Boolean
+        get() = !isUpdatingPostLineSpacing
 
     val canChangeAppLauncherIcon: Boolean
         get() = !isUpdatingAppLauncherIcon
@@ -653,6 +660,7 @@ sealed interface SettingsIntent {
     // optimistically with revert-on-failure, like ThemeModeChanged.
     data class DisplayDensityChanged(val density: DisplayDensity) : SettingsIntent
     data class FontScaleChanged(val scale: FontScalePreference) : SettingsIntent
+    data class PostLineSpacingChanged(val spacing: PostLineSpacing) : SettingsIntent
 
     /** #326 — select provisionally; Apply commits, switches the alias, then requests a restart. */
     data class AppLauncherIconChanged(val icon: AppLauncherIcon) : SettingsIntent

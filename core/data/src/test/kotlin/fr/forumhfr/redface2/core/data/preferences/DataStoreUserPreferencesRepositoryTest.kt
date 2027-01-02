@@ -33,6 +33,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.ProxyConfig
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.StartScreenBootstrapStore
@@ -2511,6 +2512,19 @@ class DataStoreUserPreferencesRepositoryTest {
             assertEquals(FontScalePreference.M, awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `post line spacing defaults to normal and stores each preset by name`() = runTest(dispatcher) {
+        val key = stringPreferencesKey("post_line_spacing")
+        assertEquals(PostLineSpacing.NORMAL, repository.observePostLineSpacing().first())
+        for (spacing in PostLineSpacing.entries) {
+            repository.setPostLineSpacing(spacing)
+            assertEquals(spacing.name, dataStore.data.first()[key])
+            assertEquals(spacing, repository.observePostLineSpacing().first())
+        }
+        dataStore.edit { it[key] = "UNKNOWN" }
+        assertEquals(PostLineSpacing.NORMAL, repository.observePostLineSpacing().first())
     }
 
     @Test

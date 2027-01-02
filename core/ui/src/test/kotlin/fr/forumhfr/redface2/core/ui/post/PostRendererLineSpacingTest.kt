@@ -3,6 +3,7 @@ package fr.forumhfr.redface2.core.ui.post
 import android.content.Context
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -33,14 +35,15 @@ import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import coil3.test.FakeImageLoaderEngine
 import fr.forumhfr.redface2.core.domain.preferences.FontScalePreference
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
-import fr.forumhfr.redface2.core.ui.theme.ReadingDisplaySettings
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -76,9 +79,7 @@ class PostRendererLineSpacingTest {
     )
 
     private var content by mutableStateOf(PostContent(emptyList()))
-    private var fontScale by mutableStateOf(1f)
-    private var preset by mutableStateOf(FontScalePreference.M)
-    private val settings get() = "fontScale=$fontScale, preset=$preset"
+    private var settings by mutableStateOf(PostTextCase())
 
     @Before
     fun mountRenderer() {
@@ -97,11 +98,14 @@ class PostRendererLineSpacingTest {
 
         compose.setContent {
             CompositionLocalProvider(
-                LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                LocalDensity provides Density(LocalDensity.current.density, settings.zoom),
                 LocalIntrinsicMediaSizeCache provides cache,
                 LocalMediaAttemptLedger provides ledger,
             ) {
-                RedfaceTheme(reading = ReadingDisplaySettings(fontScale = preset)) {
+                RedfaceTheme(reading = settings.reading) {
+                    if (settings.spacing == PostLineSpacing.NORMAL) {
+                        assertSame(MaterialTheme.typography.bodyMedium, postBodyStyle())
+                    }
                     // Keep the entire wrapped paragraph measurable even at the largest zoom.
                     PostRenderer(content, modifier = Modifier.verticalScroll(rememberScrollState()))
                 }
@@ -180,63 +184,117 @@ class PostRendererLineSpacingTest {
     }
 
     @Test
-    fun `small inline media keep the plain baseline step and the outer trim`() = forEachSize { plain ->
-        for (media in listOf(smile, jap, micro, image)) {
-            val layout = middle(media)
-            assertEquals("$settings $media", plain.lineCount, layout.lineCount)
-            assertSpacing(plain, layout, 2 to media)
-            if (media != jap) assertEquals("$settings $media", plain.size.height, layout.size.height)
+    fun `plain and inline media paragraphs share the selected baseline step and outer trim`() {
+        val samples = explicitBreaks() + softWraps() + breaksAfterMedia()
+        val plain = middle(PostInline.Text(":)"))
+        // Measure every sample in the same post, with one traversal per combination.
+        content = PostContent(listOf(plain) + samples.map { it.paragraph })
+        val prose = compose.onAllNodes(SemanticsMatcher.keyIsDefined(PostRendererBodyColorKey), useUnmergedTree = true)
+        val steps = mutableMapOf<PostTextCase, Float>()
+        for (case in PostTextCase.all) {
+            settings = case
+            val layouts = prose.fetchSemanticsNodes().map { it.postTextLayout() }
+            assertEquals(case.toString(), samples.size + 1, layouts.size)
+            val reference = layouts.first()
+            assertEquals(case.toString(), 5, reference.lineCount)
+            case.assertBody(reference)
+            steps[case] = reference.step(1)
+            assertSpacing(reference, reference)
+            samples.forEachIndexed { index, sample ->
+                val layout = layouts[index + 1]
+                assertEquals(case.toString(), case.lineHeight, layout.layoutInput.style.lineHeight)
+                sample.verify(reference, layout)
+            }
+        }
+        for ((case, normal) in steps) {
+            if (case.spacing == PostLineSpacing.NORMAL) {
+                assertTrue(case.toString(), steps.getValue(case.copy(spacing = PostLineSpacing.TIGHT)) < normal)
+                assertTrue(case.toString(), steps.getValue(case.copy(spacing = PostLineSpacing.AIRY)) > normal)
+            }
         }
     }
 
-    @Test
-    fun `tall smileys only expand their own lines across explicit breaks`() = forEachSize { plain ->
+    private class Sample(
+        val paragraph: PostBlock.Paragraph,
+        val verify: (TextLayoutResult, TextLayoutResult) -> Unit,
+    )
+
+    private fun paragraph(vararg inlines: PostInline) = PostBlock.Paragraph(inlines.toList())
+
+    private fun middle(inline: PostInline) =
+        paragraph(PostInline.Text("one\ntwo\na "), inline, PostInline.Text(" b\nfour\nfive"))
+
+    private fun explicitBreaks() = buildList {
+        for (media in listOf(smile, jap, micro, image, tall)) {
+            add(Sample(middle(media)) { plain, layout ->
+                assertEquals("$settings $media", plain.lineCount, layout.lineCount)
+                assertSpacing(plain, layout, 2 to media)
+                if (media != jap && media != tall) {
+                    assertEquals("$settings $media", plain.size.height, layout.size.height)
+                }
+            })
+        }
         val lines = PostInline.Text("one\ntwo\nthree\nfour")
-        assertSpacing(plain, render(tall, PostInline.LineBreak, lines), 0 to tall)
-        assertSpacing(plain, middle(tall), 2 to tall)
-        assertSpacing(plain, render(lines, PostInline.LineBreak, tall), 4 to tall)
-        val pair = render(lines, PostInline.LineBreak, tall, PostInline.LineBreak, tall, PostInline.LineBreak, lines)
-        assertSpacing(plain, pair, 4 to tall, 5 to tall)
+        val br = PostInline.LineBreak
+        add(Sample(paragraph(tall, br, lines)) { plain, layout -> assertSpacing(plain, layout, 0 to tall) })
+        add(Sample(paragraph(lines, br, tall)) { plain, layout -> assertSpacing(plain, layout, 4 to tall) })
+        add(Sample(paragraph(lines, br, tall, br, tall, br, lines)) { plain, layout ->
+            assertSpacing(plain, layout, 4 to tall, 5 to tall)
+        })
     }
 
-    @Test
-    fun `soft wraps reset line metrics immediately after inline media`() = forEachSize { plain ->
-        // Keep the media beyond the initial window so only a new window can repair the next line.
+    private fun softWraps() = buildList {
+        // Only a new window can repair a line beyond the first 400 characters.
         val before = PostInline.Text("some words ".repeat(40))
         val after = PostInline.Text(" some words".repeat(18))
-        val text = render(before, PostInline.Text(":)"), after)
-        assertTrue(settings, text.lineCount > 5)
-        assertTrue(settings, text.layoutInput.text.spanStyles.isEmpty())
-        assertSpacing(plain, text)
+        add(Sample(paragraph(before, PostInline.Text(":)"), after)) { plain, text ->
+            assertTrue(settings.toString(), text.lineCount > 5)
+            assertTrue(settings.toString(), text.layoutInput.text.spanStyles.isEmpty())
+            assertSpacing(plain, text)
+        })
         for (media in listOf(smile, jap, tall, image)) {
-            val layout = render(before, media, after)
-            val line = layout.mediaLines().single()
-            assertTrue("$settings needs text on both sides", line >= 2 && line + 2 < layout.lineCount)
-            assertSpacing(plain, layout, line to media)
+            add(Sample(paragraph(before, media, after)) { plain, layout ->
+                val line = layout.mediaLines().single()
+                assertTrue("$settings needs text on both sides", line >= 2 && line + 2 < layout.lineCount)
+                assertSpacing(plain, layout, line to media)
+            })
         }
-
-        val bold = render(PostInline.Strong(listOf(before, tall, after)))
-        assertSpacing(plain, bold, bold.mediaLines().single() to tall)
-        assertSpacing(plain, render(tall, after), 0 to tall)
+        val bold = PostInline.Strong(listOf(before, tall, after))
+        add(Sample(paragraph(bold)) { plain, layout ->
+            assertSpacing(plain, layout, layout.mediaLines().single() to tall)
+        })
+        add(Sample(paragraph(tall, after)) { plain, layout -> assertSpacing(plain, layout, 0 to tall) })
         val url = "https://www.hardware.fr/articles/" + "abcdef".repeat(30)
-        val address = render(PostInline.Text("some words "), tall, PostInline.Text(" $url"), after)
-        assertSpacing(plain, address, 0 to tall)
-        val pair = render(before, tall, after, tall, after)
-        val (first, second) = pair.mediaLines()
-        assertTrue(settings, second >= first + 3 && second + 2 < pair.lineCount)
-        assertSpacing(plain, pair, first to tall, second to tall)
+        val address = paragraph(PostInline.Text("some words "), tall, PostInline.Text(" $url"), after)
+        add(Sample(address) { plain, layout -> assertSpacing(plain, layout, 0 to tall) })
+        add(Sample(paragraph(before, tall, after, tall, after)) { plain, pair ->
+            val (first, second) = pair.mediaLines()
+            assertTrue(settings.toString(), second >= first + 3 && second + 2 < pair.lineCount)
+            assertSpacing(plain, pair, first to tall, second to tall)
+        })
+    }
+
+    private fun breaksAfterMedia() = buildList {
+        for (media in listOf(smile, micro, image)) {
+            val middle = paragraph(PostInline.Text("one\ntwo\na "), media, PostInline.Text("\nfour\nfive"))
+            add(Sample(middle) { plain, layout -> assertSpacing(plain, layout, 2 to media) })
+            val first = paragraph(media, PostInline.Text("\ntwo\nthree\nfour\nfive"))
+            add(Sample(first) { plain, layout -> assertSpacing(plain, layout, 0 to media) })
+            val last = paragraph(PostInline.Text("one\ntwo\nthree\nfour\n"), media)
+            add(Sample(last) { plain, layout -> assertSpacing(plain, layout, 4 to media) })
+        }
     }
 
     @Test
     @Config(sdk = [29, 34], qualifiers = "w1280dp-h800dp-land-xxhdpi")
     fun `the window spans a landscape tablet line even with narrow letters at preset S`() {
-        preset = FontScalePreference.S
-        val plain = middle(PostInline.Text(":)"))
+        settings = PostTextCase(preset = FontScalePreference.S)
+        val plain = render(middle(PostInline.Text(":)")))
         val narrow = PostInline.Text("i ".repeat(650))
-        val layout = render(narrow, tall, narrow)
+        val layout = render(paragraph(narrow, tall, narrow))
         // Full-width compact cards still inset their body by 10 dp on each side.
         val column = with(layout.layoutInput.density) { 1_260.dp.roundToPx() }
-        assertTrue(settings, layout.layoutInput.constraints.maxWidth >= column)
+        assertTrue(settings.toString(), layout.layoutInput.constraints.maxWidth >= column)
         for (line in 0 until layout.lineCount) {
             assertTrue("$settings line $line", layout.getLineEnd(line) - layout.getLineStart(line) < 400)
         }
@@ -244,22 +302,24 @@ class PostRendererLineSpacingTest {
     }
 
     @Test
-    fun `a smiley right before a hard break keeps the step and the outer trim`() = forEachSize { plain ->
-        // The usual shape of a post: the newline follows the sprite directly and cannot join a word's run.
-        for (media in listOf(smile, micro, image)) {
-            val middle = render(PostInline.Text("one\ntwo\na "), media, PostInline.Text("\nfour\nfive"))
-            assertSpacing(plain, middle, 2 to media)
-            val first = render(media, PostInline.Text("\ntwo\nthree\nfour\nfive"))
-            assertSpacing(plain, first, 0 to media)
-            val last = render(PostInline.Text("one\ntwo\nthree\nfour\n"), media)
-            assertSpacing(plain, last, 4 to media)
+    fun `fixed and code blocks retain their original line height and baselines`() {
+        val fixed = "fixed\nblock"
+        val code = "code\nblock"
+        content = PostContent(listOf(PostBlock.Fixed(fixed), PostBlock.CodeBlock(code, language = null)))
+        for (spacing in PostLineSpacing.entries) {
+            settings = PostTextCase(spacing = spacing)
+            for (text in listOf(fixed, code)) {
+                val layout = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().postTextLayout()
+                assertEquals(20.sp, layout.layoutInput.style.lineHeight)
+                assertEquals(with(layout.layoutInput.density) { 20.sp.toPx() }, layout.step(1), 0f)
+            }
         }
     }
 
     @Test
     fun `wrapped text on both sides of block images keeps the plain layout`() {
         val words = PostInline.Text("some words ".repeat(18).trim())
-        val plain = render(words)
+        val plain = render(paragraph(words))
         assertTrue(plain.lineCount > 3)
         content = PostContent(
             listOf(PostBlock.Paragraph(listOf(words, PostInline.LineBreak, image, image, PostInline.LineBreak, words))),
@@ -279,34 +339,10 @@ class PostRendererLineSpacingTest {
         }
     }
 
-    private fun forEachSize(check: (TextLayoutResult) -> Unit) {
-        for (scale in listOf(1f, 1.3f, 2f)) {
-            for (size in FontScalePreference.entries) {
-                fontScale = scale
-                preset = size
-                val plain = middle(PostInline.Text(":)"))
-                assertEquals(settings, 5, plain.lineCount)
-                assertEquals(settings, scale, plain.layoutInput.density.fontScale, 0f)
-                assertEquals(settings, (20f * size.factor).sp, plain.layoutInput.style.lineHeight)
-                if (scale == 1f) {
-                    val stepSp = plain.step(1) / plain.layoutInput.density.density
-                    assertEquals(settings, 20f * size.factor, stepSp, 0.1f)
-                }
-                assertSpacing(plain, plain)
-                check(plain)
-            }
-        }
-    }
-
-    private fun middle(inline: PostInline) =
-        render(PostInline.Text("one\ntwo\na "), inline, PostInline.Text(" b\nfour\nfive"))
-
-    private fun render(vararg inlines: PostInline): TextLayoutResult {
-        content = PostContent(listOf(PostBlock.Paragraph(inlines.toList())))
-        val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNode(SemanticsMatcher.keyIsDefined(PostRendererBodyColorKey), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
-        return layouts.single()
+    private fun render(block: PostBlock.Paragraph): TextLayoutResult {
+        content = PostContent(listOf(block))
+        return compose.onNode(SemanticsMatcher.keyIsDefined(PostRendererBodyColorKey), useUnmergedTree = true)
+            .fetchSemanticsNode().postTextLayout()
     }
 
     private fun TextLayoutResult.mediaLines() = layoutInput.placeholders.map { getLineForOffset(it.start) }

@@ -35,6 +35,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.ProxyConfig
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.StartScreenBootstrapStore
@@ -1095,6 +1096,16 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         }
     }
 
+    override fun observePostLineSpacing(): Flow<PostLineSpacing> =
+        dataStore.data
+            .map(::readPostLineSpacing)
+            .distinctUntilChanged()
+            .catch { emit(PostLineSpacing.NORMAL) }
+
+    override suspend fun setPostLineSpacing(spacing: PostLineSpacing) {
+        persist { dataStore.edit { it[KEY_POST_LINE_SPACING] = spacing.name } }
+    }
+
     override fun observeDebugBoundsOverlay(): Flow<Boolean> =
         dataStore.data
             // Default `false` (#445): the debug bounds overlay is opt-in and dev-channel only.
@@ -1410,6 +1421,11 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             ?.let { stored -> runCatching { FontScalePreference.valueOf(stored) }.getOrNull() }
             ?: FontScalePreference.M
 
+    private fun readPostLineSpacing(prefs: Preferences): PostLineSpacing {
+        val stored = prefs[KEY_POST_LINE_SPACING]
+        return PostLineSpacing.entries.firstOrNull { it.name == stored } ?: PostLineSpacing.NORMAL
+    }
+
     /**
      * Reads [KEY_THEME_MODE] defensively: an unknown / corrupt stored value (older build with a
      * renamed enum, manual edit) falls back to [ThemeMode.SYSTEM] instead of crashing on
@@ -1689,6 +1705,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
         // (FontScalePreference.name), both defensively parsed. No bootstrap mirror (cf. observers).
         val KEY_DISPLAY_DENSITY = stringPreferencesKey("display_density")
         val KEY_FONT_SCALE = stringPreferencesKey("font_scale")
+        val KEY_POST_LINE_SPACING = stringPreferencesKey("post_line_spacing")
         // #326 — selected manifest activity-alias (AppLauncherIcon.name), defensively parsed.
         val KEY_APP_LAUNCHER_ICON = stringPreferencesKey("app_launcher_icon")
         val KEY_NEIGHBOUR_IMAGE_PRELOAD = stringPreferencesKey("neighbour_image_preload")

@@ -13,10 +13,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,11 +30,19 @@ import fr.forumhfr.redface2.core.domain.preferences.ImmersiveNavBarReveal
 import fr.forumhfr.redface2.core.domain.preferences.NeighbourImagePreload
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
+import fr.forumhfr.redface2.core.model.PostBlock
+import fr.forumhfr.redface2.core.model.PostContent
+import fr.forumhfr.redface2.core.model.PostInline
+import fr.forumhfr.redface2.core.ui.post.PostCardShell
+import fr.forumhfr.redface2.core.ui.post.PostRenderer
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsListItem
+import fr.forumhfr.redface2.core.ui.theme.LocalDisplayMetrics
+import fr.forumhfr.redface2.core.ui.theme.LocalPostLineSpacing
 
 /**
  * #494 — « Affichage » sub-page. Extracts the theme mode (#286), the colours sub-page (#595), and
@@ -163,6 +175,10 @@ fun SettingsDisplayScreen(
             )
             if (state.fontScaleError) {
                 PreferencePersistError(R.string.settings_display_font_scale_persist_failed)
+            }
+
+            PostLineSpacingSetting(state) {
+                viewModel.submit(SettingsIntent.PostLineSpacingChanged(it))
             }
 
             PostActionsSettings(state, viewModel::submit)
@@ -309,6 +325,51 @@ internal fun DisplayToggleRow(
         }
         Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
+}
+
+@Composable
+private fun PostLineSpacingSetting(state: SettingsState, onSelected: (PostLineSpacing) -> Unit) {
+    Text(
+        text = stringResource(R.string.settings_post_line_spacing_intro),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    PostLineSpacingPreview(state.postLineSpacing)
+    RedfaceSettingsChoiceGroup(
+        options = listOf(
+            RedfaceSettingsChoice(PostLineSpacing.TIGHT, stringResource(R.string.settings_post_line_spacing_tight)),
+            RedfaceSettingsChoice(PostLineSpacing.NORMAL, stringResource(R.string.settings_post_line_spacing_normal)),
+            RedfaceSettingsChoice(PostLineSpacing.AIRY, stringResource(R.string.settings_post_line_spacing_airy)),
+        ),
+        selected = state.postLineSpacing,
+        onSelected = onSelected,
+        enabled = state.canChangePostLineSpacing,
+    )
+    if (state.postLineSpacingError) {
+        PreferencePersistError(R.string.settings_post_line_spacing_persist_failed)
+    }
+}
+
+@Composable
+private fun PostLineSpacingPreview(spacing: PostLineSpacing) {
+    val text = stringResource(R.string.settings_post_line_spacing_preview_body)
+    val description = stringResource(R.string.settings_post_line_spacing_preview_description, text)
+    val content = remember(text) { PostContent(listOf(PostBlock.Paragraph(listOf(PostInline.Text(text))))) }
+    val metrics = LocalDisplayMetrics.current
+    PostCardShell(
+        modifier = Modifier.clearAndSetSemantics { contentDescription = description },
+        header = {},
+        body = {
+            // The theme still carries the persisted value while the write is pending.
+            CompositionLocalProvider(LocalPostLineSpacing provides spacing) {
+                PostRenderer(
+                    content = content,
+                    modifier = Modifier.padding(horizontal = metrics.cardBodyHorizontal)
+                        .padding(top = metrics.cardBodyTop, bottom = metrics.cardBodyBottom),
+                )
+            }
+        },
+    )
 }
 
 @Composable

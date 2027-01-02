@@ -193,7 +193,9 @@ L'écran central de l'app. Affiche les posts d'un topic avec pagination.
 - **Restauration de la position de lecture par page (#307, réarchitecturée par #895 étape 4)** — revenir sur une page déjà visitée (swipe, pager, FAB, back) ré-atterrit à la position de scroll quittée, pas en haut. **Intra-topic** (l'entrée nav survit au changement de page depuis #895), les ancres vivent dans le `TopicViewModel` retenu : carte RAM par page visitée, ancre de la page courante en miroir dans `SavedStateHandle` (process death), atterrissages délivrés par le moteur de pages (ancre sauvée > pas de lecture « page - 1 » en bas #412 > haut). **Cross-entrée** (quitter le topic puis le rouvrir dans la session), `:app` garde un cache session `(cat, post, page) → ancre` hoisté dans `RedfaceApp` (jumeau du cache de titres, borné à 128 avec éviction des ancres les moins récemment sauvegardées), sauvegardé sous la page **canonique** au `onDispose` de l'écran (le moteur peut avoir changé de page depuis l'entrée) et consulté à l'entrée suivante seulement. Priorité stricte d'entrée résolue par `resolveTopicScrollRestoration` (`app/.../navigation/TopicScrollRestore.kt`, résolveur pur testé) : `scrollTo` route > ancre sauvée > haut de page — les atterrissages de mi-parcours historiques (post-submit, retour de saut de citation) sont depuis #895 des effets du moteur in-ViewModel (`applySubmitResult`, chaîne de sauts), plus des niveaux de ce résolveur. Cf. `TopicScrollAnchor` (`feature/topic/.../TopicScrollAnchor.kt`).
 
 **Actions sur un post :**
-- **Réglages → Affichage**, après la densité et la police, propose « Emplacement des boutons »
+- Dans **Réglages → Affichage**, « Interligne des messages » suit la taille de police.
+  L’aperçu local reflète immédiatement le choix entre « Serré », « Normal » et « Aéré ».
+  Viennent ensuite « Emplacement des boutons »
   (« En haut », « En bas », « Les deux ») et « Style des boutons » (« Texte », « Icônes »).
   Les deux choix s’appliquent à « Citer », « + Citer » et « Modifier » dans les sujets et les MP.
   Par défaut, les boutons sont en bas, en texte. L’ancienne bascule activée devient « En haut » et « Icônes ».

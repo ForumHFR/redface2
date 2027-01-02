@@ -45,6 +45,7 @@ import fr.forumhfr.redface2.core.domain.preferences.PostActionPlacement
 import fr.forumhfr.redface2.core.domain.preferences.PostActionPreferences
 import fr.forumhfr.redface2.core.domain.preferences.PostImageCorners
 import fr.forumhfr.redface2.core.domain.preferences.PostImageMaxWidth
+import fr.forumhfr.redface2.core.domain.preferences.PostLineSpacing
 import fr.forumhfr.redface2.core.domain.preferences.ProxyConfig
 import fr.forumhfr.redface2.core.domain.preferences.SmileyPickerDecoration
 import fr.forumhfr.redface2.core.domain.preferences.StartScreenPreference
@@ -6883,6 +6884,10 @@ class PostEditorViewModelTest {
         override fun observeFontScale(): Flow<FontScalePreference> = MutableStateFlow(FontScalePreference.M)
 
         override suspend fun setFontScale(scale: FontScalePreference) = Unit
+
+        override fun observePostLineSpacing() = MutableStateFlow(PostLineSpacing.NORMAL)
+
+        override suspend fun setPostLineSpacing(spacing: PostLineSpacing) = Unit
 
         override fun observeAppLauncherIcon(): Flow<AppLauncherIcon> =
             MutableStateFlow(AppLauncherIcon.CLASSIC)

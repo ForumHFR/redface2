@@ -105,6 +105,8 @@ Les dépôts en cylindre (`MPStorage2`, `hfr-redflag`) sont des **dépendances e
   ont remplacé les formats fixes pour les smileys perso (#175, PR #222) et les images `[img]`
   dans le texte (#224). Les médias s’alignent sur le bas du texte (`TextBottom`). Seule la ligne
   qui accueille un média trop haut grandit (#1830), sauf deux cas rares. Voir [Smileys]({{ site.baseurl }}/specs/protocol-hfr#smileys).
+- [x] **Interligne des messages (#1897)** — Réglages → Affichage propose un aperçu et trois
+  [interlignes de lecture]({{ site.baseurl }}/specs/protocol-hfr#interligne-des-messages) pour les sujets et les MP.
 - [x] **Réglage largeur maximale des images (#991, Phase 4)** — choix `90 %` / `95 %` (défaut) /
   `99 %` / `100 %` dans Réglages → Affichage, persisté en DataStore. Le défaut conserve le cap
   historique `0,95 × conteneur`; la valeur passe par `RedfaceTheme` / `LocalPostImageMaxWidth` et

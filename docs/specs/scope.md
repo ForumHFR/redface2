@@ -122,6 +122,7 @@ Détails dans [Extensions]({{ site.baseurl }}/specs/extensions). Résumé :
 - **Predictive back** — animation de retour anticipé (Compose + manifest). Phase 1.
 - **Tablette / pliable** — `ListDetailPaneScaffold` M3 Adaptive (liste drapeaux + topic en 2 panes). Phase 2.
 - **Taille de texte** — respect des préférences système. Phase 1.
+- **Interligne des messages** — réglable indépendamment de la taille du texte dans les sujets et les MP (#1897).
 
 ## Non-goals v1
 
