@@ -535,6 +535,9 @@ private data class ListParagraphLayout(
     }
 }
 
+/** Paragraphs away from a list keep [body] untouched. */
+private fun ListParagraphLayout?.styleFor(body: TextStyle): TextStyle = this?.applyTo(body) ?: body
+
 @Composable
 private fun ParagraphBlock(
     inlines: List<PostInline>,
@@ -573,10 +576,9 @@ private fun ParagraphBlock(
     // BoxWithConstraints/SubcomposeLayout wrapper.
     if (!hasMedia) {
         if (annotated.text.isNotBlank()) {
-            val body = MaterialTheme.typography.bodyMedium
             Text(
                 text = annotated,
-                style = listLayout?.applyTo(body) ?: body,
+                style = listLayout.styleFor(MaterialTheme.typography.bodyMedium),
                 color = readingColors.onBody,
                 modifier = Modifier.semantics {
                     this[PostRendererBodyColorKey] = readingColors.onBody
@@ -833,7 +835,7 @@ private fun ParagraphProse(
         Text(
             text = text,
             inlineContent = inlineContent,
-            style = listLayout?.applyTo(style) ?: style,
+            style = listLayout.styleFor(style),
             color = readingColors.onBody,
             modifier = Modifier.semantics {
                 this[PostRendererBodyColorKey] = readingColors.onBody
