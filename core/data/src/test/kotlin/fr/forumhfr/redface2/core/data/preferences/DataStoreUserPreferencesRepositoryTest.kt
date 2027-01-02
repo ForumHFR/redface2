@@ -57,6 +57,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -1466,7 +1467,10 @@ class DataStoreUserPreferencesRepositoryTest {
         themeBootstrapStore.onRead = {
             themeBootstrapStore.onRead = {}
             failing = false
-            listOf(20, 19).forEach { level -> later += async { repo.setThemeColorPreferences(grey(level)) } }
+            // Undispatched: both choices must be visible before the rollback goes on.
+            listOf(20, 19).forEach { level ->
+                later += async(start = CoroutineStart.UNDISPATCHED) { repo.setThemeColorPreferences(grey(level)) }
+            }
         }
 
         assertTrue(runCatching { repo.setThemeColorPreferences(grey(19)) }.isFailure)
