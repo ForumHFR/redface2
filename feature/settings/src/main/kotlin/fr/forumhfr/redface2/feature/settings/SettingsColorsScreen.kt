@@ -247,11 +247,11 @@ private fun ColorsLayout(
             .onSizeChanged { available = it.height }
             .then(if (pinned) Modifier else Modifier.verticalScroll(scroll)),
     ) {
-        preview(Modifier.onSizeChanged { height = it.height }.padding(top = 8.dp))
+        preview(Modifier.onSizeChanged { height = it.height }.padding(vertical = 8.dp))
         Column(
             modifier = Modifier
                 .then(if (pinned) Modifier.verticalScroll(scroll) else Modifier)
-                .padding(vertical = 14.dp),
+                .padding(top = 6.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             settings()

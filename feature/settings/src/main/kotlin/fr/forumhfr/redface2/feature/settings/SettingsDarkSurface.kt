@@ -16,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,18 +82,20 @@ internal fun DarkSurfaceToneSetting(
         current = current,
         hex = rgb.toThemeAccentHex(),
         enabled = enabled,
-        onStep = { delta ->
-            editor.edit()
-            onIntent(SettingsIntent.DarkSurfaceStepped(delta, current.level))
-        },
-        onDrag = { level ->
-            editor.edit()
-            editor.drag = current.copy(level = level)
-        },
-        onFinish = {
-            editor.drag?.let { select(it) }
-            editor.drag = null
-        },
+        actions = DarkSliderActions(
+            onStep = { delta ->
+                editor.edit()
+                onIntent(SettingsIntent.DarkSurfaceStepped(delta, current.level))
+            },
+            onDrag = { level ->
+                editor.edit()
+                editor.drag = current.copy(level = level)
+            },
+            onFinish = {
+                editor.drag?.let { select(it) }
+                editor.drag = null
+            },
+        ),
     )
     DarkHexField(editor, rgb, enabled) { select(current.copy(level = it)) }
     ColorsToggleRow(
@@ -120,6 +123,7 @@ private fun DarkShortcuts(tone: DarkSurfaceTone, enabled: Boolean, onSelect: (In
     FlowRow(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val choices = listOf(
             0 to R.string.settings_colors_dark_black,
@@ -139,26 +143,28 @@ private fun DarkShortcuts(tone: DarkSurfaceTone, enabled: Boolean, onSelect: (In
     }
 }
 
+private class DarkSliderActions(val onStep: (Int) -> Unit, val onDrag: (Int) -> Unit, val onFinish: () -> Unit)
+
 @Composable
-private fun DarkSlider(
-    current: Adjustable,
-    hex: String,
-    enabled: Boolean,
-    onStep: (Int) -> Unit,
-    onDrag: (Int) -> Unit,
-    onFinish: () -> Unit,
-) {
+private fun DarkSlider(current: Adjustable, hex: String, enabled: Boolean, actions: DarkSliderActions) {
     val label = stringResource(R.string.settings_colors_dark_brightness)
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            StepButton(enabled && current.level > 0, R.string.settings_colors_darker, "−") { onStep(-1) }
+            StepButton(enabled && current.level > 0, R.string.settings_colors_darker, "−") { actions.onStep(-1) }
             Slider(
                 value = current.level.toFloat(),
-                onValueChange = { onDrag(it.roundToInt()) },
-                onValueChangeFinished = onFinish,
+                onValueChange = { actions.onDrag(it.roundToInt()) },
+                onValueChangeFinished = actions.onFinish,
                 enabled = enabled,
                 valueRange = 0f..Adjustable.MAX_LEVEL.toFloat(),
                 steps = Adjustable.MAX_LEVEL - 1,
+                // TalkBack needs the steps, but 33 marks would clutter the track.
+                colors = SliderDefaults.colors(
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent,
+                    disabledActiveTickColor = Color.Transparent,
+                    disabledInactiveTickColor = Color.Transparent,
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -168,7 +174,7 @@ private fun DarkSlider(
                     },
             )
             StepButton(enabled && current.level < Adjustable.MAX_LEVEL, R.string.settings_colors_lighter, "+") {
-                onStep(1)
+                actions.onStep(1)
             }
         }
         Row(

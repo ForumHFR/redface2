@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -51,7 +52,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
+// The preview only unpins at large font sizes if the text has its real height.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h900dp-xxhdpi")
 class SettingsDarkSurfaceTest {
@@ -120,7 +124,7 @@ class SettingsDarkSurfaceTest {
     @Test
     fun `drag previews before release then persists once and follows a rejected write`() {
         mount(Adjustable(0, false))
-        val slider = slider().performScrollTo().assertHeightIsAtLeast(48.dp)
+        val slider = slider().performScrollTo().assertTouchHeightIsEqualTo(48.dp)
         slider.performTouchInput {
             down(Offset(1f, center.y))
             moveTo(center)

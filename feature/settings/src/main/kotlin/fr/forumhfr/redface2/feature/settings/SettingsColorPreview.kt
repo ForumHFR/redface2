@@ -121,8 +121,18 @@ private fun PreviewTopic(state: RowReadState, title: Int, time: String) {
             shape = CircleShape,
             content = {},
         )
-        Text(stringResource(title), style = text.titleStyle, color = text.titleColor)
-        Text(time, style = text.metadataStyle, color = text.metadataColor)
+        Text(
+            text = stringResource(title),
+            modifier = Modifier.alignByBaseline(),
+            style = text.titleStyle,
+            color = text.titleColor,
+        )
+        Text(
+            text = time,
+            modifier = Modifier.alignByBaseline(),
+            style = text.metadataStyle,
+            color = text.metadataColor,
+        )
     }
 }
 
@@ -166,8 +176,16 @@ private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(text = pseudo, style = MaterialTheme.typography.titleSmall)
-            Text(text = date, style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = pseudo,
+                modifier = Modifier.alignByBaseline(),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = date,
+                modifier = Modifier.alignByBaseline(),
+                style = MaterialTheme.typography.labelMedium,
+            )
         }
     }
 }
