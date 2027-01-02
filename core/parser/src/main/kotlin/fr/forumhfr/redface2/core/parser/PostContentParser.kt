@@ -124,12 +124,11 @@ class PostContentParser {
         fun extraBreaks(count: Int) = if (leading) count else (count - 1).coerceAtLeast(0)
         var blanks = 0
         var breaks = 0
-        for (node in fromEdge()) {
+        // Only empty lists remain between two boundaries. They take no room on the site.
+        for (node in fromEdge().filterNot { it.isBulletList() }) {
             when {
                 node.isLineBreakElement() -> breaks++
                 node is TextNode && node.wholeText.isBlank() -> blanks += orphanNbspCount(node)
-                // Only empty lists remain between two boundaries. They take no room on the site.
-                node.isBulletList() -> Unit
                 node is Element && node.tagName() == "p" -> {
                     val body = node.childNodes().fromEdge()
                     val edge = body.takeWhile { it.isBlankOrBreak() }
