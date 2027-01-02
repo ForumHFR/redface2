@@ -9,10 +9,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.fitInside
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.WindowInsetsRulers
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -155,7 +155,7 @@ internal fun SettingsColorsContent(
         },
     ) { innerPadding ->
         ColorsLayout(
-            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding).imePadding(),
+            modifier = Modifier.padding(innerPadding),
             preview = { previewModifier ->
                 CompositionLocalProvider(LocalForumRowTextSettings provides state.rowTextSettings) {
                     SettingsColorPreview(
@@ -245,8 +245,11 @@ private fun ColorsLayout(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            // Measured without the keyboard: unpinning the preview while typing would lose the field.
             .onSizeChanged { available = it.height }
+            // imePadding would also count the app's bottom bar, which the keyboard covers.
+            .fitInside(WindowInsetsRulers.Ime.current)
+            .padding(horizontal = 16.dp)
             .then(if (pinned) Modifier else Modifier.verticalScroll(scroll)),
     ) {
         preview(Modifier.onSizeChanged { height = it.height }.padding(vertical = 8.dp))

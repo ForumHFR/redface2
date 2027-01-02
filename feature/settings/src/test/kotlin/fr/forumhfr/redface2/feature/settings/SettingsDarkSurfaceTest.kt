@@ -1,12 +1,18 @@
 package fr.forumhfr.redface2.feature.settings
 
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,6 +21,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
@@ -22,6 +29,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -29,6 +37,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -38,7 +47,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone.Adjustable
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
@@ -63,6 +76,7 @@ class SettingsDarkSurfaceTest {
 
     private val intents = mutableListOf<SettingsIntent>()
     private var state by mutableStateOf(SettingsState())
+    private lateinit var hostView: View
 
     @Test
     fun `opening the original Rose surface shows its real colour and starts at its luminance`() {
@@ -154,6 +168,16 @@ class SettingsDarkSurfaceTest {
         black().assertIsSelected()
         compose.onNodeWithText("Impossible de mémoriser les couleurs. Réessayez.").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun `the keyboard keeps the preview and the edited value on screen`() {
+        assertFieldClearsKeyboard(300.dp)
+        compose.onNodeWithTag(SETTINGS_COLOR_PREVIEW_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-xxhdpi")
+    fun `the keyboard keeps the edited value on screen in landscape`() = assertFieldClearsKeyboard(160.dp)
 
     @Test
     fun `Done and losing focus both normalize the grey field exactly once`() {
@@ -264,12 +288,17 @@ class SettingsDarkSurfaceTest {
         )
         restoration.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                val view = LocalView.current
+                SideEffect { hostView = view }
                 RedfaceTheme(darkTheme = false) {
-                    SettingsColorsContent(
-                        state = state,
-                        callbacks = SettingsColorsCallbacks(onBack = {}, onIntent = ::dispatch),
-                        environment = SettingsColorsEnvironment(effectiveDark = false, systemColorsAvailable = true),
-                    )
+                    // The app keeps its navigation bar below the screen, where the keyboard covers it.
+                    Box(Modifier.padding(bottom = 64.dp)) {
+                        SettingsColorsContent(
+                            state = state,
+                            callbacks = SettingsColorsCallbacks(onBack = {}, onIntent = ::dispatch),
+                            environment = SettingsColorsEnvironment(effectiveDark = false, systemColorsAvailable = true),
+                        )
+                    }
                 }
             }
         }
@@ -286,6 +315,26 @@ class SettingsDarkSurfaceTest {
             else -> return
         }
         state = state.copy(themeColorPreferences = colors.copy(darkSurfaceTone = tone))
+    }
+
+    private fun assertFieldClearsKeyboard(keyboard: Dp) {
+        mount(Adjustable(18, false))
+        field().performScrollTo().performClick()
+        // Exercise the real Compose inset listener; Robolectric does not run a keyboard service.
+        val height = with(compose.density) { keyboard.roundToPx() }
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
+            .setVisible(WindowInsetsCompat.Type.ime(), true)
+            .build()
+        compose.runOnIdle { ViewCompat.dispatchApplyWindowInsets(hostView, insets) }
+        compose.waitForIdle()
+
+        val limit = compose.onRoot().getUnclippedBoundsInRoot().bottom - keyboard
+        val bounds = field().assertIsFocused().assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals("The value is clipped", bounds, field().getBoundsInRoot())
+        assertTrue("The keyboard covers the value", bounds.bottom <= limit)
+        reset().performScrollTo().assertIsDisplayed()
+        assertTrue("The keyboard covers the last control", reset().getBoundsInRoot().bottom <= limit)
     }
 
     private fun enter(text: String) {
