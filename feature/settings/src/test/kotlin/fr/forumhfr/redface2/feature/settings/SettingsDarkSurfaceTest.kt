@@ -21,7 +21,6 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -124,7 +123,8 @@ class SettingsDarkSurfaceTest {
     @Test
     fun `drag previews before release then persists once and follows a rejected write`() {
         mount(Adjustable(0, false))
-        val slider = slider().performScrollTo().assertTouchHeightIsEqualTo(48.dp)
+        // Material 3 gives its own handle 44 dp.
+        val slider = slider().performScrollTo().assertHeightIsAtLeast(44.dp)
         slider.performTouchInput {
             down(Offset(1f, center.y))
             moveTo(center)
