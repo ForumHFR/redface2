@@ -57,12 +57,16 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.flow
@@ -160,8 +164,9 @@ class DataStoreUserPreferencesRepositoryTest {
     /** In-memory [ThemeBootstrapStore] — the SharedPreferences impl has its own Robolectric test. */
     private val themeBootstrapStore = object : ThemeBootstrapStore {
         var stored = ThemeBootstrap()
+        var onRead: () -> Unit = {}
         val colorWrites = mutableListOf<ThemeColorPreferences>()
-        override fun read(): ThemeBootstrap = stored
+        override fun read(): ThemeBootstrap = stored.also { onRead() }
         override fun writeThemeMode(mode: ThemeMode) {
             stored = stored.copy(themeMode = mode)
         }
@@ -1132,6 +1137,11 @@ class DataStoreUserPreferencesRepositoryTest {
                 it[tone] = "ADJUSTABLE:18:2"
             }
             assertEquals(DarkSurfaceTone.MaterialTinted, readTone())
+            dataStore.edit {
+                it[stringPreferencesKey("amoled_enabled")] = "true"
+                it[tone] = "ADJUSTABLE:18:1"
+            }
+            assertEquals(DarkSurfaceTone.Adjustable(18, true), readTone())
         }
 
     @Test
@@ -1267,6 +1277,33 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `two failed overlapping writes restore the confirmed bundle in all three stores`() = runTest(dispatcher) {
+        val confirmed = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(18, true))
+        repository.setThemeColorPreferences(confirmed)
+        val gated = GatedCommitDataStore(dataStore)
+        val repo = repositoryWith(gated)
+        val first = confirmed.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(19, true))
+        val second = confirmed.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(20, true))
+
+        repo.observeThemeColorPreferences().test {
+            assertEquals(confirmed, awaitItem())
+            val a = async { runCatching { repo.setThemeColorPreferences(first) } }
+            gated.commitStarted.await()
+            assertEquals(first, awaitItem())
+            val b = async { runCatching { repo.setThemeColorPreferences(second) } }
+            assertEquals(second, awaitItem())
+            gated.finishCommit.completeExceptionally(IOException("Disk full"))
+            assertTrue(a.await().exceptionOrNull() is IOException)
+            assertTrue(b.await().exceptionOrNull() is IOException)
+            assertEquals(confirmed, awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(confirmed, repo.observeThemeColorPreferences().first())
+        assertEquals(confirmed, themeBootstrapStore.read().colorPreferences)
+        assertEquals(confirmed, newRepository().observeThemeColorPreferences().first())
+    }
+
+    @Test
     fun `a failed adjustable write rolls back the level and tint in both stores`() = runTest(dispatcher) {
         val confirmed = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(0, true))
         val desired = confirmed.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(18, false))
@@ -1319,15 +1356,162 @@ class DataStoreUserPreferencesRepositoryTest {
     }
 
     @Test
-    fun `failed hydration does not backfill the mirror with fallback defaults`() = runTest(dispatcher) {
+    fun `two downgrades changing the switch cannot resurrect an abandoned adjustable tone`() = runTest(dispatcher) {
+        val toneKey = stringPreferencesKey("dark_surface_tone")
+        val amoled = booleanPreferencesKey("amoled_enabled")
+        suspend fun assertHydrated(tone: DarkSurfaceTone, encoded: String) {
+            val colors = newRepository().observeThemeColorPreferences().first()
+            assertEquals(tone, colors.darkSurfaceTone)
+            val disk = dataStore.data.first()
+            assertEquals(encoded, disk[toneKey])
+            assertEquals(tone.amoledEnabled, disk[amoled])
+            assertEquals(colors, themeBootstrapStore.read().colorPreferences)
+        }
+
+        val initial = DarkSurfaceTone.Adjustable(18, true)
+        repository.setThemeColorPreferences(ThemeColorPreferences(darkSurfaceTone = initial))
+        assertHydrated(initial, "ADJUSTABLE:18:1")
+        dataStore.edit { it[amoled] = true }
+        assertHydrated(DarkSurfaceTone.Amoled, "AMOLED")
+        dataStore.edit { it[amoled] = false }
+        assertHydrated(DarkSurfaceTone.MaterialTinted, "MATERIAL_TINTED")
+    }
+
+    @Test
+    fun `failed tone repair still displays and mirrors the legacy switch`() = runTest(dispatcher) {
+        val initial = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(0, true))
+        repository.setThemeColorPreferences(initial)
+        dataStore.edit { it[booleanPreferencesKey("amoled_enabled")] = false }
+        val gated = GatedCommitDataStore(dataStore)
+        gated.finishCommit.completeExceptionally(IOException("Disk full"))
+
+        val colors = repositoryWith(gated).observeThemeColorPreferences().first()
+        assertTrue(gated.commitStarted.isCompleted)
+        assertEquals(DarkSurfaceTone.MaterialTinted, colors.darkSurfaceTone)
+        assertEquals(colors, themeBootstrapStore.read().colorPreferences)
+        assertEquals("ADJUSTABLE:0:1", dataStore.data.first()[stringPreferencesKey("dark_surface_tone")])
+    }
+
+    @Test
+    fun `an old failed write leaves a later identical choice alone`() = runTest(dispatcher) {
+        fun grey(level: Int) = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(level, true))
+        repository.setThemeColorPreferences(grey(18))
+        val failFirst = CompletableDeferred<Unit>()
+        var calls = 0
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                    if (calls++ > 0) return dataStore.updateData(transform)
+                    failFirst.await()
+                    throw IOException("Disk full")
+                }
+            },
+        )
+        assertEquals(grey(18), repo.observeThemeColorPreferences().first())
+
+        val writes = listOf(19, 20, 19).map { level ->
+            async { runCatching { repo.setThemeColorPreferences(grey(level)) } }.also { runCurrent() }
+        }
+        failFirst.complete(Unit)
+
+        assertEquals(listOf(false, true, true), writes.map { it.await().isSuccess })
+        assertEquals(grey(19), repo.observeThemeColorPreferences().first())
+        assertEquals(grey(19), newRepository().observeThemeColorPreferences().first())
+        assertEquals(grey(19), themeBootstrapStore.read().colorPreferences)
+    }
+
+    @Test
+    fun `a failure after the caller left returns to the last saved choice`() = runTest(dispatcher) {
+        fun grey(level: Int) = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(level, true))
+        val fail = CompletableDeferred<Unit>()
+        var failing = false
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                    if (!failing) return dataStore.updateData(transform)
+                    fail.await()
+                    throw IOException("Disk full")
+                }
+            },
+        )
+        repo.setThemeColorPreferences(grey(19))
+        failing = true
+
+        repo.observeThemeColorPreferences().test {
+            assertEquals(grey(19), awaitItem())
+            val caller = launch { repo.setThemeColorPreferences(grey(20)) }
+            assertEquals(grey(20), awaitItem())
+            caller.cancelAndJoin()
+            fail.complete(Unit)
+            assertEquals(grey(19), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `choices made while a failure rolls back survive it`() = runTest(dispatcher) {
+        fun grey(level: Int) = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(level, true))
+        var failing = true
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override val data = flow {
+                    if (failing) throw IOException("Disk unavailable")
+                    emitAll(dataStore.data)
+                }
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                    if (failing) throw IOException("Disk unavailable") else dataStore.updateData(transform)
+            },
+        )
+        repo.observeThemeColorPreferences().first()
+        val later = mutableListOf<Deferred<Unit>>()
+        themeBootstrapStore.onRead = {
+            themeBootstrapStore.onRead = {}
+            failing = false
+            // Undispatched: both choices must be visible before the rollback goes on.
+            listOf(20, 19).forEach { level ->
+                later += async(start = CoroutineStart.UNDISPATCHED) { repo.setThemeColorPreferences(grey(level)) }
+            }
+        }
+
+        assertTrue(runCatching { repo.setThemeColorPreferences(grey(19)) }.isFailure)
+        later.awaitAll()
+
+        assertEquals(grey(19), repo.observeThemeColorPreferences().first())
+        assertEquals(grey(19), newRepository().observeThemeColorPreferences().first())
+    }
+
+    @Test
+    fun `a failed write after a failed first read returns to the mirror`() = runTest(dispatcher) {
+        val mirrored = ThemeColorPreferences(accent = ThemeAccent.Preset(AccentPreset.BLUE))
+        themeBootstrapStore.stored = ThemeBootstrap(accent = mirrored.accent)
+        val desired = mirrored.copy(darkSurfaceTone = DarkSurfaceTone.Adjustable(19, true))
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override val data = flow<Preferences> { throw IOException("Disk unavailable") }
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                    throw IOException("Disk unavailable")
+            },
+        )
+
+        repo.observeThemeColorPreferences().test {
+            assertEquals(mirrored, awaitItem())
+            assertTrue(runCatching { repo.setThemeColorPreferences(desired) }.isFailure)
+            assertEquals(mirrored, expectMostRecentItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `failed hydration falls back to the mirror without rewriting it`() = runTest(dispatcher) {
         val confirmed = ThemeBootstrap(accent = ThemeAccent.Preset(AccentPreset.BLUE))
         themeBootstrapStore.stored = confirmed
         val failingStore = object : DataStore<Preferences> by dataStore {
             override val data = flow<Preferences> { throw IOException("Disk unavailable") }
         }
 
-        assertEquals(ThemeColorPreferences(), repositoryWith(failingStore).observeThemeColorPreferences().first())
+        val colors = repositoryWith(failingStore).observeThemeColorPreferences().first()
 
+        assertEquals(confirmed.colorPreferences, colors)
         assertEquals(confirmed, themeBootstrapStore.read())
         assertTrue(themeBootstrapStore.colorWrites.isEmpty())
     }

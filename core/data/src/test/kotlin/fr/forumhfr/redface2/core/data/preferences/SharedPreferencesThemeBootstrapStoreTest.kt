@@ -71,6 +71,8 @@ class SharedPreferencesThemeBootstrapStoreTest {
         assertEquals(DarkSurfaceTone.Amoled, store.read().darkSurfaceTone)
         mirror.edit().putInt("dark_surface_tone", 18).commit()
         assertEquals(DarkSurfaceTone.Amoled, store.read().darkSurfaceTone)
+        mirror.edit().putString("dark_surface_tone", "ADJUSTABLE:18:1").putString("amoled_enabled", "true").commit()
+        assertEquals(DarkSurfaceTone.Adjustable(18, true), store.read().darkSurfaceTone)
     }
 
     @Test

@@ -3,7 +3,7 @@ package fr.forumhfr.redface2.feature.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,7 +17,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -34,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.ui.RedfaceTheme
+import fr.forumhfr.redface2.core.ui.RowReadState
+import fr.forumhfr.redface2.core.ui.forumRowTextStyles
 import fr.forumhfr.redface2.core.ui.post.postHeaderColors
 import fr.forumhfr.redface2.core.ui.post.readingContentColors
 import fr.forumhfr.redface2.core.ui.post.spoilerContainerColor
@@ -62,7 +63,7 @@ internal val SettingsColorPreviewSpoilerContainerColorKey = SemanticsPropertyKey
 
 private val PREVIEW_QUOTE_ACCENT_WIDTH: Dp = 4.dp
 private val PREVIEW_QUOTE_TEXT_GUTTER: Dp = 12.dp
-private val PREVIEW_QUOTE_CONTENT_PADDING: Dp = 12.dp
+private val PREVIEW_QUOTE_CONTENT_PADDING: Dp = 6.dp
 
 /** Live colour preview for Settings > Display > Colours. */
 @Composable
@@ -70,6 +71,7 @@ internal fun SettingsColorPreview(
     preferences: ThemeColorPreferences,
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
+    showDarkHint: Boolean = false,
 ) {
     RedfaceTheme(darkTheme = darkTheme, themeColorPreferences = preferences) {
         val previewDescription = stringResource(R.string.settings_colors_preview_description)
@@ -85,17 +87,52 @@ internal fun SettingsColorPreview(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                val title = if (showDarkHint) {
+                    R.string.settings_colors_preview_dark
+                } else {
+                    R.string.settings_colors_preview_title
+                }
                 Text(
-                    text = stringResource(R.string.settings_colors_preview_title),
+                    text = stringResource(title),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
+                PreviewTopic(RowReadState.UNREAD, R.string.settings_colors_preview_unread, "15:32")
+                PreviewTopic(RowReadState.READ, R.string.settings_colors_preview_read, "14:20")
                 PreviewPost(preferences.postHeaderEmphasis)
             }
         }
+    }
+}
+
+@Composable
+private fun PreviewTopic(state: RowReadState, title: Int, time: String) {
+    val text = forumRowTextStyles(state, MaterialTheme.typography.bodyMedium)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            modifier = Modifier.padding(top = 5.dp).size(10.dp),
+            color = FlagPalette.Cyan,
+            shape = CircleShape,
+            content = {},
+        )
+        Text(
+            text = stringResource(title),
+            modifier = Modifier.alignByBaseline(),
+            style = text.titleStyle,
+            color = text.titleColor,
+        )
+        Text(
+            text = time,
+            modifier = Modifier.alignByBaseline(),
+            style = text.metadataStyle,
+            color = text.metadataColor,
+        )
     }
 }
 
@@ -114,7 +151,7 @@ private fun PreviewPost(postHeaderEmphasis: PostHeaderEmphasis) {
         shape = MaterialTheme.shapes.small,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column {
             PreviewHeader(postHeaderEmphasis)
             PreviewBody()
         }
@@ -135,14 +172,20 @@ private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis) {
     ) {
         val pseudo = stringResource(R.string.settings_colors_preview_pseudo)
         val date = stringResource(R.string.settings_colors_preview_date)
-        val padding = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        Row(
-            modifier = Modifier.fillMaxWidth().then(padding),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = pseudo, style = MaterialTheme.typography.titleSmall)
-            Text(text = date, style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = pseudo,
+                modifier = Modifier.alignByBaseline(),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = date,
+                modifier = Modifier.alignByBaseline(),
+                style = MaterialTheme.typography.labelMedium,
+            )
         }
     }
 }
@@ -151,20 +194,21 @@ private fun PreviewHeader(postHeaderEmphasis: PostHeaderEmphasis) {
 private fun PreviewBody() {
     val readingColors = readingContentColors()
     Column(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = stringResource(R.string.settings_colors_preview_body),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-            text = stringResource(R.string.settings_colors_preview_link),
-            style = MaterialTheme.typography.bodyMedium,
-            color = readingColors.linkColor,
-        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.settings_colors_preview_body),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = stringResource(R.string.settings_colors_preview_link),
+                style = MaterialTheme.typography.bodyMedium,
+                color = readingColors.linkColor,
+            )
+        }
         PreviewQuote()
-        PreviewSpoiler()
         PreviewFooter()
     }
 }
@@ -202,7 +246,7 @@ private fun PreviewQuote() {
                     end = PREVIEW_QUOTE_CONTENT_PADDING,
                     bottom = PREVIEW_QUOTE_CONTENT_PADDING,
                 ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = stringResource(R.string.settings_colors_preview_quote_author),
@@ -242,27 +286,11 @@ private fun PreviewSpoiler() {
 
 @Composable
 private fun PreviewFooter() {
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                modifier = Modifier.size(14.dp),
-                color = FlagPalette.Cyan,
-                shape = CircleShape,
-                content = {},
-            )
-            Text(
-                text = stringResource(R.string.settings_colors_preview_flag),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        PreviewSpoiler()
         val replyContainerColor = MaterialTheme.colorScheme.primaryContainer
         Button(
             onClick = {},

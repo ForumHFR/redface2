@@ -10,7 +10,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
 
 ### Changed
 
-- Fond sombre réglable (lots 1 et 2) — couleurs, enregistrement et premier affichage
+- Fond sombre réglable du noir au gris RF1 dans Réglages > Affichage > Couleurs, avec teinte facultative,
+  aperçu en direct et prise en compte du choix dès le premier affichage
   ([#1884](https://github.com/ForumHFR/redface2/issues/1884)).
 - Le Forum suit les deux réglages de texte des Drapeaux ([#1877](https://github.com/ForumHFR/redface2/issues/1877)).
 - ADR-017 — Style du texte et graisse des titres non lus ([#1885](https://github.com/ForumHFR/redface2/issues/1885)).

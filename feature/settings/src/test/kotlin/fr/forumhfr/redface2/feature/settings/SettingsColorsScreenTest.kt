@@ -382,12 +382,12 @@ class SettingsColorsScreenTest {
         mountWithReducer()
 
         composeTestRule.onNodeWithText("Blanc").performScrollTo().performClick()
-        composeTestRule.onNodeWithText("AMOLED").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Noir").performScrollTo().performClick()
 
         assertEquals(
             ThemeColorPreferences(
                 lightSurfaceTone = LightSurfaceTone.WHITE,
-                darkSurfaceTone = DarkSurfaceTone.AMOLED,
+                darkSurfaceTone = DarkSurfaceTone.Adjustable(0, true),
             ),
             persisted.last(),
         )
@@ -511,6 +511,10 @@ class SettingsColorsScreenTest {
         )
         is SettingsIntent.DarkSurfaceToneChanged -> persistForTest(
             themeColorPreferences.copy(darkSurfaceTone = intent.tone),
+            onPersist,
+        )
+        is SettingsIntent.DarkSurfaceEdited -> persistForTest(
+            themeColorPreferences.copy(darkSurfaceTone = intent.applyTo(themeColorPreferences.darkSurfaceTone)),
             onPersist,
         )
         is SettingsIntent.DynamicColorEnabledChanged -> persistForTest(

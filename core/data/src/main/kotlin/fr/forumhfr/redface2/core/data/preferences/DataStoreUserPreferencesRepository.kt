@@ -147,6 +147,11 @@ class DataStoreUserPreferencesRepository @Inject constructor(
     // the last choice (strict last-wins) regardless of the order the async commits execute.
     private val forumCategoryFlagFilterWriteMutex = Mutex()
     private val themeColorPreferencesWriteMutex = Mutex()
+    // Guarded by the write mutex. The visible cache may already be several steps ahead of disk.
+    private var confirmedThemeColors: ThemeColorPreferences? = null
+    // Two taps can ask for equal bundles: a late failure may only undo its own request.
+    private val themeColorRequestLock = Any()
+    private var themeColorRequest = 0L
 
     override fun observeProxyConfig(): Flow<ProxyConfig> =
         dataStore.data
@@ -377,9 +382,7 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                     withContext(ioDispatcher) {
                         themeColorPreferencesWriteMutex.withLock {
                             if (themeColorPreferencesCache.value == null) {
-                                val fromDisk = runCatching { readThemeColorPreferences(dataStore.data.first()) }
-                                    .onSuccess(::backfillThemeColorBootstrap)
-                                    .getOrDefault(ThemeColorPreferences())
+                                val fromDisk = hydrateThemeColorPreferences()
                                 themeColorPreferencesCache.compareAndSet(null, fromDisk)
                             }
                         }
@@ -390,37 +393,67 @@ class DataStoreUserPreferencesRepository @Inject constructor(
             .distinctUntilChanged()
             .catch { emit(ThemeColorPreferences()) }
 
+    private suspend fun hydrateThemeColorPreferences(): ThemeColorPreferences {
+        val (colors, encoded) = runCatching {
+            val stored = dataStore.data.first()
+            readThemeColorPreferences(stored) to (stored.asMap()[KEY_DARK_SURFACE_TONE] as? String)
+        }.getOrElse { failure ->
+            if (failure is CancellationException) throw failure
+            // Every change stores the whole bundle. Defaults here would replace the colours DataStore
+            // still holds, while the mirror has the last confirmed ones (#1892).
+            return themeBootstrapStore.read().colorPreferences
+        }
+        confirmedThemeColors = colors
+        if (encoded != null && encoded != DarkSurfaceToneCodec.encode(colors.darkSurfaceTone)) {
+            // A second downgrade could flip the switch back and revive the stale tone. A failed
+            // repair can wait until next launch, the resolved colours are already usable.
+            runCatching {
+                dataStore.edit { writeDarkSurfaceTone(it, colors.darkSurfaceTone) }
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+        backfillThemeColorBootstrap(colors)
+        return colors
+    }
+
     override suspend fun setThemeColorPreferences(preferences: ThemeColorPreferences) {
-        val stale = themeColorPreferencesCache.value
-        themeColorPreferencesCache.value = preferences
-        try {
-            persist {
-                themeColorPreferencesWriteMutex.withLock {
-                    val latest = themeColorPreferencesCache.value ?: preferences
-                    dataStore.edit { prefs ->
-                        writeThemeAccent(prefs, latest.accent)
-                        prefs[KEY_LIGHT_SURFACE_TONE] = latest.lightSurfaceTone.name
-                        prefs[KEY_DARK_SURFACE_TONE] = DarkSurfaceToneCodec.encode(latest.darkSurfaceTone)
-                        prefs[KEY_AMOLED_ENABLED] = latest.darkSurfaceTone.amoledEnabled
-                        prefs[KEY_DYNAMIC_COLOR_ENABLED] = latest.dynamicColorEnabled
-                        prefs[KEY_POST_HEADER_EMPHASIS] = latest.postHeaderEmphasis.name
-                        latest.christmasSweater?.let { prefs[KEY_CHRISTMAS_SWEATER] = it }
-                            ?: prefs.remove(KEY_CHRISTMAS_SWEATER)
-                    }
+        val request = synchronized(themeColorRequestLock) {
+            themeColorPreferencesCache.value = preferences
+            ++themeColorRequest
+        }
+        persist {
+            themeColorPreferencesWriteMutex.withLock {
+                val latest = themeColorPreferencesCache.value ?: return@withLock
+                try {
+                    dataStore.edit { writeThemeColorPreferences(it, latest) }
+                    confirmedThemeColors = latest
                     backfillThemeColorBootstrap(latest)
+                } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
+                    // Roll back inside the detached commit, even if the caller has left the screen.
+                    // Nothing is confirmed yet when the first read failed too.
+                    val confirmed = confirmedThemeColors ?: themeBootstrapStore.read().colorPreferences
+                    synchronized(themeColorRequestLock) {
+                        if (themeColorRequest == request) themeColorPreferencesCache.value = confirmed
+                    }
+                    throw error
                 }
             }
-        } catch (cancellation: CancellationException) {
-            // The detached persist keeps committing after its caller disappears. Rolling back here
-            // would make the in-memory source of truth stale while DataStore stores the new bundle.
-            throw cancellation
-        } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-            // The cache is the in-session source of truth: an unpersisted bundle must not survive a
-            // failed commit (theme vs. settings divergence). The CAS keeps a newer bundle written
-            // meanwhile (Opus review of #1250 H3).
-            themeColorPreferencesCache.compareAndSet(preferences, stale)
-            throw error
         }
+    }
+
+    private fun writeThemeColorPreferences(prefs: MutablePreferences, colors: ThemeColorPreferences) {
+        // A setter may run before the first observer hydrates the cache.
+        if (confirmedThemeColors == null) confirmedThemeColors = readThemeColorPreferences(prefs)
+        writeThemeAccent(prefs, colors.accent)
+        prefs[KEY_LIGHT_SURFACE_TONE] = colors.lightSurfaceTone.name
+        writeDarkSurfaceTone(prefs, colors.darkSurfaceTone)
+        prefs[KEY_DYNAMIC_COLOR_ENABLED] = colors.dynamicColorEnabled
+        prefs[KEY_POST_HEADER_EMPHASIS] = colors.postHeaderEmphasis.name
+        colors.christmasSweater?.let { prefs[KEY_CHRISTMAS_SWEATER] = it } ?: prefs.remove(KEY_CHRISTMAS_SWEATER)
+    }
+
+    private fun writeDarkSurfaceTone(prefs: MutablePreferences, tone: DarkSurfaceTone) {
+        prefs[KEY_DARK_SURFACE_TONE] = DarkSurfaceToneCodec.encode(tone)
+        prefs[KEY_AMOLED_ENABLED] = tone.amoledEnabled
     }
 
     override fun observeAlwaysAskLinkApp(): Flow<Boolean> =

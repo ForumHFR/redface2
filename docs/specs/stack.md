@@ -104,10 +104,27 @@ Les choix design de base sont actés et étendus en Phase 4 :
 | Rendu de posts | **`PostContent` AST** + `AnnotatedString` inline + composables block | Contrat cible acté, implémentation Phase 1. HTML HFR et BBCode éditeur convergent vers la même AST, avec le parser BBCode différable jusqu'à l'éditeur Phase 2. Cf. [ADR-011]({{ site.baseurl }}/adr/011-postcontent-ast) et [#3](https://github.com/ForumHFR/redface2/issues/3). |
 | Thèmes v1 | **Clair, Sombre, AMOLED** | AMOLED est un ton de surface sombre true-black qui conserve l'accent actif ; seule la combinaison historique `ROSE + AMOLED` reste byte-identique. |
 
-**Fond sombre réglable (#1884, lots 1 et 2).** Le moteur de thème accepte un gris de 0 à 34 et une teinte facultative.
-Ce mode reste interne, sans réglage à l’écran. Le cran zéro reprend la palette AMOLED de
-l’accent actif, y compris pour les couleurs du système. Sans teinte, les crans 18 et 34 donnent `#121212` et
-`#222222`. La teinte suit l’accent effectif avant la recoloration de saison et conserve le cran de gris
+**Fond sombre réglable (#1884).** Dans Réglages > Affichage > Couleurs, « Fond sombre » propose
+« Noir » (0), « Gris foncé » (18) et « Gris RF1 » (34). Le curseur et les boutons − et + couvrent les 35 crans.
+Le fond d’origine reste celui de Material 3. Aucun raccourci n’est alors sélectionné et le premier geste
+part de sa clarté réelle, teinte activée. « Revenir au fond d’origine » rétablit ce mode.
+Un ancien choix AMOLED reste intact à l’ouverture et apparaît comme « Noir », teinte désactivée.
+Les raccourcis conservent la teinte, même au cran zéro où elle est sans effet.
+
+Le champ affiche le fond réel en `#RRGGBB`. À la validation ou à la perte du focus, une saisie de six chiffres
+hexadécimaux, avec ou sans `#`, donne le cran `min(34, arrondi(255 × encodage_sRGB(Y)))`, où Y est la luminance
+relative. Le champ signale séparément la suppression de la couleur et le dépassement de la limite.
+Une saisie invalide ne change rien. Le glissement modifie uniquement l’aperçu jusqu’au relâchement.
+Les autres commandes enregistrent leur choix immédiatement. En cas d’échec, la dernière valeur confirmée revient.
+
+L’aperçu montre un sujet non lu, un sujet lu et un message. Il reste fixe sauf s’il dépasse la moitié
+de la hauteur disponible clavier fermé. En thème clair, régler le fond sombre bascule l’aperçu en sombre.
+Le choix du fond clair, de l’accent, du mode de thème, des couleurs du système ou des grandes occasions le ramène
+au thème actif.
+
+Le cran zéro reprend la palette AMOLED de l’accent actif, y compris pour les couleurs du système.
+Sans teinte, les crans 18 et 34 donnent `#121212` et `#222222`. La barre de recherche dans un sujet reste grise,
+même avec l’accent Rose. La teinte suit l’accent effectif avant la recoloration de saison et conserve le cran de gris
 après arrondi. Le thème clair ignore le ton sombre. D’un cran à l’autre, un fond change de 2 unités sur 255 au plus.
 Une encre du système trop sombre est éclaircie une seule fois, de la même façon pour les crans 1 à 34. Le cran 0 garde
 l’encre d’origine.
@@ -117,8 +134,10 @@ DataStore et le miroir synchrone du premier affichage (#386) enregistrent `dark_
 `amoled_enabled` pour les anciennes versions. Ce booléen vaut vrai pour AMOLED et pour le cran zéro, faux sinon.
 Si le texte manque, est invalide ou contredit le booléen, le booléen prévaut. Une ancienne version a pu changer
 ce seul réglage. Sans valeur utilisable, le fond reste « Teinté M3 ». À la première lecture de DataStore,
-le miroir passe au nouveau format même si les couleurs restent identiques. Si une ancienne version active puis coupe
-AMOLED, rien ne permet de le savoir : le fond réglable enregistré avant elle revient à la mise à jour suivante.
+le miroir passe au nouveau format même si les couleurs restent identiques. Si le texte présent est périmé,
+DataStore réécrit les deux clés ensemble. En cas d’échec, la valeur résolue reste affichée et la réparation
+sera retentée au prochain démarrage. Deux changements opposés dans une ancienne version sans lecture intermédiaire
+par la nouvelle restent indétectables. Le fond réglable peut alors revenir.
 
 Dans le Forum et les Drapeaux, le style « Actuel » éclaircit progressivement les titres non lus et relève
 si nécessaire l’opacité du texte lu. Le contraste visé est d’au moins 4,5 pour lire et 2,9 entre les titres

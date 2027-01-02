@@ -23,6 +23,7 @@ import fr.forumhfr.redface2.core.model.editor.EditorImageInsert
 import fr.forumhfr.redface2.core.model.editor.EditorShortcut
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 
 data class SettingsState(
     val proxyEnabled: Boolean = false,
@@ -79,6 +80,7 @@ data class SettingsState(
     val themeModeError: Boolean = false,
     val themeModeTouchedLocally: Boolean = false,
     val themeColorPreferences: ThemeColorPreferences = ThemeColorPreferences(),
+    val rowTextSettings: ForumRowTextSettings = ForumRowTextSettings(),
     // #1800 — false in the ViewModel until the stored bundle is read: every change writes the whole
     // bundle, so an earlier tap would replace the user's colours with the defaults.
     val themeColorsLoaded: Boolean = true,
@@ -535,6 +537,16 @@ sealed interface SettingsIntent {
     data class PostHeaderEmphasisChanged(val emphasis: PostHeaderEmphasis) : SettingsIntent
     data class LightSurfaceToneChanged(val tone: LightSurfaceTone) : SettingsIntent
     data class DarkSurfaceToneChanged(val tone: DarkSurfaceTone) : SettingsIntent
+    /**
+     * Names only what changes: quick taps can arrive before Compose has rendered the preceding one.
+     * The first edit starts at [materialLevel], the brightness of the original background.
+     */
+    data class DarkSurfaceEdited(
+        val materialLevel: Int,
+        val level: Int? = null,
+        val delta: Int = 0,
+        val tinted: Boolean? = null,
+    ) : SettingsIntent
     data class DynamicColorEnabledChanged(val enabled: Boolean) : SettingsIntent
     data class SeasonalLooksChanged(val enabled: Boolean) : SettingsIntent
 
@@ -671,4 +683,18 @@ sealed interface SettingsIntent {
 
 sealed interface SettingsEffect {
     data class RestartOnLauncherAlias(val icon: AppLauncherIcon) : SettingsEffect
+}
+
+internal fun SettingsIntent.DarkSurfaceEdited.applyTo(tone: DarkSurfaceTone): DarkSurfaceTone.Adjustable {
+    val current = tone.editable(materialLevel)
+    return DarkSurfaceTone.Adjustable(
+        level = ((level ?: current.level) + delta).coerceIn(0, DarkSurfaceTone.Adjustable.MAX_LEVEL),
+        tinted = tinted ?: current.tinted,
+    )
+}
+
+internal fun DarkSurfaceTone.editable(materialLevel: Int): DarkSurfaceTone.Adjustable = when (this) {
+    DarkSurfaceTone.MaterialTinted -> DarkSurfaceTone.Adjustable(materialLevel, tinted = true)
+    DarkSurfaceTone.Amoled -> DarkSurfaceTone.Adjustable(0, tinted = false)
+    is DarkSurfaceTone.Adjustable -> this
 }

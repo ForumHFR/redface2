@@ -26,10 +26,12 @@ import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.domain.preferences.UserPreferencesRepository
 import fr.forumhfr.redface2.core.domain.upload.UploadProviderId
+import fr.forumhfr.redface2.core.model.FlagType
 import fr.forumhfr.redface2.core.model.editor.EditorImageInsert
 import fr.forumhfr.redface2.core.model.editor.EditorShortcut
 import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
+import fr.forumhfr.redface2.core.ui.ForumRowTextSettings
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -62,6 +64,7 @@ class SettingsViewModel @Inject constructor(
     private val _state = MutableStateFlow(SettingsState(themeColorsLoaded = false))
     val state: StateFlow<SettingsState> = _state.asStateFlow()
     private var savedPostActions = PostActionPreferences()
+    private var themeColorWrite = 0L
     private val _effects = Channel<SettingsEffect>(Channel.BUFFERED)
     val effects: Flow<SettingsEffect> = _effects.receiveAsFlow()
 
@@ -98,6 +101,14 @@ class SettingsViewModel @Inject constructor(
             flow = userPreferencesRepository.observeThemeColorPreferences(),
             isLocked = { it.isUpdatingThemeColors },
             apply = { state, value -> state.withThemeColorPreferences(value) },
+        )
+        // Both typography choices are global, even when each tab has its own layout.
+        observePreference(
+            flow = userPreferencesRepository.observeFlagsViewSettings(FlagType.CYAN),
+            isLocked = { false },
+            apply = { state, value ->
+                state.copy(rowTextSettings = ForumRowTextSettings(value.textStyle, value.unreadTitles))
+            },
         )
         observePreference(
             flow = userPreferencesRepository.observeTopicTopBarAutoHide(),
@@ -329,7 +340,7 @@ class SettingsViewModel @Inject constructor(
      * `distinctUntilChanged`, so this collect only wakes up on real changes. [isLocked] guards
      * the only window where an emission must be ignored: an optimistic write in flight
      * (`isUpdating*`) — on success DataStore re-emits the desired value (no-op convergence),
-     * on failure nothing is emitted and the local revert stands. The imgur Client-ID passes its
+     * on failure the local revert stands (colours also re-emit the confirmed bundle). The imgur Client-ID passes its
      * touch latch instead (see the init call site).
      */
     private fun <T> observePreference(
@@ -412,6 +423,8 @@ class SettingsViewModel @Inject constructor(
                 }
             is SettingsIntent.LightSurfaceToneChanged -> updateLightSurfaceTone(intent.tone)
             is SettingsIntent.DarkSurfaceToneChanged -> updateDarkSurfaceTone(intent.tone)
+            is SettingsIntent.DarkSurfaceEdited ->
+                updateThemeColorPreferences { it.copy(darkSurfaceTone = intent.applyTo(it.darkSurfaceTone)) }
             is SettingsIntent.DynamicColorEnabledChanged -> updateDynamicColor(intent.enabled)
             is SettingsIntent.SeasonalLooksChanged ->
                 updateThemeColorPreferences { it.copy(christmasSweater = intent.enabled) }
@@ -736,14 +749,9 @@ class SettingsViewModel @Inject constructor(
         val previous = snapshot.themeColorPreferences
         val desired = transform(previous)
         if (desired == previous) return
-        val accentChanged = desired.accent != previous.accent
-        val desiredInput = desired.customAccentSyncedInput()
+        val write = ++themeColorWrite
         _state.update {
-            it.copy(
-                themeColorPreferences = desired,
-                customAccentHexInput = if (accentChanged) desiredInput else it.customAccentHexInput,
-                customAccentHexSyncedInput = if (accentChanged) desiredInput else it.customAccentHexSyncedInput,
-                customAccentHexError = false,
+            it.withThemeColorPreferences(desired).copy(
                 isUpdatingThemeColors = true,
                 themeColorsError = false,
                 themeColorsTouchedLocally = true,
@@ -752,28 +760,20 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 userPreferencesRepository.setThemeColorPreferences(desired)
-                _state.update {
-                    it.copy(
-                        themeColorPreferences = desired,
-                        customAccentHexInput = if (accentChanged) desiredInput else it.customAccentHexInput,
-                        customAccentHexSyncedInput =
-                            if (accentChanged) desiredInput else it.customAccentHexSyncedInput,
-                        isUpdatingThemeColors = false,
-                    )
-                }
+                if (write == themeColorWrite) _state.update { it.copy(isUpdatingThemeColors = false) }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
-                val previousInput = previous.customAccentSyncedInput()
-                _state.update {
-                    it.copy(
-                        themeColorPreferences = previous,
-                        customAccentHexInput = if (accentChanged) previousInput else it.customAccentHexInput,
-                        customAccentHexSyncedInput =
-                            if (accentChanged) previousInput else it.customAccentHexSyncedInput,
-                        isUpdatingThemeColors = false,
-                        themeColorsError = true,
-                    )
+                if (write != themeColorWrite) return@launch
+                // The preceding step may itself have failed. The repository has rolled back under its lock.
+                val confirmed = userPreferencesRepository.observeThemeColorPreferences().first()
+                if (write == themeColorWrite) {
+                    _state.update {
+                        it.withThemeColorPreferences(confirmed).copy(
+                            isUpdatingThemeColors = false,
+                            themeColorsError = true,
+                        )
+                    }
                 }
             }
         }

@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fitInside
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,15 +27,23 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.WindowInsetsRulers
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -42,17 +52,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
-import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.LightSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.PostHeaderEmphasis
 import fr.forumhfr.redface2.core.domain.preferences.isChristmasSeason
 import fr.forumhfr.redface2.core.domain.preferences.seasonalLook
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
+import fr.forumhfr.redface2.core.ui.LocalForumRowTextSettings
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
@@ -69,6 +80,7 @@ private const val OPAQUE_ARGB_MASK = -0x1000000
 private const val ARGB_LONG_MASK = 0xFFFF_FFFFL
 private const val SWATCH_ENABLED_ALPHA = 1f
 private const val SWATCH_DISABLED_ALPHA = 0.38f
+private val MIN_SETTINGS_HEIGHT = 120.dp
 
 @Composable
 fun SettingsColorsScreen(
@@ -125,6 +137,16 @@ internal fun SettingsColorsContent(
     modifier: Modifier = Modifier,
     topBarActions: @Composable (() -> Unit)? = null,
 ) {
+    val editor = remember(environment.effectiveDark) { DarkSurfaceEditor() }
+    LaunchedEffect(state.themeColorsError) {
+        if (state.themeColorsError) editor.correction = null
+    }
+    val preferences = state.themeColorPreferences
+    val preview = editor.drag?.let { preferences.copy(darkSurfaceTone = it) } ?: preferences
+    val onActiveIntent: (SettingsIntent) -> Unit = {
+        editor.previewDark = false
+        callbacks.onIntent(it)
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -135,39 +157,40 @@ internal fun SettingsColorsContent(
             )
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ColorsLayout(
+            modifier = Modifier.padding(innerPadding),
+            preview = { previewModifier ->
+                CompositionLocalProvider(LocalForumRowTextSettings provides state.rowTextSettings) {
+                    SettingsColorPreview(
+                        preferences = preview,
+                        darkTheme = environment.effectiveDark || editor.previewDark,
+                        modifier = previewModifier,
+                        showDarkHint = editor.previewDark && !environment.effectiveDark,
+                    )
+                }
+            },
         ) {
-            SettingsColorPreview(
-                preferences = state.themeColorPreferences,
-                darkTheme = environment.effectiveDark,
-            )
             environment.today?.takeIf(::isChristmasSeason)?.let { today ->
                 ColorsToggleRow(
                     title = stringResource(R.string.settings_colors_seasonal_title),
                     description = stringResource(R.string.settings_colors_seasonal_description),
                     checked = state.themeColorPreferences.seasonalLook(today) != null,
                     enabled = state.canChangeThemeColors,
-                    onCheckedChange = { callbacks.onIntent(SettingsIntent.SeasonalLooksChanged(it)) },
+                    onCheckedChange = { onActiveIntent(SettingsIntent.SeasonalLooksChanged(it)) },
                 )
             }
             SettingsSectionTitle(
                 title = stringResource(R.string.settings_theme_title),
                 description = stringResource(R.string.settings_theme_intro),
             )
-            RedfaceSettingsChoiceGroup(
+            ColorChoices(
                 options = listOf(
                     RedfaceSettingsChoice(ThemeMode.LIGHT, stringResource(R.string.settings_theme_light)),
                     RedfaceSettingsChoice(ThemeMode.SYSTEM, stringResource(R.string.settings_theme_system)),
                     RedfaceSettingsChoice(ThemeMode.DARK, stringResource(R.string.settings_theme_dark)),
                 ),
                 selected = state.themeMode,
-                onSelected = { callbacks.onIntent(SettingsIntent.ThemeModeChanged(it)) },
+                onSelected = { onActiveIntent(SettingsIntent.ThemeModeChanged(it)) },
                 enabled = state.canChangeThemeMode,
             )
             if (state.themeModeError) {
@@ -178,23 +201,109 @@ internal fun SettingsColorsContent(
                 enabled = state.canChangeThemeColors,
                 onSelected = { callbacks.onIntent(SettingsIntent.PostHeaderEmphasisChanged(it)) },
             )
-            SystemColorsSetting(
-                state = state,
-                environment = environment,
-                onIntent = callbacks.onIntent,
+            SystemColorsSetting(state, environment, onActiveIntent)
+            AccentSettings(state, environment, onActiveIntent, onFocus = { editor.previewDark = false })
+            SettingsSectionTitle(
+                title = stringResource(R.string.settings_colors_surface_title),
+                description = stringResource(R.string.settings_colors_surface_description),
             )
-            AccentSettings(
-                state = state,
-                environment = environment,
-                onIntent = callbacks.onIntent,
+            LightSurfaceToneSetting(
+                selected = preferences.lightSurfaceTone,
+                active = !environment.effectiveDark,
+                enabled = state.canChangeThemeColors,
+                onSelected = { onActiveIntent(SettingsIntent.LightSurfaceToneChanged(it)) },
             )
-            SurfaceToneSettings(
-                state = state,
-                environment = environment,
-                onIntent = callbacks.onIntent,
+            Text(
+                text = surfaceGroupTitle(
+                    stringResource(R.string.settings_colors_dark_surface_title),
+                    environment.effectiveDark,
+                ),
+                style = MaterialTheme.typography.titleSmall,
             )
             if (state.themeColorsError) {
                 PreferencePersistError(R.string.settings_colors_persist_failed)
+            }
+            DarkSurfaceToneSetting(
+                preferences = preview,
+                editor = editor,
+                enabled = state.themeColorsLoaded,
+                onIntent = callbacks.onIntent,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColorsLayout(
+    modifier: Modifier,
+    preview: @Composable (Modifier) -> Unit,
+    settings: @Composable () -> Unit,
+) {
+    var available by remember { mutableIntStateOf(0) }
+    var height by remember { mutableIntStateOf(0) }
+    val scroll = rememberScrollState()
+    // Start unpinned so the preview can report its full height, including wrapped text.
+    val pinned = height > 0 && height <= available / 2
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            // Measured without the keyboard: unpinning the preview while typing would lose the field.
+            .onSizeChanged { available = it.height }
+            // imePadding would also count the app's bottom bar, which the keyboard covers.
+            .fitInside(WindowInsetsRulers.Ime.current)
+            .padding(horizontal = 16.dp)
+            .then(if (pinned) Modifier else Modifier.verticalScroll(scroll)),
+    ) {
+        preview(
+            Modifier
+                .keepRoomBelow()
+                .onSizeChanged { height = it.height }
+                .padding(vertical = 8.dp),
+        )
+        Column(
+            modifier = Modifier
+                .then(if (pinned) Modifier.verticalScroll(scroll) else Modifier)
+                .padding(top = 6.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            settings()
+        }
+    }
+}
+
+/** A tall keyboard would otherwise leave the pinned preview alone on screen. Cut it, but report its full height. */
+private fun Modifier.keepRoomBelow(): Modifier = clipToBounds().layout { measurable, constraints ->
+    val content = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
+    val room = if (constraints.hasBoundedHeight) {
+        (constraints.maxHeight - MIN_SETTINGS_HEIGHT.roundToPx()).coerceAtLeast(0)
+    } else {
+        content.height
+    }
+    layout(content.width, content.height.coerceAtMost(room)) { content.place(0, 0) }
+}
+
+@Composable
+private fun <T> ColorChoices(
+    options: List<RedfaceSettingsChoice<T>>,
+    selected: T,
+    onSelected: (T) -> Unit,
+    enabled: Boolean,
+) {
+    // At large font sizes a third of the width can be narrower than a single word.
+    if (LocalDensity.current.fontScale < 1.5f) {
+        RedfaceSettingsChoiceGroup(options, selected, onSelected, enabled = enabled)
+    } else {
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                FilterChip(
+                    selected = selected == option.value,
+                    onClick = { onSelected(option.value) },
+                    label = { Text(option.label) },
+                    enabled = enabled,
+                )
             }
         }
     }
@@ -211,7 +320,7 @@ private fun PostHeaderEmphasisSetting(
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
     )
-    RedfaceSettingsChoiceGroup(
+    ColorChoices(
         options = listOf(
             RedfaceSettingsChoice(
                 PostHeaderEmphasis.SUBTLE,
@@ -249,6 +358,7 @@ private fun AccentSettings(
     state: SettingsState,
     environment: SettingsColorsEnvironment,
     onIntent: (SettingsIntent) -> Unit,
+    onFocus: () -> Unit,
 ) {
     val dynamicColorsActive = environment.systemColorsAvailable &&
         state.themeColorPreferences.dynamicColorEnabled
@@ -277,31 +387,8 @@ private fun AccentSettings(
         callbacks = CustomAccentFieldCallbacks(
             onChange = { onIntent(SettingsIntent.CustomAccentHexChanged(it)) },
             onCommit = { onIntent(SettingsIntent.CustomAccentHexCommitted) },
+            onFocus = onFocus,
         ),
-    )
-}
-
-@Composable
-private fun SurfaceToneSettings(
-    state: SettingsState,
-    environment: SettingsColorsEnvironment,
-    onIntent: (SettingsIntent) -> Unit,
-) {
-    SettingsSectionTitle(
-        title = stringResource(R.string.settings_colors_surface_title),
-        description = stringResource(R.string.settings_colors_surface_description),
-    )
-    LightSurfaceToneSetting(
-        selected = state.themeColorPreferences.lightSurfaceTone,
-        active = !environment.effectiveDark,
-        enabled = state.canChangeThemeColors,
-        onSelected = { onIntent(SettingsIntent.LightSurfaceToneChanged(it)) },
-    )
-    DarkSurfaceToneSetting(
-        selected = state.themeColorPreferences.darkSurfaceTone,
-        active = environment.effectiveDark,
-        enabled = state.canChangeThemeColors,
-        onSelected = { onIntent(SettingsIntent.DarkSurfaceToneChanged(it)) },
     )
 }
 
@@ -322,7 +409,7 @@ private fun SettingsSectionTitle(title: String, description: String) {
 }
 
 @Composable
-private fun ColorsToggleRow(
+internal fun ColorsToggleRow(
     title: String,
     description: String,
     checked: Boolean,
@@ -420,6 +507,7 @@ private data class CustomAccentFieldState(
 private data class CustomAccentFieldCallbacks(
     val onChange: (String) -> Unit,
     val onCommit: () -> Unit,
+    val onFocus: () -> Unit,
 )
 
 @Composable
@@ -438,6 +526,7 @@ private fun CustomAccentField(
             .fillMaxWidth()
             .semantics { contentDescription = SETTINGS_COLORS_CUSTOM_HEX_FIELD_TAG }
             .onFocusChanged { focusState ->
+                if (focusState.isFocused) callbacks.onFocus()
                 if (wasFocused && !focusState.isFocused) {
                     if (skipNextBlurCommit) {
                         skipNextBlurCommit = false
@@ -500,7 +589,7 @@ private fun LightSurfaceToneSetting(
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
     )
-    RedfaceSettingsChoiceGroup(
+    ColorChoices(
         options = listOf(
             RedfaceSettingsChoice(
                 LightSurfaceTone.MATERIAL_TINTED,
@@ -519,37 +608,11 @@ private fun LightSurfaceToneSetting(
 }
 
 @Composable
-private fun DarkSurfaceToneSetting(
-    selected: DarkSurfaceTone,
-    active: Boolean,
-    enabled: Boolean,
-    onSelected: (DarkSurfaceTone) -> Unit,
-) {
-    Text(
-        text = surfaceGroupTitle(stringResource(R.string.settings_colors_dark_surface_title), active),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    RedfaceSettingsChoiceGroup(
-        options = listOf(
-            RedfaceSettingsChoice(
-                DarkSurfaceTone.MATERIAL_TINTED,
-                stringResource(R.string.settings_colors_surface_material_tinted),
-            ),
-            RedfaceSettingsChoice(DarkSurfaceTone.AMOLED, stringResource(R.string.settings_colors_surface_amoled)),
-        ),
-        selected = selected,
-        onSelected = onSelected,
-        enabled = enabled,
-    )
-}
-
-@Composable
 private fun surfaceGroupTitle(title: String, active: Boolean): String =
     if (active) stringResource(R.string.settings_colors_surface_active, title) else title
 
 @Composable
-private fun ColorSwatch(
+internal fun ColorSwatch(
     rgb: Int?,
     enabled: Boolean,
     modifier: Modifier = Modifier,

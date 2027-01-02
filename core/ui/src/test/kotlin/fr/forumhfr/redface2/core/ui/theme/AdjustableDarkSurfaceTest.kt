@@ -1,9 +1,11 @@
 package fr.forumhfr.redface2.core.ui.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.AccentPreset
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone.Adjustable
@@ -42,6 +44,7 @@ class AdjustableDarkSurfaceTest {
         assertEquals(Color(0xFF202226), blue.surface)
 
         val neutral = RedfaceAmoledColorScheme.withAdjustableDarkSurface(max.copy(tinted = false))
+        assertEquals(Color(0xFF222222), neutral.surfaceColorAtElevation(2.dp))
         val expected = listOf(34, 38, 42, 46, 50, 54, 57, 80).map { Color(it, it, it) }
         assertEquals(expected, neutral.ladder() + neutral.surfaceVariant + neutral.outlineVariant)
         val surface = AdjustableDarkSurface(max, rose)
@@ -153,7 +156,13 @@ class AdjustableDarkSurfaceTest {
         assertEquals(name, base, scheme.background)
         assertEquals(name, base, scheme.surfaceDim)
         assertEquals(name, base, scheme.surfaceContainerLowest)
-        assertEquals(name, amoled.surfaceTint, scheme.surfaceTint)
+        if (level == 0 || current.tone.tinted) {
+            assertEquals(name, amoled.surfaceTint, scheme.surfaceTint)
+        } else {
+            val raised = scheme.surfaceColorAtElevation(2.dp)
+            assertEquals(name, raised.red, raised.green, 0f)
+            assertEquals(name, raised.blue, raised.green, 0f)
+        }
         assertEquals(name, amoled.outline, scheme.outline)
         assertEquals(name, amoled.primary, scheme.primary)
         assertEquals(name, amoled.onSurface, scheme.onSurface)
