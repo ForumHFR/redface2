@@ -127,7 +127,8 @@ class SettingsDarkSurfaceTest {
         // Material 3 gives its own handle 44 dp.
         val slider = slider().performScrollTo().assertHeightIsAtLeast(44.dp)
         slider.performTouchInput {
-            down(Offset(1f, center.y))
+            // Material 3 widens the semantics by 10 dp on each side, over the step buttons.
+            down(Offset(12.dp.toPx(), center.y))
             moveTo(center)
         }
         compose.onNodeWithText(DARK_PREVIEW).assertIsDisplayed()
