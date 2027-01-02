@@ -56,7 +56,6 @@ import fr.forumhfr.redface2.core.model.editor.ImagePickerMode
 import fr.forumhfr.redface2.core.model.editor.WritingSurfacePreset
 import fr.forumhfr.redface2.core.model.FlagType
 import java.util.logging.Logger
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -151,7 +150,8 @@ class DataStoreUserPreferencesRepository @Inject constructor(
     // Guarded by the write mutex. The visible cache may already be several steps ahead of disk.
     private var confirmedThemeColors: ThemeColorPreferences? = null
     // Two taps can ask for equal bundles: a late failure may only undo its own request.
-    private val themeColorRequest = AtomicLong()
+    private val themeColorRequestLock = Any()
+    private var themeColorRequest = 0L
 
     override fun observeProxyConfig(): Flow<ProxyConfig> =
         dataStore.data
@@ -416,8 +416,10 @@ class DataStoreUserPreferencesRepository @Inject constructor(
     }
 
     override suspend fun setThemeColorPreferences(preferences: ThemeColorPreferences) {
-        val request = themeColorRequest.incrementAndGet()
-        themeColorPreferencesCache.value = preferences
+        val request = synchronized(themeColorRequestLock) {
+            themeColorPreferencesCache.value = preferences
+            ++themeColorRequest
+        }
         persist {
             themeColorPreferencesWriteMutex.withLock {
                 val latest = themeColorPreferencesCache.value ?: return@withLock
@@ -427,10 +429,10 @@ class DataStoreUserPreferencesRepository @Inject constructor(
                     backfillThemeColorBootstrap(latest)
                 } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
                     // Roll back inside the detached commit, even if the caller has left the screen.
-                    if (themeColorRequest.get() == request) {
-                        // Nothing is confirmed yet when the first read failed too.
-                        val confirmed = confirmedThemeColors ?: themeBootstrapStore.read().colorPreferences
-                        themeColorPreferencesCache.compareAndSet(preferences, confirmed)
+                    // Nothing is confirmed yet when the first read failed too.
+                    val confirmed = confirmedThemeColors ?: themeBootstrapStore.read().colorPreferences
+                    synchronized(themeColorRequestLock) {
+                        if (themeColorRequest == request) themeColorPreferencesCache.value = confirmed
                     }
                     throw error
                 }

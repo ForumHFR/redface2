@@ -130,7 +130,9 @@ class SettingsDarkSurfaceTest {
         plus().performScrollTo().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         repeat(3) { plus().performClick() }
         minus().assertIsEnabled().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
-        assertEquals(listOf(1, 1, 1, -1), intents.map { (it as SettingsIntent.DarkSurfaceEdited).delta })
+        val edits = intents.map { it as SettingsIntent.DarkSurfaceEdited }
+        assertEquals(listOf(1, 1, 1, -1), edits.map { it.delta })
+        assertTrue("A tap right after a reset starts from the original Rose", edits.all { it.materialLevel == 19 })
         assertTone(Adjustable(20, false))
     }
 
@@ -174,6 +176,9 @@ class SettingsDarkSurfaceTest {
         compose.onNodeWithTag(SETTINGS_COLOR_PREVIEW_TAG).assertIsDisplayed()
         compose.onNodeWithText(DARK_PREVIEW).assertIsDisplayed()
     }
+
+    @Test
+    fun `a very tall keyboard cuts the preview rather than the settings`() = assertFieldClearsKeyboard(560.dp)
 
     @Test
     @Config(qualifiers = "w800dp-h360dp-xxhdpi")

@@ -43,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone
 import fr.forumhfr.redface2.core.domain.preferences.DarkSurfaceTone.Adjustable
+import fr.forumhfr.redface2.core.domain.preferences.ThemeColorPreferences
+import fr.forumhfr.redface2.core.ui.rememberDarkSurfaceColor
 import kotlin.math.roundToInt
 
 internal const val DARK_SURFACE_HEX_TAG = "dark_surface_hex"
@@ -65,17 +67,20 @@ internal class DarkSurfaceEditor {
 
 @Composable
 internal fun DarkSurfaceToneSetting(
-    tone: DarkSurfaceTone,
-    color: Color,
+    preferences: ThemeColorPreferences,
     editor: DarkSurfaceEditor,
     enabled: Boolean,
     onIntent: (SettingsIntent) -> Unit,
 ) {
-    val rgb = color.toArgb() and 0xFFFFFF
-    val current = tone.editable(rgb.toDarkSurfaceInput().level)
+    val tone = preferences.darkSurfaceTone
+    val rgb = rememberDarkSurfaceColor(preferences).toRgb()
+    // Sent with every edit: a tap can follow a reset that Compose has not rendered yet.
+    val original = preferences.copy(darkSurfaceTone = DarkSurfaceTone.MaterialTinted)
+    val materialLevel = rememberDarkSurfaceColor(original).toRgb().toDarkSurfaceInput().level
+    val current = tone.editable(materialLevel)
     fun edit(level: Int? = null, delta: Int = 0, tinted: Boolean? = null) {
         editor.edit()
-        onIntent(SettingsIntent.DarkSurfaceEdited(current.level, level, delta, tinted))
+        onIntent(SettingsIntent.DarkSurfaceEdited(materialLevel, level, delta, tinted))
     }
     DarkShortcuts(tone, enabled) { edit(level = it) }
     DarkSlider(
@@ -112,6 +117,8 @@ internal fun DarkSurfaceToneSetting(
         Text(stringResource(R.string.settings_colors_dark_reset))
     }
 }
+
+private fun Color.toRgb(): Int = toArgb() and 0xFFFFFF
 
 @Composable
 private fun DarkShortcuts(tone: DarkSurfaceTone, enabled: Boolean, onSelect: (Int) -> Unit) {

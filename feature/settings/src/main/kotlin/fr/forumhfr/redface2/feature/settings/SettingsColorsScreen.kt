@@ -37,9 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.WindowInsetsRulers
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,7 +64,6 @@ import fr.forumhfr.redface2.core.domain.preferences.seasonalLook
 import fr.forumhfr.redface2.core.domain.preferences.ThemeAccent
 import fr.forumhfr.redface2.core.domain.preferences.ThemeMode
 import fr.forumhfr.redface2.core.ui.LocalForumRowTextSettings
-import fr.forumhfr.redface2.core.ui.rememberDarkSurfaceColor
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoice
 import fr.forumhfr.redface2.core.ui.settings.RedfaceSettingsChoiceGroup
 import fr.forumhfr.redface2.core.ui.theme.rememberForumToday
@@ -78,6 +80,7 @@ private const val OPAQUE_ARGB_MASK = -0x1000000
 private const val ARGB_LONG_MASK = 0xFFFF_FFFFL
 private const val SWATCH_ENABLED_ALPHA = 1f
 private const val SWATCH_DISABLED_ALPHA = 0.38f
+private val MIN_SETTINGS_HEIGHT = 120.dp
 
 @Composable
 fun SettingsColorsScreen(
@@ -221,8 +224,7 @@ internal fun SettingsColorsContent(
                 PreferencePersistError(R.string.settings_colors_persist_failed)
             }
             DarkSurfaceToneSetting(
-                tone = preview.darkSurfaceTone,
-                color = rememberDarkSurfaceColor(preview),
+                preferences = preview,
                 editor = editor,
                 enabled = state.themeColorsLoaded,
                 onIntent = callbacks.onIntent,
@@ -252,7 +254,12 @@ private fun ColorsLayout(
             .padding(horizontal = 16.dp)
             .then(if (pinned) Modifier else Modifier.verticalScroll(scroll)),
     ) {
-        preview(Modifier.onSizeChanged { height = it.height }.padding(vertical = 8.dp))
+        preview(
+            Modifier
+                .keepRoomBelow()
+                .onSizeChanged { height = it.height }
+                .padding(vertical = 8.dp),
+        )
         Column(
             modifier = Modifier
                 .then(if (pinned) Modifier.verticalScroll(scroll) else Modifier)
@@ -262,6 +269,17 @@ private fun ColorsLayout(
             settings()
         }
     }
+}
+
+/** A tall keyboard would otherwise leave the pinned preview alone on screen. Cut it, but report its full height. */
+private fun Modifier.keepRoomBelow(): Modifier = clipToBounds().layout { measurable, constraints ->
+    val content = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
+    val room = if (constraints.hasBoundedHeight) {
+        (constraints.maxHeight - MIN_SETTINGS_HEIGHT.roundToPx()).coerceAtLeast(0)
+    } else {
+        content.height
+    }
+    layout(content.width, content.height.coerceAtMost(room)) { content.place(0, 0) }
 }
 
 @Composable

@@ -57,12 +57,15 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.flow
@@ -160,8 +163,9 @@ class DataStoreUserPreferencesRepositoryTest {
     /** In-memory [ThemeBootstrapStore] — the SharedPreferences impl has its own Robolectric test. */
     private val themeBootstrapStore = object : ThemeBootstrapStore {
         var stored = ThemeBootstrap()
+        var onRead: () -> Unit = {}
         val colorWrites = mutableListOf<ThemeColorPreferences>()
-        override fun read(): ThemeBootstrap = stored
+        override fun read(): ThemeBootstrap = stored.also { onRead() }
         override fun writeThemeMode(mode: ThemeMode) {
             stored = stored.copy(themeMode = mode)
         }
@@ -1441,6 +1445,35 @@ class DataStoreUserPreferencesRepositoryTest {
             assertEquals(grey(19), awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `choices made while a failure rolls back survive it`() = runTest(dispatcher) {
+        fun grey(level: Int) = ThemeColorPreferences(darkSurfaceTone = DarkSurfaceTone.Adjustable(level, true))
+        var failing = true
+        val repo = repositoryWith(
+            object : DataStore<Preferences> by dataStore {
+                override val data = flow {
+                    if (failing) throw IOException("Disk unavailable")
+                    emitAll(dataStore.data)
+                }
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                    if (failing) throw IOException("Disk unavailable") else dataStore.updateData(transform)
+            },
+        )
+        repo.observeThemeColorPreferences().first()
+        val later = mutableListOf<Deferred<Unit>>()
+        themeBootstrapStore.onRead = {
+            themeBootstrapStore.onRead = {}
+            failing = false
+            listOf(20, 19).forEach { level -> later += async { repo.setThemeColorPreferences(grey(level)) } }
+        }
+
+        assertTrue(runCatching { repo.setThemeColorPreferences(grey(19)) }.isFailure)
+        later.awaitAll()
+
+        assertEquals(grey(19), repo.observeThemeColorPreferences().first())
+        assertEquals(grey(19), newRepository().observeThemeColorPreferences().first())
     }
 
     @Test
