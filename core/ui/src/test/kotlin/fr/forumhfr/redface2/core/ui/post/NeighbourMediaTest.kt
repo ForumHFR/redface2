@@ -240,6 +240,25 @@ class NeighbourMediaTest {
     }
 
     @Test
+    fun `only inline neighbours in a list lose the hanging indent from their decode width`() {
+        val items = PostBlock.Paragraph(
+            listOf(
+                PostInline.Text("• item "), PostInline.InlineImage(imageUrl(1), null),
+                PostInline.LineBreak, PostInline.Text("• next"), PostInline.LineBreak,
+                PostInline.InlineImage(imageUrl(2), null),
+            ),
+            isBulletList = true,
+        )
+        val post = imagePost(0).copy(content = PostContent(listOf(items)))
+        val (inline, promoted) = neighbourImages(listOf(post), false, emptySet(), false).toList()
+        val density = Density(1f)
+        val width = PostImageMaxWidth.DEFAULT
+        val layout = NeighbourImageLayout(400, density, width, 480f, false, true, bulletInsetPx = 23)
+        assertEquals(density.inlineMediaConstraints(377f, width), layout.constraints(inline))
+        assertEquals(density.blockMediaConstraints(400f, width, 480f), layout.constraints(promoted))
+    }
+
+    @Test
     fun `a denied batch warms icons only and begins image requests when the network becomes eligible`() {
         installLoader()
         val network = TestNetwork().apply { change(true) }

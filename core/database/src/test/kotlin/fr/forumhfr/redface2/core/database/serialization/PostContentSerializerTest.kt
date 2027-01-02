@@ -26,6 +26,21 @@ import org.junit.Test
 class PostContentSerializerTest {
 
     @Test
+    fun `only marked lists add a field to the historical paragraph JSON`() {
+        val legacy = """{"blocks":[{"type":"fr.forumhfr.redface2.core.model.PostBlock.Paragraph","inlines":[""" +
+            """{"type":"fr.forumhfr.redface2.core.model.PostInline.Text","value":"• item"}]}]}"""
+        val paragraph = PostBlock.Paragraph(listOf(PostInline.Text("• item")))
+        val plain = PostContent(listOf(paragraph))
+        assertEquals(plain, PostContentSerializer.decode(legacy))
+        assertEquals(legacy, PostContentSerializer.encode(plain))
+
+        val marked = PostContent(listOf(paragraph.copy(isBulletList = true)))
+        val encoded = PostContentSerializer.encode(marked)
+        assertEquals(legacy.dropLast(3) + ""","isBulletList":true}]}""", encoded)
+        assertEquals(marked, PostContentSerializer.decode(encoded))
+    }
+
+    @Test
     fun `every block and inline kind round-trips through encode-decode`() {
         val sample = samplePostContent()
 

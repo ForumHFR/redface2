@@ -82,9 +82,11 @@ fun WarmNeighbourMedia(
     }
     // This empty sibling sees the actual reader width (including in split screen or behind a rail).
     BoxWithConstraints {
+        val indent = rememberBulletIndent()
         val layout = NeighbourImageLayout(
             constraints.maxWidth - horizontalInsets, density, LocalPostImageMaxWidth.current,
             rememberBlockImageColdCapDp(), rememberAnimationsEnabled(), LocalFoldLongQuotes.current,
+            bulletInsetPx = density.bulletInsetPx(indent),
         )
         val context = LocalPlatformContext.current
         val sizes = LocalIntrinsicMediaSizeCache.current

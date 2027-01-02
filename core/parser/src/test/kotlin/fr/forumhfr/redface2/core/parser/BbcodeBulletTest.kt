@@ -104,7 +104,7 @@ class BbcodeBulletTest {
     }
 
     @Test
-    fun `preview bullets match the real HFR reading list without changing the AST model`() {
+    fun `preview bullets match the text of the real HFR reading list`() {
         // Existing capture, topic_page_multipage.html:161-162. No fabricated HTML fixture.
         val html = requireNotNull(javaClass.getResource("/fixtures/topic_page_multipage.html")).readText()
         val list = requireNotNull(Jsoup.parse(html).selectFirst("div[id^=para] ul"))
@@ -114,7 +114,7 @@ class BbcodeBulletTest {
         container.childNodes().filter { it != sample }.forEach { it.remove() }
         sample.children().drop(2).forEach { it.remove() }
         val reading = PostContentParser().parse(container).ast
-        assertEquals(reading, PostContentParser().parse(sample).ast)
+        assertTrue((reading.blocks.single() as PostBlock.Paragraph).isBulletList)
         val preview = parser.parse(items.joinToString("\n") { "[*]$it" })
         // HTML source whitespace is collapsed by the reading parser; compare visible item boundaries.
         val readingInlines = (reading.blocks.single() as PostBlock.Paragraph).inlines.map {
@@ -130,7 +130,8 @@ class BbcodeBulletTest {
     fun `real HFR reading list keeps every bullet and inline strike formatting`() {
         val html = requireNotNull(javaClass.getResource("/fixtures/topic_page_multipage.html")).readText()
         val list = requireNotNull(Jsoup.parse(html).selectFirst("div[id^=para] ul"))
-        val reading = PostContentParser().parse(list).ast
+        val container = requireNotNull(list.parent()).clone().empty().appendChild(list.clone())
+        val reading = PostContentParser().parse(container).ast
         val inlines = (reading.blocks.single() as PostBlock.Paragraph).inlines
         assertEquals(list.childrenSize(), inlines.filterIsInstance<PostInline.Text>().count {
             it.value.startsWith("• ")

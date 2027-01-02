@@ -187,6 +187,34 @@ class PostRendererSegmentedTest {
     }
 
     @Test
+    fun `lists keep the eight dp gap beside quotes and code`() {
+        val list = PostBlock.Paragraph(listOf(text("• item")), isBulletList = true)
+        val quote = PostBlock.Quote(null, null, null, paragraph(text("quoted")))
+        val code = PostBlock.CodeBlock("code", null)
+        setPost(PostContent(listOf(quote, list, code)))
+
+        val before = composeTestRule.onNodeWithTag(POST_RENDERER_QUOTE_CONTAINER_TAG).getBoundsInRoot()
+        val item = composeTestRule.onNodeWithText("• item").getBoundsInRoot()
+        val after = composeTestRule.onNodeWithTag(POST_RENDERER_MONOSPACE_CONTAINER_TAG).getBoundsInRoot()
+        assertEquals(8f, (item.top - before.bottom).value, 0.51f)
+        assertEquals(8f, (after.top - item.bottom).value, 0.51f)
+    }
+
+    @Test
+    fun `a promoted image consumes list edge breaks and keeps both eight dp gaps`() {
+        val first = PostBlock.Paragraph(listOf(text("• first"), br), isBulletList = true)
+        val gallery = PostBlock.Paragraph(listOf(img(imgA, "photo"), br))
+        val last = PostBlock.Paragraph(listOf(text("• last")), isBulletList = true)
+        setPost(PostContent(listOf(first, gallery, last)))
+
+        val before = composeTestRule.onNodeWithText("• first").getBoundsInRoot()
+        val photo = composeTestRule.onNodeWithContentDescription("photo").getBoundsInRoot()
+        val after = composeTestRule.onNodeWithText("• last").getBoundsInRoot()
+        assertEquals(8f, (photo.top - before.bottom).value, 0.51f)
+        assertEquals(8f, (after.top - photo.bottom).value, 0.51f)
+    }
+
+    @Test
     fun `prose around promoted media keeps source link bounds and one selected block path`() {
         val target = "https://example.test/guide"
         val content = paragraph(

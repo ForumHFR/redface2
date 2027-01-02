@@ -5,8 +5,9 @@ import fr.forumhfr.redface2.core.model.PostBlock
 import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
+import fr.forumhfr.redface2.core.model.sharesListSpacingWith
 
-internal enum class ExcerptKind { Text, LineBreak, BlockGap, Url, Image, Smiley, Bullet }
+internal enum class ExcerptKind { Text, LineBreak, ListEntry, BlockGap, Url, Image, Smiley, Bullet }
 
 internal data class ExcerptKey(val kind: ExcerptKind, val value: String)
 
@@ -18,7 +19,10 @@ internal data class ExcerptAtom(
     val frames: List<ExcerptFrame>,
     val unproved: Boolean = false,
 ) {
-    val isBreak: Boolean get() = key.kind == ExcerptKind.LineBreak || key.kind == ExcerptKind.BlockGap
+    val isBreak: Boolean get() = when (key.kind) {
+        ExcerptKind.LineBreak, ExcerptKind.ListEntry, ExcerptKind.BlockGap -> true
+        else -> false
+    }
 }
 
 internal enum class ExcerptTag { Strong, Emphasis, Underline, Strike, Color, Link, Quote, Spoiler, Fixed, Code }
@@ -135,7 +139,14 @@ internal class RenderedExcerptProjection(private val preview: Boolean = false) {
     private fun appendBlocks(content: PostContent, parent: String, frames: List<ExcerptFrame>) {
         content.blocks.forEachIndexed { index, block ->
             val path = "$parent/$index"
-            if (index > 0) appendMarker(ExcerptKind.BlockGap, "", frames)
+            val previous = content.blocks.getOrNull(index - 1)
+            when {
+                // Only a marked list proves that the next bullet was authored as [*]. After a list, it can be typed.
+                block is PostBlock.Paragraph && block.isBulletList && previous is PostBlock.Paragraph ->
+                    appendMarker(ExcerptKind.ListEntry, "\n", frames)
+                previous.sharesListSpacingWith(block) -> appendMarker(ExcerptKind.LineBreak, "\n", frames)
+                previous != null -> appendMarker(ExcerptKind.BlockGap, "", frames)
+            }
             appendBlock(block, path, frames)
         }
     }

@@ -25,7 +25,7 @@ class PostExcerptResolver(private val parser: BbcodeContentParser = BbcodeConten
             !visible.covers(selected, selection) -> PostExcerptResult.Fallback(Reason.UnprovedConstruction)
             authored.subList(selected.first, selected.last + 1).any { it.atom.isUnproved() } ->
                 PostExcerptResult.Fallback(Reason.UnprovedConstruction)
-            else -> renderExcerpt(source, authored.cut(selected, sourceAtoms))
+            else -> renderExcerpt(source, authored.cut(selected, sourceAtoms, visible))
         }
     }
 
@@ -50,7 +50,11 @@ class PostExcerptResolver(private val parser: BbcodeContentParser = BbcodeConten
 
 private fun ExcerptAtom.isBlankText(): Boolean = key.kind == ExcerptKind.Text && key.value.isBlank()
 
-private data class SpacedAtom(val atom: ExcerptAtom, val before: List<ExcerptAtom>)
+private data class SpacedAtom(
+    val atom: ExcerptAtom,
+    val before: List<ExcerptAtom>,
+    val entersList: Boolean = false,
+)
 
 private fun List<ExcerptAtom>.withSeparators(): List<SpacedAtom> = buildList {
     var before = mutableListOf<ExcerptAtom>()
@@ -72,13 +76,25 @@ private fun List<SpacedAtom>.alignsWith(other: List<SpacedAtom>): Boolean {
     val frames = AlignedFrames()
     return size == other.size && indices.all { index ->
         val left = this[index]
-        val right = other[index]
+        val previousRendered = other.getOrNull(index - 1)?.atom
+        val right = if (left.entersList) other[index].atPreviewListEntry(previousRendered) else other[index]
         val previous = getOrNull(index - 1)?.atom
         left.atom.key == right.atom.key && frames.matches(left.atom.frames, right.atom.frames) &&
             left.hasAnchoredSeparators(previous) &&
-            right.hasAnchoredSeparators(other.getOrNull(index - 1)?.atom) &&
+            right.hasAnchoredSeparators(previousRendered) &&
             separatorsMatch(previous, left, right, frames)
     }
+}
+
+// Only an aligned list entry in the displayed selection proves that a preview paragraph gap
+// represents two newlines even before [*]. Block images have no paragraph path.
+private fun SpacedAtom.atPreviewListEntry(previous: ExcerptAtom?): SpacedAtom {
+    val gap = before.singleOrNull() ?: return this
+    val inParagraphs = previous?.location?.path != null && atom.location.path != null
+    return if (inParagraphs && gap.key.kind == ExcerptKind.BlockGap) {
+        val line = gap.copy(key = ExcerptKey(ExcerptKind.LineBreak, "\n"))
+        copy(before = listOf(line, line))
+    } else this
 }
 
 private class AlignedFrames {
@@ -198,7 +214,11 @@ private class RangeCoverage(ranges: List<PostExcerptRange>) {
 private fun ExcerptAtom.isUnproved(): Boolean = unproved ||
     frames.any { frame -> frame.style.parameter?.startsWith("mailto:") == true }
 
-private fun List<SpacedAtom>.cut(span: IntRange, sourceAtoms: List<ExcerptAtom>): List<SpacedAtom> {
+private fun List<SpacedAtom>.cut(
+    span: IntRange,
+    sourceAtoms: List<ExcerptAtom>,
+    visible: List<SpacedAtom>,
+): List<SpacedAtom> {
     val start = this[span.first].atom.location.range.first
     val end = this[span.last].atom.location.range.last
     val incompleteLinks = mutableSetOf<ExcerptFrame>()
@@ -211,7 +231,9 @@ private fun List<SpacedAtom>.cut(span: IntRange, sourceAtoms: List<ExcerptAtom>)
     return span.map { index ->
         val item = this[index]
         val separators = if (index == span.first) emptyList() else item.before.map { it.without(incompleteLinks) }
-        SpacedAtom(item.atom.without(incompleteLinks), separators)
+        val entersList = index != span.first &&
+            visible[index].before.any { it.key.kind == ExcerptKind.ListEntry }
+        SpacedAtom(item.atom.without(incompleteLinks), separators, entersList)
     }
 }
 

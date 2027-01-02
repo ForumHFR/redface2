@@ -407,7 +407,7 @@ data class PostContent(
 )
 
 sealed interface PostBlock {
-    data class Paragraph(val inlines: List<PostInline>) : PostBlock
+    data class Paragraph(val inlines: List<PostInline>, val isBulletList: Boolean = false) : PostBlock
     data class Quote(
         val author: String?,
         val numreponse: Int?,            // lu dans le href de l'ancre auteur de la citation (PostContentParser.parseQuote, CITATION_HREF_REGEX ou DYNAMIC_CITATION_HREF_REGEX) : c'est le fragment #t<num> qui est autoritaire, PAS le paramètre numreponse= (il vaut 0 sur les sujets authentifiés). Jamais dérivé du tag [quotemsg=…] du BBCode source, que le HTML rendu n'expose pas. Null si l'ancre manque (table.quote / table.oldquote d'un [quote] nu) ou si le href n'a aucune des deux formes
@@ -438,6 +438,16 @@ sealed interface SmileyKind {
     data class Perso(val name: String) : SmileyKind     // syntaxe HFR : [:corran_horn]
 }
 ```
+
+Le marqueur `Paragraph.isBulletList` identifie une [liste à puces HFR](protocol-hfr.md#listes-à-puces)
+(#1830). Seule la valeur `true` est écrite dans le JSON du cache, même avec `encodeDefaults`.
+Les anciennes versions ignorent cette clé inconnue. En son absence, la valeur `false` conserve le
+rendu historique des paragraphes, y compris les listes déjà en cache, jusqu’au prochain chargement.
+Le discriminateur du paragraphe reste inchangé.
+
+Deux paragraphes consécutifs partagent un saut de ligne si au moins l’un des deux est une liste à puces.
+Un paragraphe voisin d’une liste peut se terminer par des `PostInline.LineBreak` qui représentent les
+lignes vides à cette frontière.
 
 `PostContent` est le contrat cible décrit par [ADR-011]({{ site.baseurl }}/adr/011-postcontent-ast). La dette de fragment HTML brut dans le slice topic fixe est résorbée par [#80](https://github.com/ForumHFR/redface2/pull/80) ; les blocs monospace `[fixed]` / `[code]` sont parsés depuis Phase 1 via [#79](https://github.com/ForumHFR/redface2/issues/79). `PostInline.Color.colorHex` conserve la couleur sous forme textuelle normalisée (`#RRGGBB` ou `#AARRGGBB`) pour préserver le round-trip BBCode HFR.
 

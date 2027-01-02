@@ -598,10 +598,8 @@ class PostContentParserTest {
     }
 
     @Test
-    fun `lone nbsp between a paragraph and an inline-classified list keeps them separate - 466 codex`() {
-        // #466 (Codex review) — HFR emits `</p>&nbsp;<ul>…` where <ul> is classified INLINE. The
-        // buffered inline-only <p> must be CLOSED at its boundary, NOT have the list content run into
-        // it. DERIVED FROM the Codex example, not a raw hfr-mcp capture.
+    fun `lone nbsp before a bullet list adds a blank line to the preceding paragraph`() {
+        // #466/#1830 — the orphan space occupies a line even though the two blocks stay distinct.
         val parser = PostContentParser()
         val element = jsoupBody(
             "<div id=\"para1\"><p>intro</p>&nbsp;<ul><li>item</li></ul></div>",
@@ -611,14 +609,12 @@ class PostContentParserTest {
 
         val paragraphs = result.ast.blocks.filterIsInstance<PostBlock.Paragraph>()
         assertEquals(
-            "the <p> and the following inline-classified <ul> must stay two blocks, got=${result.ast.blocks}",
+            "the <p> and the following <ul> must stay two blocks, got=${result.ast.blocks}",
             2,
             paragraphs.size,
         )
-        assertTrue(
-            "first block keeps the paragraph text",
-            paragraphs[0].inlines.filterIsInstance<PostInline.Text>().any { it.value.contains("intro") },
-        )
+        assertEquals(listOf(PostInline.Text("intro"), PostInline.LineBreak), paragraphs[0].inlines)
+        assertTrue(paragraphs[1].isBulletList)
         assertTrue(
             "second block holds the list text, not merged into the paragraph",
             paragraphs[1].inlines.filterIsInstance<PostInline.Text>().any { it.value.contains("item") },

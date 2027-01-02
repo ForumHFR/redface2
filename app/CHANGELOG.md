@@ -16,6 +16,13 @@ Workflow (depuis #304, CD rev. 4) : le **`versionCode` n'est plus bumpé à la m
 
 ---
 
+## `0.78.9` — `internal` (dev) — 2027-01-02
+
+Listes à puces, dans les sujets et les messages privés ([#1830](https://github.com/ForumHFR/redface2/issues/1830)) :
+- Les lignes vides avant et après une liste sont celles du site. L'app mettait le même petit espace partout.
+- La liste est en retrait, et une puce sur plusieurs lignes reste alignée sous son texte.
+- Un message déjà enregistré sur le téléphone garde l'ancien affichage jusqu'à son prochain chargement.
+
 ## `0.78.8` — `internal` (dev) — 2027-01-02
 
 Fond sombre réglable, dans Réglages > Affichage > Couleurs ([#1884](https://github.com/ForumHFR/redface2/issues/1884)) :

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -125,8 +127,10 @@ import fr.forumhfr.redface2.core.model.PostContent
 import fr.forumhfr.redface2.core.model.PostInline
 import fr.forumhfr.redface2.core.model.SmileyKind
 import fr.forumhfr.redface2.core.model.isCcImageUrl
+import fr.forumhfr.redface2.core.model.sharesListSpacingWith
 import java.text.BreakIterator
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -417,7 +421,12 @@ private fun PostBlocksRenderer(
         blocks.forEachIndexed { index, block ->
             val path = "$parentPath/$index"
             when (block) {
-                is PostBlock.Paragraph -> ParagraphBlock(block.inlines, PostSelectionBlock(path, frames))
+                is PostBlock.Paragraph -> when {
+                    blocks.getOrNull(index - 1).sharesListSpacingWith(block) -> Unit
+                    block.isBulletList || block.sharesListSpacingWith(blocks.getOrNull(index + 1)) ->
+                        BulletListGroup(blocks, index, parentPath, frames)
+                    else -> ParagraphBlock(block.inlines, PostSelectionBlock(path, frames))
+                }
                 is PostBlock.Quote -> WithPostSelectionFrame("$parentPath/q$index", PostSelectionTag.Quote) {
                     QuoteBlock(block, quoteDepth, onGoToCitedPost)
                 }
@@ -449,8 +458,95 @@ private fun WithPostSelectionFrame(path: String, tag: PostSelectionTag, content:
     )
 }
 
+/**
+ * Android rounds each leading margin up to whole pixels. Measure up to the first letter
+ * so the space after the bullet counts even when the layout trims trailing whitespace.
+ */
 @Composable
-private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelectionBlock) {
+internal fun rememberBulletIndent(): TextIndent {
+    val body = MaterialTheme.typography.bodyMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(body, measurer, density) {
+        val advance = measurer.measure("• M", body).getHorizontalPosition(2, usePrimaryDirection = true)
+        with(density) {
+            val first = (body.fontSize.value * 8f / 14f).sp
+            TextIndent(first, (ceil(first.toPx()) + advance).toDp().toSp())
+        }
+    }
+}
+
+internal fun Density.bulletInsetPx(indent: TextIndent): Int = ceil(indent.restLine.toPx()).toInt()
+
+/** Keep the original selection paths. Only the outer edges of a continuous run lose leading. */
+@Composable
+private fun BulletListGroup(
+    blocks: List<PostBlock>,
+    start: Int,
+    parentPath: String,
+    frames: List<PostSelectionFrame>,
+) {
+    val paragraphs = remember(blocks, start) {
+        var end = start
+        while (blocks[end].sharesListSpacingWith(blocks.getOrNull(end + 1))) end++
+        blocks.subList(start, end + 1).map { it as PostBlock.Paragraph }
+    }
+    // A promoted gallery consumes the separators on both sides, even across a list boundary.
+    val galleries = remember(paragraphs) {
+        val segments = paragraphs.map {
+            if (containsContentImage(it.inlines)) partitionParagraph(it.inlines) else emptyList()
+        }
+        segments.zipWithNext { left, right ->
+            left.lastOrNull() is ParagraphSegment.MediaRun || right.firstOrNull() is ParagraphSegment.MediaRun
+        }
+    }
+    val indent = rememberBulletIndent()
+    Column {
+        paragraphs.forEachIndexed { index, paragraph ->
+            if (galleries.getOrNull(index - 1) == true) Spacer(Modifier.height(8.dp))
+            val inlines = if (galleries.getOrNull(index) == true) {
+                paragraph.inlines.dropLastWhile { it == PostInline.LineBreak }
+            } else paragraph.inlines
+            val layout = ListParagraphLayout(
+                indent = indent.takeIf { paragraph.isBulletList },
+                joinedAbove = galleries.getOrNull(index - 1) == false,
+                joinedBelow = galleries.getOrNull(index) == false,
+            )
+            ParagraphBlock(inlines, PostSelectionBlock("$parentPath/${start + index}", frames), layout)
+        }
+    }
+}
+
+private data class ListParagraphLayout(
+    val indent: TextIndent?,
+    val joinedAbove: Boolean,
+    val joinedBelow: Boolean,
+) {
+    fun applyTo(body: TextStyle): TextStyle {
+        val trim = when {
+            joinedAbove && joinedBelow -> LineHeightStyle.Trim.None
+            joinedAbove -> LineHeightStyle.Trim.LastLineBottom
+            joinedBelow -> LineHeightStyle.Trim.FirstLineTop
+            else -> LineHeightStyle.Trim.Both
+        }
+        // A shared alignment keeps the descent identical when only one neighbour contains a sprite.
+        val height = body.lineHeightStyle ?: LineHeightStyle.Default
+        return body.copy(
+            textIndent = indent,
+            lineHeightStyle = height.copy(alignment = LineHeightStyle.Alignment.Bottom, trim = trim),
+        )
+    }
+}
+
+/** Paragraphs away from a list keep [body] untouched. */
+private fun ListParagraphLayout?.styleFor(body: TextStyle): TextStyle = this?.applyTo(body) ?: body
+
+@Composable
+private fun ParagraphBlock(
+    inlines: List<PostInline>,
+    selectionBlock: PostSelectionBlock,
+    listLayout: ListParagraphLayout? = null,
+) {
     val readingColors = readingContentColors()
     val linkStyles = remember(readingColors.linkColor) {
         TextLinkStyles(
@@ -485,7 +581,7 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
         if (annotated.text.isNotBlank()) {
             Text(
                 text = annotated,
-                style = MaterialTheme.typography.bodyMedium,
+                style = listLayout.styleFor(MaterialTheme.typography.bodyMedium),
                 color = readingColors.onBody,
                 modifier = Modifier.semantics {
                     this[PostRendererBodyColorKey] = readingColors.onBody
@@ -544,8 +640,9 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
     // (`shouldPromoteImagesToBlocks` and its threshold are gone, §9). Without a MediaRun the
     // original inlines can share a single text layout.
     val segments = remember(inlines) { partitionParagraph(inlines) }
+    val media = ParagraphMedia(smileySizes, imageSizes, deadSmileyUrls)
     if (segments.none { it is ParagraphSegment.MediaRun }) {
-        ParagraphProse(inlines, annotated, smileySizes, imageSizes, deadSmileyUrls)
+        ParagraphProse(inlines, annotated, media, listLayout)
         return
     }
     // §4 — ONE spacing mechanism : 8 dp between a run and its neighbour segment (outer Column),
@@ -568,9 +665,11 @@ private fun ParagraphBlock(inlines: List<PostInline>, selectionBlock: PostSelect
                             .withSourceLinks(annotated, sourceStart)
                     }
                     if (segmentAnnotated.text.isNotBlank() || hasInlineMedia(segment.inlines)) {
-                        ParagraphProse(
-                            segment.inlines, segmentAnnotated, smileySizes, imageSizes, deadSmileyUrls,
+                        val layout = listLayout?.copy(
+                            joinedAbove = listLayout.joinedAbove && segment === segments.first(),
+                            joinedBelow = listLayout.joinedBelow && segment === segments.last(),
                         )
+                        ParagraphProse(segment.inlines, segmentAnnotated, media, layout)
                     }
                 }
 
@@ -664,15 +763,21 @@ internal fun AnnotatedString.withLineMetricRuns(letterSpacing: TextUnit, locale:
     }
 }
 
+private data class ParagraphMedia(
+    val smileySizes: Map<String, IntSize?>,
+    val imageSizes: Map<String, IntSize?>,
+    val deadSmileyUrls: Set<String>,
+)
+
 /** #957 — keep selection in [PostRenderer] so prose segments separated by media share one selection. */
 @Composable
 private fun ParagraphProse(
     inlines: List<PostInline>,
     annotated: AnnotatedString,
-    smileySizes: Map<String, IntSize?>,
-    imageSizes: Map<String, IntSize?>,
-    deadSmileyUrls: Set<String>,
+    media: ParagraphMedia,
+    listLayout: ListParagraphLayout?,
 ) {
+    val (smileySizes, imageSizes, deadSmileyUrls) = media
     val readingColors = readingContentColors()
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         // #175 (smileys) + #224 (inline images) — RF1's `img { max-width: 90% }` relative cap, read
@@ -681,17 +786,22 @@ private fun ParagraphProse(
         // (Dp.toSp() divides by fontScale): without this, at fontScale > 1 a `0.9 × maxWidth` sp cap
         // renders ~fontScale× wider than the container and overflows a narrow quote (Codex review #246).
         val density = LocalDensity.current
+        val available = with(density) {
+            val indent = listLayout?.indent
+            if (indent == null) maxWidth else (constraints.maxWidth - bulletInsetPx(indent)).coerceAtLeast(1).toDp()
+        }
         val maxMediaWidthSp = with(density) {
-            (maxWidth.toSp().value * SMILEY_RELATIVE_MAX_WIDTH_FRACTION).roundToInt()
+            val cap = (available.toSp().value * SMILEY_RELATIVE_MAX_WIDTH_FRACTION).roundToInt()
+            if (listLayout?.indent == null) cap else cap.coerceAtLeast(1)
         }
         // #959 (§3) + #991 — the CONTENT-IMAGE caps, in PHYSICAL px (the sizing equation works
         // px-only): fImage × container width, reduced when needed by the inline placeholder padding
         // so the padded inline node still fits the column, and the 200 sp inline height cap at the
         // current density × fontScale. Converted once here — the only place density is known.
         val postImageMaxWidth = LocalPostImageMaxWidth.current
-        val constraints = with(density) { inlineMediaConstraints(maxWidth.toPx(), postImageMaxWidth) }
-        val maxImageWidthPx = constraints.maxWidthPx
-        val maxImageHeightPx = constraints.maxHeightPx
+        val imageConstraints = with(density) { inlineMediaConstraints(available.toPx(), postImageMaxWidth) }
+        val maxImageWidthPx = imageConstraints.maxWidthPx
+        val maxImageHeightPx = imageConstraints.maxHeightPx
         val inlineContent = remember(
             inlines, smileySizes, imageSizes, deadSmileyUrls,
             maxMediaWidthSp, maxImageWidthPx, maxImageHeightPx, density,
@@ -724,10 +834,11 @@ private fun ParagraphProse(
         val text = remember(annotated, hasInlineContent, body.letterSpacing, locale) {
             if (hasInlineContent) annotated.withLineMetricRuns(body.letterSpacing, locale) else annotated
         }
+        val style = if (hasInlineContent) body.copy(lineHeightStyle = InlineMediaLineHeightStyle) else body
         Text(
             text = text,
             inlineContent = inlineContent,
-            style = if (hasInlineContent) body.copy(lineHeightStyle = InlineMediaLineHeightStyle) else body,
+            style = listLayout.styleFor(style),
             color = readingColors.onBody,
             modifier = Modifier.semantics {
                 this[PostRendererBodyColorKey] = readingColors.onBody
